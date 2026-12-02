@@ -3,62 +3,52 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
             <DataTemplate x:Key="CadColorChoiceTemplate">
                 <StackPanel Orientation="Horizontal">
-                    <Rectangle Width="20" Height="14" RadiusX="2" RadiusY="2"
+                    <Rectangle Width="20" Height="14" RadiusX="3" RadiusY="3"
                                Fill="{Binding PreviewBrush}"
-                               Stroke="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                               Stroke="{DynamicResource UncadBorderStrongBrush}" />
                     <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" FontSize="13"
                                Text="{Binding DisplayName}" />
                 </StackPanel>
             </DataTemplate>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="颜色" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="块的标注颜色（ACI 色号）" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="U1F / U1U 写入连接块与轴位标注块时使用的 AutoCAD ACI 索引色" />
 
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="端块与轴位标注颜色"
+                                   Subtitle="修改后对所有后续写入命令生效；受管图层（U_CABLE/U_TRAY/U_CONDUIT/U_HOSE）遵循 D-054 规范"
+                                   Symbol="Color24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="块颜色" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="设备端包含 Downstream 块；修改后对所有后续命令生效。" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="设备端颜色"
-                                       ToolTip="U1F/U1U 用于设备块和设备轴位块（DS）的 AutoCAD ACI 颜色。" />
-                            <ComboBox x:Name="DeviceColorBox" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadCombo}"
-                                      ItemTemplate="{StaticResource CadColorChoiceTemplate}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="上游端颜色"
-                                       ToolTip="U1F/U1U 用于 upstream、上游信息/编号块和上游轴位块（US）的 AutoCAD ACI 颜色。" />
-                            <ComboBox x:Name="UpstreamColorBox" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadCombo}"
-                                      ItemTemplate="{StaticResource CadColorChoiceTemplate}" />
-                        </StackPanel>
-                    </Grid>
+                    <controls:SettingRow Title="设备端颜色 (DS)"
+                                         Description="用于设备块、Downstream 块和设备轴位块（DS）的 ACI 色号"
+                                         Keywords="颜色 设备端 DS Downstream">
+                        <ComboBox x:Name="DeviceColorBox" x:FieldModifier="internal"
+                                  Width="220"
+                                  ItemTemplate="{StaticResource CadColorChoiceTemplate}" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="上游端颜色 (US)"
+                                         Description="用于 upstream、上游信息/编号块和上游轴位块（US）的 ACI 色号"
+                                         Keywords="颜色 上游端 US" ShowDivider="False">
+                        <ComboBox x:Name="UpstreamColorBox" x:FieldModifier="internal"
+                                  Width="220"
+                                  ItemTemplate="{StaticResource CadColorChoiceTemplate}" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

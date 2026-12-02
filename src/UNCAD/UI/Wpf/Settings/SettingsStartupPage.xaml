@@ -3,60 +3,51 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="界面与启动" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="启动表现与版本信息" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="控制插件加载时的启动体验，并查看当前安装的运行版本" />
 
-            <ui:Card Style="{DynamicResource UncadCard}">
-                <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="启动" />
-                    <TextBlock Margin="0,4,0,4" Style="{DynamicResource UncadCaption}"
-                               Text="打开 CAD 时是否播放全屏品牌动画。" />
+            <controls:SettingGroup Title="启动表现"
+                                   Subtitle="打开 AutoCAD 2022 自动加载插件时的界面行为"
+                                   Symbol="Window24"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <controls:SettingRow Title="启动时显示全屏品牌动画"
+                                     Description="关闭后静默加载插件，加快 AutoCAD 启动进入绘图区的速度"
+                                     Keywords="启动 动画 Splash" ShowDivider="False">
                     <ui:ToggleSwitch x:Name="SplashEnabled" x:FieldModifier="internal"
-                                     Style="{DynamicResource UncadToggle}"
+                                     Style="{DynamicResource UncadRowToggleSwitch}"
                                      Content="启动时显示全屏品牌动画" />
-                </StackPanel>
-            </ui:Card>
+                </controls:SettingRow>
+            </controls:SettingGroup>
 
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="插件版本信息"
+                                   Subtitle="如需查看详细更新日志与授权期限，请运行 U1A"
+                                   Symbol="Info24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="关于" />
-                    <Grid Margin="0,12,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="80" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadFieldLabel}" Margin="0" Text="产品" />
+                    <controls:SettingRow Title="产品名称" ShowDivider="True">
                         <TextBlock x:Name="ProductText" x:FieldModifier="internal"
-                                   Grid.Column="1" FontSize="13" FontWeight="SemiBold" />
-                    </Grid>
-                    <Grid Margin="0,8,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="80" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadFieldLabel}" Margin="0" Text="版本" />
+                                   Style="{DynamicResource UncadBodyStrong}" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="当前版本" ShowDivider="False">
                         <TextBlock x:Name="VersionText" x:FieldModifier="internal"
-                                   Grid.Column="1" FontSize="13" FontWeight="SemiBold" />
-                    </Grid>
+                                   FontFamily="Cascadia Mono, Consolas"
+                                   Style="{DynamicResource UncadBodyStrong}" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

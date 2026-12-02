@@ -3,13 +3,14 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="U1SET · 配置中心"
-                 Width="1080" Height="720" MinWidth="900" MinHeight="600"
+                 Width="1120" Height="740" MinWidth="760" MinHeight="500"
                  FontFamily="Microsoft YaHei UI, Segoe UI"
                  WindowBackdropType="None"
                  ExtendsContentIntoTitleBar="True"
-                 Background="{DynamicResource ApplicationBackgroundBrush}">
+                 Background="{DynamicResource UncadCanvasBrush}">
     <Grid>
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
@@ -17,21 +18,93 @@
 
         <ui:TitleBar Grid.Row="0" Title="U1SET · 配置中心" />
 
-        <!-- P1 导航枢纽：左 NavigationView + 右内容页，一页一个导航项。
-             2026-11-04：不再订阅 ItemInvoked——4.0.2 在 OnItemInvoked 里
-             RaiseEvent(new RoutedEventArgs(ItemInvokedEvent, this))，OriginalSource
-             是 NavigationView 自己、永远不是被点项，按项断言的处理器侧边栏永远
-             不切页。改为在 code-behind 订阅每个 NavigationViewItem 自己的
-             Click（项是 ButtonBase，走库 OnClick() 的真实点击路径）。 -->
+        <!-- 顶部工程工作台导航条：命令徽章 + 全局配置搜索 -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource UncadHeaderSurfaceBrush}"
+                BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="20,8,20,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Rectangle Width="20" Height="18" Margin="0,0,10,0"
+                               VerticalAlignment="Center"
+                               Fill="{DynamicResource UncadInkBrush}"
+                               RenderOptions.BitmapScalingMode="HighQuality">
+                        <Rectangle.OpacityMask>
+                            <ImageBrush x:Name="BrandMarkBrush" Stretch="Uniform" />
+                        </Rectangle.OpacityMask>
+                    </Rectangle>
+                    <Border Background="{DynamicResource UncadInkSoftBrush}"
+                            BorderBrush="{DynamicResource UncadInkBrush}"
+                            BorderThickness="1" CornerRadius="4"
+                            Padding="7,2" Margin="0,0,10,0">
+                        <TextBlock Text="U1SET" FontFamily="Cascadia Mono, Consolas"
+                                   FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource UncadInkBrush}" />
+                    </Border>
+                    <TextBlock Style="{DynamicResource UncadPageTitle}" Text="配置中心"
+                               VerticalAlignment="Center" />
+                    <TextBlock Margin="12,0,0,0" VerticalAlignment="Center"
+                               Style="{DynamicResource UncadCaption}"
+                               Text="绘前参数、台账快照与交付规则" />
+                </StackPanel>
+                <Grid Grid.Column="1" Width="300" VerticalAlignment="Center">
+                    <ui:TextBox x:Name="SettingsSearchBox" x:FieldModifier="internal"
+                                Icon="{ui:SymbolIcon Search24}"
+                                ClearButtonEnabled="True"
+                                PlaceholderText="搜索设置项（如：软管 / 预留 / 3D / 容差）"
+                                TextChanged="OnSearchTextChanged"
+                                KeyDown="OnSearchKeyDown" />
+                    <Popup x:Name="SettingsSearchPopup"
+                           PlacementTarget="{Binding ElementName=SettingsSearchBox}"
+                           Placement="Bottom" VerticalOffset="4"
+                           AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade">
+                        <Border Background="{DynamicResource UncadSurfaceBrush}"
+                                BorderBrush="{DynamicResource UncadBorderStrongBrush}"
+                                BorderThickness="1" CornerRadius="8"
+                                Padding="4" MinWidth="320" MaxWidth="440">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.22" />
+                            </Border.Effect>
+                            <ListBox x:Name="SettingsSearchList"
+                                     Style="{DynamicResource UncadNavListBox}"
+                                     MaxHeight="260"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     KeyDown="OnSearchListKeyDown"
+                                     MouseLeftButtonUp="OnSearchResultClick">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="4,3">
+                                            <TextBlock Text="{Binding DisplayLabel}"
+                                                       FontSize="12.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource UncadTextPrimaryBrush}" />
+                                            <TextBlock Text="{Binding Description}"
+                                                       FontSize="11" TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource UncadTextSecondaryBrush}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Border>
+                    </Popup>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- P1 导航枢纽：左 NavigationView + 右内容页，一页一个导航项。 -->
         <ui:NavigationView x:Name="Navi" x:FieldModifier="internal"
-                           Grid.Row="1"
+                           Grid.Row="2"
                            IsBackButtonVisible="Collapsed"
                            IsPaneToggleVisible="True"
                            IsPaneOpen="True"
                            PaneDisplayMode="Left"
-                           PaneTitle="U1SET"
-                           OpenPaneLength="216"
-                           Background="{DynamicResource ApplicationBackgroundBrush}">
+                           PaneTitle="参数分类"
+                           OpenPaneLength="220"
+                           Background="{DynamicResource UncadCanvasBrush}">
             <ui:NavigationView.MenuItems>
                 <ui:NavigationViewItem x:Name="NavOverview" x:FieldModifier="internal" Content="概览"
                                        Icon="{ui:SymbolIcon Home24}" />
@@ -61,25 +134,40 @@
             </ui:NavigationView.MenuItems>
         </ui:NavigationView>
 
-        <StackPanel Grid.Row="2" Margin="24,8,24,20">
-            <ui:InfoBar x:Name="ValidationBar" x:FieldModifier="internal"
-                        Margin="0,0,0,10" IsOpen="False" IsClosable="True"
-                        Severity="Warning" />
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" VerticalAlignment="Center" FontSize="12"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="保存后立即生效；绘图命令只读快照、不联网；网络数据源仅在刷新时下载。" />
-                <ui:Button x:Name="CancelButton" Grid.Column="1" Content="取消" MinWidth="100"
-                           Margin="0,0,10,0" IsCancel="True" Click="OnCancel" />
-                <ui:Button x:Name="SaveButton" Grid.Column="2" Content="保存" MinWidth="110"
-                           IsDefault="True" Appearance="Primary"
-                           Icon="{ui:SymbolIcon Save24}" Click="OnSave" />
-            </Grid>
-        </StackPanel>
+        <Border Grid.Row="3"
+                Background="{DynamicResource UncadFooterSurfaceBrush}"
+                BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
+                Padding="24,11,24,14">
+            <StackPanel>
+                <ui:InfoBar x:Name="ValidationBar" x:FieldModifier="internal"
+                            Margin="0,0,0,10" IsOpen="False" IsClosable="True"
+                            Severity="Warning" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" VerticalAlignment="Center"
+                               Style="{DynamicResource UncadCaption}" Margin="0,0,16,0"
+                               Text="保存后立即生效；绘图命令只读快照、不联网；网络数据源仅在刷新时下载。" />
+                    <Border x:Name="DirtyBadge" Grid.Column="1" Visibility="Collapsed"
+                            Margin="0,0,12,0" Padding="10,4" CornerRadius="12"
+                            Background="{DynamicResource UncadWarningBgBrush}"
+                            BorderBrush="{DynamicResource UncadWarningBorderBrush}"
+                            BorderThickness="1" VerticalAlignment="Center">
+                        <TextBlock Text="● 有未保存修改" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource UncadWarningFgBrush}" />
+                    </Border>
+                    <ui:Button x:Name="CancelButton" Grid.Column="2" Content="取消" MinWidth="100"
+                               Margin="0,0,10,0" IsCancel="True" Click="OnCancel" />
+                    <ui:Button x:Name="SaveButton" Grid.Column="3" Content="保存" MinWidth="110"
+                               IsDefault="True" Appearance="Primary"
+                               Icon="{ui:SymbolIcon Save24}" Click="OnSave" />
+                </Grid>
+            </StackPanel>
+        </Border>
     </Grid>
 </ui:FluentWindow>

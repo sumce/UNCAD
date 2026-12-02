@@ -39,7 +39,7 @@ namespace UNCAD.UI
             DataContext = this;
 
             Title = "选择替代电缆型号 · " + Branding.Nameplate;
-            HeaderBar.Title = Title;
+            Frame.TitleBarTitle = Title;
             CurrentModelText.Text = "当前型号: " + (string.IsNullOrWhiteSpace(missingModel)
                 ? "未填写" : missingModel.Trim());
             CableGrid.ItemsSource = _rows;

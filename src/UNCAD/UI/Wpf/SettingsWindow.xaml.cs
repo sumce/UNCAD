@@ -83,6 +83,8 @@ namespace UNCAD.UI
         private readonly int _initialPage;
         private int _currentPage = -1;
         private bool _machineRefreshInProgress;
+        private bool _loading;
+        private SettingsSearchIndex _searchIndex;
 
         public SettingsWindow() : this(0) { }
 
@@ -90,6 +92,7 @@ namespace UNCAD.UI
         {
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
+            BrandMarkBrush.ImageSource = UiShell.LoadBrandMark();
             Title = ProductMetadata.ProductName + " · 配置中心";
 
             _menuItems = new List<NavigationViewItem>
@@ -112,9 +115,11 @@ namespace UNCAD.UI
                 _bom, _downstream, _color, _output, _frame, _logs
             };
             _initialPage = Math.Max(0, Math.Min(pageIndex, _pageTypes.Count - 1));
+            _searchIndex = new SettingsSearchIndex(_pages, PageTitles);
 
             WireActions();
             WireNavItems();
+            WireDirtyTracking();
             OutputPage.DirectoryHintText.Text = "默认：<根目录>\\<机台ID>\\（BOQ / DWG / PDF 都在各自的机台文件夹里）；根目录留空使用 "
                 + DefaultOutputRoot();
             LoadValues();
@@ -142,6 +147,8 @@ namespace UNCAD.UI
             if (!IsLoaded) return;
             int clamped = Math.Max(0, Math.Min(index, _pages.Length - 1));
             _currentPage = clamped;
+            for (int i = 0; i < _menuItems.Count; i++)
+                _menuItems[i].IsActive = i == clamped;
             // 模板 part 首次找到后缓存：FindName 依赖模板 name scope，
             // 内容变化后二次查找不可靠，缓存保证后续切换稳定。
             if (_contentFrame == null)
@@ -149,7 +156,109 @@ namespace UNCAD.UI
                     "PART_NavigationViewContentPresenter", Navi)
                     as System.Windows.Controls.Frame;
             if (_contentFrame != null)
+            {
+                SyncPageTheme(_pages[clamped] as FrameworkElement);
                 _contentFrame.Content = _pages[clamped];
+            }
+        }
+
+        private void SyncPageTheme(FrameworkElement page)
+        {
+            if (page == null) return;
+            bool isDark = Resources.MergedDictionaries
+                .Any(d => d.Source != null && d.Source.OriginalString.Contains("PrecisionDark.xaml"));
+            var targetUri = isDark
+                ? "/UNCAD;component/UI/Wpf/Themes/PrecisionDark.xaml"
+                : "/UNCAD;component/UI/Wpf/Themes/PrecisionLight.xaml";
+            var stale = page.Resources.MergedDictionaries
+                .Where(d => d.Source != null && (d.Source.OriginalString.Contains("PrecisionLight.xaml")
+                    || d.Source.OriginalString.Contains("PrecisionDark.xaml")))
+                .ToList();
+            foreach (var d in stale) page.Resources.MergedDictionaries.Remove(d);
+            page.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri(targetUri, UriKind.Relative)
+            });
+        }
+
+        private void WireDirtyTracking()
+        {
+            foreach (object pageObj in _pages)
+            {
+                if (!(pageObj is UIElement page)) continue;
+                page.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,
+                    new System.Windows.Controls.TextChangedEventHandler((s, e) => MarkDirty()));
+                page.AddHandler(System.Windows.Controls.Primitives.ToggleButton.CheckedEvent,
+                    new RoutedEventHandler((s, e) => MarkDirty()));
+                page.AddHandler(System.Windows.Controls.Primitives.ToggleButton.UncheckedEvent,
+                    new RoutedEventHandler((s, e) => MarkDirty()));
+                page.AddHandler(System.Windows.Controls.Primitives.Selector.SelectionChangedEvent,
+                    new System.Windows.Controls.SelectionChangedEventHandler((s, e) =>
+                    {
+                        if (e.OriginalSource is System.Windows.Controls.ComboBox) MarkDirty();
+                    }));
+            }
+        }
+
+        private void MarkDirty()
+        {
+            if (_loading) return;
+            if (DirtyBadge != null) DirtyBadge.Visibility = Visibility.Visible;
+        }
+
+        private void OnSearchTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        {
+            IReadOnlyList<SettingSearchEntry> matches = _searchIndex.Search(SettingsSearchBox.Text);
+            SettingsSearchList.ItemsSource = matches;
+            SettingsSearchPopup.IsOpen = matches.Count > 0;
+            if (matches.Count > 0) SettingsSearchList.SelectedIndex = 0;
+        }
+
+        private void OnSearchKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Enter && SettingsSearchList.SelectedItem is SettingSearchEntry entry)
+            {
+                NavigateToSetting(entry);
+                e.Handled = true;
+            }
+            else if (e.Key == System.Windows.Input.Key.Down && SettingsSearchPopup.IsOpen)
+            {
+                SettingsSearchList.Focus();
+                e.Handled = true;
+            }
+            else if (e.Key == System.Windows.Input.Key.Escape)
+            {
+                SettingsSearchPopup.IsOpen = false;
+            }
+        }
+
+        private void OnSearchListKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Enter && SettingsSearchList.SelectedItem is SettingSearchEntry entry)
+            {
+                NavigateToSetting(entry);
+                e.Handled = true;
+            }
+        }
+
+        private void OnSearchResultClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (SettingsSearchList.SelectedItem is SettingSearchEntry entry)
+                NavigateToSetting(entry);
+        }
+
+        private void NavigateToSetting(SettingSearchEntry entry)
+        {
+            if (entry == null) return;
+            SettingsSearchPopup.IsOpen = false;
+            _searchIndex.ClearHighlights();
+            ShowPage(entry.PageIndex);
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+            {
+                entry.Row.HighlightKind = "search";
+                entry.Row.BringIntoView();
+                if (entry.Row.Content is UIElement target) target.Focus();
+            }));
         }
 
         private void WireNavItems()
@@ -239,12 +348,19 @@ namespace UNCAD.UI
             Close();
         }
 
-        /// <summary>校验失败：导航到出错页、聚焦字段并保留输入，窗口保持打开。</summary>
+        /// <summary>校验失败：导航到出错页、高亮所属设置行、聚焦字段并保留输入，窗口保持打开。</summary>
         private void ShowValidationError(int pageIndex, string message)
         {
+            _searchIndex.ClearHighlights();
             ShowPage(pageIndex);
             Control field = pageIndex == 1 ? (Control)DrawPage.ConduitDiameter
                 : MachinePage.FillExcelPath;
+            var ownerRow = SettingsSearchIndex.FindOwnerRow(field);
+            if (ownerRow != null)
+            {
+                ownerRow.HighlightKind = "error";
+                ownerRow.BringIntoView();
+            }
             field.Focus();
             SelectAllText(field);
             ValidationBar.Message = message;
@@ -277,6 +393,9 @@ namespace UNCAD.UI
 
         private void LoadValues()
         {
+            _loading = true;
+            try
+            {
             DrawPage.UnlText.Text = Settings.Get(ConfigKeys.UnlText, "2000mm");
             SetNumber(DrawPage.UnlHeight, Settings.GetDouble(ConfigKeys.UnlHeight, 180.0));
             DrawPage.UnlPos.SelectedValue =
@@ -435,6 +554,12 @@ namespace UNCAD.UI
             _frameInteraction?.UpdatePreview();
             RefreshOperationLog();
             RefreshOverviewStatus();
+            }
+            finally
+            {
+                _loading = false;
+                if (DirtyBadge != null) DirtyBadge.Visibility = Visibility.Collapsed;
+            }
         }
 
         /// <summary>概览就绪仪表盘：机台数据源快照状态与输出目录状态（2026-11-03）。

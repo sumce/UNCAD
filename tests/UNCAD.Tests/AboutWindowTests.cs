@@ -33,6 +33,7 @@ namespace UNCAD.Tests
 
                     Assert.True(window.Resources.MergedDictionaries.Count >= 2,
                         "Fluent 主题字典必须按窗口合并");
+                    Assert.NotNull(window.BrandMarkBrush.ImageSource);
                     Assert.Equal(info.ProductName, window.ProductTitle.Text);
                     Assert.Equal(info.Subtitle + " · " + info.CompanyName,
                         window.ProductSubtitle.Text);

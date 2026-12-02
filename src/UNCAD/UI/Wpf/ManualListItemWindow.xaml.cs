@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using UNCAD.Core.Excel;
+using UNCAD.Core.Fill;
 using UNCAD.Core.Text;
 using UNCAD.Infra;
 using Wpf.Ui.Controls;
@@ -29,11 +30,17 @@ namespace UNCAD.UI
 
         private readonly List<CatalogRow> _catalog;
         private readonly bool _replacement;
+        /// <summary>替换电缆行时把 8.5「设备接地独立连接」也列出来（它没有类别，
+        /// 按类别筛会把它筛掉）：台账没填电缆型号的接地回路要靠它把电缆行指定为接地。</summary>
+        private readonly bool _groundingForCable;
         private readonly List<string> _recentCodes;
         private readonly ObservableCollection<CatalogRow> _visible =
             new ObservableCollection<CatalogRow>();
         private int _sortColumn = 1; // 默认按项目编码列排序
         private bool _sortAscending = true;
+
+        /// <summary>电缆类的类名（与 <see cref="FillReviewData.CategoryName"/> 一致）。</summary>
+        private const string CableCategory = "电缆";
 
         /// <summary>用户点了确认类按钮为 true；关闭/取消/Esc 一律 false。</summary>
         public bool Confirmed { get; private set; }
@@ -59,9 +66,15 @@ namespace UNCAD.UI
             if (replacement && !string.IsNullOrWhiteSpace(initialCategory)
                 && !string.Equals(initialCategory, "手动添加", StringComparison.Ordinal))
             {
+                string locked = initialCategory.Trim();
+                _groundingForCable = string.Equals(locked, CableCategory,
+                    StringComparison.Ordinal);
                 // 替换必须保持原清单类别，防止把桥架身份写入电缆行等跨类错误。
                 selectable = selectable.Where(item => string.Equals(CategoryOf(item),
-                    initialCategory.Trim(), StringComparison.Ordinal)).ToList();
+                    locked, StringComparison.Ordinal)
+                    // 电缆行例外：可以把这条回路指定为设备接地（8.5，没有类别）。
+                    || (_groundingForCable && TableFillPlanner.IsGroundingCatalogItem(item)))
+                    .ToList();
             }
             _catalog = selectable
                 .OrderBy(item => item.Code ?? "", StringComparer.Ordinal)
@@ -74,8 +87,8 @@ namespace UNCAD.UI
 
             string caption = replacement ? "替换固定清单项目" : "从固定清单添加";
             Title = caption + " · " + Branding.Nameplate;
-            HeaderBar.Title = Title;
-            HeaderTextBlock.Text = caption;
+            Frame.TitleBarTitle = Title;
+            Frame.Heading = caption;
             ConfirmButton.Content = replacement ? "使用所选清单" : "添加所选清单";
             ContinueButton.Visibility = replacement ? Visibility.Collapsed : Visibility.Visible;
             QuantityBar.Visibility = replacement ? Visibility.Collapsed : Visibility.Visible;
@@ -226,6 +239,9 @@ namespace UNCAD.UI
         {
             if (category == "全部") return true;
             if (category == "最近使用") return RecentRank(item.Code) >= 0;
+            // 替换电缆行时，设备接地项（8.5，没有类别）归在“电缆”页里一起列出。
+            if (_groundingForCable && category == CableCategory
+                && TableFillPlanner.IsGroundingCatalogItem(item)) return true;
             return CategoryOf(item) == category;
         }
 

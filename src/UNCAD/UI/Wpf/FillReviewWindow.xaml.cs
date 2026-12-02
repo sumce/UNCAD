@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
@@ -43,6 +45,7 @@ namespace UNCAD.UI
         private readonly bool _lockIdentity;
         private readonly ObservableCollection<FillReviewRow> _rows =
             new ObservableCollection<FillReviewRow>();
+        private ICollectionView _rowsView;
         private bool _synchronizing;
 
         public FillReviewWindow(FillReviewData data, List<ListItem> catalogItems = null)
@@ -87,7 +90,8 @@ namespace UNCAD.UI
                 SystemParameters.WorkArea.Height - 32.0));
             DataContext = this;
             Title = ProductMetadata.ProductName + " · 清单确认";
-            HeaderBar.Title = Title;
+            Frame.TitleBarTitle = Title;
+            Frame.CommandTag = _lockIdentity ? "U1U 更新" : "U1F 重定义";
 
             // 特性③：左侧 3D 预览（只绘制传入模型，不重建场景）。
             // 3.3.1（D-054 Amendment）：预览与清单对半分——两个 Star 列 +
@@ -115,7 +119,9 @@ namespace UNCAD.UI
             PanelBox.Items.Add("母线插接口");
             PanelBox.Items.Add("插座盘");
 
-            ReviewGrid.ItemsSource = _rows;
+            _rowsView = CollectionViewSource.GetDefaultView(_rows);
+            _rowsView.Filter = MatchesRowFilter;
+            ReviewGrid.ItemsSource = _rowsView;
 
             LoadFromData(Data);
             if (_lockIdentity)
@@ -154,6 +160,39 @@ namespace UNCAD.UI
             UpstreamBox.Text = data.Machine.UpstreamAxis ?? "";
             DetailBox.Text = data.Machine.Detail ?? "";
             _synchronizing = false;
+            UpdateLiveSummary();
+        }
+
+        private void OnIdentityTextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_synchronizing) return;
+            UpdateLiveSummary();
+        }
+
+        private void OnOnlyUnmatchedChanged(object sender, RoutedEventArgs e)
+        {
+            _rowsView?.Refresh();
+        }
+
+        private bool MatchesRowFilter(object obj)
+        {
+            if (OnlyUnmatchedCheck == null || OnlyUnmatchedCheck.IsChecked != true)
+                return true;
+            return obj is FillReviewRow row && row.IsUnmatched;
+        }
+
+        private void UpdateLiveSummary()
+        {
+            if (LiveIdentityText == null || LiveFormulaText == null) return;
+            string machine = string.IsNullOrWhiteSpace(MachineBox.Text) ? "未填机台" : MachineBox.Text.Trim();
+            string circuit = string.IsNullOrWhiteSpace(CircuitBox.Text) ? "未填回路" : CircuitBox.Text.Trim();
+            LiveIdentityText.Text = machine + " · " + circuit;
+            string measured = string.IsNullOrWhiteSpace(MeasuredCableBox.Text) ? "—" : MeasuredCableBox.Text.Trim();
+            string panel = string.IsNullOrWhiteSpace(PanelReserveBox.Text) ? "0" : PanelReserveBox.Text.Trim();
+            string device = string.IsNullOrWhiteSpace(DeviceReserveBox.Text) ? "0" : DeviceReserveBox.Text.Trim();
+            string total = string.IsNullOrWhiteSpace(CableMetersBox.Text) ? "—" : CableMetersBox.Text.Trim();
+            string dia = string.IsNullOrWhiteSpace(DiameterBox.Text) ? "—" : DiameterBox.Text.Trim();
+            LiveFormulaText.Text = $"实测 {measured} m + 盘内 {panel} mm + 设备 {device} mm = 总长 {total} m  |  软管 {dia}";
         }
 
         private void OnCableMetersChanged(object sender, TextChangedEventArgs e)
@@ -161,6 +200,7 @@ namespace UNCAD.UI
             if (_synchronizing) return;
             Data.SetCableMeters(CableMetersBox.Text);
             RefreshItem(Data.CableItem());
+            UpdateLiveSummary();
         }
 
         /// <summary>设备内预留联动：重算电缆总长并回写电缆长度输入与清单行。</summary>
@@ -173,6 +213,7 @@ namespace UNCAD.UI
             CableMetersBox.Text = Data.CableMeters ?? "";
             _synchronizing = false;
             RefreshItem(Data.CableItem());
+            UpdateLiveSummary();
         }
 
         private void OnDiameterChanged(object sender, TextChangedEventArgs e)
@@ -183,6 +224,7 @@ namespace UNCAD.UI
             FillReviewItem flexible = Data.SetFlexibleConduitDiameter(
                 DiameterBox.Text, _catalog, _planningOptions);
             if (flexible != null) RefreshItem(flexible);
+            UpdateLiveSummary();
         }
 
         // ---- 清单表格 ---------------------------------------------------------
@@ -356,6 +398,22 @@ namespace UNCAD.UI
         internal void ApplyCatalogReplacement(FillReviewItem item, string category,
             ListItem selected)
         {
+            // 电缆行可以指定为设备接地：8.5「设备接地独立连接」没有类别，不走类别
+            // 一致校验——台账没填电缆型号的接地回路靠这一步把电缆行变成接地行。
+            if (item.Category == TableFillCategory.Cable
+                && TableFillPlanner.IsGroundingCatalogItem(selected))
+            {
+                Data.TryApplyGroundingCable(item, selected);
+                _synchronizing = true;
+                CableBox.Text = Data.BoqCableModel;
+                // 接地线没有软管：直径框同步清空（同步标志下不触发软管行重建）。
+                DiameterBox.Text = Data.Machine.Dia ?? "";
+                _synchronizing = false;
+                RefreshItem(Data.FlexibleConduitItem());
+                RefreshItem(item);
+                UpdateDeleteState();
+                return;
+            }
             string selectedCategory = (selected.Category ?? "").Trim();
             if (item.Category != TableFillCategory.Manual
                 && !string.Equals(selectedCategory, category, StringComparison.Ordinal))
@@ -377,6 +435,8 @@ namespace UNCAD.UI
 
         private void FocusReviewItem(FillReviewItem item)
         {
+            if (OnlyUnmatchedCheck != null && OnlyUnmatchedCheck.IsChecked == true && !item.RequiresCatalogConfirmation)
+                OnlyUnmatchedCheck.IsChecked = false;
             ReviewTabs.SelectedIndex = 1;
             foreach (FillReviewRow row in _rows)
             {
@@ -507,10 +567,17 @@ namespace UNCAD.UI
                 .Distinct(StringComparer.Ordinal).ToList();
             CatalogWarningBar.IsOpen = missing.Count > 0;
             ResolveMissingButton.IsEnabled = missing.Count > 0;
+            if (OnlyUnmatchedCheck != null)
+            {
+                int unmatchedCount = Data.Items.Count(item => item.RequiresCatalogConfirmation);
+                OnlyUnmatchedCheck.Content = unmatchedCount > 0
+                    ? $"仅看未匹配 ({unmatchedCount})" : "仅看未匹配";
+            }
             if (missing.Count > 0)
                 CatalogWarningBar.Message = "[BOQ-CATALOG-MISSING] 找不到对应型号："
                     + string.Join("；", missing)
                     + "。点击“选择未匹配项”会自动打开对应类别，或删除不需要的项目。";
+            _rowsView?.Refresh();
         }
 
         private void UpdateCount()
@@ -520,12 +587,13 @@ namespace UNCAD.UI
             CountText.Text = "将生成 " + selected + " / " + total + " 行";
             CountText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
                 selected == total
-                    ? "SystemFillColorSuccessBrush" : "TextFillColorSecondaryBrush");
+                    ? "UncadSuccessFgBrush" : "UncadTextSecondaryBrush");
             CountProgress.Maximum = Math.Max(1, total);
             CountProgress.Value = Math.Min(selected, CountProgress.Maximum);
             CountProgress.SetResourceReference(ProgressBar.ForegroundProperty,
                 selected == total
-                    ? "SystemFillColorSuccessBrush" : "AccentFillDefaultBrush");
+                    ? "UncadSuccessFgBrush" : "UncadInkBrush");
+            UpdateLiveSummary();
         }
 
         private void ShowError(string message, string title)

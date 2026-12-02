@@ -3,64 +3,51 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="文字样式" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="所有生成文字的公共样式" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="所有命令向 AutoCAD 图纸写入单行/多行文本时使用的公共文字样式" />
 
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="CAD 文字样式定义"
+                                   Subtitle="空字体表示沿用当前图形内同名样式的默认字体"
+                                   Symbol="TextFont24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="文字样式" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="样式名与字体对所有生成文字生效；空字体表示使用当前样式。" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="样式名" />
-                            <ui:TextBox x:Name="StyleName" x:FieldModifier="internal"
-                                        Style="{DynamicResource UncadFieldBox}" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="字体文件（如 msyh.ttf）" />
-                            <ui:TextBox x:Name="StyleFont" x:FieldModifier="internal"
-                                        Style="{DynamicResource UncadFieldBox}" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,16,0">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="大字体文件（空 = TTF）" />
-                            <ui:TextBox x:Name="StyleBigFont" x:FieldModifier="internal"
-                                        Style="{DynamicResource UncadFieldBox}" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="宽高比" />
-                            <ui:NumberBox x:Name="StyleWidth" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0.01" Maximum="100" />
-                        </StackPanel>
-                    </Grid>
+                    <controls:SettingRow Title="文字样式名"
+                                         Description="目标 CAD 图形中的 TextStyle 名称（不存在时自动创建）"
+                                         Keywords="文字样式 StyleName">
+                        <ui:TextBox x:Name="StyleName" x:FieldModifier="internal" Width="220" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="字体文件 (TTF/SHX)"
+                                         Description="例如 msyh.ttf 或 simplex.shx；留空则不覆盖"
+                                         Keywords="字体 TTF SHX">
+                        <ui:TextBox x:Name="StyleFont" x:FieldModifier="internal" Width="220" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="大字体文件 (BigFont)"
+                                         Description="仅在使用 SHX 单线字库时填写，如 hztxt.shx；TTF 留空"
+                                         Keywords="大字体 BigFont">
+                        <ui:TextBox x:Name="StyleBigFont" x:FieldModifier="internal" Width="220" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="宽度因子（宽高比）"
+                                         Description="文字字符的水平缩放比例，常规为 0.7–1.0"
+                                         Keywords="宽高比 宽度因子" ShowDivider="False">
+                        <ui:NumberBox x:Name="StyleWidth" x:FieldModifier="internal" Width="220"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0.01" Maximum="100" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

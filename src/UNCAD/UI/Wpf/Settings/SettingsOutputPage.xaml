@@ -3,67 +3,76 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="输出与分享" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="生成文件的落盘结构，以及跨设备迁移 U1SET 配置" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="每台机台一个文件夹落盘管理（BOQ / DWG / PDF 统一输出），并支持跨设备同步 U1SET 配置参数" />
 
             <!-- 输出目录 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="交付输出根目录"
+                                   Subtitle="按机台建子目录：&lt;根目录&gt;\&lt;机台ID&gt;\ 统一存放 BOQ、DWG 与 PDF（D-042）"
+                                   Symbol="FolderOpen24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="输出目录" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="每个机台一个文件夹：BOQ / DWG / PDF 都写在 &lt;根目录&gt;\&lt;机台ID&gt;\ 里（D-042，不再按图纸名或类别分层）。" />
-                    <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="输出根目录" />
-                    <Grid Margin="0,0,0,8">
+                    <controls:SettingRow Title="输出根目录"
+                                         Description="留空则默认使用当前用户的 Documents\UNCAD输出"
+                                         Keywords="输出 目录 文件夹 BOQ DWG PDF"
+                                         ShowDivider="False">
+                        <TextBlock Style="{DynamicResource UncadCaption}" Text="写前自动占用预检" />
+                    </controls:SettingRow>
+                    <Grid Margin="8,4,8,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ui:TextBox x:Name="SubmitFolder" x:FieldModifier="internal" Grid.Column="0" />
+                        <ui:TextBox x:Name="SubmitFolder" x:FieldModifier="internal" Grid.Column="0"
+                                    PlaceholderText="留空使用默认目录 Documents\UNCAD输出" />
                         <ui:Button x:Name="BrowseButton" x:FieldModifier="internal"
-                                   Grid.Column="1" Content="浏览..." Margin="8,0,0,0" />
+                                   Grid.Column="1" Content="浏览..." Margin="8,0,0,0"
+                                   Icon="{ui:SymbolIcon FolderOpen24}" />
                         <ui:Button x:Name="OpenButton" x:FieldModifier="internal"
                                    Grid.Column="2" Content="打开目录" Margin="8,0,0,0" />
                     </Grid>
                     <TextBlock x:Name="DirectoryHintText" x:FieldModifier="internal"
-                               Style="{DynamicResource UncadCaption}" Margin="0,0,0,0" />
+                               Margin="8,0,8,4" Style="{DynamicResource UncadCaption}" />
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
             <!-- 配置分享 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="配置导出与团队同步"
+                                   Subtitle="通过 Base64 分享码导出或导入 U1SET 配置；不包含授权账号、时钟水位线与窗口记忆"
+                                   Symbol="Share24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="配置分享" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="把本机 U1SET 配置导出为 Base64 分享码，或在另一台电脑粘贴导入。分享码不包含授权账号、时钟水位线和界面记忆。" />
                     <ui:InfoBar x:Name="ShareStatus" x:FieldModifier="internal"
-                                Margin="0,0,0,10" IsOpen="False" IsClosable="True"
+                                Margin="8,4,8,10" IsOpen="False" IsClosable="True"
                                 Severity="Informational" />
-                    <StackPanel Orientation="Horizontal">
-                        <ui:Button x:Name="CopyShareButton" x:FieldModifier="internal"
-                                   Content="复制配置到剪贴板" MinWidth="140" />
-                        <ui:Button x:Name="ImportShareButton" x:FieldModifier="internal"
-                                   Content="从剪贴板导入" MinWidth="120" Margin="10,0,0,0" />
-                    </StackPanel>
+                    <controls:SettingRow Title="剪贴板配置分享码"
+                                         Description="导入前会打开差异预览窗确认变更项，不会直接覆盖本机设置"
+                                         Keywords="分享 导入 导出 剪贴板"
+                                         ShowDivider="False">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:Button x:Name="CopyShareButton" x:FieldModifier="internal"
+                                       Content="复制配置到剪贴板" Icon="{ui:SymbolIcon Copy24}" MinWidth="136" />
+                            <ui:Button x:Name="ImportShareButton" x:FieldModifier="internal"
+                                       Content="从剪贴板导入" Icon="{ui:SymbolIcon ArrowImport24}"
+                                       MinWidth="136" Margin="10,0,0,0" />
+                        </StackPanel>
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

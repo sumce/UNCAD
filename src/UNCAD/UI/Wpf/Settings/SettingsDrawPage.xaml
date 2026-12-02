@@ -3,227 +3,198 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="绘制标注" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="U1L / U1Q / U1C / U1R 的默认标注参数" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="控制 U1L / U1Q / U1C / U1R / U1B 及 U1U 3D 预览的默认几何与标注参数" />
 
             <!-- 线段文字（U1L） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="线段与毫米标（U1L）"
+                                   Subtitle="控制电缆布线默认占位文字、位置偏移与自动归位行为"
+                                   Symbol="Line24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="线段文字（U1L）" />
-                    <Grid Margin="0,12,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="占位文字" />
-                            <ui:TextBox x:Name="UnlText" x:FieldModifier="internal"
-                                        Style="{DynamicResource UncadFieldBox}" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="文字高度" />
-                            <ui:NumberBox x:Name="UnlHeight" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,16,0">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="文字位置" />
-                            <ComboBox x:Name="UnlPos" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadCombo}"
-                                      SelectedValuePath="Tag">
-                                <ComboBoxItem Content="居中" Tag="0" />
-                                <ComboBoxItem Content="靠边下" Tag="1" />
-                                <ComboBoxItem Content="靠边上" Tag="2" />
-                            </ComboBox>
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="偏移距离（0 = 贴线）" />
-                            <ui:NumberBox x:Name="UnlOffset" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                    </Grid>
-                    <ui:ToggleSwitch x:Name="CorrectCableLabelPlacement"
-                                     x:FieldModifier="internal"
-                                     Style="{DynamicResource UncadToggle}"
-                                     Margin="0,12,0,0"
-                                     Content="U1F/U1U 矫正毫米标位置与角度"
-                                     ToolTip="默认关闭。开启后只归位带 U1L 关联的毫米标，使用本页的位置和偏移设置；不改文字内容或字高。识别旧标注时允许最多 15° 的轻微角度偏差。" />
+                    <controls:SettingRow Title="默认占位文字"
+                                         Description="新绘线段未测算或占位时填入的毫米文本"
+                                         BadgeText="2000mm" Keywords="U1L 占位 电缆">
+                        <ui:TextBox x:Name="UnlText" x:FieldModifier="internal" Width="200" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="文字高度"
+                                         Description="U1L/U1LX 毫米标与软管标注共用文字高度"
+                                         Keywords="字高 高度 U1L">
+                        <ui:NumberBox x:Name="UnlHeight" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="标注相对位置"
+                                         Description="毫米标在线段上的对齐方位"
+                                         Keywords="位置 居中 靠边">
+                        <ComboBox x:Name="UnlPos" x:FieldModifier="internal" Width="200"
+                                  SelectedValuePath="Tag">
+                            <ComboBoxItem Content="居中" Tag="0" />
+                            <ComboBoxItem Content="靠边下" Tag="1" />
+                            <ComboBoxItem Content="靠边上" Tag="2" />
+                        </ComboBox>
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="偏移距离"
+                                         Description="0 表示紧贴线段；正值按当前位置方向向外偏移"
+                                         BadgeText="0 = 贴线" Keywords="偏移 U1L 距离">
+                        <ui:NumberBox x:Name="UnlOffset" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="U1F/U1U 自动矫正毫米标位置与角度"
+                                         Description="仅归位带 U1L 关联的毫米标，不改文字内容与字高"
+                                         Keywords="矫正 归位 角度 U1UL" ShowDivider="False">
+                        <ui:ToggleSwitch x:Name="CorrectCableLabelPlacement"
+                                         x:FieldModifier="internal"
+                                         ToolTip="默认关闭。开启后只归位带 U1L 关联的毫米标，使用本页的位置和偏移设置；不改文字内容或字高。识别旧标注时允许最多 15° 的轻微角度偏差。" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
             <!-- 桥架文字与位置（U1Q） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="桥架标注（U1Q）"
+                                   Subtitle="规格由 U1Q1 / U1Q2 / U1Q4 固定为 100 / 200 / 400 桥架"
+                                   Symbol="AlignSpaceEvenlyHorizontal24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="桥架文字与位置（U1Q）" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="规格由 U1Q1 / U1Q2 / U1Q4 分别固定为 100 / 200 / 400 桥架型号，本页只调整文字高度、偏移和标注侧。" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="文字高度" />
-                            <ui:NumberBox x:Name="UnqHeight" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="红线距基线（0 = 15）" />
-                            <ui:NumberBox x:Name="UnqLineOff" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,16,0">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="文字距红线（0 = 贴线）" />
-                            <ui:NumberBox x:Name="UnqTextOff" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="标注侧" />
-                            <ComboBox x:Name="UnqSide" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadCombo}"
-                                      SelectedValuePath="Tag">
-                                <ComboBoxItem Content="上方" Tag="1" />
-                                <ComboBoxItem Content="下方" Tag="0" />
-                            </ComboBox>
-                        </StackPanel>
-                    </Grid>
+                    <controls:SettingRow Title="桥架与线管文字高度"
+                                         Description="U1Q 与 U1C 共用的标注文字高度"
+                                         Keywords="U1Q 桥架 字高">
+                        <ui:NumberBox x:Name="UnqHeight" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="红线距基线偏移"
+                                         Description="平行红线与原始电缆基线的间距"
+                                         BadgeText="0 = 15" Keywords="U1Q 红线 偏移">
+                        <ui:NumberBox x:Name="UnqLineOff" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="文字距红线偏移"
+                                         Description="桥架标注文本与红线之间的距离"
+                                         BadgeText="0 = 贴线" Keywords="U1Q 文字 偏移">
+                        <ui:NumberBox x:Name="UnqTextOff" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="桥架标注侧"
+                                         Description="相对基线放在上方或下方"
+                                         Keywords="U1Q 上方 下方" ShowDivider="False">
+                        <ComboBox x:Name="UnqSide" x:FieldModifier="internal" Width="200"
+                                  SelectedValuePath="Tag">
+                            <ComboBoxItem Content="上方" Tag="1" />
+                            <ComboBoxItem Content="下方" Tag="0" />
+                        </ComboBox>
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
             <!-- 线管规格（U1C） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="线管规格与车道（U1C）"
+                                   Subtitle="连续段合并为一趟标注；默认与桥架同车道（上侧 15）"
+                                   Symbol="Flow24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="线管规格与位置（U1C）" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="文字高度与桥架共用；偏移和标注侧独立，默认与桥架同车道（上侧 15——有线管的线不会有桥架，不会重叠；连续段会合并为一趟标注）。" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="默认管径" />
-                            <ComboBox x:Name="ConduitDiameter" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadCombo}" IsEditable="True">
-                                <ComboBoxItem Content="20" />
-                                <ComboBoxItem Content="25" />
-                                <ComboBoxItem Content="38" />
-                                <ComboBoxItem Content="51" />
-                            </ComboBox>
-                        </StackPanel>
-                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="紫线距基线（0 = 15）" />
-                            <ui:NumberBox x:Name="ConduitLineOff" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,16,0">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="文字距紫线（0 = 贴线）" />
-                            <ui:NumberBox x:Name="ConduitTextOff" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="标注侧" />
-                            <ComboBox x:Name="ConduitSide" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadCombo}"
-                                      SelectedValuePath="Tag">
-                                <ComboBoxItem Content="上方" Tag="1" />
-                                <ComboBoxItem Content="下方" Tag="0" />
-                            </ComboBox>
-                        </StackPanel>
-                    </Grid>
+                    <controls:SettingRow Title="默认管径 (mm)"
+                                         Description="固定清单支持 20、25、38、51 mm"
+                                         Keywords="U1C 管径 线管">
+                        <ComboBox x:Name="ConduitDiameter" x:FieldModifier="internal"
+                                  Width="200" IsEditable="True">
+                            <ComboBoxItem Content="20" />
+                            <ComboBoxItem Content="25" />
+                            <ComboBoxItem Content="38" />
+                            <ComboBoxItem Content="51" />
+                        </ComboBox>
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="紫线距基线偏移"
+                                         Description="平行紫线与原始基线的间距"
+                                         BadgeText="0 = 15" Keywords="U1C 紫线 偏移">
+                        <ui:NumberBox x:Name="ConduitLineOff" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="文字距紫线偏移"
+                                         Description="线管文本与紫线之间的距离"
+                                         BadgeText="0 = 贴线" Keywords="U1C 文字 偏移">
+                        <ui:NumberBox x:Name="ConduitTextOff" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="线管标注侧"
+                                         Description="相对基线放在上方或下方"
+                                         Keywords="U1C 上方 下方" ShowDivider="False">
+                        <ComboBox x:Name="ConduitSide" x:FieldModifier="internal" Width="200"
+                                  SelectedValuePath="Tag">
+                            <ComboBoxItem Content="上方" Tag="1" />
+                            <ComboBoxItem Content="下方" Tag="0" />
+                        </ComboBox>
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
-            <!-- 拱桥开洞（U1R） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <!-- 拱桥、软管与 Xauto -->
+            <controls:SettingGroup Title="拱桥、软管与自动布线"
+                                   Subtitle="U1R 拱桥开洞、U1B 绿色软管外轮廓与 Xauto 占用比例"
+                                   Symbol="Ruler24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="拱桥开洞（U1R）" />
-                    <StackPanel Margin="0,12,0,0">
-                        <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="拱桥直径" />
-                        <ui:NumberBox x:Name="UnrDiameter" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadNumberBox}"
+                    <controls:SettingRow Title="拱桥直径 (U1R)"
+                                         Description="开洞圆弧跨度（图纸单位）"
+                                         Keywords="U1R 拱桥 直径">
+                        <ui:NumberBox x:Name="UnrDiameter" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
                                       Minimum="1" Maximum="100000" />
-                    </StackPanel>
-                </StackPanel>
-            </ui:Card>
-
-            <!-- 绘制软管（U1B，3.3.3） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
-                <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="绘制软管（U1B）" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="管子绿色绘制在 U_HOSE 图层，拐弯圆弧过渡、首尾半圆端帽；标注文字高度与线段文字共用。" />
-                    <StackPanel>
-                        <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="软管直径" />
-                        <ui:NumberBox x:Name="HoseDiameter" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadNumberBox}"
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="软管外径 (U1B)"
+                                         Description="绘制在 U_HOSE 图层（绿色），拐弯圆弧过渡与半圆端帽"
+                                         Keywords="U1B 软管 直径">
+                        <ui:NumberBox x:Name="HoseDiameter" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
                                       Minimum="1" Maximum="1000" />
-                    </StackPanel>
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="图框占用比例（0.2–1.0）"
+                                         Description="1.0 为铺满可用区；调小可留出更多四周空白"
+                                         Keywords="Xauto 比例 自动布线" ShowDivider="False">
+                        <ui:NumberBox x:Name="XAutoFillRatio" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0.2" Maximum="1.0" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
-            <!-- Xauto 布局占用率 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <!-- 楼层标高清单（U1U 3D 预览，D-059） -->
+            <controls:SettingGroup Title="楼层标高清单（U1U 3D 预览）"
+                                   Subtitle="定义各楼层地面/高架地板面标高（毫米），用于 3D 预览楼层平面与跨层高差校验"
+                                   Symbol="Grid24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="自动布局（Xauto）" />
-                    <StackPanel Margin="0,12,0,0">
-                        <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="图框占用比例（0.2–1.0）" />
-                        <ui:NumberBox x:Name="XAutoFillRatio" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadNumberBox}"
-                                      Minimum="0.2" Maximum="1.0"
-                                      ToolTip="1.0 按图框可用区域铺满；较小值会留出更多空白。" />
-                    </StackPanel>
-                </StackPanel>
-            </ui:Card>
-
-            <!-- 楼层标高清单（U1U 3D 预览，3.8.0 / D-059） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
-                <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="楼层标高清单（U1U 3D 预览）" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="U1U 确认窗 3D 预览按台账的上游/设备楼层画楼层平面，楼层地面标高从这里取：&#10;「NF地面=毫米」=该层地面；「NF高架地板面=毫米」=该层设备站立面（有就优先用）；没写的楼层按层高推算（默认 7.8 m）。&#10;可选指令行「本层=2F地面」：台账上一端楼层认不出时用它。分号或换行分隔，非法条目自动跳过；清空=只按缺省层高画。&#10;跨层校验：上下游不在同一层时，两个路线端点的垂直距离应等于两层地面标高差（每层允许低 0.2 m，即 2F→3F 应在 7.6~7.8 m），不在就在预览里报警。" />
+                    <controls:SettingRow Title="标高映射规则"
+                                         Description="格式：「NF地面=毫米」「NF高架地板面=毫米」「本层=2F地面」，分号或换行分隔；留空按默认层高 7.8 m 推算"
+                                         Keywords="3D 楼层 标高 高架地板 跨层"
+                                         ShowDivider="False">
+                        <TextBlock Style="{DynamicResource UncadCaption}" Text="每层跨层容差 ±0.2 m" />
+                    </controls:SettingRow>
                     <ui:TextBox x:Name="PreviewReferenceLevels" x:FieldModifier="internal"
-                                Style="{DynamicResource UncadFieldBox}"
-                                AcceptsReturn="True" TextWrapping="Wrap"
-                                MinHeight="96" MaxHeight="160"
-                                VerticalScrollBarVisibility="Auto" />
+                                Style="{DynamicResource UncadMultilineBox}"
+                                Margin="8,4,8,4"
+                                PlaceholderText="示例：&#10;1F地面=0&#10;2F地面=7800&#10;2F高架地板面=8400&#10;本层=2F地面"
+                                MinHeight="104" MaxHeight="200" />
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

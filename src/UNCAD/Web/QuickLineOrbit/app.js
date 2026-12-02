@@ -26,12 +26,15 @@ const color = {
   hose: 0x5fc98a
 };
 
+const MILLIMETRE_TEXT = /^\s*([0-9]+(?:\.[0-9]+)?)\s*mm\s*$/i;
+
 const state = {
   renderer: null, scene: null, camera: null, controls: null,
   gridGroup: null, routeGroup: null, referenceGroup: null,
   labels: [], diagonal: 1,
   showGrid: true, hasGrid: false,
-  defaultCamera: null, defaultTarget: null
+  defaultCamera: null, defaultTarget: null,
+  lastViewportWidth: 0, lastViewportHeight: 0
 };
 
 boot();
@@ -139,6 +142,7 @@ function renderEnvelope(envelope) {
   const viewBounds = bounds;
   state.scene.fog = new THREE.Fog(0x0d131a,
     viewBounds.diagonal * 2.4, viewBounds.diagonal * 9);
+  resize();
   applyDefaultCamera(viewBounds);
   state.hasGrid = (envelope.Floors || []).length > 0;
   setGridVisible(state.showGrid);
@@ -625,7 +629,6 @@ function measureLabel(entry) {
 }
 
 // 「8000mm」→「8 m」（与 WPF 预览同口径；不是纯毫米数的文字原样返回）。
-const MILLIMETRE_TEXT = /^\s*([0-9]+(?:\.[0-9]+)?)\s*mm\s*$/i;
 function metricText(text) {
   const match = MILLIMETRE_TEXT.exec(text || '');
   if (!match) return text;
@@ -692,7 +695,10 @@ function updateInfo(envelope) {
 function resize() {
   const width = el.viewport.clientWidth || 1;
   const height = el.viewport.clientHeight || 1;
-  state.renderer.setSize(width, height, false);
+  state.lastViewportWidth = width;
+  state.lastViewportHeight = height;
+  state.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  state.renderer.setSize(width, height, true);
   state.camera.aspect = width / height;
   state.camera.updateProjectionMatrix();
 }
@@ -744,7 +750,7 @@ function updateLabels() {
     } else if (label.kind === 'axis') {
       candidates.push({ dy: 0 });
     } else {
-      candidates.push({ dy: 0 }, { dy: -14 }, { dy: 14 }, { dy: -28 });
+      candidates.push({ dy: 0 }, { dy: -18 }, { dy: 18 }, { dy: -36 }, { dy: 36 });
     }
     let chosen = null;
     for (const candidate of candidates) {
@@ -844,6 +850,10 @@ function overlaps(left, right) {
 
 function animate() {
   requestAnimationFrame(animate);
+  if (el.viewport.clientWidth !== state.lastViewportWidth
+    || el.viewport.clientHeight !== state.lastViewportHeight) {
+    resize();
+  }
   state.controls.update();
   state.renderer.render(state.scene, state.camera);
   updateLabels();

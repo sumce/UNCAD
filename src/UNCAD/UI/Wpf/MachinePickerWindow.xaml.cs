@@ -48,7 +48,7 @@ namespace UNCAD.UI
             UiShell.ApplyFluentTheme(this);
             DataContext = this;
             Title = "U1F · " + Branding.Nameplate;
-            HeaderBar.Title = Title;
+            Frame.TitleBarTitle = Title;
 
             CircuitGrid.ItemsSource = _circuits;
             _circuitView = CollectionViewSource.GetDefaultView(_circuits);

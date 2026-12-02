@@ -1,0 +1,66 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Microsoft Fluent 2 设计原则中性阶梯与品牌令牌（深色体系） -->
+
+    <!-- Fluent 2 Dark Neutral Surface & Layer Ramp -->
+    <SolidColorBrush x:Key="UncadCanvasBrush" Color="#1F1F1F" />
+    <SolidColorBrush x:Key="UncadSurfaceBrush" Color="#292929" />
+    <SolidColorBrush x:Key="UncadSurfaceHoverBrush" Color="#333333" />
+    <SolidColorBrush x:Key="UncadSurfaceSunkenBrush" Color="#242424" />
+    <SolidColorBrush x:Key="UncadHeaderSurfaceBrush" Color="#242424" />
+    <SolidColorBrush x:Key="UncadFooterSurfaceBrush" Color="#1F1F1F" />
+
+    <!-- Fluent 2 Dark Neutral Stroke Ramp -->
+    <SolidColorBrush x:Key="UncadBorderSubtleBrush" Color="#3D3D3D" />
+    <SolidColorBrush x:Key="UncadBorderStrongBrush" Color="#525252" />
+
+    <!-- Fluent 2 Dark Brand Ramp (#479EF5 / #115EA3) -->
+    <SolidColorBrush x:Key="UncadInkBrush" Color="#479EF5" />
+    <SolidColorBrush x:Key="UncadInkHoverBrush" Color="#62ABF5" />
+    <SolidColorBrush x:Key="UncadInkPressedBrush" Color="#2886DE" />
+    <SolidColorBrush x:Key="UncadInkSoftBrush" Color="#0E2C47" />
+    <SolidColorBrush x:Key="UncadOnInkBrush" Color="#FFFFFF" />
+
+    <SolidColorBrush x:Key="UncadBrandBlueBrush" Color="#479EF5" />
+    <SolidColorBrush x:Key="UncadBrandOrangeBrush" Color="#F2943C" />
+
+    <!-- Fluent 2 Dark Foreground Ramp -->
+    <SolidColorBrush x:Key="UncadTextPrimaryBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="UncadTextSecondaryBrush" Color="#D6D6D6" />
+    <SolidColorBrush x:Key="UncadTextMutedBrush" Color="#ADADAD" />
+
+    <!-- Fluent 2 Dark Status Colors -->
+    <SolidColorBrush x:Key="UncadSuccessFgBrush" Color="#54B054" />
+    <SolidColorBrush x:Key="UncadSuccessBgBrush" Color="#0E290E" />
+    <SolidColorBrush x:Key="UncadSuccessBorderBrush" Color="#1E4D1E" />
+
+    <SolidColorBrush x:Key="UncadWarningFgBrush" Color="#FAA06B" />
+    <SolidColorBrush x:Key="UncadWarningBgBrush" Color="#3B1C06" />
+    <SolidColorBrush x:Key="UncadWarningBorderBrush" Color="#66320B" />
+
+    <SolidColorBrush x:Key="UncadDangerFgBrush" Color="#DC626D" />
+    <SolidColorBrush x:Key="UncadDangerBgBrush" Color="#3B0D12" />
+    <SolidColorBrush x:Key="UncadDangerBorderBrush" Color="#6E1821" />
+
+    <SolidColorBrush x:Key="UncadInfoFgBrush" Color="#479EF5" />
+    <SolidColorBrush x:Key="UncadInfoBgBrush" Color="#0E2C47" />
+    <SolidColorBrush x:Key="UncadInfoBorderBrush" Color="#1B4F7D" />
+
+    <SolidColorBrush x:Key="UncadNeutralFgBrush" Color="#D6D6D6" />
+    <SolidColorBrush x:Key="UncadNeutralBgBrush" Color="#333333" />
+    <SolidColorBrush x:Key="UncadNeutralBorderBrush" Color="#4D4D4D" />
+
+    <!-- Fluent 2 Dark List & DataGrid Interactive States -->
+    <SolidColorBrush x:Key="UncadGridHeaderBgBrush" Color="#242424" />
+    <SolidColorBrush x:Key="UncadRowHoverBgBrush" Color="#333333" />
+    <SolidColorBrush x:Key="UncadRowSelectedBgBrush" Color="#1C3D5C" />
+    <SolidColorBrush x:Key="UncadTableHoverBrush" Color="#333333" />
+    <SolidColorBrush x:Key="UncadTableSelectedBrush" Color="#1C3D5C" />
+
+    <!-- 对齐 WPF-UI 原生 Fluent 2 画刷 -->
+    <SolidColorBrush x:Key="ApplicationBackgroundBrush" Color="#1F1F1F" />
+    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#115EA3" />
+    <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#116BB8" />
+    <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#0E4775" />
+    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#479EF5" />
+</ResourceDictionary>

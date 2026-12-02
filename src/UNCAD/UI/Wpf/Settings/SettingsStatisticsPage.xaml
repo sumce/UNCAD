@@ -3,100 +3,104 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="统计汇总" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="UNADD 与 U1F / U1U 的文字统计范围" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="控制 UNADD 与 U1F / U1U 扫描图纸标注时的实体来源、类别范围与换算常数" />
 
             <!-- 文字来源 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="文字实体来源"
+                                   Subtitle="选择参与工程量统计的 AutoCAD 文字对象类型"
+                                   Symbol="TextDescription24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="文字来源" />
-                    <StackPanel>
+                    <controls:SettingRow Title="单行文字 (TEXT)"
+                                         Description="读取 AutoCAD 单行文字实体，整行必须严格符合格式规则"
+                                         Keywords="TEXT 单行文字 统计">
                         <ui:ToggleSwitch x:Name="StatTextEnabled" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Content="单行文字 (TEXT)" />
-                        <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                   Text="读取 AutoCAD 单行文字实体，每个实体必须整行符合规则。" />
-                    </StackPanel>
-                    <StackPanel>
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="单行文字 (TEXT)" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="多行文本 (MTEXT)"
+                                         Description="同实体内的固定清单型号和长度严格配对，其余行独立匹配"
+                                         Keywords="MTEXT 多行文本 统计">
                         <ui:ToggleSwitch x:Name="StatMTextEnabled" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Content="多行文本 (MTEXT)" />
-                        <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                   Text="开启后读取 MTEXT；同一实体内的固定清单型号和长度严格配对，其余行独立匹配。" />
-                    </StackPanel>
-                    <StackPanel>
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="多行文本 (MTEXT)" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="尺寸标注文字 (DIMENSION)"
+                                         Description="仅读取人工输入的替代文字（如 2000mm），自动测量标注不计入"
+                                         Keywords="DIMENSION 标注 统计" ShowDivider="False">
                         <ui:ToggleSwitch x:Name="StatDimensionEnabled" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Content="尺寸标注文字 (DIMENSION)" />
-                        <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                   Text="读取对齐/转角标注中人工输入的文字（如 2000mm）；自动测量的标注不参与统计。" />
-                    </StackPanel>
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="尺寸标注文字 (DIMENSION)" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
             <!-- 统计类别 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="统计类别开关"
+                                   Subtitle="按类别启用或屏蔽对应格式的工程量汇总"
+                                   Symbol="CheckmarkSquare24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="统计类别" />
-                    <StackPanel>
+                    <controls:SettingRow Title="电缆长度统计"
+                                         Description="严格格式示例：2000mm（不允许前后缀或备注）"
+                                         Keywords="电缆 长度 统计">
                         <ui:ToggleSwitch x:Name="StatCableEnabled" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Content="电缆长度" />
-                        <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                   Text="严格格式示例：2000mm；不允许前后缀或备注。" />
-                    </StackPanel>
-                    <StackPanel>
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="电缆" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="桥架长度统计"
+                                         Description="严格格式示例：桥架200*100 12格（不含“共用”附加字样）"
+                                         Keywords="桥架 统计">
                         <ui:ToggleSwitch x:Name="StatBridgeEnabled" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Content="桥架长度" />
-                        <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                   Text="严格格式示例：桥架200*100 12格；不允许“共用”等附加内容。" />
-                    </StackPanel>
-                    <StackPanel>
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="桥架" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="线管长度统计"
+                                         Description="严格格式示例：Φ20线管 2000mm（兼容旧图“线管20 2000mm”）"
+                                         Keywords="线管 统计" ShowDivider="False">
                         <ui:ToggleSwitch x:Name="StatConduitEnabled" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Content="线管长度" />
-                        <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                   Text="严格格式示例：Φ20线管 2000mm；兼容旧图的“线管20 2000mm”。" />
-                    </StackPanel>
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="线管" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
             <!-- 换算与输出 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="换算与输出"
+                                   Subtitle="汇总文字输出尺寸与桥架格数换算长度"
+                                   Symbol="Calculator24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="换算与输出" />
-                    <Grid Margin="0,12,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="输出文字高度" />
-                            <ui:NumberBox x:Name="UnaddHeight" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="桥架每格长度（mm）" />
-                            <ui:NumberBox x:Name="UnaddMmPerGrid" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="100000" />
-                        </StackPanel>
-                    </Grid>
+                    <controls:SettingRow Title="输出文字高度"
+                                         Description="UNADD 汇总文本写入图纸时的字高"
+                                         Keywords="UNADD 字高 输出">
+                        <ui:NumberBox x:Name="UnaddHeight" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="桥架每格长度 (mm)"
+                                         Description="按格数标注桥架时，每格折算的毫米长度"
+                                         Keywords="桥架 每格 长度" ShowDivider="False">
+                        <ui:NumberBox x:Name="UnaddMmPerGrid" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="100000" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

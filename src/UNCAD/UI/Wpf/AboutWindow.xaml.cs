@@ -26,6 +26,7 @@ namespace UNCAD.UI
             _info = AboutInfo.Current();
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
+            BrandMarkBrush.ImageSource = UiShell.LoadBrandMark();
             FillOverview(_info);
             UpdatesPage.Load(VersionChangeLog.Entries);
             TermsText.Text = LegalTerms.FullText;

@@ -3,159 +3,155 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="概览" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="本机就绪状态：数据源、输出目录与版本一眼可查；出错先来这里" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="本机就绪状态：数据源、输出目录与版本一眼可查；异常排障先来这里" />
 
-            <!-- 三张就绪状态卡（2026-11-03 仪表盘化） -->
-            <Grid Margin="0,0,0,0">
+            <!-- 三张精密状态仪表卡 -->
+            <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition />
-                    <ColumnDefinition />
-                    <ColumnDefinition />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <ui:Card Grid.Column="0" Style="{DynamicResource UncadCard}" Margin="0,0,10,12">
+                <ui:Card Grid.Column="0" Style="{DynamicResource UncadCard}" Margin="0,0,12,12"
+                         VerticalAlignment="Stretch" VerticalContentAlignment="Top">
                     <StackPanel>
-                        <TextBlock Style="{DynamicResource UncadCaption}" Text="产品" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Border Width="22" Height="22" CornerRadius="5" Margin="0,0,8,0"
+                                    Background="{DynamicResource UncadInkSoftBrush}">
+                                <ui:SymbolIcon Symbol="Box24" FontSize="13"
+                                               Foreground="{DynamicResource UncadInkBrush}" />
+                            </Border>
+                            <TextBlock Style="{DynamicResource UncadCaption}" VerticalAlignment="Center" Text="当前产品" />
+                        </StackPanel>
                         <TextBlock x:Name="ProductText" x:FieldModifier="internal"
-                                   FontSize="20" FontWeight="SemiBold" Margin="0,4,0,2" />
+                                   FontSize="19" FontWeight="SemiBold" Margin="0,2,0,4"
+                                   Foreground="{DynamicResource UncadTextPrimaryBrush}" />
                         <TextBlock x:Name="VersionText" x:FieldModifier="internal"
-                                   Style="{DynamicResource UncadCaption}"
-                                   TextWrapping="Wrap" />
+                                   FontFamily="Cascadia Mono, Consolas"
+                                   Style="{DynamicResource UncadCaption}" />
                     </StackPanel>
                 </ui:Card>
-                <ui:Card Grid.Column="1" Style="{DynamicResource UncadCard}" Margin="0,0,10,12">
+                <ui:Card Grid.Column="1" Style="{DynamicResource UncadCard}" Margin="0,0,12,12"
+                         VerticalAlignment="Stretch" VerticalContentAlignment="Top">
                     <StackPanel>
-                        <TextBlock Style="{DynamicResource UncadCaption}" Text="机台数据" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Border Width="22" Height="22" CornerRadius="5" Margin="0,0,8,0"
+                                    Background="{DynamicResource UncadInfoBgBrush}">
+                                <ui:SymbolIcon Symbol="Database24" FontSize="13"
+                                               Foreground="{DynamicResource UncadInfoFgBrush}" />
+                            </Border>
+                            <TextBlock Style="{DynamicResource UncadCaption}" VerticalAlignment="Center" Text="机台台账快照" />
+                        </StackPanel>
                         <TextBlock x:Name="DataSourceText" x:FieldModifier="internal"
-                                   FontSize="15" FontWeight="SemiBold" Margin="0,4,0,2"
-                                   TextWrapping="Wrap" Text="检查中…" />
+                                   FontSize="15" FontWeight="SemiBold" Margin="0,2,0,4"
+                                   TextWrapping="Wrap" Text="检查中…"
+                                   Foreground="{DynamicResource UncadTextPrimaryBrush}" />
                         <TextBlock x:Name="DataSourceDetailText" x:FieldModifier="internal"
                                    Style="{DynamicResource UncadCaption}" />
                         <ui:Button x:Name="GoMachineButton" x:FieldModifier="internal"
-                                   Margin="0,8,0,0" Content="去配置数据源"
-                                   Icon="{ui:SymbolIcon Database24}" />
+                                   Margin="0,12,0,0" Content="配置数据源"
+                                   Icon="{ui:SymbolIcon ArrowRight24}" />
                     </StackPanel>
                 </ui:Card>
-                <ui:Card Grid.Column="2" Style="{DynamicResource UncadCard}">
+                <ui:Card Grid.Column="2" Style="{DynamicResource UncadCard}"
+                         VerticalAlignment="Stretch" VerticalContentAlignment="Top">
                     <StackPanel>
-                        <TextBlock Style="{DynamicResource UncadCaption}" Text="输出目录" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                            <Border Width="22" Height="22" CornerRadius="5" Margin="0,0,8,0"
+                                    Background="{DynamicResource UncadSuccessBgBrush}">
+                                <ui:SymbolIcon Symbol="FolderOpen24" FontSize="13"
+                                               Foreground="{DynamicResource UncadSuccessFgBrush}" />
+                            </Border>
+                            <TextBlock Style="{DynamicResource UncadCaption}" VerticalAlignment="Center" Text="交付输出根目录" />
+                        </StackPanel>
                         <TextBlock x:Name="OutputText" x:FieldModifier="internal"
-                                   FontSize="15" FontWeight="SemiBold" Margin="0,4,0,2"
-                                   TextWrapping="Wrap" Text="检查中…" />
+                                   FontSize="15" FontWeight="SemiBold" Margin="0,2,0,4"
+                                   TextWrapping="Wrap" Text="检查中…"
+                                   Foreground="{DynamicResource UncadTextPrimaryBrush}" />
                         <TextBlock x:Name="OutputDetailText" x:FieldModifier="internal"
                                    Style="{DynamicResource UncadCaption}" />
                         <ui:Button x:Name="GoOutputButton" x:FieldModifier="internal"
-                                   Margin="0,8,0,0" Content="去配置输出"
-                                   Icon="{ui:SymbolIcon FolderOpen24}" />
+                                   Margin="0,12,0,0" Content="配置输出"
+                                   Icon="{ui:SymbolIcon ArrowRight24}" />
                     </StackPanel>
                 </ui:Card>
             </Grid>
 
-            <!-- 现场工作流：每步做什么、产出什么 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <!-- 现场交付工作流 -->
+            <controls:SettingGroup Title="标准现场交付工作流"
+                                   Subtitle="四步闭环交付；每步弹窗都会汇报状态并提示下一步"
+                                   Symbol="CompassNorthwest24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="现场工作流" />
-                    <TextBlock Margin="0,4,0,10" Style="{DynamicResource UncadCaption}"
-                               Text="四步交付；每步的窗口都会汇报结果并给出下一步。" />
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="160" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadBodyStrong}"
-                                   Text="1 · U1SET 刷新数据" />
-                        <TextBlock Grid.Column="1" Style="{DynamicResource UncadBody}"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="选机台 Excel 或网络地址，点“刷新”写入本机快照（机台数据页）" />
-                    </Grid>
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="160" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadBodyStrong}"
-                                   Text="2 · XLAYOUT 排版" />
-                        <TextBlock Grid.Column="1" Style="{DynamicResource UncadBody}"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="按机台分行排版；绿=完整、黄=重复或未知、红=缺回路" />
-                    </Grid>
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="160" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadBodyStrong}"
-                                   Text="3 · XSTS 核对" />
-                        <TextBlock Grid.Column="1" Style="{DynamicResource UncadBody}"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="对照台账点名缺少/多出回路，导出核对 Excel" />
-                    </Grid>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="160" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadBodyStrong}"
-                                   Text="4 · U1U 出清单" />
-                        <TextBlock Grid.Column="1" Style="{DynamicResource UncadBody}"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="批量更新图框并生成 BOQ；结果窗里看每台状态与文件位置" />
-                    </Grid>
+                    <controls:SettingRow Title="1 · 刷新台账快照"
+                                         Description="选机台 Excel 或网络地址，在「机台数据」页点刷新写入本机 SQLite"
+                                         ShowDivider="True">
+                        <Border Padding="8,2" CornerRadius="4" Background="{DynamicResource UncadInkSoftBrush}">
+                            <TextBlock Text="U1DATA / U1SET" FontFamily="Cascadia Mono, Consolas" FontSize="11"
+                                       FontWeight="SemiBold" Foreground="{DynamicResource UncadInkBrush}" />
+                        </Border>
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="2 · 自动排版校验"
+                                         Description="按机台/上游编号分行排版；绿=完整、黄=重复或待确认、红=缺回路"
+                                         ShowDivider="True">
+                        <Border Padding="8,2" CornerRadius="4" Background="{DynamicResource UncadInkSoftBrush}">
+                            <TextBlock Text="XLAYOUT" FontFamily="Cascadia Mono, Consolas" FontSize="11"
+                                       FontWeight="SemiBold" Foreground="{DynamicResource UncadInkBrush}" />
+                        </Border>
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="3 · 图框覆盖率核对"
+                                         Description="对照台账点名缺少/多出/待确认回路，导出图框明细统计表"
+                                         ShowDivider="True">
+                        <Border Padding="8,2" CornerRadius="4" Background="{DynamicResource UncadInkSoftBrush}">
+                            <TextBlock Text="XSTS" FontFamily="Cascadia Mono, Consolas" FontSize="11"
+                                       FontWeight="SemiBold" Foreground="{DynamicResource UncadInkBrush}" />
+                        </Border>
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="4 · 批量更新与出图出单"
+                                         Description="3D 核对路由后单事务批量更新图框，按机台文件夹输出 BOQ / DWG / PDF"
+                                         ShowDivider="False">
+                        <Border Padding="8,2" CornerRadius="4" Background="{DynamicResource UncadInkSoftBrush}">
+                            <TextBlock Text="U1U / U1DWG / U1PDF" FontFamily="Cascadia Mono, Consolas" FontSize="11"
+                                       FontWeight="SemiBold" Foreground="{DynamicResource UncadInkBrush}" />
+                        </Border>
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
             <!-- 下游 Downstream 规则 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="下游 Downstream 块规则"
+                                   Subtitle="块名精确等于 Downstream（含 $0$ 后缀）时按可见性状态自动补清单"
+                                   Symbol="Flow24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="下游 Downstream 规则" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="块名精确等于 Downstream（含 $0$ 后缀）时按可见性状态自动补清单。" />
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="140" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadBodyStrong}" Text="socket box" />
-                        <TextBlock Grid.Column="1" Style="{DynamicResource UncadBody}"
-                                   Text="额外一行 4.x 插座箱/盘（受“插座盘”开关控制）" />
-                    </Grid>
-                    <Grid Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="140" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadBodyStrong}" Text="I-line_Panel" />
-                        <TextBlock Grid.Column="1" Style="{DynamicResource UncadBody}"
-                                   Text="额外一行电盘（受“电盘”开关控制，不带断路器）" />
-                    </Grid>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="140" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Style="{DynamicResource UncadBodyStrong}" Text="busbar connector" />
-                        <TextBlock Grid.Column="1" Style="{DynamicResource UncadBody}"
-                                   Text="只上色，不产生物料" />
-                    </Grid>
+                    <controls:SettingRow Title="socket box"
+                                         Description="额外一行 4.x 插座箱/盘（受「插座盘」开关控制）" ShowDivider="True">
+                        <TextBlock Style="{DynamicResource UncadCaption}" Text="4.x 插座盘" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="I-line_Panel"
+                                         Description="额外一行电盘（受「电盘」开关控制，不带断路器）" ShowDivider="True">
+                        <TextBlock Style="{DynamicResource UncadCaption}" Text="下游电盘" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="busbar connector"
+                                         Description="仅在图纸按规上色，不产生物料行" ShowDivider="False">
+                        <TextBlock Style="{DynamicResource UncadCaption}" Text="仅上色" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

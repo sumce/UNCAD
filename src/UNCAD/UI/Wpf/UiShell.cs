@@ -1,6 +1,10 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Markup;
 
@@ -18,15 +22,51 @@ namespace UNCAD.UI
         /// <summary>窗口尺寸最多占工作区的比例（自适应：小屏/低分屏不被截断）。</summary>
         private const double WorkAreaCoverage = 0.92;
 
-        /// <summary>按窗口合并 Fluent 主题、控件样式与设计令牌；重复调用以
-        /// 最新主题为准（换主题 = 移除旧 ThemesDictionary 再挂新的，外观页切换
-        /// 全靠它）。合并后把窗口尺寸钳制到工作区内并居中。</summary>
+        private const string LightTokensUri = "/UNCAD;component/UI/Wpf/Themes/PrecisionLight.xaml";
+        private const string DarkTokensUri = "/UNCAD;component/UI/Wpf/Themes/PrecisionDark.xaml";
+        private const string BrandMarkResourceName = "UNCAD.Assets.unsiao-mark.png";
+        private static readonly Lazy<ImageSource> CachedBrandMark = new Lazy<ImageSource>(DecodeBrandMark);
+
+        /// <summary>加载内嵌 UNSIAO 几何标志（Assets/unsiao-mark.png），供各品牌窗体复用。</summary>
+        internal static ImageSource LoadBrandMark() => CachedBrandMark.Value;
+
+        private static ImageSource DecodeBrandMark()
+        {
+            try
+            {
+                Assembly asm = typeof(UiShell).Assembly;
+                using (Stream stream = asm.GetManifestResourceStream(BrandMarkResourceName))
+                {
+                    if (stream == null) return null;
+                    BitmapFrame frame = BitmapDecoder.Create(
+                        stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+                    if (frame.CanFreeze) frame.Freeze();
+                    return frame;
+                }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>按窗口合并 Fluent 主题、控件样式与精密工程设计令牌；重复调用以
+        /// 最新主题为准（换主题 = 移除旧 ThemesDictionary 与令牌字典再挂新的）。
+        /// 合并后把窗口尺寸钳制到工作区内并居中。</summary>
         internal static void ApplyFluentTheme(Window window, ApplicationTheme theme)
         {
             if (window == null) throw new ArgumentNullException(nameof(window));
             var stale = window.Resources.MergedDictionaries
                 .OfType<ThemesDictionary>().ToList();
             foreach (var dictionary in stale)
+            {
+                window.Resources.MergedDictionaries.Remove(dictionary);
+            }
+            var staleTokens = window.Resources.MergedDictionaries
+                .Where(d => d.Source != null && (d.Source.OriginalString.Contains("PrecisionLight.xaml")
+                    || d.Source.OriginalString.Contains("PrecisionDark.xaml")))
+                .ToList();
+            foreach (var dictionary in staleTokens)
             {
                 window.Resources.MergedDictionaries.Remove(dictionary);
             }
@@ -40,6 +80,11 @@ namespace UNCAD.UI
             {
                 window.Resources.MergedDictionaries.Add(new FluentKit());
             }
+            window.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri(theme == ApplicationTheme.Dark ? DarkTokensUri : LightTokensUri,
+                    UriKind.Relative)
+            });
             AdaptWindowToWorkArea(window);
         }
 
@@ -58,8 +103,15 @@ namespace UNCAD.UI
             {
                 var workArea = SystemParameters.WorkArea;
                 if (workArea.Width <= 0 || workArea.Height <= 0) return;
-                double maxWidth = Math.Max(window.MinWidth, workArea.Width * WorkAreaCoverage);
-                double maxHeight = Math.Max(window.MinHeight, workArea.Height * WorkAreaCoverage);
+                double workMaxWidth = Math.Floor(workArea.Width * WorkAreaCoverage);
+                double workMaxHeight = Math.Floor(workArea.Height * WorkAreaCoverage);
+                // 小屏 / 高 DPI 缩放下先钳制 MinWidth/MinHeight，防止窗体超出工作区导致底部按钮被任务栏遮挡。
+                if (!double.IsNaN(window.MinWidth) && window.MinWidth > workMaxWidth)
+                    window.MinWidth = Math.Max(320, workMaxWidth);
+                if (!double.IsNaN(window.MinHeight) && window.MinHeight > workMaxHeight)
+                    window.MinHeight = Math.Max(240, workMaxHeight);
+                double maxWidth = Math.Max(window.MinWidth, workMaxWidth);
+                double maxHeight = Math.Max(window.MinHeight, workMaxHeight);
                 // SizeToContent 交给内容定尺寸的边不要碰：显式赋 Width/Height 会把它
                 // 打回 Manual，窗口从此不再随内容伸缩。
                 bool sizesToWidth = window.SizeToContent == SizeToContent.Width

@@ -3,85 +3,67 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:local="clr-namespace:UNCAD.UI"
+                 xmlns:controls="clr-namespace:UNCAD.UI.Controls"
                  Title="清单确认"
-                 Width="1440" Height="900" MinWidth="1200" MinHeight="760"
+                 Width="1440" Height="900" MinWidth="960" MinHeight="600"
                  WindowStartupLocation="CenterScreen"
                  FontFamily="Microsoft YaHei UI, Segoe UI"
                  WindowBackdropType="None"
                  ExtendsContentIntoTitleBar="True"
-                 Background="{DynamicResource ApplicationBackgroundBrush}">
-    <ui:FluentWindow.Resources>
-        <Style x:Key="FieldLabel" TargetType="TextBlock">
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="HorizontalAlignment" Value="Right" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground"
-                    Value="{DynamicResource TextFillColorSecondaryBrush}" />
-            <Setter Property="Margin" Value="0,0,10,0" />
-        </Style>
-    </ui:FluentWindow.Resources>
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <ui:TitleBar x:Name="HeaderBar" Grid.Row="0" Title="清单确认" />
-
-        <StackPanel Grid.Row="1" Margin="24,10,24,4">
-            <TextBlock FontSize="20" FontWeight="SemiBold" Text="清单确认"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-            <TextBlock Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="核对机台/回路身份与清单行；未匹配型号必须显式替换或删除后再确认。" />
+                 Background="{DynamicResource UncadCanvasBrush}">
+    <controls:DialogFrame x:Name="Frame"
+                          TitleBarTitle="清单确认"
+                          CommandTag="U1F"
+                          Heading="清单确认"
+                          Subtitle="核对机台/回路身份与清单行；未匹配型号必须显式替换或删除后再确认。"
+                          BodyMargin="24,10,24,8">
+        <controls:DialogFrame.HeaderSubContent>
             <!-- 3.3.0（D-054 特性①）：图层矫正报告（有计划才显示）。 -->
-            <TextBlock x:Name="LayerGovernorText" Margin="0,6,0,0" FontSize="12"
-                       TextWrapping="Wrap" Visibility="Collapsed"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-        </StackPanel>
+            <TextBlock x:Name="LayerGovernorText"
+                       Style="{DynamicResource UncadCaption}"
+                       Foreground="{DynamicResource UncadInkBrush}"
+                       Visibility="Collapsed" />
+        </controls:DialogFrame.HeaderSubContent>
 
-        <Grid x:Name="BodyGrid" Grid.Row="2" Margin="24,10,24,4">
+        <Grid x:Name="BodyGrid">
             <Grid.ColumnDefinitions>
                 <!-- 3.3.1（D-054 Amendment）：预览与清单对半分（两个 Star 列 +
                      GridSplitter 可拖，最小宽度保护）；无预览（U1F/旧行为）
-                     预览列宽回 0、分隔条隐藏。3.3.0 的固定 300px 窄条已废弃。 -->
+                     预览列宽回 0、分隔条隐藏。 -->
                 <ColumnDefinition x:Name="PreviewColumn" Width="0" MinWidth="0" />
                 <ColumnDefinition x:Name="PreviewSplitterColumn" Width="Auto" />
                 <ColumnDefinition x:Name="ReviewColumn" Width="*" MinWidth="520" />
             </Grid.ColumnDefinitions>
             <Border x:Name="PreviewHost" Grid.Column="0" Margin="0,0,6,0"
                     Padding="0" Visibility="Collapsed"
-                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="6">
+                    Background="{DynamicResource UncadSurfaceBrush}"
+                    BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
+                    BorderThickness="1" CornerRadius="8">
                 <local:QuickLineOrbitWebHost x:Name="OrbitPreview" />
             </Border>
-            <GridSplitter x:Name="PreviewSplitter" Grid.Column="1" Width="6"
-                          Margin="0,0,0,0" Visibility="Collapsed"
+            <GridSplitter x:Name="PreviewSplitter" Grid.Column="1" Width="8"
+                          Margin="0" Visibility="Collapsed"
                           Background="Transparent" HorizontalAlignment="Center"
                           VerticalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
                           Cursor="SizeWE" />
-            <TabControl x:Name="ReviewTabs" Grid.Column="2" Background="Transparent"
-                        BorderThickness="0">
-            <TabItem Header="基础信息">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="4,12,4,4">
-                        <ui:Card Padding="14" Margin="0,0,0,12">
-                            <TextBlock FontSize="12" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       Text="来源：电缆型号决定软管直径；Ruanguan 决定软管长度；Device_Build20260716 动态状态决定是否输出插座。" />
-                        </ui:Card>
+            <TabControl x:Name="ReviewTabs" Grid.Column="2"
+                        Style="{DynamicResource UncadTabControl}">
+                <TabItem Header="基础信息">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,6,6,4">
+                        <StackPanel>
+                            <Border Style="{DynamicResource UncadSunkenPanel}" Margin="0,0,0,12" Padding="14,10">
+                                <TextBlock Style="{DynamicResource UncadCaption}"
+                                           Text="数据来源：电缆型号决定软管直径；Ruanguan 动态块决定软管长度；Device_Build20260716 动态状态决定是否自动输出插座箱。" />
+                            </Border>
 
-                        <ui:Card Padding="14" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock FontSize="14" FontWeight="SemiBold" Text="机台与回路"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                                <Grid Margin="0,10,0,0">
+                            <controls:SettingGroup Title="机台与回路"
+                                                   Subtitle="标识本图框所属机台、回路与上游供电节点"
+                                                   Symbol="Box24">
+                                <Grid Margin="4,6,4,2">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
@@ -89,35 +71,32 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="机台ID" Style="{StaticResource FieldLabel}" />
-                                    <ui:TextBox x:Name="MachineBox" Grid.Row="0" Grid.Column="1" Margin="0,4,16,4" />
-                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="区域" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="机台ID" Style="{DynamicResource UncadFormLabel}" />
+                                    <ui:TextBox x:Name="MachineBox" Grid.Row="0" Grid.Column="1" Margin="0,4,16,4"
+                                                TextChanged="OnIdentityTextChanged" />
+                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="区域" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="RegionBox" Grid.Row="0" Grid.Column="3" Margin="0,4,0,4" />
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="设备 / 回路" Style="{StaticResource FieldLabel}" />
-                                    <ui:TextBox x:Name="CircuitBox" Grid.Row="1" Grid.Column="1" Margin="0,4,16,4" />
-                                    <TextBlock Grid.Row="1" Grid.Column="2" Text="盘柜类型" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="设备 / 回路" Style="{DynamicResource UncadFormLabel}" />
+                                    <ui:TextBox x:Name="CircuitBox" Grid.Row="1" Grid.Column="1" Margin="0,4,16,4"
+                                                TextChanged="OnIdentityTextChanged" />
+                                    <TextBlock Grid.Row="1" Grid.Column="2" Text="盘柜类型" Style="{DynamicResource UncadFormLabel}" />
                                     <ComboBox x:Name="PanelBox" Grid.Row="1" Grid.Column="3" Margin="0,4,0,4"
                                               IsEditable="True" StaysOpenOnEdit="True" />
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="FR" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="FR" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="FrBox" Grid.Row="2" Grid.Column="1" Margin="0,4,16,4" />
-                                    <TextBlock Grid.Row="2" Grid.Column="2" Text="项目序号" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="2" Text="项目序号" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="SeqBox" Grid.Row="2" Grid.Column="3" Margin="0,4,0,4" />
                                 </Grid>
-                            </StackPanel>
-                        </ui:Card>
+                            </controls:SettingGroup>
 
-                        <ui:Card Padding="14" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock FontSize="14" FontWeight="SemiBold" Text="电缆与预留"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                                <TextBlock Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                           Text="电缆总长 = 实测 + 盘内/箱内预留 + 设备内预留（毫米）；只读值是图框/统计结果。" />
-                                <Grid Margin="0,10,0,0">
+                            <controls:SettingGroup Title="电缆与预留"
+                                                   Subtitle="电缆总长 = 实测 + 盘内/箱内预留 + 设备内预留（毫米）；只读值是图框/统计结果"
+                                                   Symbol="Ruler24">
+                                <Grid Margin="4,6,4,2">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="108" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
@@ -125,159 +104,199 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="设备原电缆" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="设备原电缆" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="OriginalCableBox" Grid.Row="0" Grid.Column="1" Margin="0,4,16,4" IsReadOnly="True" />
-                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="清单电缆" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="清单电缆" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="CableBox" Grid.Row="0" Grid.Column="3" Margin="0,4,0,4" IsReadOnly="True" />
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="实测电缆 (m)" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="实测电缆 (m)" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="MeasuredCableBox" Grid.Row="1" Grid.Column="1" Margin="0,4,16,4" IsReadOnly="True" />
-                                    <TextBlock Grid.Row="1" Grid.Column="2" Text="电缆长度 (m)" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="1" Grid.Column="2" Text="电缆长度 (m)" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="CableMetersBox" Grid.Row="1" Grid.Column="3" Margin="0,4,0,4"
                                                 TextChanged="OnCableMetersChanged" />
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="设备内预留 (mm)" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="设备内预留 (mm)" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="DeviceReserveBox" Grid.Row="2" Grid.Column="1" Margin="0,4,16,4"
                                                 TextChanged="OnDeviceReserveChanged" />
-                                    <TextBlock Grid.Row="2" Grid.Column="2" Text="盘内/箱内 (mm)" Style="{StaticResource FieldLabel}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="2" Text="盘内/箱内 (mm)" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="PanelReserveBox" Grid.Row="2" Grid.Column="3" Margin="0,4,0,4" IsReadOnly="True" />
                                 </Grid>
-                            </StackPanel>
-                        </ui:Card>
+                            </controls:SettingGroup>
 
-                        <ui:Card Padding="14">
-                            <StackPanel>
-                                <TextBlock FontSize="14" FontWeight="SemiBold" Text="软管与轴位"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                                <Grid Margin="0,10,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="110" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="110" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="软管直径" Style="{StaticResource FieldLabel}" />
-                                    <ui:TextBox x:Name="DiameterBox" Grid.Row="0" Grid.Column="1" Margin="0,4,16,4"
-                                                TextChanged="OnDiameterChanged" />
-                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="下游轴位" Style="{StaticResource FieldLabel}" />
-                                    <ui:TextBox x:Name="DownstreamBox" Grid.Row="0" Grid.Column="3" Margin="0,4,0,4" />
-                                    <TextBlock Grid.Row="1" Grid.Column="2" Text="上游轴位" Style="{StaticResource FieldLabel}" />
-                                    <ui:TextBox x:Name="UpstreamBox" Grid.Row="1" Grid.Column="3" Margin="0,4,0,4" />
-                                </Grid>
-                                <TextBlock Margin="0,12,0,4" FontSize="12" Text="配电详情"
-                                           HorizontalAlignment="Left"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                <ui:TextBox x:Name="DetailBox" Height="84" TextWrapping="Wrap"
-                                            AcceptsReturn="True" VerticalScrollBarVisibility="Auto" />
+                            <controls:SettingGroup Title="软管与轴位"
+                                                   Subtitle="确认软管规格与上下游坐标轴位"
+                                                   Symbol="CompassNorthwest24"
+                                                   Margin="0">
+                                <StackPanel Margin="4,6,4,2">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="108" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="108" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="软管直径" Style="{DynamicResource UncadFormLabel}" />
+                                        <ui:TextBox x:Name="DiameterBox" Grid.Row="0" Grid.Column="1" Margin="0,4,16,4"
+                                                    TextChanged="OnDiameterChanged" />
+                                        <TextBlock Grid.Row="0" Grid.Column="2" Text="下游轴位" Style="{DynamicResource UncadFormLabel}" />
+                                        <ui:TextBox x:Name="DownstreamBox" Grid.Row="0" Grid.Column="3" Margin="0,4,0,4" />
+                                        <TextBlock Grid.Row="1" Grid.Column="2" Text="上游轴位" Style="{DynamicResource UncadFormLabel}" />
+                                        <ui:TextBox x:Name="UpstreamBox" Grid.Row="1" Grid.Column="3" Margin="0,4,0,4" />
+                                    </Grid>
+                                    <TextBlock Margin="0,12,0,4" Style="{DynamicResource UncadCaption}" Text="配电详情" />
+                                    <ui:TextBox x:Name="DetailBox" Style="{DynamicResource UncadMultilineBox}"
+                                                Height="84" MinHeight="72" />
+                                </StackPanel>
+                            </controls:SettingGroup>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="清单选择">
+                    <Grid Margin="0,6,0,0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                                <ui:Button x:Name="AddManualButton" Content="从固定清单添加"
+                                           Margin="0,0,6,6" Icon="{ui:SymbolIcon Add24}"
+                                           Click="OnAddCatalogItem" />
+                                <ui:Button x:Name="ReplaceItemButton" Content="替换为固定清单"
+                                           Margin="0,0,6,6" Click="OnReplaceSelectedItem" />
+                                <ui:Button x:Name="ResolveMissingButton" Content="选择未匹配项"
+                                           Margin="0,0,6,6" Click="OnResolveFirstUnmatched" />
+                                <ui:Button x:Name="RemoveItemButton" Content="删除选中项"
+                                           Appearance="Danger" Margin="0,0,14,6" Click="OnRemoveSelectedItem" />
+                                <ui:Button Content="全部勾选" Margin="0,0,6,6" Click="OnCheckAll" />
+                                <ui:Button Content="全部取消" Margin="0,0,6,6" Click="OnUncheckAll" />
+                                <ui:Button Content="恢复默认" Margin="0,0,10,6" Click="OnRestoreDefaults" />
+                            </WrapPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,6">
+                                <TextBlock x:Name="CountText" VerticalAlignment="Center" FontSize="12"
+                                           Margin="0,0,10,0"
+                                           Foreground="{DynamicResource UncadTextSecondaryBrush}" />
+                                <ProgressBar x:Name="CountProgress" Width="120" Height="6"
+                                             VerticalAlignment="Center" Minimum="0" Maximum="1" />
                             </StackPanel>
-                        </ui:Card>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-            <TabItem Header="清单选择">
-                <Grid Margin="0,10,0,0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <WrapPanel Grid.Row="0" Margin="0,0,0,8">
-                        <ui:Button x:Name="AddManualButton" Content="从固定清单添加" MinWidth="110"
-                                   Margin="0,0,8,0" Click="OnAddCatalogItem" />
-                        <ui:Button x:Name="ReplaceItemButton" Content="替换为固定清单" MinWidth="110"
-                                   Margin="0,0,8,0" Click="OnReplaceSelectedItem" />
-                        <ui:Button x:Name="ResolveMissingButton" Content="选择未匹配项" MinWidth="110"
-                                   Margin="0,0,8,0" Click="OnResolveFirstUnmatched" />
-                        <ui:Button x:Name="RemoveItemButton" Content="删除选中项" MinWidth="100"
-                                   Appearance="Danger" Margin="0,0,24,0" Click="OnRemoveSelectedItem" />
-                        <ui:Button Content="全部勾选" MinWidth="80" Margin="0,0,8,0"
-                                   Click="OnCheckAll" />
-                        <ui:Button Content="全部取消" MinWidth="80" Margin="0,0,8,0"
-                                   Click="OnUncheckAll" />
-                        <ui:Button Content="恢复默认" MinWidth="80" Margin="0,0,24,0"
-                                   Click="OnRestoreDefaults" />
-                        <TextBlock x:Name="CountText" VerticalAlignment="Center" FontSize="12"
-                                   Margin="0,0,16,0"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                        <ProgressBar x:Name="CountProgress" Width="160" Height="6"
-                                     VerticalAlignment="Center" Minimum="0" Maximum="1" />
-                    </WrapPanel>
-                    <ui:InfoBar x:Name="CatalogWarningBar" Grid.Row="1" Margin="0,0,0,8"
-                                IsOpen="False" IsClosable="False" Severity="Warning" />
-                    <DataGrid x:Name="ReviewGrid" Grid.Row="3"
-                              AutoGenerateColumns="False" CanUserAddRows="False"
-                              HeadersVisibility="Column" GridLinesVisibility="Horizontal"
-                              BorderThickness="0" RowHeight="34" FontSize="13"
-                              SelectionMode="Single" SelectionUnit="FullRow"
-                              SelectionChanged="OnGridSelectionChanged"
-                              Background="{DynamicResource ControlFillColorDefaultBrush}">
-                        <DataGrid.RowStyle>
-                            <Style TargetType="DataGridRow">
-                                <Setter Property="Background" Value="Transparent" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsUnmatched}" Value="True">
-                                        <Setter Property="Background"
-                                                Value="{DynamicResource SystemFillColorCautionBackgroundBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </DataGrid.RowStyle>
-                        <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="生成" Width="52">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  IsChecked="{Binding Included, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                  IsEnabled="{Binding CanToggleIncluded}" />
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="类别" Binding="{Binding CategoryLabel}" Width="80" IsReadOnly="True" />
-                            <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="150" IsReadOnly="True" />
-                            <DataGridTextColumn Header="特征 / 型号" Binding="{Binding Description}" Width="*" MinWidth="260" IsReadOnly="True">
-                                <DataGridTextColumn.ElementStyle>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                                        <Setter Property="ToolTip" Value="{Binding Description}" />
-                                    </Style>
-                                </DataGridTextColumn.ElementStyle>
-                            </DataGridTextColumn>
-                            <DataGridTextColumn Header="单位" Binding="{Binding Unit}" Width="58" IsReadOnly="True" />
-                            <DataGridTextColumn Header="数量 / 长度" Width="92"
-                                                Binding="{Binding Quantity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                            <DataGridTextColumn Header="项目编码" Binding="{Binding Code}" Width="90" IsReadOnly="True" />
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </Grid>
-            </TabItem>
-        </TabControl>
+                        </Grid>
+
+                        <ui:InfoBar x:Name="CatalogWarningBar" Grid.Row="1" Margin="0,0,0,8"
+                                    IsOpen="False" IsClosable="False" Severity="Warning" />
+
+                        <!-- 实时摘要条：回路参数速览 + 未匹配快速筛选 -->
+                        <Border Grid.Row="2" Style="{DynamicResource UncadSunkenPanel}"
+                                Margin="0,0,0,8" Padding="12,7">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="LiveIdentityText"
+                                               FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource UncadInkBrush}" />
+                                    <Border Width="1" Height="12" Margin="10,0"
+                                            Background="{DynamicResource UncadBorderSubtleBrush}" />
+                                    <TextBlock x:Name="LiveFormulaText"
+                                               Style="{DynamicResource UncadCaption}"
+                                               FontFamily="Cascadia Mono, Consolas"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <CheckBox x:Name="OnlyUnmatchedCheck" Grid.Column="1"
+                                          Margin="12,0,0,0" VerticalAlignment="Center"
+                                          Content="仅看未匹配"
+                                          Checked="OnOnlyUnmatchedChanged"
+                                          Unchecked="OnOnlyUnmatchedChanged" />
+                            </Grid>
+                        </Border>
+
+                        <DataGrid x:Name="ReviewGrid" Grid.Row="3"
+                                  Style="{DynamicResource UncadDataGrid}"
+                                  RowHeight="34" FontSize="12.5"
+                                  SelectionChanged="OnGridSelectionChanged">
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow">
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsUnmatched}" Value="True">
+                                            <Setter Property="Background"
+                                                    Value="{DynamicResource UncadWarningBgBrush}" />
+                                        </DataTrigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter Property="Background"
+                                                    Value="{DynamicResource UncadTableHoverBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter Property="Background"
+                                                    Value="{DynamicResource UncadTableSelectedBrush}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.RowStyle>
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="生成" Width="56">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      IsChecked="{Binding Included, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      IsEnabled="{Binding CanToggleIncluded}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="类别" Binding="{Binding CategoryLabel}" Width="76" IsReadOnly="True" />
+                                <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="140" IsReadOnly="True" />
+                                <DataGridTextColumn Header="特征 / 型号" Binding="{Binding Description}" Width="*" MinWidth="200" IsReadOnly="True">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                            <Setter Property="ToolTip" Value="{Binding Description}" />
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="单位" Binding="{Binding Unit}" Width="56" IsReadOnly="True" />
+                                <DataGridTextColumn Header="数量 / 长度" Width="90"
+                                                    Binding="{Binding Quantity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="HorizontalAlignment" Value="Right" />
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="项目编码" Binding="{Binding Code}" Width="86" IsReadOnly="True" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </TabItem>
+            </TabControl>
         </Grid>
 
-        <Grid Grid.Row="3" Margin="24,6,24,20">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
-            <ui:InfoBar x:Name="ErrorBar" Grid.Row="0" Margin="0,0,0,10"
+        <controls:DialogFrame.FooterBanner>
+            <ui:InfoBar x:Name="ErrorBar" Margin="0,0,0,10"
                         IsOpen="False" IsClosable="True" Severity="Error" />
-            <Grid Grid.Row="1">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock VerticalAlignment="Center" FontSize="12"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="未匹配型号必须显式替换或删除；确认后按勾选行生成清单。" />
-                <ui:Button x:Name="CancelButton" Grid.Column="1" Content="取消" MinWidth="100"
+        </controls:DialogFrame.FooterBanner>
+        <controls:DialogFrame.FooterLeft>
+            <TextBlock VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
+                       Text="未匹配型号必须显式替换或删除；确认后按勾选行生成清单。" />
+        </controls:DialogFrame.FooterLeft>
+        <controls:DialogFrame.FooterActions>
+            <StackPanel Orientation="Horizontal">
+                <ui:Button x:Name="CancelButton" Content="取消" MinWidth="100"
                            Margin="0,0,10,0" IsCancel="True" Click="OnCancel" />
-                <ui:Button x:Name="ConfirmButton" Grid.Column="2" Content="确认填充" MinWidth="110"
+                <ui:Button x:Name="ConfirmButton" Content="确认填充" MinWidth="116"
                            IsDefault="True" Appearance="Primary"
                            Icon="{ui:SymbolIcon Checkmark24}" Click="OnConfirm" />
-            </Grid>
-        </Grid>
-    </Grid>
+            </StackPanel>
+        </controls:DialogFrame.FooterActions>
+    </controls:DialogFrame>
 </ui:FluentWindow>

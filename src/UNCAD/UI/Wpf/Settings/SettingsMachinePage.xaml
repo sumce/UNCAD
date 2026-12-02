@@ -3,33 +3,35 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="机台数据" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="绘图命令只读本地快照，不读 Excel、不联网；数据源只在下面点“刷新”时读取一次。" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="绘图命令只读取本地 SQLite 快照，不读 Excel 也不联网；台账只在点击「刷新」或执行 U1DATA 时更新" />
 
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="台账数据源"
+                                   Subtitle="支持本地/共享文件夹 Excel 路径，或 http(s) 只读下载链接（不上传任何内容）"
+                                   Symbol="Database24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="数据源" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="支持本地/共享文件夹的 Excel，或 http(s) 网络地址（仅下载，不上传）。" />
-
-                    <Grid Margin="0,0,0,8">
+                    <controls:SettingRow Title="Excel 文件路径或网址"
+                                         Description="统一识别 U_ 前缀标准列与「回路名称」；删除线行自动忽略"
+                                         Keywords="机台 Excel 数据源 台账 URL"
+                                         ShowDivider="False">
+                        <TextBlock x:Name="SourceTypeText" x:FieldModifier="internal"
+                                   Style="{DynamicResource UncadCaption}" Text="未选择数据源" />
+                    </controls:SettingRow>
+                    <Grid Margin="8,4,8,6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -42,27 +44,28 @@
                                    Grid.Column="1" Content="浏览…" Margin="8,0,0,0"
                                    Icon="{ui:SymbolIcon FolderOpen24}" />
                         <ui:Button x:Name="RefreshButton" x:FieldModifier="internal"
-                                   Grid.Column="2" Content="刷新" Margin="8,0,0,0" MinWidth="96"
+                                   Grid.Column="2" Content="刷新" Margin="8,0,0,0" MinWidth="92"
                                    Appearance="Primary"
                                    Icon="{ui:SymbolIcon ArrowSync24}" />
                     </Grid>
-                    <TextBlock x:Name="SourceTypeText" x:FieldModifier="internal"
-                               Style="{DynamicResource UncadCaption}" Margin="0,0,0,12"
-                               Text="未选择数据源" />
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
-            <ui:Card Style="{DynamicResource UncadCard}">
-                <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="快照状态" />
-                    <TextBlock x:Name="MachineSnapshotStatus" x:FieldModifier="internal"
-                               FontSize="15" Margin="0,8,0,6"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                               Text="未选择数据源" />
-                    <TextBlock Style="{DynamicResource UncadCaption}"
-                               Text="刷新会把解析结果写入本机 SQLite 快照并显示回路行数与时间；下载或解析失败时保留上一次成功的快照。" />
-                </StackPanel>
-            </ui:Card>
+            <controls:SettingGroup Title="本地 SQLite 快照状态"
+                                   Subtitle="下载或解析失败时自动保留上一次成功的有效快照"
+                                   Symbol="ShieldCheckmark24"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <Border Style="{DynamicResource UncadSunkenPanel}" Margin="4,6,4,4" Padding="16,12">
+                    <StackPanel>
+                        <TextBlock x:Name="MachineSnapshotStatus" x:FieldModifier="internal"
+                                   FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource UncadTextPrimaryBrush}"
+                                   Text="未选择数据源" />
+                        <TextBlock Margin="0,4,0,0" Style="{DynamicResource UncadCaption}"
+                                   Text="点击上方「刷新快照」或运行 U1DATA 命令，将解析结果写入本机快照并更新回路总数与时间戳。" />
+                    </StackPanel>
+                </Border>
+            </controls:SettingGroup>
 
             <ui:InfoBar x:Name="MachineInfoBar" x:FieldModifier="internal"
                         Margin="0,4,0,0" IsOpen="False" IsClosable="True"

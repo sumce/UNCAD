@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
 using UNCAD.Core.Fill;
 using Wpf.Ui.Controls;
 
@@ -85,12 +88,14 @@ namespace UNCAD.UI
         public bool Confirmed { get; private set; }
 
         private readonly List<FillUpdateCompareItem> _items;
+        private readonly ICollectionView _frameView;
         private readonly ObservableCollection<CompareRow> _previousRows =
             new ObservableCollection<CompareRow>();
         private readonly ObservableCollection<CompareRow> _plannedRows =
             new ObservableCollection<CompareRow>();
         private readonly ObservableCollection<FieldChangeRow> _fieldChanges =
             new ObservableCollection<FieldChangeRow>();
+        private bool _syncingScroll;
 
         public FillUpdateCompareWindow(List<FillUpdateCompareItem> items)
         {
@@ -100,18 +105,114 @@ namespace UNCAD.UI
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
             DataContext = this;
-            // D-056：顶部密排图框网格（一行一图框，单框也显示），统一窗宽，
-            // 不再按单/多框切换 920/1180。
-            FrameGrid.ItemsSource = _items;
+            _frameView = CollectionViewSource.GetDefaultView(_items);
+            _frameView.Filter = MatchesFrameFilter;
+            FrameGrid.ItemsSource = _frameView;
             if (_items.Count > 0) FrameGrid.SelectedIndex = 0;
             PreviousGrid.ItemsSource = _previousRows;
             PlannedGrid.ItemsSource = _plannedRows;
             FieldChangesGrid.ItemsSource = _fieldChanges;
+            UpdateFrameSummary();
             ShowSelected();
         }
 
+        private void OnFrameFilterChanged(object sender, RoutedEventArgs e)
+        {
+            if (_frameView == null) return;
+            _frameView.Refresh();
+            UpdateFrameSummary();
+            if (FrameGrid.SelectedItem == null && FrameGrid.Items.Count > 0)
+                FrameGrid.SelectedIndex = 0;
+            else
+                ShowSelected();
+        }
+
+        private bool MatchesFrameFilter(object obj)
+        {
+            if (!(obj is FillUpdateCompareItem item)) return false;
+            if (ChangedOnlyCheck != null && ChangedOnlyCheck.IsChecked == true && !item.HasChanges)
+                return false;
+            string query = (FrameToolbar?.SearchText ?? "").Trim();
+            if (query.Length == 0) return true;
+            return ContainsIgnoreCase(item.MachineId, query)
+                || ContainsIgnoreCase(item.DeviceName, query)
+                || ContainsIgnoreCase(item.UpstreamId, query)
+                || ContainsIgnoreCase(item.FacilitySwitch, query)
+                || ContainsIgnoreCase(item.FrameHandle, query);
+        }
+
+        private static bool ContainsIgnoreCase(string source, string query)
+            => !string.IsNullOrEmpty(source)
+               && source.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private void UpdateFrameSummary()
+        {
+            int visible = FrameGrid?.Items.Count ?? _items.Count;
+            int changed = _items.Count(i => i.HasChanges);
+            if (FrameCountSummaryText != null)
+                FrameCountSummaryText.Text = $"显示 {visible} / 共 {_items.Count} 个图框（其中 {changed} 个存在差异）";
+            UpdateNavigationButtons();
+        }
+
+        private void UpdateNavigationButtons()
+        {
+            if (PrevFrameButton == null || NextFrameButton == null) return;
+            int count = FrameGrid.Items.Count;
+            int idx = FrameGrid.SelectedIndex;
+            PrevFrameButton.IsEnabled = count > 1 && idx > 0;
+            NextFrameButton.IsEnabled = count > 1 && idx >= 0 && idx < count - 1;
+        }
+
+        private void OnPrevFrame(object sender, RoutedEventArgs e)
+        {
+            if (FrameGrid.SelectedIndex > 0)
+            {
+                FrameGrid.SelectedIndex--;
+                FrameGrid.ScrollIntoView(FrameGrid.SelectedItem);
+            }
+        }
+
+        private void OnNextFrame(object sender, RoutedEventArgs e)
+        {
+            if (FrameGrid.SelectedIndex >= 0 && FrameGrid.SelectedIndex < FrameGrid.Items.Count - 1)
+            {
+                FrameGrid.SelectedIndex++;
+                FrameGrid.ScrollIntoView(FrameGrid.SelectedItem);
+            }
+        }
+
+        private void OnCompareScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            if (_syncingScroll || Math.Abs(e.VerticalChange) < 0.1) return;
+            _syncingScroll = true;
+            try
+            {
+                var target = ReferenceEquals(sender, PreviousGrid) ? PlannedGrid : PreviousGrid;
+                ScrollViewer targetScroll = FindVisualChild<ScrollViewer>(target);
+                targetScroll?.ScrollToVerticalOffset(e.VerticalOffset);
+            }
+            finally { _syncingScroll = false; }
+        }
+
+        private static T FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+        {
+            if (root == null) return null;
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, i);
+                if (child is T typed) return typed;
+                T nested = FindVisualChild<T>(child);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
         private void OnFrameSelected(object sender, SelectionChangedEventArgs e)
-            => ShowSelected();
+        {
+            UpdateNavigationButtons();
+            ShowSelected();
+        }
 
         private void OnContinue(object sender, RoutedEventArgs e)
         {
@@ -126,8 +227,7 @@ namespace UNCAD.UI
         }
 
         private FillUpdateCompareItem Selected
-            => FrameGrid.SelectedIndex >= 0 && FrameGrid.SelectedIndex < _items.Count
-                ? _items[FrameGrid.SelectedIndex] : null;
+            => FrameGrid.SelectedItem as FillUpdateCompareItem;
 
         private void ShowSelected()
         {
@@ -162,7 +262,7 @@ namespace UNCAD.UI
                     + (fieldChanges > 0 ? "    图框字段变化 " + fieldChanges + " 项" : "");
             SummaryText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
                 rowChanges == 0 && fieldChanges == 0
-                    ? "SystemFillColorSuccessBrush" : "TextFillColorPrimaryBrush");
+                    ? "UncadSuccessFgBrush" : "UncadTextPrimaryBrush");
             ShowCableCard(item.CableCard);
             ShowFieldChanges(item.FieldChanges);
 
@@ -204,6 +304,7 @@ namespace UNCAD.UI
                 case "OriginalCableModel": return "设备电缆型号";
                 case "BoqCableModel": return "清单电缆型号";
                 case "BoqBusPlugBoxCode": return "母线插接箱编码";
+                case "Substitutions": return "清单替代项";
                 case "Fr": return "FR";
                 case "Detail": return "配电信息";
                 case "Seq": return "序号";
@@ -235,7 +336,7 @@ namespace UNCAD.UI
             CableDeltaText.SetResourceReference(
                 System.Windows.Controls.TextBlock.ForegroundProperty,
                 card.DeltaChanged
-                    ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush");
+                    ? "UncadWarningFgBrush" : "UncadSuccessFgBrush");
             CableDeltaText.Visibility = card.Delta.Length == 0
                 ? Visibility.Collapsed : Visibility.Visible;
             CableTotalText.Text = card.PreviousTotal.Length == 0

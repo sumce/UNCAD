@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using UNCAD.Core.Excel;
+using UNCAD.Core.Fill;
 using Wpf.Ui.Controls;
 
 namespace UNCAD.UI
@@ -22,10 +23,15 @@ namespace UNCAD.UI
             DeviceName = (deviceName ?? "").Trim();
             Category = (category ?? "").Trim();
             OriginalModel = (originalModel ?? "").Trim();
+            // 电缆行例外：设备接地项（8.5「设备接地独立连接」没有类别）也列为候选——
+            // 台账没填电缆型号的接地回路，要能把电缆行指定为接地。
+            bool cableRow = string.Equals(Category, FillReviewData.CategoryName(
+                TableFillCategory.Cable), StringComparison.Ordinal);
             Candidates = (candidates ?? Enumerable.Empty<ListItem>())
                 .Where(item => item != null && !string.IsNullOrWhiteSpace(item.Code)
                     && !string.IsNullOrWhiteSpace(item.Name)
-                    && string.Equals(item.Category?.Trim(), Category, StringComparison.Ordinal))
+                    && (string.Equals(item.Category?.Trim(), Category, StringComparison.Ordinal)
+                        || (cableRow && TableFillPlanner.IsGroundingCatalogItem(item))))
                 .OrderBy(item => item.Code, StringComparer.OrdinalIgnoreCase).ToList();
         }
 

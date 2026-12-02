@@ -281,6 +281,280 @@ namespace UNCAD.Tests
             }
         }
 
+        [Fact]
+        public void FluentKit_ExposesUnifiedGridTabAndSurfaceStyles()
+        {
+            RunSta(() =>
+            {
+                var kit = new FluentKit();
+                foreach (string key in new[]
+                         {
+                             "UncadDataGrid", "UncadDenseDataGrid", "UncadTabControl",
+                             "UncadMultilineBox", "UncadSurfacePanel", "UncadFormLabel",
+                             "UncadGridCellText", "UncadGridCellTextRight"
+                         })
+                {
+                    Assert.True(kit.Contains(key), "FluentKit 缺少统一样式令牌: " + key);
+                }
+            });
+        }
+
+        [Fact]
+        public void Window_ClampsExcessiveMinDimensionsToWorkArea()
+        {
+            RunSta(() =>
+            {
+                var window = new MachinePickerWindow(
+                    new[] { "M100" }, id => new List<Core.Excel.MachineRow>());
+                window.MinWidth = SystemParameters.WorkArea.Width * 2;
+                window.MinHeight = SystemParameters.WorkArea.Height * 2;
+                UiShell.ApplyFluentTheme(window);
+                Assert.True(window.MinWidth <= SystemParameters.WorkArea.Width + 0.5);
+                Assert.True(window.MinHeight <= SystemParameters.WorkArea.Height + 0.5);
+                Assert.True(window.Width <= SystemParameters.WorkArea.Width + 0.5);
+                Assert.True(window.Height <= SystemParameters.WorkArea.Height + 0.5);
+                window.Close();
+            });
+        }
+
+        [Fact]
+        public void SettingsDrawPage_ReferenceLevelsBox_StretchesBeyondLegacy160Px()
+        {
+            RunSta(() =>
+            {
+                var window = new SettingsWindow(1);
+                window.Show();
+                Pump(4);
+                window.ShowPage(1);
+                Pump(3);
+                Assert.True(window.DrawPage.PreviewReferenceLevels.ActualWidth > 300,
+                    "楼层标高多行框不应被 160px 窄宽锁死，实际宽度="
+                    + window.DrawPage.PreviewReferenceLevels.ActualWidth);
+                window.Close();
+            });
+        }
+
+        [Fact]
+        public void ManualListItemWindow_CategoryPillsShowSelectedStateAndXLayoutWrapsToolbar()
+        {
+            string manual = ReadSource("ManualListItemWindow.xaml");
+            Assert.Contains("IsSelected", manual);
+            Assert.Contains("AccentFillColorDefaultBrush", manual);
+
+            string xlayout = ReadSource("XLayoutSelectionWindow.xaml");
+            Assert.Contains("<WrapPanel", xlayout);
+        }
+
+        [Fact]
+        public void PrecisionDesignSystem_MergesLightAndDarkTokensAcrossWindows()
+        {
+            RunSta(() =>
+            {
+                var window = new OnlineLicenseWindow("test");
+                UiShell.ApplyFluentTheme(window, Wpf.Ui.Appearance.ApplicationTheme.Light);
+                foreach (string key in new[]
+                         {
+                             "UncadCanvasBrush", "UncadSurfaceBrush", "UncadSurfaceSunkenBrush",
+                             "UncadInkBrush", "UncadSuccessBgBrush", "UncadWarningBgBrush",
+                             "UncadDangerBgBrush", "UncadBorderSubtleBrush"
+                         })
+                {
+                    Assert.True(window.Resources.Contains(key), "Light 主题缺少 Precision 令牌: " + key);
+                }
+                var lightCanvas = ((SolidColorBrush)window.Resources["UncadCanvasBrush"]).Color;
+
+                UiShell.ApplyFluentTheme(window, Wpf.Ui.Appearance.ApplicationTheme.Dark);
+                var darkCanvas = ((SolidColorBrush)window.Resources["UncadCanvasBrush"]).Color;
+                Assert.NotEqual(lightCanvas, darkCanvas);
+                window.Close();
+            });
+        }
+
+        [Fact]
+        public void SettingsSearchAndDirtyTracking_NavigateAndTrackChanges()
+        {
+            RunSta(() =>
+            {
+                var window = new SettingsWindow(0);
+                window.Show();
+                Pump(3);
+                Assert.Equal(Visibility.Collapsed, window.DirtyBadge.Visibility);
+
+                // 搜索 "U1B" 应命中绘制标注页，回车跳转到对应页并标记 HighlightKind="search"
+                window.SettingsSearchBox.Text = "U1B";
+                Pump(2);
+                Assert.True(window.SettingsSearchList.Items.Count > 0, "全局搜索 U1B 应返回结果");
+                var entry = (SettingSearchEntry)window.SettingsSearchList.Items[0];
+                var enterArgs = new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(window),
+                    0,
+                    System.Windows.Input.Key.Enter)
+                {
+                    RoutedEvent = UIElement.KeyDownEvent
+                };
+                window.SettingsSearchBox.RaiseEvent(enterArgs);
+                Pump(3);
+                Assert.Equal(entry.PageIndex, window.SelectedPageIndex);
+                Assert.Equal("search", entry.Row.HighlightKind);
+
+                // 修改设置字段应激活 DirtyBadge
+                window.DrawPage.UnlText.Text = "3500mm";
+                Pump(2);
+                Assert.Equal(Visibility.Visible, window.DirtyBadge.Visibility);
+                window.Close();
+            });
+        }
+
+        [Fact]
+        public void Dialogs_UseUnifiedDialogFrameArchitecture()
+        {
+            string[] migratedDialogs =
+            {
+                "FillReviewWindow.xaml", "FillUpdateCompareWindow.xaml",
+                "BatchFillConfirmationWindow.xaml", "MachinePickerWindow.xaml",
+                "ManualListItemWindow.xaml", "XLayoutSelectionWindow.xaml",
+                "XLayoutSummaryWindow.xaml", "XstsWindow.xaml",
+                "AboutWindow.xaml", "CommandHelpWindow.xaml",
+                "ConfigSharePreviewWindow.xaml", "ClientLoginWindow.xaml",
+                "OnlineLicenseWindow.xaml", "UpdateNotesWindow.xaml",
+                "XmergeWindow.xaml", "XLayoutFailureWindow.xaml",
+                "BatchCatalogSelectionWindow.xaml", "CableCatalogSelectionWindow.xaml",
+                "CircuitAmbiguityWindow.xaml", "DeviceReserveWindow.xaml",
+                "BoqForceSelectionWindow.xaml", "DwgExportSelectionWindow.xaml",
+                "BatchUpdateResultWindow.xaml", "DwgExportResultWindow.xaml",
+                "PdfExportResultWindow.xaml"
+            };
+            foreach (string xaml in migratedDialogs)
+                Assert.Contains("controls:DialogFrame", ReadSource(xaml));
+        }
+
+        [Fact]
+        public void FillReviewWindow_LiveSummaryAndUnmatchedFilter_UpdateInRealTime()
+        {
+            RunSta(() =>
+            {
+                var data = new UNCAD.Core.Fill.FillReviewData
+                {
+                    Machine = new UNCAD.Core.Excel.MachineRow
+                    {
+                        MachineId = "M100",
+                        CircuitName = "PUMP-01",
+                        Cable = "YJV-4*16",
+                        Dia = "DN32"
+                    },
+                    MeasuredCableMeters = "10",
+                    PanelReserveMm = "1000",
+                    DeviceReserveMm = "500",
+                    CableReserveEditable = true,
+                    CableMeters = "11.5"
+                };
+                data.Items.Add(new UNCAD.Core.Fill.FillReviewItem
+                {
+                    Category = UNCAD.Core.Fill.TableFillCategory.Cable,
+                    Name = "电力电缆",
+                    Description = "WDZN-YJY 4x16",
+                    Unit = "m",
+                    Quantity = "11.5",
+                    CatalogMatched = true,
+                    Included = true
+                });
+                data.Items.Add(new UNCAD.Core.Fill.FillReviewItem
+                {
+                    Category = UNCAD.Core.Fill.TableFillCategory.Bridge,
+                    Name = "未知桥架",
+                    Description = "TRAY-999",
+                    Unit = "m",
+                    Quantity = "5",
+                    CatalogMatched = false,
+                    Included = false
+                });
+
+                var window = new FillReviewWindow(data);
+                window.Show();
+                Pump(3);
+                Assert.Equal(2, window.ReviewGrid.Items.Count);
+                Assert.Contains("M100", window.LiveIdentityText.Text);
+                Assert.Contains("DN32", window.LiveFormulaText.Text);
+
+                window.OnlyUnmatchedCheck.IsChecked = true;
+                Pump(2);
+                Assert.Single(window.ReviewGrid.Items);
+
+                window.DeviceReserveBox.Text = "1500";
+                Pump(2);
+                Assert.Contains("1500 mm", window.LiveFormulaText.Text);
+                window.Close();
+            });
+        }
+
+        [Fact]
+        public void FillUpdateCompareWindow_FiltersAndNavigatesFrames()
+        {
+            RunSta(() =>
+            {
+                var changed = new FillUpdateCompareItem
+                {
+                    MachineId = "M100",
+                    DeviceName = "FAN-01",
+                    AddedCount = 1
+                };
+                var unchanged = new FillUpdateCompareItem
+                {
+                    MachineId = "M200",
+                    DeviceName = "PUMP-02"
+                };
+
+                var window = new FillUpdateCompareWindow(
+                    new List<FillUpdateCompareItem> { changed, unchanged });
+                window.Show();
+                Pump(3);
+                Assert.Equal(2, window.FrameGrid.Items.Count);
+
+                window.ChangedOnlyCheck.IsChecked = true;
+                Pump(2);
+                Assert.Single(window.FrameGrid.Items);
+
+                window.ChangedOnlyCheck.IsChecked = false;
+                Pump(2);
+                window.FrameToolbar.SearchText = "PUMP-02";
+                Pump(2);
+                Assert.Single(window.FrameGrid.Items);
+                Assert.Contains("PUMP-02", window.TitleText.Text);
+                window.Close();
+            });
+        }
+
+        [Fact]
+        public void DataGridCheckBox_NeverClipsInNarrowColumn_AndOrbitCanvasScalesWithViewport()
+        {
+            string fluentKit = ReadSource("FluentKit.xaml");
+            Assert.Contains("<Style TargetType=\"CheckBox\">", fluentKit);
+            Assert.Contains("Property=\"MinWidth\" Value=\"0\"", fluentKit);
+
+            string webDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "..", "..", "..", "..", "..", "src", "UNCAD", "Web", "QuickLineOrbit"));
+            string css = File.ReadAllText(Path.Combine(webDir, "styles.css"));
+            string js = File.ReadAllText(Path.Combine(webDir, "app.js"));
+            Assert.Contains("#canvasHost canvas", css);
+            Assert.Contains("width: 100%", css);
+            Assert.Contains("setSize(width, height, true)", js);
+        }
+
+        [Fact]
+        public void DesignTokens_FollowFluent2NeutralAndBrandRamp()
+        {
+            RunSta(() =>
+            {
+                var kit = new FluentKit();
+                Assert.True(kit.Contains("UncadNavListBox"), "缺少 Fluent 2 UncadNavListBox 样式");
+            });
+            string light = ReadSource(Path.Combine("Themes", "PrecisionLight.xaml"));
+            Assert.Contains("#0F6CBD", light);
+            Assert.Contains("#F5F5F5", light);
+            Assert.Contains("#242424", light);
+        }
+
         // ---------- 辅助（与 MachinePickerWindowTests 同一套） ----------
 
         private static int VisibleCircuitCount(MachinePickerWindow window)

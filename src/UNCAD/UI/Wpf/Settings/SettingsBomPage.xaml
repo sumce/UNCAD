@@ -3,151 +3,133 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="清单与表格" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="U1F / U1U 写表参数、电缆预留与自动填充类别" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="控制 U1F / U1U 写图框清单表的行布局、电缆预留公式参数、智能行为与自动填充类别" />
 
-            <!-- 表格参数与电缆预留 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <!-- 卡1：表格参数与电缆预留（保持页面内恰好 2 张 ui:Card 契约） -->
+            <controls:SettingGroup Title="写表参数、电缆预留与自动化行为"
+                                   Subtitle="电缆总长 = 实测 + 盘内/箱内预留 + 设备内预留 + 业主预留"
+                                   Symbol="Table24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="表格参数与电缆预留" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="电缆总长 = 实测 + 盘内/箱内预留（I-Line 电盘 / 插座盘 / 母线插接箱） + 设备内预留 + 业主预留；整机回路校验要求该机台所有回路都在本次选集中。" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="起始数据行（1 = No.1）" />
-                            <ui:NumberBox x:Name="FillTableRow" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="1000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="每次清空数据行数" />
-                            <ui:NumberBox x:Name="FillClearRows" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="100" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="表格文字高度" />
-                            <ui:NumberBox x:Name="FillTextHeight" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="软管手动数量（m）"
-                                       ToolTip="仅作为清单确认时的手动数量；自动软管长度来自 Ruanguan 动态块。" />
-                            <ui:NumberBox x:Name="FillFlexibleMeters" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0.1" Maximum="100"
-                                          ToolTip="仅作为清单确认时的手动数量；自动软管长度来自 Ruanguan 动态块。" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="电缆业主预留（mm）" />
-                            <ui:NumberBox x:Name="FillCableOwnerReserve" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="I-Line 盘内预留（mm）" />
-                            <ui:NumberBox x:Name="CableReserveILine" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,16,0">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="插座盘内预留（mm）" />
-                            <ui:NumberBox x:Name="CableReserveSocket" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="母线插接箱预留（mm）" />
-                            <ui:NumberBox x:Name="CableReserveBusbar" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000" />
-                        </StackPanel>
-                    </Grid>
-                    <!-- 两个行为开关与数值字段之间用细分隔线分组 -->
-                    <Border Margin="0,14,0,0" Padding="0,12,0,0"
-                            BorderThickness="0,1,0,0"
-                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
-                        <StackPanel>
-                            <StackPanel>
-                                <ui:ToggleSwitch x:Name="DeviceReserveAutoDetect" x:FieldModifier="internal"
-                                                 Style="{DynamicResource UncadToggle}" Margin="0"
-                                                 Content="设备内预留自动识别" />
-                                <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                           Text="吸收设备旁横排毫米标并删除标注，自动填入设备内预留；发现多处时不自动取值，点名交人工确认。" />
-                            </StackPanel>
-                            <StackPanel Margin="0,10,0,0">
-                                <ui:ToggleSwitch x:Name="RequireAllCircuits" x:FieldModifier="internal"
-                                                 Style="{DynamicResource UncadToggle}" Margin="0"
-                                                 Content="整机回路校验" />
-                                <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                           Text="该机台所有回路都在本次选集中才生成 BOQ / DWG；关闭后允许只画部分回路。" />
-                            </StackPanel>
-                            <StackPanel Margin="0,10,0,0">
-                                <ui:ToggleSwitch x:Name="FillLayerGovernor" x:FieldModifier="internal"
-                                                 Style="{DynamicResource UncadToggle}" Margin="0"
-                                                 Content="U1F/U1U 图层自动矫正" />
-                                <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                           Text="将可识别的电缆、桥架和线管输出移到对应规范图层；无法判定的对象不移动。" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
+                    <controls:SettingRow Title="起始数据行"
+                                         Description="图框清单表从第几行开始填入第一条物料（1 = No.1）"
+                                         Keywords="起始行 表格行">
+                        <ui:NumberBox x:Name="FillTableRow" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="1000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="每次清空数据行数"
+                                         Description="重填或更新前清空原有表行的最大行跨度"
+                                         Keywords="清空 行数">
+                        <ui:NumberBox x:Name="FillClearRows" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="100" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="表格文字高度"
+                                         Description="写入图框内清单表格文字的 CAD 字高"
+                                         Keywords="表格 字高">
+                        <ui:NumberBox x:Name="FillTextHeight" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="软管手动数量（m）"
+                                         Description="无 Ruanguan 动态块时手动确认的默认软管米数"
+                                         Keywords="软管 手动 数量">
+                        <ui:NumberBox x:Name="FillFlexibleMeters" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0.1" Maximum="100"
+                                      ToolTip="仅作为清单确认时的手动数量；自动软管长度来自 Ruanguan 动态块。" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="电缆业主预留（mm）"
+                                         Description="固定追加的业主方预留长度"
+                                         BadgeText="默认 3000" Keywords="业主 预留 电缆">
+                        <ui:NumberBox x:Name="FillCableOwnerReserve" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="I-Line 盘内预留（mm）"
+                                         Description="上游为 I-Line 盘时盘内增加的电缆预留"
+                                         BadgeText="默认 3400" Keywords="I-Line 盘内 预留">
+                        <ui:NumberBox x:Name="CableReserveILine" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="插座盘内预留（mm）"
+                                         Description="上游为插座盘时盘内增加的电缆预留"
+                                         BadgeText="默认 1000" Keywords="插座盘 盘内 预留">
+                        <ui:NumberBox x:Name="CableReserveSocket" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="母线插接箱预留（mm）"
+                                         Description="上游为母线插接箱时箱内增加的电缆预留"
+                                         BadgeText="默认 500" Keywords="母线 插接箱 预留">
+                        <ui:NumberBox x:Name="CableReserveBusbar" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="设备内预留自动识别"
+                                         Description="自动吸收设备旁唯一横排毫米标并删除该标注；发现多处时交人工确认"
+                                         Keywords="设备内预留 自动吸收">
+                        <ui:ToggleSwitch x:Name="DeviceReserveAutoDetect" x:FieldModifier="internal"
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="设备内预留自动识别" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="整机回路校验"
+                                         Description="同一机台所有回路均在选集中才直接输出 BOQ / DWG；关闭后允许部分导出"
+                                         Keywords="整机 校验 门禁 BOQ DWG">
+                        <ui:ToggleSwitch x:Name="RequireAllCircuits" x:FieldModifier="internal"
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="整机回路校验" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="U1F/U1U 图层自动矫正"
+                                         Description="将带插件元数据标记的电缆、桥架、线管和软管归位至 U_CABLE / U_TRAY / U_CONDUIT / U_HOSE"
+                                         Keywords="图层 治理 矫正 U_CABLE" ShowDivider="False">
+                        <ui:ToggleSwitch x:Name="FillLayerGovernor" x:FieldModifier="internal"
+                                         Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="U1F/U1U 图层自动矫正" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
-            <!-- BOQ 自动填充类别 -->
-            <ui:Card Style="{DynamicResource UncadCard}">
-                <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="BOQ 自动填充类别" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}"
-                               Text="这里控制的是上游/通用类别；Downstream 块的自动添加有自己的独立开关（见「Downstream 自动添加」页），两者互不影响。" />
-                    <UniformGrid Columns="4" Rows="2">
-                        <ui:ToggleSwitch x:Name="AutofillCable" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Margin="0,0,12,10" Content="电缆" />
-                        <ui:ToggleSwitch x:Name="AutofillBreaker" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Margin="0,0,12,10" Content="断路器" />
-                        <ui:ToggleSwitch x:Name="AutofillPanel" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Margin="0,0,12,10" Content="电盘" />
-                        <ui:ToggleSwitch x:Name="AutofillFlexibleConduit" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Margin="0,0,0,10" Content="软管" />
-                        <ui:ToggleSwitch x:Name="AutofillRigidConduit" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Margin="0,0,12,0" Content="线管" />
-                        <ui:ToggleSwitch x:Name="AutofillBridge" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Margin="0,0,12,0" Content="桥架" />
-                        <ui:ToggleSwitch x:Name="AutofillOutletPanel" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Margin="0,0,12,0" Content="插座盘" />
-                        <ui:ToggleSwitch x:Name="AutofillBusPlugBox" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Content="插接箱" />
-                    </UniformGrid>
-                </StackPanel>
-            </ui:Card>
+            <!-- 卡2：BOQ 自动填充类别 -->
+            <controls:SettingGroup Title="BOQ 自动填充类别开关"
+                                   Subtitle="控制上游与通用物料类别是否自动写入清单（Downstream 块规则在「Downstream 自动添加」页独立控制）"
+                                   Symbol="CheckmarkCircle24"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <UniformGrid Columns="4" Rows="2" Margin="6,8,6,4">
+                    <ui:ToggleSwitch x:Name="AutofillCable" x:FieldModifier="internal"
+                                     Margin="0,6,12,8" Content="电缆" />
+                    <ui:ToggleSwitch x:Name="AutofillBreaker" x:FieldModifier="internal"
+                                     Margin="0,6,12,8" Content="断路器" />
+                    <ui:ToggleSwitch x:Name="AutofillPanel" x:FieldModifier="internal"
+                                     Margin="0,6,12,8" Content="电盘" />
+                    <ui:ToggleSwitch x:Name="AutofillFlexibleConduit" x:FieldModifier="internal"
+                                     Margin="0,6,0,8" Content="软管" />
+                    <ui:ToggleSwitch x:Name="AutofillRigidConduit" x:FieldModifier="internal"
+                                     Margin="0,6,12,4" Content="线管" />
+                    <ui:ToggleSwitch x:Name="AutofillBridge" x:FieldModifier="internal"
+                                     Margin="0,6,12,4" Content="桥架" />
+                    <ui:ToggleSwitch x:Name="AutofillOutletPanel" x:FieldModifier="internal"
+                                     Margin="0,6,12,4" Content="插座盘" />
+                    <ui:ToggleSwitch x:Name="AutofillBusPlugBox" x:FieldModifier="internal"
+                                     Margin="0,6,0,4" Content="插接箱" />
+                </UniformGrid>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

@@ -45,35 +45,62 @@ namespace UNCAD.UI
             if (bar == null) return "";
             var texts = new List<string>();
             for (int index = 0; index < bar.Children.Count; index++)
-                if (bar.Children[index] is Border frame
-                    && frame.Child is TextBlock label)
-                    texts.Add(label.Text);
+            {
+                if (bar.Children[index] is Border frame)
+                {
+                    if (frame.Child is TextBlock label)
+                        texts.Add(label.Text);
+                    else if (frame.Child is StackPanel stack)
+                    {
+                        TextBlock inner = stack.Children.OfType<TextBlock>().FirstOrDefault();
+                        if (inner != null) texts.Add(inner.Text);
+                    }
+                }
+            }
             return string.Join("|", texts);
         }
 
         private static Border CreateBadge(StatusBadge badge)
         {
             string kind = Kinds.Contains(badge.Kind) ? badge.Kind : "neutral";
-            Color foreground = kind == "success" ? Color.FromRgb(0x0F, 0x7B, 0x0F)
-                : kind == "caution" ? Color.FromRgb(0x9D, 0x5D, 0x00)
-                : kind == "critical" ? Color.FromRgb(0xC4, 0x2B, 0x1C)
-                : Color.FromRgb(0x60, 0x5E, 0x5C);
-            Color background = Color.FromArgb(0x1A, foreground.R, foreground.G,
-                foreground.B);
-            return new Border
+            string prefix = kind == "success" ? "UncadSuccess"
+                : kind == "caution" ? "UncadWarning"
+                : kind == "critical" ? "UncadDanger"
+                : "UncadNeutral";
+
+            var dot = new System.Windows.Shapes.Ellipse
             {
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(12, 4, 12, 4),
-                Margin = new Thickness(0, 0, 8, 6),
-                Background = new SolidColorBrush(background),
-                Child = new TextBlock
-                {
-                    Text = badge.Text,
-                    FontSize = 12,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(foreground)
-                }
+                Width = 6,
+                Height = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
             };
+            dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, prefix + "FgBrush");
+
+            var text = new TextBlock
+            {
+                Text = badge.Text,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            text.SetResourceReference(TextBlock.ForegroundProperty, prefix + "FgBrush");
+
+            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(dot);
+            content.Children.Add(text);
+
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 4, 12, 4),
+                Margin = new Thickness(0, 0, 8, 6),
+                BorderThickness = new Thickness(1),
+                Child = content
+            };
+            pill.SetResourceReference(Border.BackgroundProperty, prefix + "BgBrush");
+            pill.SetResourceReference(Border.BorderBrushProperty, prefix + "BorderBrush");
+            return pill;
         }
     }
 }

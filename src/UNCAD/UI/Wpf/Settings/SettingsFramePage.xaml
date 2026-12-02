@@ -3,168 +3,154 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:kit="clr-namespace:UNCAD.UI"
+             xmlns:controls="clr-namespace:UNCAD.UI.Controls"
              FontFamily="Microsoft YaHei UI, Segoe UI">
-    <!-- NavigationView 的 Frame 不继承窗口资源，设计令牌按页合并（2026-11-03）。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- Frame 资源黑洞（D-046 复盘）：页面必须自带 WPF-UI 字典，
-                     否则 ToggleSwitch/NumberBox 退化为兜底模板（蓝条/无微调按钮）。
-                     主题目前只在窗口构造时确定；若将来加运行时换肤，
-                     需同步刷新各页的 ThemesDictionary。 -->
                 <kit:FluentKit />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="28,20,36,32">
-        <StackPanel MaxWidth="920" HorizontalAlignment="Left">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,28,28">
+        <StackPanel MaxWidth="920" HorizontalAlignment="Stretch">
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="图框与排版" />
-            <TextBlock Margin="2,6,0,18" Style="{DynamicResource UncadCaption}"
-                       Text="图框内制图信息表（小表）六列写什么、清单标题、XLAYOUT 排版参数" />
+            <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
+                       Text="制图信息表六列模板、BOQ 顶部三行标题、XLAYOUT 排版间距与断口识别容差" />
 
             <!-- 卡1：制图信息表六列模板（D-057） -->
-            <ui:Card x:Name="InfoCard" x:FieldModifier="internal" Style="{DynamicResource UncadCard}">
-                <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="制图信息表（图框内的小表）" />
-                    <TextBlock Margin="0,4,0,10" Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
-                               Text="U1F / U1U 每次运行会写这六格。每一格可以写固定文字，也可以夹占位符，例如 (机台ID)、(楼层)、(U1F创建时间)、(U1U更新时间:yyyy-MM-dd)。留空 = 不改这一格——图框里现有的内容保留，可以直接在图框里手工改。" />
-                    <Grid Margin="0,0,0,4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="56" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="56" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-
-                        <TextBlock Grid.Row="0" Grid.Column="0" Style="{DynamicResource UncadFieldLabel}" Margin="0,8,10,0" Text="专业" />
-                        <ui:TextBox x:Name="InfoProfession" x:FieldModifier="internal" Grid.Row="0" Grid.Column="1"
-                                    Style="{DynamicResource UncadFieldBox}" Width="330" HorizontalAlignment="Left"
-                                    ToolTip="留空 = 不改图框里现有的内容" />
-                        <TextBlock Grid.Row="0" Grid.Column="2" Style="{DynamicResource UncadFieldLabel}" Margin="24,8,10,0" Text="楼层" />
-                        <ui:TextBox x:Name="InfoFloor" x:FieldModifier="internal" Grid.Row="0" Grid.Column="3"
-                                    Style="{DynamicResource UncadFieldBox}" Width="330" HorizontalAlignment="Left" />
-
-                        <TextBlock Grid.Row="1" Grid.Column="0" Style="{DynamicResource UncadFieldLabel}" Margin="0,8,10,0" Text="制图" />
-                        <ui:TextBox x:Name="InfoDrafter" x:FieldModifier="internal" Grid.Row="1" Grid.Column="1"
-                                    Style="{DynamicResource UncadFieldBox}" Width="330" HorizontalAlignment="Left"
-                                    ToolTip="留空 = 不改图框里现有的内容" />
-                        <TextBlock Grid.Row="1" Grid.Column="2" Style="{DynamicResource UncadFieldLabel}" Margin="24,8,10,0" Text="审核" />
-                        <ui:TextBox x:Name="InfoReviewer" x:FieldModifier="internal" Grid.Row="1" Grid.Column="3"
-                                    Style="{DynamicResource UncadFieldBox}" Width="330" HorizontalAlignment="Left"
-                                    ToolTip="留空 = 不改图框里现有的内容" />
-
-                        <TextBlock Grid.Row="2" Grid.Column="0" Style="{DynamicResource UncadFieldLabel}" Margin="0,8,10,0" Text="日期" />
-                        <ui:TextBox x:Name="InfoDate" x:FieldModifier="internal" Grid.Row="2" Grid.Column="1"
-                                    Style="{DynamicResource UncadFieldBox}" Width="330" HorizontalAlignment="Left" />
-                        <TextBlock Grid.Row="2" Grid.Column="2" Style="{DynamicResource UncadFieldLabel}" Margin="24,8,10,0" Text="版本" />
-                        <ui:TextBox x:Name="InfoVersion" x:FieldModifier="internal" Grid.Row="2" Grid.Column="3"
-                                    Style="{DynamicResource UncadFieldBox}" Width="330" HorizontalAlignment="Left"
-                                    ToolTip="留空 = 不改图框里现有的内容" />
-                    </Grid>
-
-                    <TextBlock Margin="0,8,0,4" Style="{DynamicResource UncadCaption}"
-                               Text="点占位符插到正在编辑的那一格（光标处）：" />
-                    <WrapPanel x:Name="PlaceholderBar" x:FieldModifier="internal" />
-                    <TextBlock x:Name="TemplatePreview" x:FieldModifier="internal" Margin="0,10,0,0"
-                               Style="{DynamicResource UncadCaption}" TextWrapping="Wrap" />
-                    <ui:Button x:Name="ResetTemplatesButton" x:FieldModifier="internal" Content="恢复默认"
-                               Margin="0,8,0,0" HorizontalAlignment="Left"
+            <controls:SettingGroup x:Name="InfoCard" x:FieldModifier="internal"
+                                   Title="制图信息表（图框内小表）"
+                                   Subtitle="U1F / U1U 写入这六格；留空表示保留图框内原有内容不覆盖"
+                                   Symbol="DocumentBulletList24"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <controls:SettingGroup.HeaderActions>
+                    <ui:Button x:Name="ResetTemplatesButton" x:FieldModifier="internal"
+                               Content="恢复默认" Icon="{ui:SymbolIcon ArrowReset24}"
                                ToolTip="楼层 = (楼层)、日期 = (日期)，其余留空（与 3.5.0 的行为一致）" />
-                </StackPanel>
-            </ui:Card>
+                </controls:SettingGroup.HeaderActions>
+                <StackPanel>
+                        <Grid Margin="6,4,6,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="52" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="68" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Style="{DynamicResource UncadFormLabel}" Text="专业" />
+                            <ui:TextBox x:Name="InfoProfession" x:FieldModifier="internal" Grid.Row="0" Grid.Column="1"
+                                        Margin="0,4,8,4" ToolTip="留空 = 不改图框里现有的内容" />
+                            <TextBlock Grid.Row="0" Grid.Column="2" Style="{DynamicResource UncadFormLabel}" Margin="16,0,10,0" Text="楼层" />
+                            <ui:TextBox x:Name="InfoFloor" x:FieldModifier="internal" Grid.Row="0" Grid.Column="3"
+                                        Margin="0,4,0,4" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Style="{DynamicResource UncadFormLabel}" Text="制图" />
+                            <ui:TextBox x:Name="InfoDrafter" x:FieldModifier="internal" Grid.Row="1" Grid.Column="1"
+                                        Margin="0,4,8,4" ToolTip="留空 = 不改图框里现有的内容" />
+                            <TextBlock Grid.Row="1" Grid.Column="2" Style="{DynamicResource UncadFormLabel}" Margin="16,0,10,0" Text="审核" />
+                            <ui:TextBox x:Name="InfoReviewer" x:FieldModifier="internal" Grid.Row="1" Grid.Column="3"
+                                        Margin="0,4,0,4" ToolTip="留空 = 不改图框里现有的内容" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Style="{DynamicResource UncadFormLabel}" Text="日期" />
+                            <ui:TextBox x:Name="InfoDate" x:FieldModifier="internal" Grid.Row="2" Grid.Column="1"
+                                        Margin="0,4,8,4" />
+                            <TextBlock Grid.Row="2" Grid.Column="2" Style="{DynamicResource UncadFormLabel}" Margin="16,0,10,0" Text="版本" />
+                            <ui:TextBox x:Name="InfoVersion" x:FieldModifier="internal" Grid.Row="2" Grid.Column="3"
+                                        Margin="0,4,0,4" ToolTip="留空 = 不改图框里现有的内容" />
+                        </Grid>
+
+                        <Border Style="{DynamicResource UncadSunkenPanel}" Margin="6,4,6,2" Padding="12,10">
+                            <StackPanel>
+                                <TextBlock Margin="0,0,0,6" Style="{DynamicResource UncadCaption}"
+                                           Text="点击占位符插入到当前编辑框的光标位置：" />
+                                <WrapPanel x:Name="PlaceholderBar" x:FieldModifier="internal" />
+                                <TextBlock x:Name="TemplatePreview" x:FieldModifier="internal"
+                                           Margin="0,8,0,0" Style="{DynamicResource UncadCaption}"
+                                           FontFamily="Cascadia Mono, Consolas" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+            </controls:SettingGroup>
 
             <!-- 卡2：清单标题（D-057） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="BOQ 表格顶部标题（第 1–3 行）"
+                                   Subtitle="留空沿用模板文字；支持占位符 (机台ID) (日期) (时间) (用户)"
+                                   Symbol="TableEdit24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="清单（BOQ）标题" />
-                    <TextBlock Margin="0,4,0,10" Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
-                               Text="生成的 [BOQ]&lt;机台ID&gt;.xlsx 顶部三行。留空 = 用清单模板里现有的文字（或你在清单文件里手改过的）。可用占位符：(机台ID) (日期) (时间) (用户)" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="72" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <TextBlock Grid.Row="0" Grid.Column="0" Style="{DynamicResource UncadFieldLabel}" Margin="0,8,10,0" Text="第 1 行" />
-                        <ui:TextBox x:Name="BoqTitle1" x:FieldModifier="internal" Grid.Row="0" Grid.Column="1"
-                                    Style="{DynamicResource UncadFieldBox}" Width="520" HorizontalAlignment="Left" />
-                        <TextBlock Grid.Row="1" Grid.Column="0" Style="{DynamicResource UncadFieldLabel}" Margin="0,8,10,0" Text="第 2 行" />
-                        <ui:TextBox x:Name="BoqTitle2" x:FieldModifier="internal" Grid.Row="1" Grid.Column="1"
-                                    Style="{DynamicResource UncadFieldBox}" Width="520" HorizontalAlignment="Left" />
-                        <TextBlock Grid.Row="2" Grid.Column="0" Style="{DynamicResource UncadFieldLabel}" Margin="0,8,10,0" Text="第 3 行" />
-                        <ui:TextBox x:Name="BoqTitle3" x:FieldModifier="internal" Grid.Row="2" Grid.Column="1"
-                                    Style="{DynamicResource UncadFieldBox}" Width="520" HorizontalAlignment="Left" />
-                    </Grid>
-                    <TextBlock x:Name="BoqTitlePreview" x:FieldModifier="internal" Margin="0,10,0,0"
-                               Style="{DynamicResource UncadCaption}" TextWrapping="Wrap" />
+                    <controls:SettingRow Title="第 1 行标题" Keywords="BOQ 标题 第一行">
+                        <ui:TextBox x:Name="BoqTitle1" x:FieldModifier="internal" Width="420" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="第 2 行标题" Keywords="BOQ 标题 第二行">
+                        <ui:TextBox x:Name="BoqTitle2" x:FieldModifier="internal" Width="420" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="第 3 行标题" Keywords="BOQ 标题 第三行" ShowDivider="False">
+                        <ui:TextBox x:Name="BoqTitle3" x:FieldModifier="internal" Width="420" />
+                    </controls:SettingRow>
+                    <Border Style="{DynamicResource UncadSunkenPanel}" Margin="6,4,6,2" Padding="12,8">
+                        <TextBlock x:Name="BoqTitlePreview" x:FieldModifier="internal"
+                                   Style="{DynamicResource UncadCaption}"
+                                   FontFamily="Cascadia Mono, Consolas" />
+                    </Border>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
             <!-- 卡3：XLAYOUT 排版参数（D-057） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
+            <controls:SettingGroup Title="图框自动排版（XLAYOUT）"
+                                   Subtitle="图纸单位；填错或越界时自动回落至系统默认常量"
+                                   Symbol="Grid24"
+                                   CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="图框排版（XLAYOUT）" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
-                               Text="图纸单位。默认值即旧版常量；填错或越界会自动回落到默认值。" />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="图框间距" />
-                            <ui:NumberBox x:Name="XLayoutSpacing" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="10000000" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Margin="0,0,16,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="机台标签字高" />
-                            <ui:NumberBox x:Name="XLayoutLabelTextHeight" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="1" Maximum="1000000" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2" Margin="0,0,0,12">
-                            <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="标签离图框距离" />
-                            <ui:NumberBox x:Name="XLayoutLabelDistance" x:FieldModifier="internal"
-                                          Style="{DynamicResource UncadNumberBox}"
-                                          Minimum="0" Maximum="100000000" />
-                        </StackPanel>
-                    </Grid>
-                    <StackPanel Margin="0,6,0,0">
-                        <ui:ToggleSwitch x:Name="XLayoutWarningMarker" x:FieldModifier="internal"
-                                         Style="{DynamicResource UncadToggle}" Margin="0"
-                                         Content="给重复 / 同名回路待确认的图框画黄色提示框" />
-                        <TextBlock Style="{DynamicResource UncadToggleHint}"
-                                   Text="关掉后只给机台标签上色，不在图框外画黄色方框。" />
-                    </StackPanel>
+                    <controls:SettingRow Title="图框间距"
+                                         Description="排版时相邻图框外边界的间隔距离"
+                                         Keywords="XLAYOUT 间距">
+                        <ui:NumberBox x:Name="XLayoutSpacing" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="10000000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="机台标签字高"
+                                         Description="行首机台号标注文字高度"
+                                         Keywords="XLAYOUT 字高 标签">
+                        <ui:NumberBox x:Name="XLayoutLabelTextHeight" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="1000000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="标签离图框距离"
+                                         Description="行首机台号标签与最左侧图框之间的水平偏移"
+                                         Keywords="XLAYOUT 标签 距离">
+                        <ui:NumberBox x:Name="XLayoutLabelDistance" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="100000000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="重复/待确认图框画黄色提示框"
+                                         Description="关闭后仅对机台标签上色，不在图框外围绘制黄色提示框"
+                                         Keywords="XLAYOUT 黄色 提示框 重复" ShowDivider="False">
+                        <ui:ToggleSwitch x:Name="XLayoutWarningMarker" x:FieldModifier="internal" />
+                    </controls:SettingRow>
                 </StackPanel>
-            </ui:Card>
+            </controls:SettingGroup>
 
             <!-- 卡4：线路识别（D-058） -->
-            <ui:Card Style="{DynamicResource UncadCard}">
-                <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadSectionTitle}" Text="线路识别（U1U 3D 预览 / 连通性）" />
-                    <TextBlock Margin="0,4,0,12" Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
-                               Text="图纸单位。两端都带毫米标、端点相距不超过该值的线段接成一条路线（看着连着、放大才看出有缝的断口）；没有毫米标的线段不参与。0 = 只用严格容差 1。预览底部会点名被接上的断口、没有毫米标的线段。" />
-                    <StackPanel Margin="0,0,0,12" Orientation="Horizontal">
-                        <TextBlock Style="{DynamicResource UncadFieldLabel}" VerticalAlignment="Center" Margin="0,0,10,0" Text="断口容差" />
-                        <ui:NumberBox x:Name="RouteGapTolerance" x:FieldModifier="internal"
-                                      Style="{DynamicResource UncadNumberBox}" Width="160"
-                                      Minimum="0" Maximum="500" />
-                    </StackPanel>
-                </StackPanel>
-            </ui:Card>
+            <controls:SettingGroup Title="线路识别与连通性（U1U 3D 预览）"
+                                   Subtitle="两端均带毫米标的线段在断口容差范围内接成一条路线（未标毫米线不参与）"
+                                   Symbol="Connected24"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <controls:SettingRow Title="断口连接容差"
+                                     Description="0 表示只使用严格端点容差 1.0；预览中会报告被容差接通的断口"
+                                     BadgeText="0–500" Keywords="断口 容差 连通性 3D"
+                                     ShowDivider="False">
+                    <ui:NumberBox x:Name="RouteGapTolerance" x:FieldModifier="internal" Width="200"
+                                  SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                  Minimum="0" Maximum="500" />
+                </controls:SettingRow>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>
