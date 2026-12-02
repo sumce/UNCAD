@@ -19,6 +19,13 @@ namespace UNCAD.Core.Fill
         public bool CatalogMatched { get; set; }
         // Every row, including a user-added row, must retain a fixed-catalog identity.
         public bool RequiresCatalogConfirmation => !CatalogMatched;
+        /// <summary>
+        /// D-060：本行是用户为「未匹配固定清单」的原始行确认的替代项。
+        /// <see cref="SubstitutionSource"/> 记住被替代的原始行身份，写盘时进
+        /// frameinfo_json 的 substitutions；U1U 重新规划出同一条未匹配行时沿用。
+        /// </summary>
+        public bool IsSubstitution { get; set; }
+        public string SubstitutionSource { get; set; } = "";
 
         public TableFillRow ToTableRow()
         {
@@ -146,7 +153,9 @@ namespace UNCAD.Core.Fill
                     Unit = item.Unit ?? "",
                     Quantity = item.Quantity ?? "",
                     Code = item.Code ?? "",
-                    CatalogMatched = item.CatalogMatched
+                    CatalogMatched = item.CatalogMatched,
+                    IsSubstitution = item.IsSubstitution,
+                    SubstitutionSource = item.SubstitutionSource ?? ""
                 });
             }
             return snapshot;
@@ -233,12 +242,15 @@ namespace UNCAD.Core.Fill
                 || string.IsNullOrWhiteSpace(catalogItem.Name))
                 throw new ArgumentException("固定清单项目缺少项目编码或名称。", nameof(catalogItem));
 
+            bool wasUnmatched = !item.CatalogMatched;
+            string source = FillCatalogSubstitution.SourceKey(item);
             item.Name = catalogItem.Name.Trim();
             item.Description = (catalogItem.Feature ?? "").Trim();
             item.Unit = (catalogItem.Unit ?? "").Trim();
             item.Code = catalogItem.Code.Trim();
             item.CatalogMatched = true;
             item.Included = true;
+            MarkSubstitution(item, source, wasUnmatched);
             if (item.Category == TableFillCategory.Cable)
             {
                 string model = (catalogItem.Alias ?? catalogItem.Spec ?? "").Trim();
@@ -252,6 +264,60 @@ namespace UNCAD.Core.Fill
                 // the hose row follow the newly confirmed catalog cable immediately.
                 SetCableModel(model, catalog, catalogItem);
             }
+        }
+
+        /// <summary>
+        /// D-060：原本未匹配的行被选了固定清单项目 = 一条替代，记住被替代的原始
+        /// 身份，写盘时随之落 frameinfo_json。原本就匹配的行换成别的项目不算替代。
+        /// </summary>
+        private static void MarkSubstitution(FillReviewItem item, string source,
+            bool wasUnmatched)
+        {
+            if (!wasUnmatched) return;
+            item.IsSubstitution = true;
+            item.SubstitutionSource = source;
+        }
+
+        /// <summary>
+        /// 把电缆行指定为设备接地行（固定清单 8.5「设备接地独立连接」）。规划器只在
+        /// 电缆型号本身是裸单芯（1*16 等）时走接地规则；这里补的是它管不到的情形——
+        /// 台账没填电缆型号（或型号清单里没有）的回路，用户在待选页里把这条电缆行
+        /// 指定为接地。指定记为替代项随 frameinfo_json 落盘，U1U 沿用（D-060）。
+        /// 8.5 没有类别，不走 <see cref="ReplaceWithCatalogItem"/> 的类别口径；行的
+        /// 类别仍是电缆——电缆米数、预留和长度输入都还认这一行。返回 false =
+        /// <paramref name="grounding"/> 不是清单里的 8.5。
+        /// </summary>
+        internal bool TryApplyGroundingCable(FillReviewItem item, ListItem grounding)
+        {
+            if (item == null || !TableFillPlanner.IsGroundingCatalogItem(grounding)) return false;
+            // 行上已带着替代标记（先前为别的项目选过替代）时沿用最初的原始身份：
+            // U1U 重新规划出的正是那条原始行。
+            string source = item.IsSubstitution
+                && !string.IsNullOrWhiteSpace(item.SubstitutionSource)
+                ? item.SubstitutionSource : FillCatalogSubstitution.SourceKey(item);
+            ApplyGrounding(item, grounding);
+            // 不论原先是否匹配都记：原本自然匹配的电缆行被改成接地，U1U 重新规划出
+            // 的还是那条匹配行，要靠这条记录才知道用户已把它指定为接地。
+            item.IsSubstitution = true;
+            item.SubstitutionSource = source;
+            return true;
+        }
+
+        private void ApplyGrounding(FillReviewItem cable, ListItem grounding)
+        {
+            cable.Name = string.IsNullOrWhiteSpace(grounding.Name)
+                ? "设备接地独立连接" : grounding.Name.Trim();
+            cable.Description = string.IsNullOrWhiteSpace(grounding.Feature)
+                ? "1.名称:设备独立接地连接" : grounding.Feature.Trim();
+            cable.Unit = string.IsNullOrWhiteSpace(grounding.Unit) ? "m" : grounding.Unit.Trim();
+            cable.Code = grounding.Code.Trim();
+            cable.CatalogMatched = true;
+            cable.Included = true;
+            BoqCableModel = cable.Name;
+            // 接地线没有软管：随原电缆型号推出来的软管行一并撤掉。
+            Machine.Dia = "";
+            FillReviewItem flexible = FlexibleConduitItem();
+            if (flexible != null) RemoveItem(flexible);
         }
 
         public bool RemoveItem(FillReviewItem item)
@@ -284,6 +350,8 @@ namespace UNCAD.Core.Fill
             if (cable == null) return;
 
             ListItem matched = explicitMatch ?? catalog?.FindCable(value);
+            bool wasUnmatched = !cable.CatalogMatched;
+            string source = FillCatalogSubstitution.SourceKey(cable);
             cable.Name = string.IsNullOrWhiteSpace(matched?.Name)
                 ? "电缆" : matched.Name;
             cable.Description = string.IsNullOrWhiteSpace(matched?.Feature)
@@ -295,6 +363,7 @@ namespace UNCAD.Core.Fill
             cable.Code = matched?.Code ?? "";
             cable.CatalogMatched = matched != null;
             cable.Included = matched != null;
+            MarkSubstitution(cable, source, wasUnmatched && matched != null);
 
             // The fixed hose map is keyed by the confirmed cable alias/core model.  When
             // the cable was unknown, the initial plan has no hose row; after a user picks
@@ -393,6 +462,9 @@ namespace UNCAD.Core.Fill
             flexible.CatalogMatched = planned.CatalogMatched;
             flexible.Quantity = quantity;
             flexible.Included = planned.CatalogMatched;
+            // 直径变了就是另一条原始行：按旧直径确认的替代不能挂到新直径上。
+            flexible.IsSubstitution = false;
+            flexible.SubstitutionSource = "";
             return flexible;
         }
 

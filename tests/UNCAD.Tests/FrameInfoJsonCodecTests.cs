@@ -68,7 +68,7 @@ namespace UNCAD.Tests
             Assert.Equal(new[]
             {
                 "cable", "changes", "downstream", "drawing", "identity", "meta",
-                "schemaVersion", "upstream"
+                "schemaVersion", "substitutions", "upstream"
             }, root.Keys.Cast<string>().OrderBy(key => key).ToArray());
             Assert.Equal("2", root["schemaVersion"]);
 
@@ -85,6 +85,9 @@ namespace UNCAD.Tests
                 "filledUtc", "lastCommand");
             var changes = Assert.IsAssignableFrom<IEnumerable>(root["changes"]);
             Assert.Empty(changes);
+            // D-060：全类别替代项必出（空列表 = 没有替代/老图）。
+            var substitutions = Assert.IsAssignableFrom<IEnumerable>(root["substitutions"]);
+            Assert.Empty(substitutions);
         }
 
         [Fact]

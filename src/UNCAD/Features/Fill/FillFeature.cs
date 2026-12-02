@@ -231,6 +231,9 @@ namespace UNCAD.Features.Fill
             // cable can still create the correctly mapped hose row.
             if (!FillRuanguanStage.Apply(ctx, selection, plan.Review, catalog,
                     options.Planning, updateMode)) return;
+            // 沿用了手填软管直径、且软管行仍在（图框没有 Ruanguan 块时上面已移除）才说明。
+            if (plan.RestoredHoseDiameter && plan.Review.FlexibleConduitItem() != null)
+                FillPlanningStage.WriteRestoredHoseDiameter(ctx, plan.Review);
             bool hoseWasMissingBeforeReview = plan.Review.FlexibleConduitItem() == null;
 
             // 阶段5：用户修改、增加、删除或取消清单项；异常型号必须明确确认。

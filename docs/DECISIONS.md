@@ -4,6 +4,78 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-060: U1U Reuses What Was Confirmed In U1F — BOQ Substitutes Of Every Category, Typed Hose Diameter (2026-11-29)
+
+- Status: accepted (user report 2026-11-29: "U1F 已经选好找不到的清单代替项，
+  U1U 执行的时候还让我选，这不是多此一举吗"; decides the `substitutions[]`
+  half of the clause D-052 left open)
+- Problem: D-016 says a confirmed fixed-catalog replacement is persisted in
+  `frameinfo_json`, but only two categories ever were — the cable
+  (`cable.boq`) and the bus plug box (`cable.busPlugBoxCode`, D-015). A
+  substitute picked in U1F for an unmatched rigid-conduit, hose, outlet,
+  breaker or panel row lived only in the written table; the next U1U
+  re-planned the row as unmatched again and asked for it once more (the
+  review window's "找不到对应型号…请从固定清单中选择" in single-frame U1U,
+  the batch selection window in batch U1U).
+- Decision:
+  1. **Every confirmed substitute is persisted.** When the user maps a row
+     that the planner produced as unmatched onto a fixed-catalog item — in the
+     U1F/U1U review window, the single-frame cable prompt, or the batch
+     selection window — the frame record stores it as a substitution:
+     category + the unmatched row's original name/description (they carry the
+     unmatched spec, model or rating) → catalog code. The v2 JSON gains a
+     top-level `substitutions` array of `{category, from, code}`; it is
+     always emitted (empty when none), capped at 12 entries, and trimmed
+     after the history when the payload would exceed its length limit (the
+     frame falls back to asking again — never a failed write). The bus plug
+     box is not duplicated here: it keeps its dedicated `cable.busPlugBoxCode`
+     field and its stricter D-015 restore (unchanged upstream type and supply
+     detail). The cable keeps `cable.boq`; a cable row that is still unmatched
+     after the existing table/record lookups is restored from its substitution
+     like any other row.
+  2. **U1U restores before it asks.** Both U1U paths (single-frame planning
+     and batch preflight) restore substitutions from the frame's own record
+     before any picker opens; only rows that are still unmatched afterwards
+     reach the review window or the batch selection window. A restore applies
+     only when the record belongs to this machine and circuit (the bus plug
+     box guard), the re-planned row is unmatched with the same category and
+     the same original name/description, and the saved code still resolves to
+     a catalog item of that category. What was reused is written to the
+     command line and, in batch, to the machine's result note.
+  3. **U1F is unchanged.** U1F is redefine mode (D-052 appendix 7): it never
+     restores and starts from an empty substitution list. A copied frame's
+     foreign JSON is rejected before this step, so a copy never inherits the
+     source frame's substitutes.
+  4. **A typed hose diameter survives U1U.** Same family, found in the audit
+     that followed: when the cable has no hose-diameter mapping, a diameter
+     the user typed in the U1F review window was written to the record
+     (`drawing.hoseDiameter`) and the Ruanguan block but never read back.
+     U1U re-planned with an empty diameter and dropped the hose row
+     (silently in batch). U1U now reuses the recorded diameter when — and
+     only when — the mapping yields none (`FlexibleConduitCableMap.TryRestoreDiameter`);
+     the mapping always wins, the record must belong to this machine and
+     circuit, hose auto-fill being off means no hose row as before, and the
+     reuse is named on the command line (and in the batch result note) only
+     after the Ruanguan length sync confirms the hose row stays. D-005 asked
+     for exactly this ("preserve user-selected … instead of asking again on
+     every run").
+  5. **Not covered here.** Replacing a row the planner had already matched,
+     and rows added through "手动添加", stay session-only (the `lastRun`
+     snapshot remains deferred, see `docs/KNOWN-ISSUES.md`). A hose diameter
+     typed in U1F *over* a mapped diameter is not carried into U1U either:
+     the record cannot tell a typed value from a derived one, so the map wins
+     whenever it yields a diameter.
+- Consequence: do not reintroduce a category whitelist for substitution
+  persistence; do not route the bus plug box through the generic restore
+  (that would bypass D-015's stricter guard); do not let U1U drop a hose row
+  whose diameter the user typed in U1F, and do not prefer the recorded
+  diameter over the cable map; do not restore from another
+  machine's/circuit's record or
+  across a changed spec (ask again instead — never guess); do not treat a
+  code that no longer resolves, or resolves to another category, as valid.
+  Frames last written before this decision carry no substitutions and are
+  asked once more on their first U1U.
+
 ## D-059: Preview Redesign — Floor Planes Only, WebV Removed, Run Totals, U1UL Position Match (2026-11-25)
 
 - Status: accepted (user instruction 2026-11-25)
@@ -1444,6 +1516,9 @@ rewrite an existing entry.
   the old-handle-gone check (that would reintroduce same-frame-copy
   inheritance). Full-catalog persistence (`substitutions[]`, `lastRun`
   snapshot) was proposed and deferred — decide separately before implementing.
+- Amendment (2026-11-29, D-060): the deferred `substitutions[]` is accepted —
+  a substitute confirmed for an unmatched row of any category is persisted in
+  `frameinfo_json` and reused by U1U; the `lastRun` snapshot stays deferred.
 
   Appendix 7 (2026-11-15, 3.2.0.4 — user's explicit U1F/U1U split): **U1F is
   redefine-mode.** Step 1 wipes every piece of old frame info unconditionally

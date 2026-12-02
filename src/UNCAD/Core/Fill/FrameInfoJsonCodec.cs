@@ -18,27 +18,33 @@ namespace UNCAD.Core.Fill
     ///  "downstream":{"axis","floor"},
     ///  "cable":{"original","boq","busPlugBoxCode","measuredM","panelReserveMm",
     ///           "deviceReserveMm","totalM"},
+    ///  "substitutions":[{"category","from","code"}],
     ///  "drawing":{"detail","seq","hoseDiameter"},
     ///  "meta":{"updatedUtc","updatedBy","frameHandle","filledUtc","lastCommand"},
     ///  "changes":[{"ts","cmd","field","from","to"}]}
     /// </c>
     /// Every key is always emitted (empty strings instead of nulls), the history is
-    /// capped at <see cref="MaxChanges"/> newest entries, and the payload length is
+    /// capped at <see cref="MaxChanges"/> newest entries, the BOQ substitutions
+    /// (D-060) at <see cref="MaxSubstitutions"/>, and the payload length is
     /// bounded by <see cref="MaxPayloadLength"/> characters: oldest history entries
-    /// are dropped first; if the document is still too long an
+    /// are dropped first, then the newest substitutions (the frame falls back to
+    /// asking again for those rows); if the document is still too long an
     /// <see cref="InvalidDataException"/> is thrown instead of writing an oversized
     /// attribute (the old v1 history grew to 23 KB).
     /// </para>
     /// <para>
     /// <see cref="Parse"/> also accepts legacy v1 flat payloads (including the old
     /// <c>timestampUtc/command/before/after/note</c> change keys) so existing
-    /// drawings can be migrated on the next U1F/U1U write.
+    /// drawings can be migrated on the next U1F/U1U write. v2 payloads written
+    /// before D-060 simply carry no <c>substitutions</c> key (read as empty), and
+    /// older plug-in builds ignore the key.
     /// </para>
     /// </summary>
     public static class FrameInfoJsonCodec
     {
         public const string CurrentSchemaVersion = "2";
         public const int MaxChanges = 20;
+        public const int MaxSubstitutions = 12;
         public const int MaxPayloadLength = 6000;
 
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
@@ -53,21 +59,34 @@ namespace UNCAD.Core.Fill
                 .ToList();
             if (changes.Count > MaxChanges)
                 changes = changes.Skip(changes.Count - MaxChanges).ToList();
+            List<FrameInfoJsonSubstitution> substitutions = (record.Substitutions
+                    ?? new List<FrameInfoJsonSubstitution>())
+                .Where(substitution => substitution != null)
+                .Take(MaxSubstitutions)
+                .ToList();
 
-            // Trim the oldest history entries until the payload fits. The non-history
-            // fields are fixed; if they alone exceed the limit, fail loudly.
+            // Trim the oldest history entries until the payload fits, then the newest
+            // substitutions. The remaining fields are fixed; if they alone exceed the
+            // limit, fail loudly.
             while (true)
             {
-                string payload = Json.Serialize(BuildPayload(record, changes));
+                string payload = Json.Serialize(BuildPayload(record, changes,
+                    substitutions));
                 if (payload.Length <= MaxPayloadLength) return payload;
-                if (changes.Count == 0)
+                if (changes.Count > 0)
                 {
-                    throw new InvalidDataException(
-                        "frameinfo_json v2 序列化后长度为 " + payload.Length
-                        + " 字符，超过 " + MaxPayloadLength
-                        + " 字符上限；请精简超长字段后重试。");
+                    changes.RemoveAt(0);
+                    continue;
                 }
-                changes.RemoveAt(0);
+                if (substitutions.Count > 0)
+                {
+                    substitutions.RemoveAt(substitutions.Count - 1);
+                    continue;
+                }
+                throw new InvalidDataException(
+                    "frameinfo_json v2 序列化后长度为 " + payload.Length
+                    + " 字符，超过 " + MaxPayloadLength
+                    + " 字符上限；请精简超长字段后重试。");
             }
         }
 
@@ -90,7 +109,8 @@ namespace UNCAD.Core.Fill
         // ------------------------------------------------------------------ v2 build
 
         private static Dictionary<string, object> BuildPayload(
-            FrameInfoJsonRecord record, List<FrameInfoJsonChange> changes)
+            FrameInfoJsonRecord record, List<FrameInfoJsonChange> changes,
+            List<FrameInfoJsonSubstitution> substitutions)
         {
             return new Dictionary<string, object>(StringComparer.Ordinal)
             {
@@ -116,6 +136,10 @@ namespace UNCAD.Core.Fill
                     ("panelReserveMm", Text(record.PanelReserveMm)),
                     ("deviceReserveMm", Text(record.DeviceReserveMm)),
                     ("totalM", Text(record.TotalCableM))),
+                ["substitutions"] = substitutions.Select(substitution => Section(
+                    ("category", Text(substitution.Category)),
+                    ("from", Text(substitution.Source)),
+                    ("code", Text(substitution.Code)))).ToList(),
                 ["drawing"] = Section(
                     ("detail", Text(record.Detail)),
                     ("seq", Text(record.Seq)),
@@ -195,8 +219,33 @@ namespace UNCAD.Core.Fill
                 FilledUtc = Get(meta, "filledUtc"),
                 LastCommand = Get(meta, "lastCommand")
             };
+            ReadSubstitutions(root, record);
             ReadChanges(root, record);
             return record;
+        }
+
+        /// <summary>D-060：substitutions 数组。老 v2 载荷没有该键 → 空列表；残缺条目
+        /// （类别、原始身份或清单编码为空）不是替代项，跳过。</summary>
+        private static void ReadSubstitutions(IDictionary<string, object> root,
+            FrameInfoJsonRecord record)
+        {
+            if (!(Raw(root, "substitutions") is IEnumerable entries)) return;
+            foreach (object raw in entries)
+            {
+                if (!(raw is IDictionary<string, object> item)) continue;
+                var substitution = new FrameInfoJsonSubstitution
+                {
+                    Category = Get(item, "category"),
+                    Source = Get(item, "from"),
+                    Code = Get(item, "code")
+                };
+                // 没有清单编码就无从沿用；也不让空编码去查清单（FindByCode("") 在
+                // 带无编码行的清单里会撞上一行，ReplaceWithCatalogItem 随即抛异常）。
+                if (string.IsNullOrWhiteSpace(substitution.Category)
+                    || string.IsNullOrWhiteSpace(substitution.Source)
+                    || string.IsNullOrWhiteSpace(substitution.Code)) continue;
+                record.Substitutions.Add(substitution);
+            }
         }
 
         /// <summary>Legacy v1 flat payload (pre-v2 drawings must remain readable).</summary>

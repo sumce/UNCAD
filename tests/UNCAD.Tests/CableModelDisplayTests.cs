@@ -44,6 +44,8 @@ namespace UNCAD.Tests
         [InlineData("1*16")]                              // 设备接地专用接地线
         [InlineData("ZB-YJVR-1*16")]
         [InlineData("1*16mm2")]
+        [InlineData("1*6")]                               // 任何裸单芯截面都是接地线
+        [InlineData("BVR-1*6")]
         public void WithTypePrefix_LeavesGroundingCableUnchanged(string model)
         {
             Assert.Equal(model, CableModelDisplay.WithTypePrefix(model));

@@ -290,6 +290,7 @@ namespace UNCAD.Tests
         [InlineData("3*70+1*35", "ZB-YJV-3*70+1*35")]
         [InlineData("3*2.5", "ZB-YJVR-3*2.5")]
         [InlineData("1*16", "1*16")]                      // 接地线不补前缀
+        [InlineData("1*6", "1*6")]                        // 任何裸单芯截面都是接地线
         public void BuildValues_PrependsCableTypePrefix(string workbookCable, string expected)
         {
             var row = Row();

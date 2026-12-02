@@ -151,6 +151,17 @@ namespace UNCAD.Features.Fill
                 return;
             }
 
+            // 单芯接地线（1*N）由规划器固定映射到 8.5「设备接地独立连接」，不是
+            // “未匹配”——上面几路查的都是电缆型号，查不到是正常的，不打假警告。
+            if (TableFillPlanner.IsGroundingCableModel(originalModel)) return;
+            // 记录里存着这条电缆行的替代/接地指定时，规划阶段会按记录沿用
+            // （FillCatalogSubstitution.Restore），同样不打“暂未匹配”的假警告。
+            if (frameInfo?.Substitutions != null && frameInfo.Substitutions.Any(
+                    substitution => substitution != null
+                        && string.Equals(substitution.Category,
+                            nameof(TableFillCategory.Cable), StringComparison.Ordinal)))
+                return;
+
             string tableValue = tableModel.Length > 0 ? tableModel
                 : tableFeature.Length > 0 ? tableFeature : "未读取到";
             ctx.Write("\n[U1U] 电缆型号暂未匹配固定清单：原始型号“" + originalModel

@@ -5,7 +5,27 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.8.0.13` (2026-11-27; 3.8.0.13 fixes
+- Current local source version: `3.8.0.14` (2026-11-29; 3.8.0.14 makes U1U
+  reuse what was confirmed in U1F (D-060): every fixed-catalog substitute
+  picked for an unmatched row — any category except the bus plug box, which
+  keeps its dedicated stricter rule — is persisted in `frameinfo_json`
+  (`substitutions[]`) and restored by single-frame and batch U1U before any
+  picker opens; a hose diameter typed in U1F survives U1U when the cable has
+  no hose-diameter mapping; batch U1U no longer re-adopts a dropped foreign
+  machine's device reserve from `CABLE_INFO`; a bare single-core cable
+  (`1*N`, e.g. `1*6`, `BVR-1*6`) is the equipment grounding wire and maps to
+  item 8.5 like `1*16` always did — the rule used to recognise `1*16` only,
+  so other cross-sections fell to "not found" and 8.5 cannot be picked
+  manually. When the ledger row has no cable model at all (field report:
+  the grounding circuit of one machine), the cable row's picker — the
+  review window and the batch selection window — now lists item 8.5, and
+  choosing it designates the row as the equipment grounding connection;
+  the designation is stored as a substitution and reused by U1U. It was
+  packaged with
+  `release.ps1 -PackageOnly` on a machine without AutoCAD, so the full test
+  gate's AutoCAD-runtime case, PERF_SMOKE and MIGRATION_SELFTEST were not
+  run — rerun `.\release.ps1 -NoRestore` on the AutoCAD machine before
+  publishing; 3.8.0.13 fixes
   cross-file copied-frame JSON rebind: `HandleAliveInDatabase` now returns
   false when `TryGetObjectId` finds no handle or when an identically numbered
   frame handle in another drawing clearly belongs to a different machine/
@@ -36,10 +56,13 @@ shorter than the historical release notes.
   preview page camera fits the route, labels avoid each other, single bold cable,
   coordinate lattice at every grid intersection, endpoint axis chips at grid
   corners),
-  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.13.zip` (6,584,019 bytes,
+  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.14.zip` (6,564,796 bytes,
   SHA-256
-  `4A277B43B25567107B84EC9DABFF067445F9C2A70DAA85E071F40B05D9F59681`), tagged
-  as `v3.8.0.13`. The previous tagged release is
+  `5C92E5AB27EBD6D8AE4E924C08AE6159167CFFE9C6A63EE640E01E159397796E`); the
+  release commit and tag `v3.8.0.14` are still pending. The previous tagged
+  release is `v3.8.0.13` (cross-file copied-frame JSON rebind; package
+  SHA-256
+  `4A277B43B25567107B84EC9DABFF067445F9C2A70DAA85E071F40B05D9F59681`),
   `v3.8.0.12` (commit `2d399fe`; MText/inheritance/Xmerge fixes; SHA-256
   `728A864E631C8018263513F1C4A341C796F0236301C85CD3FE73B291192C3338`),
   `v3.8.0.11` (commit `e11c7f0`; copied-frame same-name-circuit patch; SHA-256
@@ -50,11 +73,11 @@ shorter than the historical release notes.
   before that `v3.8.0.9` (structure/CI cleanup; CI asset SHA-256
   `6852A16D28A03C7F353DC405B5068E641317B72CD63E3D6F39C924B01C00226B`).
   Package/bundle `UNCAD.dll` SHA-256 is
-  `C1A42AB2E5890E4AC2F252AD1EC2E4D5873B545B027F3E50D5889302C4A59517`; the
+  `F6CB3046467D978EC838EE33F4D363AA7401CD57BA2564C340D15409D9CB5043`; the
   development machine's installed copy remains 3.8.0.8 until
   `installer.ps1 -Mode InstallUser` (AutoCAD must be closed). The previous
-  local tagged release is `3.8.0.12` (tag `v3.8.0.12`); before that
-  `3.8.0.11` (tag `v3.8.0.11`), `3.8.0.10` (tag `v3.8.0.10`; true-white
+  local tagged release is `3.8.0.13` (tag `v3.8.0.13`); before that
+  `3.8.0.12` (tag `v3.8.0.12`), `3.8.0.11` (tag `v3.8.0.11`), `3.8.0.10` (tag `v3.8.0.10`; true-white
   plot fix), `3.8.0.9` (tag `v3.8.0.9`; structure/CI cleanup), `3.8.0.0`
   (tag `v3.8.0`, commit `7157aa1`; D-059 preview redesign), then `3.7.0.0`
   (tag `v3.7.0`, commit `5a9b81a`).
@@ -192,10 +215,21 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
   frame block's own `FRAMEINFO` attribute (D-040); the standalone
   `frameinfo_json` block and legacy inline attributes stay as read-only legacy
   sources. Schema v2 is the
-  nested `identity/upstream/downstream/cable/drawing/meta/changes` document;
+  nested `identity/upstream/downstream/cable/substitutions/drawing/meta/changes` document;
   history is capped and the payload has a hard length limit, so a write never
   persists truncated/invalid JSON. Legacy v1 payloads remain readable for
-  migration. It is preferred over guessing from labels.
+  migration. It is preferred over guessing from labels. `substitutions[]`
+  (D-060) stores the fixed-catalog substitute the user confirmed for a row
+  the planner produced as unmatched, for every category except the bus plug
+  box (which keeps its dedicated `cable.busPlugBoxCode` field and stricter
+  D-015 restore): category + the unmatched
+  row's original name/description → code. U1U (single-frame and batch)
+  restores them from the frame's own record before any picker opens and
+  names what it reused; a changed spec, another machine's/circuit's record,
+  or a code that no longer resolves to that category is asked again, never
+  guessed. U1F is redefine mode and starts from an empty list. Likewise a
+  hose diameter the user typed in U1F (`drawing.hoseDiameter`) is reused by
+  U1U when the cable has no hose-diameter mapping (the map always wins).
 - Old frames and `xframe`/`xframe_v2` are supported. `XFrameTemplate.dwg`
   contains `FRAME_20261119`; legacy frames, including `FRAME_20261102`, migrate
   on the next U1F/U1U write. Matching attribute values are preserved, new

@@ -200,6 +200,11 @@ namespace UNCAD.Features.Fill
                 notes.Add(guardNote);
                 Log.Info("[U1U] " + prefix + guardNote);
             }
+            // 守卫刚丢弃了别机记录（幽灵残留）：CABLE_INFO 与那份记录同源，同属别机
+            // ——下面「JSON 无预留 → 从 CABLE_INFO 恢复」不得把它从暗道救回。单框链
+            // 是先恢复后过守卫，天然无此问题；批量链顺序相反，此前别机的设备内预留
+            // 会以本机台名义静默落盘（结果窗刚说“已丢弃”，实际却采用了）。
+            bool guardDroppedRecord = previousRecord == null && guardNote.Length > 0;
             // 现场需求（2026-11-02）：JSON 没有设备内预留记录时，默认采用图框
             // CABLE_INFO 文本里已有的「数值（设备内）」——不询问用户；恢复值
             // 写回记录，后续不重复恢复并随 JSON 持久化。
@@ -207,7 +212,7 @@ namespace UNCAD.Features.Fill
             // 外来 JSON（= 本框元数据是复制来的）时，CABLE_INFO 同源同样不可信，
             // 一并跳过恢复，设备内预留交用户重新确认（否则复制框 U1U 会静默
             // 继承源机台的设备预留）。
-            if (foreignJsonNote.Length == 0
+            if (foreignJsonNote.Length == 0 && !guardDroppedRecord
                 && (previousRecord == null
                     || string.IsNullOrWhiteSpace(previousRecord.DeviceReserveMm)))
             {
@@ -378,6 +383,19 @@ namespace UNCAD.Features.Fill
             if (reserve != null) FillFeature.InitializeReserveReview(review, reserve);
             FillFeature.SyncCableReserveTotal(reserve, review.CableMeters);
             review.RestoreBusPlugBoxChoice(previousRecord, workbook.Catalog);
+            // 电缆没有软管直径映射时，沿用记录里手填的软管直径（先于替代项沿用，
+            // 恢复出来的软管行若未匹配还要在同一次里对上它的替代项）。
+            bool restoredHoseDiameter = FillPlanningStage.RestoreHoseDiameter(review,
+                previousRecord, workbook.Catalog, options.Planning);
+            // D-060：其余类别（线管/软管/插座/断路器/电盘…）的替代项同样沿用
+            // ——沿用后仍未匹配的行才进下面的批量选择窗；沿用情况进结果窗备注。
+            List<FillReviewItem> restoredSubstitutions = FillPlanningStage
+                .WriteRestoredSubstitutions(ctx, review, previousRecord,
+                    workbook.Catalog);
+            if (restoredSubstitutions.Count > 0)
+                notes.Add("清单替代项已按此前确认沿用（"
+                    + FillCatalogSubstitution.Describe(restoredSubstitutions)
+                    + "），无需再次选择。");
             try
             {
                 if (!FillFeature.ApplyRuanguanLength(ctx, selection, review,
@@ -391,6 +409,14 @@ namespace UNCAD.Features.Fill
             {
                 errors.Add(prefix + ex.Message);
                 return;
+            }
+            // 软管长度同步之后软管行仍在，才说明沿用了手填直径（图框没有 Ruanguan
+            // 块时上面已把软管行移除）。
+            if (restoredHoseDiameter && review.FlexibleConduitItem() != null)
+            {
+                FillPlanningStage.WriteRestoredHoseDiameter(ctx, review);
+                notes.Add("电缆没有软管直径映射，软管直径已按此前确认沿用（DN"
+                    + review.Machine.Dia + "）。");
             }
             bool hoseWasMissingBeforeCableChoice = review.FlexibleConduitItem() == null;
             // D-052-A：全类别收集——每一个未匹配固定清单的清单项都进批量选择窗。

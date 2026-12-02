@@ -37,6 +37,13 @@ namespace UNCAD.Features.Fill
                         if (!picker.Selections.TryGetValue(assignment.RequestKey,
                                 out ListItem selected))
                             continue;
+                        if (TableFillPlanner.IsGroundingCatalogItem(selected))
+                        {
+                            // 指定为设备接地（8.5，没有类别）：整行换成接地行，原软管行
+                            // 随之撤掉，不算“电缆被替换出软管行”的那种情形。
+                            plan.Review.TryApplyGroundingCable(assignment.Item, selected);
+                            continue;
+                        }
                         plan.Review.ReplaceWithCatalogItem(assignment.Item, selected,
                             workbook.Catalog);
                         cableReplacementPlans.Add(plan);

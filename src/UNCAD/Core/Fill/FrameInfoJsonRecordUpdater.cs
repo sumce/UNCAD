@@ -11,6 +11,7 @@ namespace UNCAD.Core.Fill
         private static readonly string[] TrackedFields =
         {
             "MachineId", "DeviceName", "Region", "OriginalCableModel", "BoqCableModel", "BoqBusPlugBoxCode",
+            "Substitutions",
             "Fr", "Detail", "Seq", "HoseDiameter", "Next", "UpstreamAxis",
             "DownstreamAxis", "DeviceFloor", "PanelFloor", "FacilitySwitch",
             "MeasuredCableM", "PanelReserveMm", "DeviceReserveMm", "TotalCableM"
@@ -47,6 +48,13 @@ namespace UNCAD.Core.Fill
                 BoqBusPlugBoxCode = review == null ? previous.BoqBusPlugBoxCode
                     : busPlugBox?.CatalogMatched == true && busPlugBox.Included
                         ? busPlugBox.Code : "",
+                // D-060：全类别替代项以本次确认的清单为准（U1F 重定义 = 从头建立；
+                // U1U 里沿用回来的替代项带着标记，原样续写）；没有 review 时保留旧值。
+                Substitutions = review == null
+                    ? (previous.Substitutions ?? new List<FrameInfoJsonSubstitution>())
+                        .Where(substitution => substitution != null)
+                        .Select(CloneSubstitution).ToList()
+                    : FillCatalogSubstitution.FromReview(review),
                 Fr = machine.Fr ?? "",
                 Detail = machine.Detail ?? "",
                 Seq = machine.Seq ?? "",
@@ -124,6 +132,15 @@ namespace UNCAD.Core.Fill
                 Note = change?.Note ?? ""
             };
 
+        private static FrameInfoJsonSubstitution CloneSubstitution(
+            FrameInfoJsonSubstitution substitution)
+            => new FrameInfoJsonSubstitution
+            {
+                Category = substitution.Category ?? "",
+                Source = substitution.Source ?? "",
+                Code = substitution.Code ?? ""
+            };
+
         private static void AddChange(FrameInfoJsonRecord before,
             FrameInfoJsonRecord after, string field, string command)
         {
@@ -156,6 +173,7 @@ namespace UNCAD.Core.Fill
                 case "OriginalCableModel": return record.OriginalCableModel ?? "";
                 case "BoqCableModel": return record.BoqCableModel ?? "";
                 case "BoqBusPlugBoxCode": return record.BoqBusPlugBoxCode ?? "";
+                case "Substitutions": return DescribeSubstitutions(record);
                 case "Fr": return record.Fr ?? "";
                 case "Detail": return record.Detail ?? "";
                 case "Seq": return record.Seq ?? "";
@@ -173,6 +191,23 @@ namespace UNCAD.Core.Fill
                 case "LastModifiedUser": return record.LastModifiedUser ?? "";
                 default: return "";
             }
+        }
+
+        /// <summary>替代项的人读形式（「线管 3.9；软管 3.8」），进变更历史/对比窗。</summary>
+        private static string DescribeSubstitutions(FrameInfoJsonRecord record)
+        {
+            if (record == null) return "";
+            return string.Join("；", (record.Substitutions
+                    ?? new List<FrameInfoJsonSubstitution>())
+                .Where(substitution => substitution != null)
+                .Select(substitution => CategoryLabel(substitution.Category) + " "
+                    + (substitution.Code ?? "").Trim()));
+        }
+
+        private static string CategoryLabel(string category)
+        {
+            return Enum.TryParse<TableFillCategory>(category, out TableFillCategory parsed)
+                ? FillReviewData.CategoryName(parsed) : (category ?? "");
         }
 
         private static string FormatDouble(double value)

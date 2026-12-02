@@ -82,6 +82,13 @@ their version numbers or counts are stale.
   unconditionally, deleting the text. U1U keeps the update semantics:
   record reuse, recovery fallback, copied-source prefill, and the
   copied-frame marker guard (marker kept but excluded from statistics).
+  U1U also reuses the fixed-catalog substitutes the user already confirmed
+  for unmatched rows of any category (`substitutions[]`, D-060): single-frame
+  and batch both restore from the frame's own record before any picker opens,
+  and only a changed spec, another machine's/circuit's record, or a dead
+  catalog code is asked again. U1F never restores. When the cable has no
+  hose-diameter mapping, U1U likewise reuses the hose diameter typed in U1F
+  (`drawing.hoseDiameter`); the cable map always wins when it yields one.
   Marker candidates must be single-line integers ending in `0` with a
   mandatory `mm` suffix (D-043 as amended; multiple candidates are never
   auto-absorbed; `UNC_FILL_DEVICE_RESERVE_AUTO`, default on). XLAYOUT row

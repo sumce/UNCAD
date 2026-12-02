@@ -26,6 +26,8 @@ namespace UNCAD.Features.Fill
         internal List<TableFillRow> ExistingOutlets;
         internal bool DeviceHasOutlet;
         internal bool DeviceOutletStateKnown;
+        /// <summary>U1U 沿用了记录里手填的软管直径（软管长度同步后再决定要不要说明）。</summary>
+        internal bool RestoredHoseDiameter;
     }
 
     /// <summary>
@@ -105,9 +107,20 @@ namespace UNCAD.Features.Fill
             string defaultCableMeters = tablePlan.DefaultCableMeters;
             FillReviewData review = tablePlan.CreateReview(picked, options.Planning,
                 updateMode ? originalCableModel : null);
+            bool restoredHoseDiameter = false;
             if (updateMode)
-                review.RestoreBusPlugBoxChoice(frameInfoPrevious
-                    ?? FrameInfoJsonBlockWriter.ReadOwn(ctx, selection), catalog);
+            {
+                FrameInfoJsonRecord saved = frameInfoPrevious
+                    ?? FrameInfoJsonBlockWriter.ReadOwn(ctx, selection);
+                review.RestoreBusPlugBoxChoice(saved, catalog);
+                // 软管直径先沿用、替代项后沿用：手填直径恢复出来的软管行若未匹配，
+                // 还要在同一次里对上它的替代项。
+                restoredHoseDiameter = RestoreHoseDiameter(review, saved, catalog,
+                    options.Planning);
+                // D-060：其余类别（线管/软管/插座/断路器/电盘…）的替代项同样沿用
+                // ——上次 U1F/U1U 已为同一条未匹配行确认过，就不再让用户重选。
+                WriteRestoredSubstitutions(ctx, review, saved, catalog);
+            }
             if (cableReserve != null)
                 CableReserveReview.InitializeReserveReview(review, cableReserve);
             ResolveMissingCableCatalog(review, catalog);
@@ -118,7 +131,8 @@ namespace UNCAD.Features.Fill
                 Review = review,
                 ExistingOutlets = existingOutlets,
                 DeviceHasOutlet = deviceHasOutlet,
-                DeviceOutletStateKnown = deviceOutletStateKnown
+                DeviceOutletStateKnown = deviceOutletStateKnown,
+                RestoredHoseDiameter = restoredHoseDiameter
             };
         }
 
@@ -242,6 +256,55 @@ namespace UNCAD.Features.Fill
                     TableClearPolicy.ResolveRows(available, configuredRows));
             }
             return capacity == int.MaxValue ? 0 : capacity;
+        }
+
+        /// <summary>
+        /// U1U：电缆没有软管直径映射时，沿用 frameinfo_json 里上次确认的软管直径
+        /// （U1F 清单确认窗里手填的——此前只写不读，U1U 一跑软管行就被丢掉）。
+        /// 单框与批量共用；先于替代项沿用调用，并赶在软管长度同步之前把软管行
+        /// 建出来。返回是否沿用了。
+        /// </summary>
+        internal static bool RestoreHoseDiameter(FillReviewData review,
+            FrameInfoJsonRecord previous, BoqCatalogIndex catalog,
+            FillPlanningOptions planning)
+        {
+            // U1SET 关闭了软管自动填充：本来就不出软管行，不沿用。
+            if (review == null || !review.AutoFill.FlexibleConduit) return false;
+            if (!FlexibleConduitCableMap.TryRestoreDiameter(review.Machine, previous))
+                return false;
+            if (review.FlexibleConduitItem() == null)
+                review.SetFlexibleConduitDiameter(review.Machine.Dia, catalog, planning);
+            return true;
+        }
+
+        /// <summary>软管直径沿用的命令行说明。必须在软管长度同步之后、且软管行仍在
+        /// 时才调用：图框没有 Ruanguan 块时软管行已被移除，不能说“已沿用”。</summary>
+        internal static void WriteRestoredHoseDiameter(CadContext ctx,
+            FillReviewData review)
+        {
+            ctx.Write("\n[" + CommandIds.FillUpdate
+                + "] 电缆没有软管直径映射，已沿用 frameinfo_json 里此前确认的软管直径 DN"
+                + review.Machine.Dia + "。");
+        }
+
+        /// <summary>
+        /// D-060：U1U 按 frameinfo_json 沿用上次确认的全类别清单替代项（单框与批量
+        /// 共用，口径一致）。单框/批量 U1U 都在弹窗之前调用——沿用后仍未匹配的行
+        /// 才交给清单确认窗/批量选择窗。沿用了什么写命令行，不静默。
+        /// 返回本次沿用的行（空 = 没有可沿用的）。
+        /// </summary>
+        internal static List<FillReviewItem> WriteRestoredSubstitutions(CadContext ctx,
+            FillReviewData review, FrameInfoJsonRecord previous,
+            BoqCatalogIndex catalog)
+        {
+            List<FillReviewItem> restored = FillCatalogSubstitution.Restore(review,
+                previous, catalog);
+            if (restored.Count == 0) return restored;
+            ctx.Write("\n[" + CommandIds.FillUpdate
+                + "] 已沿用 frameinfo_json 里此前确认的清单替代项 "
+                + restored.Count + " 项（" + FillCatalogSubstitution.Describe(restored)
+                + "），无需再次选择。");
+            return restored;
         }
 
         private static void ResolveMissingCableCatalog(FillReviewData review,

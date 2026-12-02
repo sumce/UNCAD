@@ -26,6 +26,15 @@ namespace UNCAD.Core.Fill
         public string OriginalCableModel { get; set; } = "";
         public string BoqCableModel { get; set; } = "";
         public string BoqBusPlugBoxCode { get; set; } = "";
+        /// <summary>
+        /// D-060：全类别清单替代项——用户为「未匹配固定清单」的原始行确认的固定
+        /// 清单项（类别 + 未匹配时的原始行身份 → 清单编码）。U1U 重新规划出同一条
+        /// 未匹配行时据此沿用，不再重复询问。电缆另有上面的 BoqCableModel；母线
+        /// 插接箱只走 BoqBusPlugBoxCode（D-015 的沿用条件更严），不进此列表。
+        /// 老 JSON 没有该字段（空列表），首次 U1U 照旧询问。
+        /// </summary>
+        public List<FrameInfoJsonSubstitution> Substitutions { get; set; }
+            = new List<FrameInfoJsonSubstitution>();
         public string Fr { get; set; } = "";
         public string Detail { get; set; } = "";
         public string Seq { get; set; } = "";
@@ -92,6 +101,16 @@ namespace UNCAD.Core.Fill
 
         public List<FrameInfoJsonChange> Changes { get; set; }
             = new List<FrameInfoJsonChange>();
+    }
+
+    /// <summary>D-060：一条清单替代——某个类别的原始行（未匹配时的名称/描述）→ 清单编码。</summary>
+    public sealed class FrameInfoJsonSubstitution
+    {
+        /// <summary><see cref="TableFillCategory"/> 的枚举名（稳定、与界面语言无关）。</summary>
+        public string Category { get; set; } = "";
+        /// <summary>被替代的原始行身份（<see cref="FillCatalogSubstitution.SourceKey"/>）。</summary>
+        public string Source { get; set; } = "";
+        public string Code { get; set; } = "";
     }
 
     public sealed class FrameInfoJsonChange

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UNCAD.Core.Excel;
+using UNCAD.Core.Text;
 
 namespace UNCAD.Core.Fill
 {
@@ -50,6 +51,27 @@ namespace UNCAD.Core.Fill
                 machine.Dia = "";
                 return false;
             }
+            machine.Dia = diameter;
+            return true;
+        }
+
+        /// <summary>
+        /// U1U：电缆没有软管映射时，沿用图框记录里上次确认的软管直径（U1F 里用户
+        /// 在清单确认窗手填的 DN25 之类；`ApplyTo` 已把 Dia 清空）。映射永远优先——
+        /// 映射得出直径时记录不参与；记录不属于本机台/本回路、或直径无效时返回
+        /// false（照旧不带软管行）。手填直径此前只写不读：U1U 一跑软管行就被丢掉。
+        /// </summary>
+        public static bool TryRestoreDiameter(MachineRow machine,
+            FrameInfoJsonRecord previous)
+        {
+            if (machine == null || previous == null) return false;
+            if (!string.IsNullOrWhiteSpace(machine.Dia)) return false;
+            if (!IdentityTextNormalizer.Equals(previous.MachineId, machine.MachineId)
+                || !IdentityTextNormalizer.Equals(previous.DeviceName,
+                    machine.CircuitName))
+                return false;
+            string diameter = ConduitDiameter.NormalizeOrEmpty(previous.HoseDiameter);
+            if (diameter.Length == 0) return false;
             machine.Dia = diameter;
             return true;
         }

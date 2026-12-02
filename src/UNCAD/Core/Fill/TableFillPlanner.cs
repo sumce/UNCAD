@@ -87,11 +87,11 @@ namespace UNCAD.Core.Fill
         {
             string model = (machine.Cable ?? "").Trim();
             if (model.Length == 0 && stat.CableSum <= 0) return;
-            // 特殊清单 8.5「设备接地独立连接」:电缆型号为 1*16(单芯 16mm²
-            // 接地线)时不走电缆类,固定映射到 8.5。
+            // 特殊清单 8.5「设备接地独立连接」:电缆型号为裸单芯(1*N,如 1*16、
+            // 1*6 的设备接地线)时不走电缆类,固定映射到 8.5。
             if (IsGroundingCableModel(model))
             {
-                ListItem grounding = catalog.FindByCode("8.5");
+                ListItem grounding = catalog.FindByCode(GroundingCatalogCode);
                 rows.Add(FromItem(TableFillCategory.Manual, 100, grounding,
                     "设备接地独立连接",
                     grounding?.Feature ?? "1.名称:设备独立接地连接",
@@ -107,18 +107,35 @@ namespace UNCAD.Core.Fill
         }
 
         /// <summary>
-        /// 1*16(含 1x16 / 1*16mm2 及 "ZB-YJVR-1*16" 等完整型号写法)=
-        /// 设备接地独立连接专用接地线,不属于电缆类清单。
+        /// 裸单芯电缆(1*N,如 1*16、1*6、1*10;含 1x16 / 1*16mm2 及 "ZB-YJVR-1*16"、
+        /// "BVR-1*6" 等完整型号写法)= 设备接地独立连接专用接地线,不属于电缆类清单。
+        /// 固定清单里没有单芯电缆项目,单芯型号不走这条规则就只能落到“未匹配”,
+        /// 而且 8.5 没有类别、在电缆行的待选页里也选不到。带 “+” 的多芯组合
+        /// (1*16+1*16、3*120+1*70)不是接地线。此前只认 1*16 一种截面——现场改用
+        /// 1*6 接地线后报“找不到”。
         /// </summary>
         internal static bool IsGroundingCableModel(string model)
         {
             string text = (model ?? "").Trim().ToLowerInvariant()
                 .Replace(" ", "").Replace("×", "*").Replace("x", "*")
                 .Replace("mm2", "").Replace("mm²", "");
-            if (text == "1*16") return true;
-            // 完整型号前缀(ZB-YJVR-1*16 等)按固定清单同款规则剥前缀。
-            return BoqCatalogIndex.NormalizeCable(text) == "1*16";
+            if (text.Length == 0) return false;
+            if (GroundingCableRegex.IsMatch(text)) return true;
+            // 完整型号前缀(ZB-YJVR-1*16、BVR-1*6 等)按固定清单同款规则剥前缀。
+            return GroundingCableRegex.IsMatch(BoqCatalogIndex.NormalizeCable(text));
         }
+
+        private static readonly Regex GroundingCableRegex = new Regex(
+            @"^1\*[0-9]+(?:\.[0-9]+)?$", RegexOptions.Compiled);
+
+        /// <summary>固定清单里的设备接地项：8.5「设备接地独立连接」——没有类别、
+        /// 没有别名，所以按电缆型号查不到它，电缆行的待选页按类别筛也会把它筛掉。</summary>
+        internal const string GroundingCatalogCode = "8.5";
+
+        /// <summary>该清单项是否就是设备接地项（8.5）。</summary>
+        internal static bool IsGroundingCatalogItem(ListItem item)
+            => item != null && string.Equals((item.Code ?? "").Trim(),
+                GroundingCatalogCode, StringComparison.OrdinalIgnoreCase);
 
         private static void AddBridges(List<TableFillRow> rows, BoqCatalogIndex catalog,
             CableStatResult stat)

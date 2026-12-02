@@ -224,10 +224,11 @@ keep deferring (with the current reason) or open the decision again.
   statistics; do not silently add them to cable, bridge, or conduit totals.
 - D-049: number stays reserved for the pending ghost-frame proposal
   (预留号待定；see the D-050 status note in `docs/DECISIONS.md`).
-- D-052 appendix: full-catalog substitution persistence (`substitutions[]`
-  for every category) plus a `lastRun` snapshot JSON expansion — the user
-  deferred both to a separate decision; do not implement before reopening
-  D-052.
+- D-052 appendix: a `lastRun` snapshot JSON expansion (rows added through
+  "手动添加" and replacements of already-matched rows surviving the next U1U)
+  — still deferred to a separate decision. The other half, full-catalog
+  substitution persistence (`substitutions[]` for every category), was
+  decided by D-060 (2026-11-29) and is implemented.
 
 ## Premise Risk — Batch U1U Chain And FrameRedefineGuard
 
