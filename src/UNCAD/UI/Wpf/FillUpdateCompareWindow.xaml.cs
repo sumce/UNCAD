@@ -56,6 +56,11 @@ namespace UNCAD.UI
         /// <summary>差值文案：" +3 m" / "−2 m" / "无变化"；上次值未知时为空。</summary>
         public string Delta { get; set; } = "";
         public bool DeltaChanged { get; set; }
+        /// <summary>来自 Excel 表格的 U_电缆长度（领线长度）；无则空。</summary>
+        public string ReferenceCableMeters { get; set; } = "";
+        /// <summary>偏差超过阈值时显示的领线告警文案；未超阈值保持空。</summary>
+        public string ReferenceDiffText { get; set; } = "";
+        public bool ReferenceDiffExceeded { get; set; }
         /// <summary>构成行：实测 / 盘内（箱内）预留 / 设备内预留 / 业主预留 / 总长。</summary>
         public List<CableComponentRow> Components { get; }
             = new List<CableComponentRow>();
@@ -299,6 +304,7 @@ namespace UNCAD.UI
             {
                 case "MachineId": return "机台 ID";
                 case "DeviceName": return "回路名称";
+                case "DeviceBlockName": return "设备块 DEVICENAME";
                 case "Region": return "区域";
                 case "CircuitKey": return "回路身份键";
                 case "OriginalCableModel": return "设备电缆型号";
@@ -342,10 +348,19 @@ namespace UNCAD.UI
             CableTotalText.Text = card.PreviousTotal.Length == 0
                 ? "本次总长 " + card.NewTotal
                 : "上次 " + card.PreviousTotal + "   →   本次 " + card.NewTotal;
+            string refSuffix = !string.IsNullOrWhiteSpace(card.ReferenceCableMeters)
+                ? "　｜　领线(表格) " + card.ReferenceCableMeters : "";
             CableComponentsText.Text = string.Join("　·　",
                 card.Components.Where(component => !component.IsTotal)
                     .Select(component => component.Label + " " + component.Value))
-                + "　=　总长 " + card.NewTotal;
+                + "　=　总长 " + card.NewTotal + refSuffix;
+            if (CableReferenceDiffText != null)
+            {
+                bool warn = card.ReferenceDiffExceeded
+                    && !string.IsNullOrWhiteSpace(card.ReferenceDiffText);
+                CableReferenceDiffText.Text = warn ? "⚠ " + card.ReferenceDiffText : "";
+                CableReferenceDiffText.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         /// <summary>对比表行模型：Role 决定着色（removed/added/quantity/normal）。</summary>

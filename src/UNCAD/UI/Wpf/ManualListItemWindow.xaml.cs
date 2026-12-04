@@ -123,7 +123,10 @@ namespace UNCAD.UI
             => UpdateConfirmState();
 
         private void OnGridDoubleClick(object sender, MouseButtonEventArgs e)
-            => PickCurrent(keepOpen: !_replacement);
+        {
+            if (UiShell.TrySelectDoubleClickedRow(CatalogGrid, e))
+                PickCurrent(keepOpen: !_replacement);
+        }
 
         private void OnConfirm(object sender, RoutedEventArgs e)
             => PickCurrent(keepOpen: false);

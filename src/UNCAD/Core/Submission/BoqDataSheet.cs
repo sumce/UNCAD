@@ -25,7 +25,7 @@ namespace UNCAD.Core.Submission
         public const string SheetName = "DATA";
 
         private const int HeaderRowIndex = 0;
-        private const int ColumnCount = 16;
+        private const int ColumnCount = 17;
         private const int UpdatedAtIndex = 0;
         private const int MachineIdIndex = 1;
         private const int DeviceNameIndex = 2;
@@ -43,6 +43,8 @@ namespace UNCAD.Core.Submission
         private const int MaterialCountIndex = 14;
         /// <summary>D-057：上游编号（追加在末尾，老工作簿的列位不变）。</summary>
         internal const int UpstreamIdIndex = 15;
+        /// <summary>表格可选列 U_电缆长度（领线长度，m），追加在末尾供参考。</summary>
+        internal const int ReferenceCableMetersIndex = 16;
 
         internal static readonly string[] Headers =
         {
@@ -52,7 +54,7 @@ namespace UNCAD.Core.Submission
             "桥架信息", "桥架长度(m)",
             "线管信息", "线管长度(m)",
             "上游轴位", "下游轴位", "材料行数",
-            "上游编号"
+            "上游编号", "领线长度(m)"
         };
 
         /// <summary>表里现有行的索引：完整行键 → 行号；机台+回路名 → 行数。</summary>
@@ -131,6 +133,7 @@ namespace UNCAD.Core.Submission
                     (record.Materials == null ? 0 : record.Materials.Count)
                         .ToString(CultureInfo.InvariantCulture));
                 SetText(row, UpstreamIdIndex, upstream);
+                SetNumber(row, ReferenceCableMetersIndex, record.ReferenceCableMeters);
             }
         }
 
@@ -160,7 +163,7 @@ namespace UNCAD.Core.Submission
                     if (cell != null) cell.CellStyle = style;
                 }
                 sheet.CreateFreezePane(0, 1);
-                int[] widths = { 19, 14, 18, 12, 26, 14, 10, 13, 22, 13, 22, 13, 12, 12, 10, 18 };
+                int[] widths = { 19, 14, 18, 12, 26, 14, 10, 13, 22, 13, 22, 13, 12, 12, 10, 18, 14 };
                 for (int column = 0; column < widths.Length; column++)
                     sheet.SetColumnWidth(column, widths[column] * 256);
             }

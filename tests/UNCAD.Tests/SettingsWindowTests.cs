@@ -243,9 +243,9 @@ namespace UNCAD.Tests
                 Assert.Equal(6, window.SelectedPageIndex);
                 Assert.Equal(2, FindAll<Wpf.Ui.Controls.Card>(page).Count);
 
-                // 表格参数 5 项 + 电缆盘内/箱内预留 3 项（2.10.0 可配置）。
+                // 表格参数 5 项 + 电缆盘内/箱内预留 3 项 + 领线偏差提醒阈值 1 项。
                 List<NumberBox> numbers = FindAll<NumberBox>(page);
-                Assert.Equal(8, numbers.Count);
+                Assert.Equal(9, numbers.Count);
                 Assert.Equal(1, page.FillClearRows.Minimum);
                 Assert.Equal(100, page.FillClearRows.Maximum);
                 Assert.Equal(1, page.FillTableRow.Minimum);
@@ -542,6 +542,7 @@ namespace UNCAD.Tests
                 "FillAutofillBridge", "FillAutofillOutletPanel",
                 "FillAutofillBusPlugBox",
                 "CableReserveILine", "CableReserveSocket", "CableReserveBusbar",
+                "CableLengthDiffThresholdMeters",
                 "FillDeviceReserveAutoDetect", "FillRequireAllCircuits",
                 "FillLayerGovernor", "FillCorrectCableLabelPlacement",
                 "LogLevel", "LogRetentionDays", "HistoryRetentionMonths",

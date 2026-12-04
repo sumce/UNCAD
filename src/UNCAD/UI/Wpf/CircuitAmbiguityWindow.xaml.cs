@@ -88,7 +88,10 @@ namespace UNCAD.UI
             => UpdateDetail();
 
         private void OnGridDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
-            => OnConfirm(null, null);
+        {
+            if (UiShell.TrySelectDoubleClickedRow(CandidateGrid, e))
+                OnConfirm(null, null);
+        }
 
         private void OnConfirm(object sender, RoutedEventArgs e)
         {

@@ -37,8 +37,9 @@ namespace UNCAD.Tests
                         "Fluent 主题字典必须按窗口合并");
 
                     Assert.Equal(54, window.BatchGrid.Items.Count);
-                    // 3.3.0（D-054 特性②）「连通性」；D-056 新增「上游编号」「厂务开关」。
-                    Assert.Equal(8, window.BatchGrid.Columns.Count);
+                    // 3.3.0（D-054 特性②）「连通性」；D-056 新增「上游编号」「厂务开关」；
+                    // 3.8.x 新增「领线(m)」「领线偏差」。
+                    Assert.Equal(10, window.BatchGrid.Columns.Count);
                     Assert.Equal("M1",
                         ((BatchFillConfirmationRow)window.BatchGrid.Items[0]).MachineId);
                     Assert.Equal("确认更新", window.ConfirmButton.Content);

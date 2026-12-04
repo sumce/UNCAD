@@ -243,7 +243,8 @@ namespace UNCAD.UI
 
         private void OnSearchResultClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
-            if (SettingsSearchList.SelectedItem is SettingSearchEntry entry)
+            if (UiShell.TrySelectClickedListBoxItem(SettingsSearchList, e)
+                && SettingsSearchList.SelectedItem is SettingSearchEntry entry)
                 NavigateToSetting(entry);
         }
 
@@ -426,7 +427,7 @@ namespace UNCAD.UI
             // U1B（3.3.3，D-054 Amendment）：软管直径默认 100；标注字高与 U1L 共用。
             SetNumber(DrawPage.HoseDiameter, Settings.GetDouble(ConfigKeys.HoseDiameter, 100.0));
             SetNumber(DrawPage.XAutoFillRatio,
-                Settings.GetDouble(ConfigKeys.XAutoFillRatio, 0.65));
+                Settings.GetDouble(ConfigKeys.XAutoFillRatio, 0.88));
             DrawPage.PreviewReferenceLevels.Text = Settings.Get(
                 ConfigKeys.PreviewReferenceLevels,
                 UNCAD.Core.QuickLine.PreviewReferenceLevels.DefaultList);
@@ -509,6 +510,9 @@ namespace UNCAD.UI
             SetNumber(BomPage.CableReserveBusbar, Settings.GetDouble(
                 ConfigKeys.CableReserveBusbar,
                 CableReserveSettings.DefaultBusbarConnectorMillimeters));
+            SetNumber(BomPage.CableLengthDiffThreshold, Settings.GetNonNegativeDouble(
+                ConfigKeys.CableLengthDiffThresholdMeters,
+                FillRuntimeOptions.DefaultCableLengthDiffThresholdMeters));
             BomPage.RequireAllCircuits.IsChecked =
                 Settings.GetBool(ConfigKeys.FillRequireAllCircuits, true);
             BomPage.DeviceReserveAutoDetect.IsChecked =
@@ -759,6 +763,8 @@ namespace UNCAD.UI
                 NumberText(BomPage.CableReserveSocket));
             Settings.Set(ConfigKeys.CableReserveBusbar,
                 NumberText(BomPage.CableReserveBusbar));
+            Settings.Set(ConfigKeys.CableLengthDiffThresholdMeters,
+                NumberText(BomPage.CableLengthDiffThreshold));
             Settings.SetBool(ConfigKeys.FillRequireAllCircuits,
                 IsOn(BomPage.RequireAllCircuits));
             Settings.SetBool(ConfigKeys.FillDeviceReserveAutoDetect,

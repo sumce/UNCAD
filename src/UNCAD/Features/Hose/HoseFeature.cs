@@ -89,7 +89,7 @@ namespace UNCAD.Features.Hose
                 if (labelPoint.HasValue)
                 {
                     string text = PromptLabelText(ctx,
-                        HoseAnnotationDefaults.BuildDefaultText(diameter, length));
+                        HoseAnnotationDefaults.BuildDefaultFixedText(diameter));
                     if (text == null)
                     {
                         // 文字取消 → 引线一并省去（没有指向物的引线是孤儿线）。

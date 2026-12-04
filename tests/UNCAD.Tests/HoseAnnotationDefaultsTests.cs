@@ -99,5 +99,28 @@ namespace UNCAD.Tests
             Assert.DoesNotContain("Settings.Set(ConfigKeys.HoseDiameter", hose);
             Assert.Contains("输入新数值仅覆盖本次", help);
         }
+
+        [Fact]
+        public void DefaultFixedText_Uses1500mmAndU1F_U1U_SyncU1bDiameters()
+        {
+            Assert.Equal(1500.0, HoseAnnotationDefaults.DefaultFixedLengthMillimetres);
+            Assert.Equal("100mm软管:1500mm",
+                HoseAnnotationDefaults.BuildDefaultFixedText(100.0));
+            Assert.Equal("25mm软管:1500mm",
+                HoseAnnotationDefaults.BuildDefaultFixedText(25.0));
+
+            string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "..", "..", "..", "..", ".."));
+            string hoseFeature = File.ReadAllText(Path.Combine(root, "src", "UNCAD",
+                "Features", "Hose", "HoseFeature.cs"));
+            string fillFeature = File.ReadAllText(Path.Combine(root, "src", "UNCAD",
+                "Features", "Fill", "FillFeature.cs"));
+            string batchCoordinator = File.ReadAllText(Path.Combine(root, "src", "UNCAD",
+                "Features", "Fill", "BatchFillUpdateCoordinator.cs"));
+
+            Assert.Contains("BuildDefaultFixedText(diameter)", hoseFeature);
+            Assert.Contains("HoseCadService.UpdateAnnotationDiameters(", fillFeature);
+            Assert.Contains("HoseCadService.UpdateAnnotationDiameters(", batchCoordinator);
+        }
     }
 }

@@ -21,6 +21,16 @@ namespace UNCAD.Core.Text
         /// <summary>直径规范化失败（超域/非法）时的回退管径。</summary>
         public const string FallbackDiameter = "100";
 
+        /// <summary>U1B 软管默认标注长度（mm，与旧版 Ruanguan 块默认值一致，可交互覆盖）。</summary>
+        public const double DefaultFixedLengthMillimetres = 1500.0;
+
+        /// <summary>
+        /// 交互默认标注文字：直径 + 固定默认长度 1500mm（可在 U1B 提示里自行修改，
+        /// 后续跑 U1F/U1U 时自动按电缆规格换算直径、保留实际长度）。
+        /// </summary>
+        public static string BuildDefaultFixedText(double diameter)
+            => BuildDefaultText(diameter, DefaultFixedLengthMillimetres);
+
         /// <summary>
         /// 默认标注文字：直径 + 中心线长度（取整到 10，向上合成不小于 10）。
         /// </summary>

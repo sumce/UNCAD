@@ -3,8 +3,12 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Markup;
 
@@ -132,6 +136,65 @@ namespace UNCAD.UI
             {
                 // 无桌面/异常宿主下保持设计器尺寸即可，不做自适应。
             }
+        }
+
+        /// <summary>
+        /// 仅当左键双击真正落在属于该 DataGrid 的数据行内时，才把该行设为 SelectedItem 并返回 true；
+        /// 点在列头（排序）、滚动条或空白区上的快速双击一律忽略，避免误确认默认高亮的首行。
+        /// </summary>
+        internal static bool TrySelectDoubleClickedRow(DataGrid grid, MouseButtonEventArgs e)
+        {
+            if (grid == null || e == null || e.ChangedButton != MouseButton.Left)
+                return false;
+            DataGridRow row = FindVisualAncestor<DataGridRow>(
+                e.OriginalSource as DependencyObject);
+            if (row == null || row.Item == null
+                || row.Item == CollectionView.NewItemPlaceholder
+                || ItemsControl.ItemsControlFromItemContainer(row) != grid)
+            {
+                return false;
+            }
+            if (!Equals(grid.SelectedItem, row.Item))
+                grid.SelectedItem = row.Item;
+            return Equals(grid.SelectedItem, row.Item);
+        }
+
+        /// <summary>
+        /// 仅当左键点击真正落在 ListBoxItem 上时，才同步 SelectedItem 并返回 true，
+        /// 防止点在滚动条或浮层空白边距时误触发当前默认首项的提交/跳转。
+        /// </summary>
+        internal static bool TrySelectClickedListBoxItem(ListBox listBox, MouseButtonEventArgs e)
+        {
+            if (listBox == null || e == null || e.ChangedButton != MouseButton.Left)
+                return false;
+            ListBoxItem container = FindVisualAncestor<ListBoxItem>(
+                e.OriginalSource as DependencyObject);
+            if (container == null
+                || ItemsControl.ItemsControlFromItemContainer(container) != listBox)
+            {
+                return false;
+            }
+            object item = listBox.ItemContainerGenerator.ItemFromContainer(container);
+            if (item == null || item == DependencyProperty.UnsetValue)
+                item = container.Content;
+            if (item == null) return false;
+            if (!Equals(listBox.SelectedItem, item))
+                listBox.SelectedItem = item;
+            return Equals(listBox.SelectedItem, item);
+        }
+
+        internal static T FindVisualAncestor<T>(DependencyObject source)
+            where T : DependencyObject
+        {
+            DependencyObject current = source;
+            while (current != null)
+            {
+                if (current is T match) return match;
+                current = current is Visual || current is Visual3D
+                    ? VisualTreeHelper.GetParent(current)
+                    : LogicalTreeHelper.GetParent(current);
+            }
+            return null;
         }
     }
 }

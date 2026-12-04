@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using UNCAD.Core.Geometry;
 using UNCAD.Core.QuickLine;
 using UNCAD.Core.Text;
 
@@ -32,7 +33,7 @@ namespace UNCAD.Cad.QuickLine
     public static class RouteAnnotationTextReader
     {
         public static List<RouteAnnotationTextEntity> Collect(CadContext ctx,
-            Transaction transaction)
+            Transaction transaction, IReadOnlyList<FrameRectangle> filterBoundaries = null)
         {
             var result = new List<RouteAnnotationTextEntity>();
             if (ctx == null || transaction == null) return result;
@@ -48,6 +49,7 @@ namespace UNCAD.Cad.QuickLine
             }
             if (space == null) return result;
 
+            FrameSpatialFilter spatialFilter = FrameSpatialFilter.Create(filterBoundaries);
             foreach (ObjectId id in space)
             {
                 if (id.IsNull || !id.IsValid) continue;
@@ -65,6 +67,7 @@ namespace UNCAD.Cad.QuickLine
                 // 块属性里的软管/清单文字不是平行标注；只认空间里的独立文字。
                 if (entity == null || entity.IsErased
                     || entity is AttributeReference) continue;
+                if (spatialFilter != null && !spatialFilter.MayOverlap(entity)) continue;
                 try
                 {
                     string text;

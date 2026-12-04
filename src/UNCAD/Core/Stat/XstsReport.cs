@@ -94,6 +94,8 @@ namespace UNCAD.Core.Stat
         public string CircuitName { get; set; } = "";
         /// <summary>D-057：图框记录的上游编号——同名回路靠它区分。</summary>
         public string UpstreamId { get; set; } = "";
+        /// <summary>表格可选列 U_电缆长度（领线长度，m），仅供参考。</summary>
+        public string ReferenceCableMeters { get; set; } = "";
         public List<XstsFrameItem> Items { get; } = new List<XstsFrameItem>();
         public List<XstsFrameItem> Cells { get; } = new List<XstsFrameItem>();
     }
@@ -369,7 +371,9 @@ namespace UNCAD.Core.Stat
                     FrameHandle = item?.FrameHandle ?? "",
                     MachineId = machine,
                     CircuitName = circuit,
-                    UpstreamId = (item?.UpstreamId ?? "").Trim()
+                    UpstreamId = (item?.UpstreamId ?? "").Trim(),
+                    ReferenceCableMeters = CableLengthReferencePolicy.FormatDisplayMeters(
+                        item?.ReferenceCableMeters)
                 };
                 // Frame identity, not its material count, determines the number of rows.
                 report.Frames.Add(frame);
@@ -580,6 +584,8 @@ namespace UNCAD.Core.Stat
         public string UpstreamId { get; set; } = "";
         /// <summary>D-057：回路身份键（台账行必有；老图框可能为空串）。</summary>
         public string CircuitKey { get; set; } = "";
+        /// <summary>表格可选列 U_电缆长度（领线长度，m），仅供参考。</summary>
+        public string ReferenceCableMeters { get; set; } = "";
         public List<List<string>> TableRows { get; } = new List<List<string>>();
     }
 }

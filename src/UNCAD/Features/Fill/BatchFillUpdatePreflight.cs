@@ -48,6 +48,8 @@ namespace UNCAD.Features.Fill
         /// 先显式清空 CABLE_INFO/CONDUIT_INFO/FRAMEINFO 旧信息再写新数据
         /// （2026-11-06，用户要求 U1F/U1U 定义要清干净）。</summary>
         public bool CopiedFrame { get; set; }
+        /// <summary>当前 CAD 设备块上的 DEVICENAME 原值（供比较/确认窗口显示即将自动更新的设备块名称）。</summary>
+        public string CurrentDeviceBlockName { get; set; } = "";
         /// <summary>3.3.0（D-054）：路由体检（连通性/图层矫正/预览场景），
         /// 预检阶段构建，确认窗与写事务消费。</summary>
         public FillRouteInspection RouteInspection { get; set; }
@@ -101,8 +103,8 @@ namespace UNCAD.Features.Fill
             // machine and device when available. Any failed preflight still returns before planning.
             bool validTableShape = selection.TableIds.Length == 1;
             bool validIdentity = FillSelectionCollector.TryReadExistingIdentity(readTransaction,
-                selection,
-                out ExistingFillIdentity identity, out string identityError);
+                selection, out ExistingFillIdentity identity, out string identityError,
+                allowDeviceBlockMismatch: true);
             MachineRow machine = null;
             string matchError = "";
             if (!validIdentity)
@@ -118,6 +120,7 @@ namespace UNCAD.Features.Fill
             {
                 machine = ExistingFillIdentityResolver.MatchMachine(identity,
                     workbook.FindRows(identity.MachineId),
+                    preferWorkbookCircuitName: true,
                     out IReadOnlyList<MachineRow> ambiguous, out matchError);
                 if (machine == null && ambiguous.Count > 0)
                 {
@@ -148,6 +151,15 @@ namespace UNCAD.Features.Fill
             string originalCableModel = (machine.Cable ?? "").Trim();
             // 该图框的提示（进批量结果窗的机台备注列；同一机台多框会自动去重）。
             var notes = new List<string>();
+            string currentDeviceBlockName = (identity?.DeviceBlockName ?? "").Trim();
+            if (currentDeviceBlockName.Length > 0
+                && !string.Equals(currentDeviceBlockName, (machine.CircuitName ?? "").Trim(),
+                    StringComparison.Ordinal))
+            {
+                notes.Add("设备块 DEVICENAME 将自动更新为表格名称：“"
+                    + currentDeviceBlockName + "” → “"
+                    + (machine.CircuitName ?? "").Trim() + "”");
+            }
             // D-043：设备预留标记吸收结果（备注文本 + 待删除实体）。
             string markerNote = null;
             List<ObjectId> plan_DeviceReserveEraseIds = new List<ObjectId>();
@@ -518,6 +530,7 @@ namespace UNCAD.Features.Fill
                 Notes = notes,
                 DeviceReserveEraseIds = plan_DeviceReserveEraseIds,
                 CopiedFrame = plan_CopiedFrame,
+                CurrentDeviceBlockName = currentDeviceBlockName,
                 PreviousRecord = previousRecord,
                 RouteInspection = routeInspection,
                 ExistingRows = FillRowDiffBuilder.ReadRows(
@@ -528,6 +541,23 @@ namespace UNCAD.Features.Fill
                 Capacity = FillFeature.ResolveTableWriteCapacity(readTransaction,
                     selection.TableIds, options.StartRow, options.ClearRows)
             });
+        }
+
+        internal static BatchFillConfirmationRow BuildConfirmationRow(
+            BatchFillUpdatePlan plan, FillRuntimeOptions options)
+        {
+            CableLengthReferenceEvaluation refEval = CableLengthReferencePolicy.Evaluate(
+                plan.Machine?.CableLength, plan.Review?.CableMeters,
+                options.CableLengthDiffThresholdMeters);
+            return new BatchFillConfirmationRow(
+                plan.Region.Handle, plan.Machine.MachineId, plan.Machine.CircuitName,
+                plan.DeviceState, plan.Rows.Count,
+                plan.RouteInspection?.ConnectivityText,
+                plan.Machine.Fr, plan.Machine.FacilitySwitch,
+                refEval.HasReference ? refEval.ReferenceText : "",
+                refEval.ExceedsThreshold ? "⚠ " + refEval.DeltaText : "",
+                refEval.ExceedsThreshold,
+                plan.CurrentDeviceBlockName);
         }
     }
 }

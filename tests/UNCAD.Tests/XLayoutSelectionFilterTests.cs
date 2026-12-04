@@ -65,5 +65,50 @@ namespace UNCAD.Tests
             Assert.True(XLayoutSelectionFilter.MatchesCircuit("MYDFI15", "PM",
                 XLayoutSelectionFilter.SplitTerms(withNoise)));
         }
+
+        [Fact]
+        public void Wildcard_SupportsPrefixSuffixMiddleAcrossFields()
+        {
+            string[] known = { "M651", "PSPM651" };
+            // 回路字段以 PUMP 开头（旧实现去空格整串 StartsWith 会漏掉！）
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit(
+                "M651", "PUMP1", "", XLayoutSelectionFilter.SplitTerms("PUMP*"),
+                known, XLayoutFilterMode.Smart));
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit(
+                "M651", "电脑插座1", "", XLayoutSelectionFilter.SplitTerms("*插座*"),
+                known, XLayoutFilterMode.Smart));
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit(
+                "PSPM651", "RCM", "", XLayoutSelectionFilter.SplitTerms("*651"),
+                known, XLayoutFilterMode.Smart));
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit(
+                "M651", "RCM", "", XLayoutSelectionFilter.SplitTerms("M6?1"),
+                known, XLayoutFilterMode.Smart));
+        }
+
+        [Fact]
+        public void ExactExclusion_AndQuotedExact_DoNotFalseMatchTwins()
+        {
+            string[] known = { "M651", "PSPM651", "OHVC-M651" };
+            var excl = XLayoutSelectionFilter.SplitTerms("!M651");
+            Assert.False(XLayoutSelectionFilter.MatchesCircuit("M651", "RCM", "", excl, known, XLayoutFilterMode.Smart));
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit("PSPM651", "RCM", "", excl, known, XLayoutFilterMode.Smart));
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit("OHVC-M651", "RCM", "", excl, known, XLayoutFilterMode.Smart));
+
+            var quoted = XLayoutSelectionFilter.SplitTerms("\"M651\"");
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit("M651", "RCM", "", quoted, null, XLayoutFilterMode.Smart));
+            Assert.False(XLayoutSelectionFilter.MatchesCircuit("PSPM651", "RCM", "", quoted, null, XLayoutFilterMode.Smart));
+        }
+
+        [Fact]
+        public void SmartMode_CombinesMachineOr_QualifierAnd_AndExclusion()
+        {
+            string[] known = { "M651", "M623", "PSPM651" };
+            var terms = XLayoutSelectionFilter.SplitTerms("M651 M623 电脑 !备用");
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit("M651", "电脑插座1", "", terms, known, XLayoutFilterMode.Smart));
+            Assert.True(XLayoutSelectionFilter.MatchesCircuit("M623", "电脑主站", "", terms, known, XLayoutFilterMode.Smart));
+            Assert.False(XLayoutSelectionFilter.MatchesCircuit("M651", "水泵", "", terms, known, XLayoutFilterMode.Smart));
+            Assert.False(XLayoutSelectionFilter.MatchesCircuit("M651", "备用电脑", "", terms, known, XLayoutFilterMode.Smart));
+            Assert.False(XLayoutSelectionFilter.MatchesCircuit("PSPM651", "电脑", "", terms, known, XLayoutFilterMode.Smart));
+        }
     }
 }

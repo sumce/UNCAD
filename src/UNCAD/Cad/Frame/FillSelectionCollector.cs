@@ -150,24 +150,31 @@ namespace UNCAD.Cad.Frame
 
         public static bool TryReadExistingIdentity(CadContext ctx, FillSelection selection,
             out ExistingFillIdentity identity, out string error)
+            => TryReadExistingIdentity(ctx, selection, allowDeviceBlockMismatch: false,
+                out identity, out error);
+
+        public static bool TryReadExistingIdentity(CadContext ctx, FillSelection selection,
+            bool allowDeviceBlockMismatch, out ExistingFillIdentity identity, out string error)
         {
             using (var transaction = ctx.Db.TransactionManager.StartTransaction())
             {
                 string ownHandle = FrameInfoJsonBlockReader.OwnFrameHandle(
                     transaction, selection?.FrameBlockIds);
                 bool result = TryReadExistingIdentity(transaction, selection,
-                    ownHandle, out identity, out error, out _);
+                    ownHandle, out identity, out error, out _, true,
+                    allowDeviceBlockMismatch);
                 transaction.Commit();
                 return result;
             }
         }
 
         internal static bool TryReadExistingIdentity(Transaction transaction,
-            FillSelection selection, out ExistingFillIdentity identity, out string error)
+            FillSelection selection, out ExistingFillIdentity identity, out string error,
+            bool allowDeviceBlockMismatch = false)
             => TryReadExistingIdentity(transaction, selection,
                 FrameInfoJsonBlockReader.OwnFrameHandle(transaction,
                     selection?.FrameBlockIds),
-                out identity, out error, out _);
+                out identity, out error, out _, true, allowDeviceBlockMismatch);
 
         internal static bool TryReadExistingIdentity(Transaction transaction,
             FillSelection selection, string expectedFrameHandle,
@@ -185,12 +192,14 @@ namespace UNCAD.Cad.Frame
         internal static bool TryReadExistingIdentity(Transaction transaction,
             FillSelection selection, string expectedFrameHandle,
             out ExistingFillIdentity identity, out string error,
-            out string foreignJsonNote, bool includeDeviceBlocks)
+            out string foreignJsonNote, bool includeDeviceBlocks,
+            bool allowDeviceBlockMismatch = false)
         {
             ExistingFillIdentity physicalIdentity = null;
             string physicalError = "";
             if (!TryReadPhysicalIdentity(transaction, selection,
-                    out physicalIdentity, out physicalError, includeDeviceBlocks))
+                    out physicalIdentity, out physicalError, includeDeviceBlocks,
+                    allowDeviceBlockMismatch))
             {
                 physicalIdentity = null;
             }
@@ -232,7 +241,8 @@ namespace UNCAD.Cad.Frame
 
         internal static bool TryReadPhysicalIdentity(Transaction transaction,
             FillSelection selection, out ExistingFillIdentity identity,
-            out string error, bool includeDeviceBlocks)
+            out string error, bool includeDeviceBlocks,
+            bool allowDeviceBlockMismatch = false)
         {
             var powers = new List<string>();
             var composites = new List<string>();
@@ -261,7 +271,8 @@ namespace UNCAD.Cad.Frame
                 }
             }
             bool resolved = ExistingFillIdentityResolver.TryResolve(
-                powers, composites, devices, out identity, out error);
+                powers, composites, devices, allowDeviceBlockMismatch,
+                out identity, out error);
             if (resolved)
             {
                 // 3.8.0.11（D-056 Amendment）：上游信息块（UPSTREAM_INFO 首行）

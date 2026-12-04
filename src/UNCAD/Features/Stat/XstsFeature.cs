@@ -186,8 +186,11 @@ namespace UNCAD.Features.Stat
                             .Select(item => item.MachineId.Trim())
                             .Where(value => value.Length > 0),
                             IdentityTextNormalizer.Comparer);
-                        foreach (MachineRow row in MachineWorkbookSnapshotStore.Default
-                            .ReadRowsForMachines(configuredPath, selectedMachines))
+                        IReadOnlyList<MachineRow> snapshotRows = MachineWorkbookSnapshotStore.Default
+                            .ReadRowsForMachines(configuredPath, selectedMachines);
+                        CableLengthReferencePolicy.Lookup refLookup =
+                            CableLengthReferencePolicy.BuildLookup(snapshotRows);
+                        foreach (MachineRow row in snapshotRows)
                         {
                             if (!selectedMachines.Contains((row.MachineId ?? "").Trim())) continue;
                             // D-057：台账行带上上游编号与回路身份键，同名回路不塌缩。
@@ -195,8 +198,14 @@ namespace UNCAD.Features.Stat
                                 row.CircuitName, row.Batch, row.Seq)
                             {
                                 UpstreamId = (row.Fr ?? "").Trim(),
-                                CircuitKey = CircuitIdentityKey.Of(row)
+                                CircuitKey = CircuitIdentityKey.Of(row),
+                                ReferenceCableMeters = CableLengthReferencePolicy.FormatDisplayMeters(row.CableLength)
                             });
+                        }
+                        foreach (XstsCircuitRecord frame in selectedRows)
+                        {
+                            frame.ReferenceCableMeters = refLookup.Resolve(frame.MachineId,
+                                frame.CircuitName, frame.UpstreamId, frame.CircuitKey);
                         }
                         expectedStatus = XstsExpectedDataStatus.Available;
                         expectedDetail = "SQLite 快照（最后成功刷新时间 "

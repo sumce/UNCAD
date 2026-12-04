@@ -165,6 +165,19 @@ namespace UNCAD.Features.Submit
             }
         }
 
+        private static void ApplyReferenceCableLengths(IReadOnlyList<SubmissionRecord> records,
+            IReadOnlyList<UNCAD.Core.Excel.MachineRow> workbookRows)
+        {
+            if (records == null || workbookRows == null || workbookRows.Count == 0) return;
+            CableLengthReferencePolicy.Lookup lookup = CableLengthReferencePolicy.BuildLookup(workbookRows);
+            foreach (SubmissionRecord record in records)
+            {
+                if (record == null) continue;
+                record.ReferenceCableMeters = lookup.Resolve(record.MachineId,
+                    record.DeviceName, record.UpstreamId, record.CircuitKey);
+            }
+        }
+
         private static AutomaticSubmissionWriteResult WriteCore(CadContext ctx,
             Transaction transaction, string filePath, IEnumerable<ObjectId[]> sourceGroups,
             FileBatchRollback externalBatch, bool inferLegacySocketPanels,
@@ -182,8 +195,10 @@ namespace UNCAD.Features.Submit
 
             // D-057：同机台同名回路（上游编号不同）在清单里各占一列/DATA 各占一行。
             // 列名按台账判定是否重名，带“（上游 X）”后缀；快照不可用时退回旧口径。
-            BoqDeviceLabels.Apply(records, LoadRowsForDeviceLabels(
-                records.Select(record => record.MachineId)));
+            List<UNCAD.Core.Excel.MachineRow> workbookRows = LoadRowsForDeviceLabels(
+                records.Select(record => record.MachineId));
+            BoqDeviceLabels.Apply(records, workbookRows);
+            ApplyReferenceCableLengths(records, workbookRows);
 
             // 硬对账:图框内存在无法匹配固定清单的材料行时,生成的 xlsx 必然
             // 与图框实际内容不一致。报错中止,列出每一行,让用户先在 CAD 表中解决。

@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS machine_rows (
     device_floor TEXT NOT NULL,
     panel_floor TEXT NOT NULL,
     facility_switch TEXT NOT NULL,
+    cable_length TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (source_key, source_row),
     FOREIGN KEY (source_key) REFERENCES machine_sources(source_key)
 )";
@@ -90,7 +91,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
 
         private const string SelectColumns =
             "source_row, machine_id, circuit_name, region, cable, fr, detail, batch, seq, dia, "
-            + "upstream_type, downstream_axis, upstream_axis, device_floor, panel_floor, facility_switch";
+            + "upstream_type, downstream_axis, upstream_axis, device_floor, panel_floor, facility_switch, cable_length";
 
         private readonly string _databasePath;
         private readonly object _writeGate = new object();
@@ -420,8 +421,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                     using (WindowsSqliteStatement insert = connection.Prepare(
                         "INSERT INTO machine_rows(source_key, source_row, machine_id, "
                         + "circuit_name, region, cable, fr, detail, batch, seq, dia, upstream_type, "
-                        + "downstream_axis, upstream_axis, device_floor, panel_floor, facility_switch) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"))
+                        + "downstream_axis, upstream_axis, device_floor, panel_floor, facility_switch, cable_length) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"))
                     {
                         for (int index = 0; index < (rows?.Count ?? 0); index++)
                         {
@@ -443,6 +444,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                             insert.Bind(15, row.DeviceFloor);
                             insert.Bind(16, row.PanelFloor);
                             insert.Bind(17, row.FacilitySwitch);
+                            insert.Bind(18, row.CableLength);
                             StepDone(insert);
                             insert.Reset();
                         }
@@ -489,6 +491,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 // so add the new optional metadata column in place and preserve
                 // all previously refreshed rows.
                 EnsureColumn(connection, "machine_rows", "batch",
+                    "TEXT NOT NULL DEFAULT ''");
+                EnsureColumn(connection, "machine_rows", "cable_length",
                     "TEXT NOT NULL DEFAULT ''");
                 connection.Execute(CreateIdentityIndexSql);
                 _schemaReady = true;
@@ -556,7 +560,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                     UpstreamAxis = statement.Text(12),
                     DeviceFloor = statement.Text(13),
                     PanelFloor = statement.Text(14),
-                    FacilitySwitch = statement.Text(15)
+                    FacilitySwitch = statement.Text(15),
+                    CableLength = statement.Text(16)
                 });
             }
             return result;
@@ -619,7 +624,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 UpstreamAxis = source?.UpstreamAxis ?? "",
                 DeviceFloor = source?.DeviceFloor ?? "",
                 PanelFloor = source?.PanelFloor ?? "",
-                FacilitySwitch = source?.FacilitySwitch ?? ""
+                FacilitySwitch = source?.FacilitySwitch ?? "",
+                CableLength = source?.CableLength ?? ""
             };
 
         private static string DefaultPath()

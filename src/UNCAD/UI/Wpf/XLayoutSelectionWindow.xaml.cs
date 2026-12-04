@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -147,6 +148,10 @@ namespace UNCAD.UI
         private bool _suppressCascade;
         private readonly IReadOnlyDictionary<string, string> _regionByMachine;
         private string _selectedRegion = "";
+        private XLayoutFilterMode _filterMode = XLayoutFilterMode.Smart;
+        // 0 = 全部，1 = 仅已选，2 = 仅未选
+        private int _checkStateFilter;
+        private bool _initialized;
 
         public XLayoutSelectionWindow(IReadOnlyList<XLayoutFrameItem> items,
             Core.Dwg.XLayoutArrangeMode arrangeMode
@@ -163,8 +168,7 @@ namespace UNCAD.UI
                 .Where(id => id.Length > 0).Distinct()
                 .ToList();
             foreach (XLayoutFrameItem item in _items) _checked.Add(item);
-            // 1276 个回路时每敲一个字都重建树会明显卡顿：输入停顿 250ms 再筛选。
-            _filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             _filterTimer.Tick += (sender, args) =>
             {
                 _filterTimer.Stop();
@@ -172,10 +176,12 @@ namespace UNCAD.UI
             };
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
+            DataObject.AddPastingHandler(FilterBox, OnFilterBoxPasting);
             ArrangeModeBox.SelectedIndex = arrangeMode
                 == Core.Dwg.XLayoutArrangeMode.MachineIdOrder ? 1
                 : arrangeMode == Core.Dwg.XLayoutArrangeMode.Upstream ? 2 : 0;
             PopulateRegionBox();
+            _initialized = true;
             RebuildTree("");
             UpdateSelectionCount();
             Loaded += (sender, args) => FilterBox.Focus();
@@ -187,9 +193,45 @@ namespace UNCAD.UI
         public IReadOnlyList<XLayoutFrameItem> ComputeSelectedItems()
         {
             return _items.Where(item => _checked.Contains(item)
-                && RegionAllows(item.MachineId)
+                && MatchesKeywordAndRegion(item)).ToList();
+        }
+
+        private bool MatchesKeywordAndRegion(XLayoutFrameItem item)
+        {
+            return RegionAllows(item.MachineId)
                 && XLayoutSelectionFilter.MatchesCircuit(item.MachineId,
-                    item.DeviceName, item.UpstreamId, _terms, _knownMachineIds)).ToList();
+                    item.DeviceName, item.UpstreamId, _terms, _knownMachineIds, _filterMode);
+        }
+
+        private bool CheckStateAllows(XLayoutFrameItem item)
+        {
+            if (_checkStateFilter == 1) return _checked.Contains(item);
+            if (_checkStateFilter == 2) return !_checked.Contains(item);
+            return true;
+        }
+
+        internal void ApplyFilterMode(XLayoutFilterMode mode)
+        {
+            _filterMode = mode;
+            if (MatchModeBox != null)
+            {
+                int targetIndex = mode == XLayoutFilterMode.AllTerms ? 1
+                    : mode == XLayoutFilterMode.AnyTerm ? 2 : 0;
+                if (MatchModeBox.SelectedIndex != targetIndex)
+                    MatchModeBox.SelectedIndex = targetIndex;
+            }
+            RebuildTree(FilterBox?.Text ?? "");
+            UpdateSelectionCount();
+        }
+
+        internal void ApplyCheckStateFilter(int state)
+        {
+            _checkStateFilter = state;
+            if (StateAllRadio != null && state == 0) StateAllRadio.IsChecked = true;
+            else if (StateCheckedRadio != null && state == 1) StateCheckedRadio.IsChecked = true;
+            else if (StateUncheckedRadio != null && state == 2) StateUncheckedRadio.IsChecked = true;
+            RebuildTree(FilterBox?.Text ?? "");
+            UpdateSelectionCount();
         }
 
         // ---------- 区域筛选（3.2.0.10，台账 U_区域） ----------
@@ -309,16 +351,12 @@ namespace UNCAD.UI
                 .ToList();
             foreach (IGrouping<string, XLayoutFrameItem> machine in machineGroups)
             {
-                // 区域闸门在关键词之前：区域不放行的机台整组隐藏。
+                // 树节点展示与 ComputeSelectedItems() 严格同口径（再叠加仅已选/仅未选视图过滤），
+                // 彻底消除“树上没过滤掉 !排除词，确认时却静默丢弃”的问题。
                 if (!RegionAllows(machine.Key)) continue;
-                bool machineMatches = XLayoutSelectionFilter.MatchesMachine(
-                    machine.Key, terms, _knownMachineIds);
-                // 机台 ID 命中时显示它的全部回路；否则只显示命中的回路。
-                List<XLayoutFrameItem> shown = machineMatches
-                    ? machine.ToList()
-                    : machine.Where(item => XLayoutSelectionFilter.MatchesCircuit(
-                        item.MachineId, item.DeviceName, item.UpstreamId, terms,
-                        _knownMachineIds)).ToList();
+                List<XLayoutFrameItem> shown = machine
+                    .Where(item => MatchesKeywordAndRegion(item) && CheckStateAllows(item))
+                    .ToList();
                 if (shown.Count == 0) continue;
 
                 TryGetRegion(machine.Key, out string regionLabel);
@@ -369,9 +407,12 @@ namespace UNCAD.UI
 
             if (_roots.Count == 0)
             {
-                // 空结果给一个提示节点（不可勾选），避免用户以为窗口坏了。
+                // 空结果给一个提示节点（不可勾选），并提示模式说明，避免用户不知所措。
+                string modeHint = _filterMode == XLayoutFilterMode.AllTerms
+                    ? "当前为「全部满足 AND」模式，可尝试切换为「智能组合」或「任一命中 OR」"
+                    : "调整筛选关键词或点击右上角「重置」";
                 _roots.Add(new XLayoutSelectionNode(
-                    "没有匹配的机台/回路（调整筛选关键词）", "", "", true));
+                    "没有匹配的机台/回路（" + modeHint + "）", "", "", true));
             }
             SelectionTree.ItemsSource = _roots;
         }
@@ -591,8 +632,64 @@ namespace UNCAD.UI
 
         // ---------- 筛选 ----------
 
+        private void OnFilterBoxPasting(object sender, DataObjectPastingEventArgs e)
+        {
+            if (!e.DataObject.GetDataPresent(DataFormats.UnicodeText)) return;
+            string raw = e.DataObject.GetData(DataFormats.UnicodeText) as string;
+            if (string.IsNullOrEmpty(raw) || (raw.IndexOf('\n') < 0 && raw.IndexOf('\r') < 0 && raw.IndexOf('\t') < 0))
+                return;
+            // 多行 Excel/文本清单粘贴时，自动把换行/制表符展开为空格，避免单行 TextBox 在首行被截断。
+            string flattened = string.Join(" ", XLayoutSelectionFilter.SplitTerms(raw));
+            e.CancelCommand();
+            int caret = FilterBox.SelectionStart;
+            int len = FilterBox.SelectionLength;
+            string current = FilterBox.Text ?? "";
+            string next = current.Substring(0, caret) + flattened + current.Substring(caret + len);
+            FilterBox.Text = next;
+            FilterBox.CaretIndex = Math.Min(next.Length, caret + flattened.Length);
+        }
+
+        private void OnMatchModeChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_initialized) return;
+            switch (MatchModeBox.SelectedIndex)
+            {
+                case 1: _filterMode = XLayoutFilterMode.AllTerms; break;
+                case 2: _filterMode = XLayoutFilterMode.AnyTerm; break;
+                default: _filterMode = XLayoutFilterMode.Smart; break;
+            }
+            RebuildTree(FilterBox.Text);
+            UpdateSelectionCount();
+        }
+
+        private void OnCheckStateFilterChanged(object sender, RoutedEventArgs e)
+        {
+            if (!_initialized) return;
+            _checkStateFilter = StateCheckedRadio.IsChecked == true ? 1
+                : StateUncheckedRadio.IsChecked == true ? 2 : 0;
+            RebuildTree(FilterBox.Text);
+            UpdateSelectionCount();
+        }
+
+        private void OnClearFilters(object sender, RoutedEventArgs e)
+        {
+            _filterTimer.Stop();
+            _initialized = false;
+            try
+            {
+                FilterBox.Text = "";
+                _selectedRegion = "";
+                if (RegionBox.Items.Count > 0) RegionBox.SelectedIndex = 0;
+                _checkStateFilter = 0;
+                StateAllRadio.IsChecked = true;
+            }
+            finally { _initialized = true; }
+            ApplyFilter("");
+        }
+
         private void OnFilterTextChanged(object sender, TextChangedEventArgs e)
         {
+            if (!_initialized) return;
             _filterTimer.Stop();
             _filterTimer.Start();
         }
@@ -605,13 +702,36 @@ namespace UNCAD.UI
                 ApplyFilter(FilterBox.Text);
                 e.Handled = true;
             }
+            else if (e.Key == Key.Escape && HasActiveFilter())
+            {
+                OnClearFilters(sender, e);
+                e.Handled = true;
+            }
         }
+
+        private bool HasActiveFilter()
+            => (_terms != null && _terms.Count > 0)
+               || !string.IsNullOrWhiteSpace(FilterBox?.Text)
+               || _selectedRegion.Length > 0
+               || _checkStateFilter != 0;
 
         private void UpdateSelectionCount()
         {
             int selected = ComputeSelectedItems().Count;
-            SelectionCountText.Text = "已选 " + selected + " / "
-                + _items.Count + " 个回路";
+            int totalChecked = _checked.Count;
+            int hiddenChecked = Math.Max(0, totalChecked - selected);
+            int visibleMachines = _roots.Count(r => !r.IsPlaceholder);
+            int visibleCircuits = CountVisibleItems();
+
+            if (FilterStatsText != null)
+                FilterStatsText.Text = "显示 " + visibleMachines + " 台 / " + visibleCircuits + " 个回路";
+            if (ClearFilterButton != null)
+                ClearFilterButton.IsEnabled = HasActiveFilter();
+
+            SelectionCountText.Text = hiddenChecked > 0
+                ? "本次将排版 " + selected + " / 共 " + _items.Count
+                    + " 个回路（另有 " + hiddenChecked + " 个已勾选回路不在当前筛选中，点「重置」可全显）"
+                : "已选 " + selected + " / " + _items.Count + " 个回路";
         }
     }
 }

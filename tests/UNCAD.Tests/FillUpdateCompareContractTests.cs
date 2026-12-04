@@ -70,7 +70,7 @@ namespace UNCAD.Tests
 
             // 卡片和字段差异来自最终预留与最终确认后的 review。
             Assert.Contains("plan.Reserve,", batch);
-            Assert.Contains("plan.Review))", batch);
+            Assert.Contains("plan.Review", batch);
             Assert.Contains(".Where(item => item.HasChanges)", batch);
             Assert.Contains("所选图框内容均无变化，跳过对比，直接更新", batch);
 
@@ -90,7 +90,7 @@ namespace UNCAD.Tests
             string review = Source("src", "UNCAD", "Features", "Fill",
                 "FillReviewStage.cs");
             Assert.Contains("CableReserveInfo reserve = null", review);
-            Assert.Contains("BuildCableCard(previous, reserve)", review);
+            Assert.Contains("BuildCableCard(previous, reserve,", review);
             // 上次总长只取本框自己的记录（复制框记录已被句柄校验拒掉）。
             Assert.Contains("TotalCableM", review);
         }

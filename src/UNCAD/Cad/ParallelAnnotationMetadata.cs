@@ -104,6 +104,41 @@ namespace UNCAD.Cad
                 textHeight.ToString("R", CultureInfo.InvariantCulture),
                 above ? "1" : "0", colorIndex.ToString(CultureInfo.InvariantCulture));
 
+        /// <summary>解析 BuildStyleStamp 写出的 5 段样式串（偏移、字偏、字高、侧向、颜色）。</summary>
+        public static bool TryParseStyleStamp(string styleStamp,
+            out double curveOffset, out double textOffset, out double textHeight,
+            out bool above, out short colorIndex)
+        {
+            curveOffset = 0;
+            textOffset = 0;
+            textHeight = 0;
+            above = true;
+            colorIndex = 0;
+            if (string.IsNullOrWhiteSpace(styleStamp)) return false;
+            string[] parts = styleStamp.Split('|');
+            if (parts.Length < 5) return false;
+            if (!double.TryParse(parts[0], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out curveOffset)
+                || double.IsNaN(curveOffset) || double.IsInfinity(curveOffset)
+                || curveOffset < 0)
+                return false;
+            if (!double.TryParse(parts[1], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out textOffset)
+                || double.IsNaN(textOffset) || double.IsInfinity(textOffset)
+                || textOffset < 0)
+                return false;
+            if (!double.TryParse(parts[2], NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out textHeight)
+                || double.IsNaN(textHeight) || double.IsInfinity(textHeight)
+                || textHeight <= 0)
+                return false;
+            above = !string.Equals(parts[3], "0", StringComparison.Ordinal);
+            if (!short.TryParse(parts[4], NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out colorIndex))
+                colorIndex = 0;
+            return true;
+        }
+
         public static bool TryRead(Entity entity, out string kind, out string sourceHandle)
             => TryRead(entity, out kind, out sourceHandle, out _, out _);
 

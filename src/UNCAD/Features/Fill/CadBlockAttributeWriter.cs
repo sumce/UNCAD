@@ -90,12 +90,12 @@ namespace UNCAD.Features.Fill
                     if (attribute == null || !string.Equals(attribute.Tag,
                         DeviceBlockFiller.TagDeviceName, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    SetAttributeValue(ctx, attribute, value, false);
+                    SetAttributeValue(ctx, attribute, value, attribute.IsMTextAttribute);
                     values++;
                     touched = true;
                 }
 
-                if (!touched && block.IsDynamicBlock)
+                if (block.IsDynamicBlock)
                 {
                     foreach (DynamicBlockReferenceProperty property
                         in block.DynamicBlockReferencePropertyCollection)

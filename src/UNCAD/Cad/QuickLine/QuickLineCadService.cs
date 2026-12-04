@@ -145,6 +145,8 @@ namespace UNCAD.Cad.QuickLine
             => Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Line));
         private static Autodesk.AutoCAD.Runtime.RXClass PolylineClass
             => Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Polyline));
+        private static Autodesk.AutoCAD.Runtime.RXClass LeaderClass
+            => Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Leader));
         private static Autodesk.AutoCAD.Runtime.RXClass Polyline3dClass
             => Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Polyline3d));
         private static Autodesk.AutoCAD.Runtime.RXClass SplineClass
@@ -195,6 +197,8 @@ namespace UNCAD.Cad.QuickLine
             long scanStarted = Stopwatch.GetTimestamp();
             int order = 0;
             int candidateCount = 0;
+            FrameSpatialFilter spatialFilter = options.RootLineId.IsNull
+                ? FrameSpatialFilter.Create(options.FrameBoundaries) : null;
             using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
             {
                 var space = tr.GetObject(ctx.CurrentSpaceId, OpenMode.ForRead, false)
@@ -227,10 +231,13 @@ namespace UNCAD.Cad.QuickLine
                         continue;
                     }
                     if (entity == null || entity.IsErased) continue;
+                    // 图框局部扫描先用轻量坐标/外包盒跳过框外实体，避免对其调用
+                    // XData、多段线全顶点和块属性遍历。
+                    if (spatialFilter != null && !spatialFilter.MayOverlap(entity)) continue;
                     // U1LX operates on U1L design lines. Ignore U1Q/U1C generated
                     // geometry and labels so a later scan cannot treat an annotation
-                    // as a new cable route.
-                    if (ParallelAnnotationMetadata.TryRead(entity,
+                    // as a new cable route. Only output classes ever carry UNCAD_PARALLEL.
+                    if (IsParallelOutputClass(id) && ParallelAnnotationMetadata.TryRead(entity,
                         out _, out _)) continue;
 
                     var line = entity as Line;
@@ -713,6 +720,27 @@ namespace UNCAD.Cad.QuickLine
                 Autodesk.AutoCAD.Runtime.RXClass cls = id.ObjectClass;
                 return cls == DbTextClass
                     || cls.IsDerivedFrom(DbTextClass)   // includes AttributeReference
+                    || cls == MTextClass;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// 只有 Line / Polyline / Leader / DBText / MText 会写入 UNCAD_PARALLEL 扩展数据；
+        /// 块引用、标注、块属性、三维多段线等无需开对象查 XData。
+        /// </summary>
+        internal static bool IsParallelOutputClass(ObjectId id)
+        {
+            try
+            {
+                Autodesk.AutoCAD.Runtime.RXClass cls = id.ObjectClass;
+                return cls == LineClass
+                    || cls == PolylineClass
+                    || cls == LeaderClass
+                    || cls == DbTextClass
                     || cls == MTextClass;
             }
             catch

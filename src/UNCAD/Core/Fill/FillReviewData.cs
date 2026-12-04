@@ -61,6 +61,11 @@ namespace UNCAD.Core.Fill
         public string OwnerReserveMm { get; set; } = "";
         /// <summary>清单确认窗口是否显示电缆预留输入（U1F/U1U）。</summary>
         public bool CableReserveEditable { get; set; }
+        /// <summary>当前 CAD 设备块上读取到的 DEVICENAME 原值（不同时在窗口提示自动同步）。</summary>
+        public string CurrentDeviceBlockName { get; set; } = "";
+        /// <summary>U_电缆长度（领线长度）偏差高亮提醒阈值（米）。</summary>
+        public double CableLengthDiffThresholdMeters { get; set; } =
+            CableLengthReferencePolicy.DefaultDiffThresholdMeters;
         public FillAutoFillOptions AutoFill { get; private set; } =
             FillAutoFillOptions.Default;
         public List<FillReviewItem> Items { get; } = new List<FillReviewItem>();
@@ -140,6 +145,8 @@ namespace UNCAD.Core.Fill
                 DeviceReserveMm = DeviceReserveMm,
                 OwnerReserveMm = OwnerReserveMm,
                 CableReserveEditable = CableReserveEditable,
+                CurrentDeviceBlockName = CurrentDeviceBlockName,
+                CableLengthDiffThresholdMeters = CableLengthDiffThresholdMeters,
                 AutoFill = AutoFill
             };
             foreach (FillReviewItem item in Items)
@@ -505,7 +512,8 @@ namespace UNCAD.Core.Fill
                 UpstreamAxis = source.UpstreamAxis,
                 DeviceFloor = source.DeviceFloor,
                 PanelFloor = source.PanelFloor,
-                FacilitySwitch = source.FacilitySwitch
+                FacilitySwitch = source.FacilitySwitch,
+                CableLength = source.CableLength
             };
         }
 

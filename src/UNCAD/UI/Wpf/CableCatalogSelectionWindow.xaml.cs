@@ -54,7 +54,10 @@ namespace UNCAD.UI
             => UpdateConfirmState();
 
         private void OnGridDoubleClick(object sender, MouseButtonEventArgs e)
-            => Confirm();
+        {
+            if (UiShell.TrySelectDoubleClickedRow(CableGrid, e))
+                Confirm();
+        }
 
         private void OnConfirm(object sender, RoutedEventArgs e) => Confirm();
 

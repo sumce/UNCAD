@@ -39,6 +39,10 @@ namespace UNCAD.Features.XAuto
         {
             public string Name;
             public FrameRectangle Boundary;
+            public FrameRectangle SearchBoundary;
+            public bool IsFrameless;
+            public List<ObjectId> ScopedBlockCandidateIds = new List<ObjectId>();
+            public HashSet<ObjectId> DirectlySelectedBlockIds = new HashSet<ObjectId>();
             /// <summary>框内清单/制图信息表的占位矩形（3.2.0.3：重排目标要扣除）。</summary>
             public List<FrameRectangle> TableRects = new List<FrameRectangle>();
             public List<QuickLineCadSegment> Segments = new List<QuickLineCadSegment>();
@@ -47,6 +51,19 @@ namespace UNCAD.Features.XAuto
                 = new Dictionary<string, SketchSegmentMove>(
                     StringComparer.OrdinalIgnoreCase);
             public int MovedCount;
+
+            public XAutoScopeDescriptor ToScopeDescriptor()
+                => new XAutoScopeDescriptor
+                {
+                    Name = Name,
+                    TargetBoundary = Boundary,
+                    SearchBoundary = SearchBoundary ?? Boundary,
+                    IsFrameless = IsFrameless,
+                    ScopedBlockCandidateIds = ScopedBlockCandidateIds,
+                    DirectlySelectedBlockIds = DirectlySelectedBlockIds,
+                    Segments = Segments,
+                    MovesById = MovesById
+                };
         }
 
         protected override void Execute(CadContext ctx)
@@ -54,21 +71,25 @@ namespace UNCAD.Features.XAuto
             ProductMetadata.EnsureCommandAllowed(CommandIds.XAuto);
 
             ObjectId[] selected = SelectionService.PickFirstOrPrompt(ctx,
-                "\n[Xauto] 框选完整图框: ", new TypedValue(0, "INSERT"));
+                "\n[Xauto] 框选图框或要优化的线段/区域: ");
             if (selected == null || selected.Length == 0)
             {
-                ctx.Write("\n[Xauto] 未选择图框，未执行。");
+                ctx.Write("\n[Xauto] 未选择任何对象，未执行。");
                 return;
             }
 
             FrameRegionCollection regions = FrameRegionCollector
                 .CollectForLayout(ctx, selected);
-            if (regions.Errors.Count > 0)
+            CollectDirectSelections(ctx, selected, regions.Groups,
+                out HashSet<ObjectId> directCurveIds,
+                out List<ObjectId> directBlockIds,
+                out FrameRectangle looseSearchBounds);
+            if (regions.Errors.Count > 0 && directCurveIds.Count == 0)
                 throw new InvalidOperationException(
                     string.Join("\n", regions.Errors));
-            if (regions.Groups.Count == 0)
+            if (regions.Groups.Count == 0 && directCurveIds.Count == 0)
             {
-                ctx.Write("\n[Xauto] 未找到完整的 frame/frame_20260812/xframe/xframe_v2 图框。");
+                ctx.Write("\n[Xauto] 未找到可优化的图框或 U1L 线段。");
                 return;
             }
 
@@ -77,20 +98,53 @@ namespace UNCAD.Features.XAuto
             // Planner 内按逐段 LabelWidthUnits 再取 max（3.2.0.1）。
             double minFinalUnits = diameter * 1.5;
 
+            var scanBoundsList = new List<FrameRectangle>();
+            bool allBoundsKnown = true;
+            foreach (FrameRegionGroup group in regions.Groups)
+            {
+                if (group.Boundary == null) { allBoundsKnown = false; break; }
+                scanBoundsList.Add(group.Boundary);
+            }
+            if (allBoundsKnown && directCurveIds.Count > 0)
+            {
+                if (looseSearchBounds != null) scanBoundsList.Add(looseSearchBounds);
+                else allBoundsKnown = false;
+            }
+            FrameRectangle[] scanBoundaries =
+                allBoundsKnown && scanBoundsList.Count > 0
+                    ? scanBoundsList.ToArray() : null;
+
             IReadOnlyList<QuickLineCadSegment> scanned =
                 QuickLineCadService.Scan(ctx, new QuickLineScanOptions
                 {
-                    IncludeUnlabelled = true
+                    IncludeUnlabelled = true,
+                    FrameBoundaries = scanBoundaries
                 });
-            List<FramePlan> frames = BucketSegmentsByFrame(regions.Groups,
-                scanned, ctx);
-            if (frames.Count == 0)
+            List<FramePlan> frames = BucketSegmentsByScope(regions.Groups,
+                directCurveIds, directBlockIds, looseSearchBounds, scanned, ctx);
+            if (frames.Count == 0 || frames.All(f => f.Segments.Count == 0))
             {
-                ctx.Write("\n[Xauto] 选中的图框内没有 U1L 线段。");
+                ctx.Write("\n[Xauto] 选中范围内没有 U1L 线段。");
                 return;
             }
 
-            var diagnostics = new List<string>();
+            // 先于比例计算识别框内标准 U1Q/U1C 与老图无元数据桥架/线管，并从待重排的
+            // 电缆表里剥离被认领的旧偏移线，避免把红/紫线当成“无毫米标电缆线”。
+            List<XAutoScopeDescriptor> scopes = frames
+                .Select(f => f.ToScopeDescriptor()).ToList();
+            XAutoParallelMigrator parallelMigrator = XAutoParallelMigrator.Prepare(
+                ctx, scopes, scanned);
+            if (parallelMigrator.ClaimedLegacyCurveHandles.Count > 0)
+            {
+                foreach (FramePlan frame in frames)
+                {
+                    frame.Segments.RemoveAll(seg => seg != null
+                        && parallelMigrator.ClaimedLegacyCurveHandles.Contains(
+                            seg.LineId.Handle.ToString()));
+                }
+            }
+
+            var diagnostics = new List<string>(parallelMigrator.PrepareWarnings);
             // 3.2.0.1（D-053 修订）：短段下限必须放得下自己的毫米标文字
             // （宽≈0.9×字高×字符数），1.5×洞径只保洞放得下不够。
             double textHeight = Settings.GetDouble(ConfigKeys.UnlHeight, 180.0);
@@ -109,13 +163,13 @@ namespace UNCAD.Features.XAuto
                 // 3.2.0.1（D-053 修订）：重排目标 = 图框可用空间——草图整体按
                 // 毫米比例铺进该空间并联合居中，分量相对位置不变；3.2.0.3 起
                 // 可用空间扣除框内表格占位，Planner 装后校验保证最终几何不超。
-                // 3.2.0.11：按占用率缩放（默认 0.65，UNC_XAUTO_FILL_RATIO 可
-                // 调，1.0 恢复旧"铺满"）——横幅图框里 k 由宽度决定，2m 竖管
-                // 铺满时占半框高（现场"拉的太长了"）。
+                // 3.8.x 优化：默认占用率 0.88（尽量占满可用矩形），并开启长短动态
+                // 压缩（如 300mm~10000mm 极端跨度下让短段清晰可读、长段依然最长）。
                 frame.Proportion = SketchProportionPlanner.Plan(inputs,
                     minFinalUnits, 1.0,
                     BuildFrameTarget(frame.Boundary, frame.TableRects, diameter),
-                    Settings.GetDouble(ConfigKeys.XAutoFillRatio, 0.65));
+                    Settings.GetDouble(ConfigKeys.XAutoFillRatio, 0.88),
+                    compressDynamicRange: true);
                 foreach (SketchSegmentMove move in frame.Proportion.Moves)
                     frame.MovesById[move.Id] = move;
                 frame.MovedCount = frame.Proportion.Moves.Count;
@@ -136,7 +190,10 @@ namespace UNCAD.Features.XAuto
             int totalMoves = frames.Sum(item => item.MovedCount);
             ctx.Write("\n[Xauto] 计划：图框 " + frames.Count + " 个，重排 "
                 + totalMoves + " 段，拱桥 " + crossing.HopCount + " 个，跳过 "
-                + crossing.Skipped.Count + " 处交叉。");
+                + crossing.Skipped.Count + " 处交叉"
+                + (parallelMigrator.PlannedRunCount > 0
+                    ? "，检测可迁移桥架/线管 " + parallelMigrator.PlannedRunCount + " 趟。"
+                    : "。"));
             if (totalMoves == 0 && crossing.HopCount == 0)
             {
                 if (diagnostics.Count > 0)
@@ -154,19 +211,33 @@ namespace UNCAD.Features.XAuto
                 return;
             }
 
+            XAutoParallelMigrator.MigrationStats migrationStats = null;
+            int movedEndpointBlocks = 0;
             using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
             {
                 try
                 {
-                    // 3.2.0.6（审计修复，D-053×D-050 交界）：重排/开洞同时处理图面
-                    // 上已有的 U1Q/U1C 平行标注输出——重排随线平移、开洞改挂句柄。
-                    // 否则旧输出指向已移动/已删除的线：重排后旧输出停在原地，
-                    // 开洞后 SOURCE/RUN 指向已删句柄，重跑 U1Q/U1C 的
-                    // CollectPrevious 也认不出（孤儿红线+标注永久残留）。
-                    Dictionary<string, List<ObjectId>> parallelOutputs =
+                    // 3.2.0.6（审计修复，D-053×D-050 交界）+ 3.8.x 桥架/线管/连接块迁移：
+                    // 可整趟重建的标准/老图 U1Q/U1C 交由 XAutoParallelMigrator 在重排+开洞
+                    // 后按新几何重绘并保留原文字；仅无法重建的跨选区/无文字实体走原兜底平移改挂。
+                    Dictionary<string, List<ObjectId>> allOutputs =
                         ParallelCurveAnnotator.CollectBySourceHandle(ctx, tr);
-                    ApplyMoves(ctx, tr, frames, parallelOutputs);
-                    ApplyHops(ctx, tr, frames, crossing, diameter, parallelOutputs);
+                    Dictionary<string, List<ObjectId>> fallbackOutputs =
+                        parallelMigrator.BuildFallbackOutputMap(allOutputs);
+                    var movedHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var hopHandleMap = new Dictionary<string, string>(
+                        StringComparer.OrdinalIgnoreCase);
+                    var postMoveMidpoints = new Dictionary<string, Point3d>(
+                        StringComparer.OrdinalIgnoreCase);
+
+                    ApplyMoves(ctx, tr, frames, fallbackOutputs,
+                        movedHandles, postMoveMidpoints);
+                    movedEndpointBlocks = XAutoEndpointBlockMigrator.MoveConnectedBlocks(
+                        ctx, tr, frames.Select(f => f.ToScopeDescriptor()).ToList());
+                    ApplyHops(ctx, tr, frames, crossing, diameter, fallbackOutputs,
+                        hopHandleMap, postMoveMidpoints);
+                    migrationStats = parallelMigrator.MigrateAfterRelayoutAndHops(
+                        ctx, tr, movedHandles, hopHandleMap, postMoveMidpoints);
                     tr.Commit();
                 }
                 catch
@@ -176,10 +247,20 @@ namespace UNCAD.Features.XAuto
                 }
             }
 
+            if (migrationStats != null)
+                diagnostics.AddRange(migrationStats.Warnings);
             foreach (string diagnostic in diagnostics)
                 ctx.Write("\n[Xauto] " + diagnostic);
+            int migratedRuns = (migrationStats?.TaggedRunsMigrated ?? 0)
+                + (migrationStats?.LegacyRunsMigrated ?? 0);
             ctx.Write("\n[Xauto] 完成：重排 " + totalMoves + " 段，拱桥 "
-                + crossing.HopCount + " 个（一次 U 可整体撤销）。");
+                + crossing.HopCount + " 个"
+                + (movedEndpointBlocks > 0
+                    ? "，同步移动设备/上游块 " + movedEndpointBlocks + " 个" : "")
+                + (migratedRuns > 0 ? "，迁移桥架/线管 " + migratedRuns + " 趟" : "")
+                + ((migrationStats?.LegacyTextsMoved ?? 0) > 0
+                    ? "，平移独立标注文字 " + migrationStats.LegacyTextsMoved + " 处" : "")
+                + "（一次 U 可整体撤销）。");
         }
 
         private static bool Confirm(CadContext ctx)
@@ -223,12 +304,75 @@ namespace UNCAD.Features.XAuto
             return FrameUsableArea.Compute(boundary, tableRects, diameter);
         }
 
+        private static void CollectDirectSelections(CadContext ctx, ObjectId[] selected,
+            IReadOnlyList<FrameRegionGroup> groups,
+            out HashSet<ObjectId> directCurveIds,
+            out List<ObjectId> directBlockIds,
+            out FrameRectangle looseSearchBounds)
+        {
+            directCurveIds = new HashSet<ObjectId>();
+            directBlockIds = new List<ObjectId>();
+            looseSearchBounds = null;
+            if (ctx == null || selected == null || selected.Length == 0) return;
+
+            var framedEntityIds = new HashSet<ObjectId>();
+            foreach (FrameRegionGroup group in groups ?? Array.Empty<FrameRegionGroup>())
+            {
+                foreach (ObjectId id in group.EntityIds)
+                    framedEntityIds.Add(id);
+            }
+
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+            double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+            using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                foreach (ObjectId id in selected.Distinct())
+                {
+                    if (id.IsNull || !id.IsValid || framedEntityIds.Contains(id))
+                        continue;
+                    Entity entity;
+                    try { entity = tr.GetObject(id, OpenMode.ForRead, false) as Entity; }
+                    catch { continue; }
+                    if (entity == null || entity.IsErased) continue;
+
+                    if ((entity is Line || entity is Polyline)
+                        && !ParallelAnnotationMetadata.TryRead(entity, out _, out _))
+                    {
+                        directCurveIds.Add(id);
+                        try
+                        {
+                            Extents3d ext = entity.GeometricExtents;
+                            minX = Math.Min(minX, ext.MinPoint.X);
+                            minY = Math.Min(minY, ext.MinPoint.Y);
+                            maxX = Math.Max(maxX, ext.MaxPoint.X);
+                            maxY = Math.Max(maxY, ext.MaxPoint.Y);
+                        }
+                        catch { }
+                    }
+                    else if (entity is BlockReference && !(entity is Table))
+                    {
+                        directBlockIds.Add(id);
+                    }
+                }
+                tr.Commit();
+            }
+
+            if (directCurveIds.Count > 0 && !double.IsInfinity(minX))
+            {
+                const double pad = FrameSpatialBounds.DefaultMargin;
+                looseSearchBounds = new FrameRectangle("loose",
+                    minX - pad, minY - pad, maxX + pad, maxY + pad);
+            }
+        }
+
         /// <summary>
-        /// 把整份扫描结果按图框分桶（含未标注线，供"分量含未标注线整分量
-        /// 跳过"的判定）；同一线段落入多个图框时只归第一个，避免重复处理。
+        /// 把整份扫描结果按图框或自由选区分桶；同一线段落入多个范围时只归第一个。
         /// </summary>
-        private static List<FramePlan> BucketSegmentsByFrame(
+        private static List<FramePlan> BucketSegmentsByScope(
             List<FrameRegionGroup> groups,
+            HashSet<ObjectId> directCurveIds,
+            List<ObjectId> directBlockIds,
+            FrameRectangle looseSearchBounds,
             IReadOnlyList<QuickLineCadSegment> scanned, CadContext ctx)
         {
             var names = new List<string>(groups.Count);
@@ -265,7 +409,7 @@ namespace UNCAD.Features.XAuto
                         frameIndexById[id] = index;
             }
 
-            var result = new List<FramePlan>(groups.Count);
+            var result = new List<FramePlan>(groups.Count + 1);
             using (Transaction tableTx = ctx.Db.TransactionManager.StartTransaction())
             {
                 for (int index = 0; index < groups.Count; index++)
@@ -294,18 +438,53 @@ namespace UNCAD.Features.XAuto
                     {
                         Name = names[index],
                         Boundary = groups[index].Boundary,
+                        SearchBoundary = groups[index].Boundary,
+                        IsFrameless = false,
+                        ScopedBlockCandidateIds = groups[index].EntityIds.ToList(),
                         TableRects = tableRects
                     });
                 }
                 tableTx.Commit();
             }
+
+            var framelessSegments = new List<QuickLineCadSegment>();
             foreach (QuickLineCadSegment segment in scanned ??
                 Array.Empty<QuickLineCadSegment>())
             {
                 if (segment == null) continue;
-                if (!frameIndexById.TryGetValue(segment.LineId, out int frameIndex))
+                if (frameIndexById.TryGetValue(segment.LineId, out int frameIndex))
+                {
+                    result[frameIndex].Segments.Add(segment);
                     continue;
-                result[frameIndex].Segments.Add(segment);
+                }
+                if (directCurveIds != null && directCurveIds.Contains(segment.LineId))
+                    framelessSegments.Add(segment);
+            }
+
+            if (framelessSegments.Count > 0)
+            {
+                FrameRectangle effectiveSearch = looseSearchBounds;
+                if (effectiveSearch == null)
+                {
+                    double minX = framelessSegments.Min(s => Math.Min(s.StartPoint.X, s.EndPoint.X));
+                    double minY = framelessSegments.Min(s => Math.Min(s.StartPoint.Y, s.EndPoint.Y));
+                    double maxX = framelessSegments.Max(s => Math.Max(s.StartPoint.X, s.EndPoint.X));
+                    double maxY = framelessSegments.Max(s => Math.Max(s.StartPoint.Y, s.EndPoint.Y));
+                    const double pad = FrameSpatialBounds.DefaultMargin;
+                    effectiveSearch = new FrameRectangle("loose",
+                        minX - pad, minY - pad, maxX + pad, maxY + pad);
+                }
+                result.Add(new FramePlan
+                {
+                    Name = "自由选区",
+                    Boundary = null,
+                    SearchBoundary = effectiveSearch,
+                    IsFrameless = true,
+                    ScopedBlockCandidateIds = directBlockIds ?? new List<ObjectId>(),
+                    DirectlySelectedBlockIds = new HashSet<ObjectId>(
+                        directBlockIds ?? Enumerable.Empty<ObjectId>()),
+                    Segments = framelessSegments
+                });
             }
             return result;
         }
@@ -338,7 +517,9 @@ namespace UNCAD.Features.XAuto
 
         private static void ApplyMoves(CadContext ctx, Transaction tr,
             List<FramePlan> frames,
-            Dictionary<string, List<ObjectId>> parallelOutputs)
+            Dictionary<string, List<ObjectId>> parallelOutputs,
+            HashSet<string> movedHandles,
+            Dictionary<string, Point3d> postMoveMidpoints)
         {
             foreach (FramePlan frame in frames)
             {
@@ -364,6 +545,9 @@ namespace UNCAD.Features.XAuto
                         (move.NewStart.X + move.NewEnd.X) / 2.0,
                         (move.NewStart.Y + move.NewEnd.Y) / 2.0,
                         oldMid.Z);
+                    movedHandles?.Add(id);
+                    if (postMoveMidpoints != null)
+                        postMoveMidpoints[id] = newMid;
                     // 标注随线平移：保留原来的相对偏移（含 U1L 三种贴边位置）。
                     if (!segment.LabelId.IsNull && segment.LabelId.IsValid)
                     {
@@ -394,7 +578,9 @@ namespace UNCAD.Features.XAuto
 
         private static void ApplyHops(CadContext ctx, Transaction tr,
             List<FramePlan> frames, RouteCrossingPlan crossing, double diameter,
-            Dictionary<string, List<ObjectId>> parallelOutputs)
+            Dictionary<string, List<ObjectId>> parallelOutputs,
+            Dictionary<string, string> hopHandleMap,
+            Dictionary<string, Point3d> postMoveMidpoints)
         {
             var hopById = crossing.Hops.ToDictionary(item => item.SegmentId,
                 StringComparer.OrdinalIgnoreCase);
@@ -445,6 +631,14 @@ namespace UNCAD.Features.XAuto
                 owner.AppendEntity(merged);
                 tr.AddNewlyCreatedDBObject(merged, true);
                 string newHandle = merged.Id.Handle.ToString();
+                if (hopHandleMap != null) hopHandleMap[pair.Key] = newHandle;
+                if (postMoveMidpoints != null)
+                {
+                    postMoveMidpoints[newHandle] = new Point3d(
+                        (start.X + end.X) / 2.0,
+                        (start.Y + end.Y) / 2.0,
+                        (start.Z + end.Z) / 2.0);
+                }
                 line.Erase();
 
                 // 3.2.0.6：旧线的 U1Q/U1C 输出元数据改挂到新 Polyline——旧

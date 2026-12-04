@@ -155,17 +155,18 @@ namespace UNCAD.Features.Fill
                     ? selection.Region.EntityIds
                     : selection?.SourceIds
                     ?? Array.Empty<ObjectId>();
-            QuickLineScanResult scan = Scan(ctx, styleSettings,
-                selection?.Region?.Boundary == null ? null
-                    : new[] { selection.Region.Boundary });
+            FrameRectangle[] scanBoundaries = selection?.Region?.Boundary == null
+                ? null : new[] { selection.Region.Boundary };
+            QuickLineScanResult scan = Scan(ctx, styleSettings, scanBoundaries);
             var inspectTimer = System.Diagnostics.Stopwatch.StartNew();
             FillRouteInspection inspection;
             using (Transaction readTransaction =
                 ctx.Db.TransactionManager.StartTransaction())
             {
-                // D-058：桥架/线管标注文字整图只收一次（与线段扫描同一口径）。
+                // D-058：桥架/线管标注文字按目标框边界预筛一次收集。
                 List<RouteAnnotationTextEntity> annotationTexts =
-                    RouteAnnotationTextReader.Collect(ctx, readTransaction);
+                    RouteAnnotationTextReader.Collect(ctx, readTransaction,
+                        scanBoundaries);
                 inspection = Inspect(ctx, readTransaction, scope, scan.Segments,
                     selection?.Region?.Boundary, null, annotationTexts,
                     scan.UnboundLabels, selection);
@@ -293,7 +294,8 @@ namespace UNCAD.Features.Fill
             phaseTimer.Restart();
             List<ParallelAnnotationOwnershipEntry> outputs =
                 precollectedOutputs
-                    ?? ParallelAnnotationOwnership.Collect(ctx, readTransaction, null);
+                    ?? ParallelAnnotationOwnership.Collect(ctx, readTransaction, null,
+                        boundary == null ? null : new[] { boundary });
             if (boundary != null)
                 frameOutputs = FilterOutputsByHostFrame(outputs, inScope,
                     readTransaction, boundary);

@@ -107,7 +107,13 @@ namespace UNCAD.UI
         }
 
         private void OnSuggestMouseClick(object sender, MouseButtonEventArgs e)
-            => CommitMachine();
+        {
+            if (UiShell.TrySelectClickedListBoxItem(MachineSuggest, e))
+            {
+                e.Handled = true;
+                CommitMachine();
+            }
+        }
 
         /// <summary>输入变化 → 相似机台建议（前缀优先，含包含匹配，最多 8 个）。</summary>
         private void UpdateSuggestions()
@@ -299,7 +305,10 @@ namespace UNCAD.UI
         }
 
         private void OnCircuitDoubleClick(object sender, MouseButtonEventArgs e)
-            => Confirm();
+        {
+            if (UiShell.TrySelectDoubleClickedRow(CircuitGrid, e))
+                Confirm();
+        }
 
         private void OnConfirm(object sender, RoutedEventArgs e) => Confirm();
 

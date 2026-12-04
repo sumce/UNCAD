@@ -46,17 +46,17 @@
                       IsReadOnly="True" SelectionChanged="OnGridSelectionChanged">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="图框" Binding="{Binding FrameHandle}" Width="72" />
-                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="104" />
-                    <DataGridTextColumn Header="设备 / 回路" Binding="{Binding DeviceName}" Width="*" MinWidth="120">
+                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="100" />
+                    <DataGridTextColumn Header="设备 / 回路 (表格)" Binding="{Binding DeviceName}" Width="*" MinWidth="120">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
                                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                                <Setter Property="ToolTip" Value="{Binding DeviceName}" />
+                                <Setter Property="ToolTip" Value="{Binding DeviceNameTooltip}" />
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="上游编号" Binding="{Binding UpstreamId}" Width="150">
+                    <DataGridTextColumn Header="上游编号" Binding="{Binding UpstreamId}" Width="130">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -65,9 +65,31 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="厂务开关" Binding="{Binding FacilitySwitch}" Width="88" />
-                    <DataGridTextColumn Header="Device" Binding="{Binding DeviceState}" Width="92" />
-                    <DataGridTextColumn Header="连通性" Binding="{Binding ConnectivityText}" Width="160">
+                    <DataGridTextColumn Header="厂务开关" Binding="{Binding FacilitySwitch}" Width="82" />
+                    <DataGridTextColumn Header="领线(m)" Binding="{Binding ReferenceCableDisplay}" Width="72">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="领线偏差" Binding="{Binding CableLengthDiffDisplay}" Width="84">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CableLengthDiffExceeded}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource UncadWarningFgBrush}" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="Device" Binding="{Binding DeviceState}" Width="88" />
+                    <DataGridTextColumn Header="连通性" Binding="{Binding ConnectivityText}" Width="140">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />

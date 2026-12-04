@@ -110,21 +110,34 @@ namespace UNCAD.Features.Fill
 
             MachineRow picked;
             string originalCableModel = "";
+            string currentDeviceBlockName = "";
             if (updateMode)
             {
                 if (!FillSelectionCollector.TryReadExistingIdentity(ctx, selection,
+                    allowDeviceBlockMismatch: true,
                     out ExistingFillIdentity identity, out string identityError))
                 {
                     ctx.Write("\n[U1U] " + identityError);
                     return;
                 }
+                currentDeviceBlockName = identity?.DeviceBlockName ?? "";
                 // D-056：键/唯一同名直接命中；同名歧义弹窗指认（CircuitAmbiguityPrompt）。
+                // U1U 同步采用 Excel 表格内的规范回路名称，并在写入阶段自动更新设备块 DEVICENAME。
                 picked = CircuitAmbiguityPrompt.MatchOrPrompt(identity,
-                    workbook.FindRows(identity.MachineId), out string matchError);
+                    workbook.FindRows(identity.MachineId), out string matchError,
+                    preferWorkbookCircuitName: true);
                 if (picked == null)
                 {
                     ctx.Write("\n[U1U] " + matchError);
                     return;
+                }
+                if (currentDeviceBlockName.Length > 0
+                    && !string.Equals(currentDeviceBlockName.Trim(),
+                        (picked.CircuitName ?? "").Trim(), StringComparison.Ordinal))
+                {
+                    ctx.Write("\n[U1U] 设备块名称将自动更新为表格名称：“"
+                        + currentDeviceBlockName.Trim() + "” → “"
+                        + (picked.CircuitName ?? "").Trim() + "”。");
                 }
                 originalCableModel = (picked.Cable ?? "").Trim();
                 FillMachinePickStage.ResolveUpdateCableFromExistingTable(ctx, selection,
@@ -227,6 +240,11 @@ namespace UNCAD.Features.Fill
             FillPlanResult plan = FillPlanningStage.Build(ctx, selection, picked, catalog,
                 statistics, options, updateMode, frameInfoPrevious, cableReserve,
                 originalCableModel);
+            if (plan.Review != null)
+            {
+                plan.Review.CurrentDeviceBlockName = currentDeviceBlockName;
+                plan.Review.CableLengthDiffThresholdMeters = options.CableLengthDiffThresholdMeters;
+            }
             // Resolve a replacement before reading Ruanguan so an initially unknown
             // cable can still create the correctly mapped hose row.
             if (!FillRuanguanStage.Apply(ctx, selection, plan.Review, catalog,
@@ -284,7 +302,8 @@ namespace UNCAD.Features.Fill
             // 2026-11-04：传入 cableReserve 驱动电缆长度卡片（实测/盘内箱内/
             // 设备内/业主分解）；内容无变化时不弹窗，直接更新。
             if (updateMode && !ShowUpdateCompare(ctx, selection, picked, tableRows,
-                cableReserve, review)) return;
+                cableReserve, review, options.CableLengthDiffThresholdMeters,
+                currentDeviceBlockName)) return;
 
             ConfigPrinter.Print(ctx, updateMode ? CommandIds.FillUpdate : CommandIds.Fill,
                 ("清单行数", tableRows.Count.ToString()),
@@ -403,8 +422,11 @@ namespace UNCAD.Features.Fill
                             && statistics.ConduitState == MeasurementState.Unknown);
                     deviceResult = CadBlockAttributeWriter.FillDeviceName(ctx, transaction,
                         selection.DeviceBlockIds, DeviceBlockFiller.BuildValue(picked));
+                    string hoseDiameter = review?.Machine?.Dia ?? picked.Dia;
                     ruanguanResult = RuanguanBlockWriter.FillModelAndLength(ctx, transaction,
-                        selection.RuanguanBlockIds, picked.Dia);
+                        selection.RuanguanBlockIds, hoseDiameter);
+                    HoseCadService.UpdateAnnotationDiameters(transaction,
+                        routeInspection?.ParallelOutputs, hoseDiameter);
                     frameInfoResult = FrameInfoJsonBlockWriter.FillOrMigrate(ctx, transaction,
                         selection.FrameBlockIds, selection.FrameInfoJsonBlockIds, picked, review,
                         updateMode ? CommandIds.FillUpdate : CommandIds.Fill, null,
@@ -578,7 +600,9 @@ namespace UNCAD.Features.Fill
         /// </summary>
         private static bool ShowUpdateCompare(CadContext ctx, FillSelection selection,
             MachineRow picked, List<TableFillRow> plannedRows,
-            CableReserveInfo cableReserve, FillReviewData finalReview)
+            CableReserveInfo cableReserve, FillReviewData finalReview,
+            double cableLengthDiffThresholdMeters = CableLengthReferencePolicy.DefaultDiffThresholdMeters,
+            string currentDeviceBlockName = "")
         {
             try
             {
@@ -591,7 +615,8 @@ namespace UNCAD.Features.Fill
                 FillUpdateCompareItem item = FillReviewStage.BuildCompareItem(picked,
                     plannedRows, existing, previous, "",
                     FrameLegacyInfoReader.ReadLastUpdatedText(ctx, selection),
-                    cableReserve, finalReview);
+                    cableReserve, finalReview, cableLengthDiffThresholdMeters,
+                    currentDeviceBlockName);
                 // 2026-11-04 用户要求：内容没有变化就不弹对比窗，不打扰预览。
                 if (!item.HasChanges)
                 {
@@ -686,9 +711,12 @@ namespace UNCAD.Features.Fill
             List<TableFillRow> plannedRows, List<TableFillRow> existingRows,
             FrameInfoJsonRecord previous, string selectedHandle,
             string legacyLastUpdated = "", CableReserveInfo reserve = null,
-            FillReviewData finalReview = null)
+            FillReviewData finalReview = null,
+            double cableLengthDiffThresholdMeters = CableLengthReferencePolicy.DefaultDiffThresholdMeters,
+            string currentDeviceBlockName = "")
             => FillReviewStage.BuildCompareItem(machine, plannedRows, existingRows,
-                previous, selectedHandle, legacyLastUpdated, reserve, finalReview);
+                previous, selectedHandle, legacyLastUpdated, reserve, finalReview,
+                cableLengthDiffThresholdMeters, currentDeviceBlockName);
 
         internal static void ResolveUpdateCableFromExistingTable(CadContext ctx,
             FillSelection selection, MachineRow picked, BoqCatalogIndex catalog,

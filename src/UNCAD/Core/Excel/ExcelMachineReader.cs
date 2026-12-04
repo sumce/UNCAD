@@ -30,11 +30,14 @@ namespace UNCAD.Core.Excel
         public string DeviceFloor { get; set; }
         public string PanelFloor { get; set; }
         public string FacilitySwitch { get; set; }
+        /// <summary>U_电缆长度（领线长度，可选列）：仅在 GUI 与导出中作为参考显示，不参与 BOQ 算量。</summary>
+        public string CableLength { get; set; }
 
         public override string ToString()
         {
             return MachineId + " | " + CircuitName + " | 批次:" + Batch
-                + " | 电缆:" + Cable + " | " + Detail + " | 序号:" + Seq + " | 软管" + Dia
+                + " | 电缆:" + Cable + (string.IsNullOrWhiteSpace(CableLength) ? "" : " | 领线:" + CableLength)
+                + " | " + Detail + " | 序号:" + Seq + " | 软管" + Dia
                 + " | NEXT:" + Next + " | 下游轴位:" + DownstreamAxis
                 + " | 上游轴位:" + UpstreamAxis;
         }
@@ -84,6 +87,7 @@ namespace UNCAD.Core.Excel
             public int DeviceFloor = -1;
             public int PanelFloor = -1;
             public int FacilitySwitch = -1;
+            public int CableLength = -1;
             public int HeaderRow;
         }
 
@@ -140,7 +144,7 @@ namespace UNCAD.Core.Excel
                     + "不支持旧字段、备用字段或自动猜测其它工作表。"
                     + "必需字段：U_区域、U_机台ID、U_设备楼层、U_设备轴位、"
                     + "U_上游编号、U_上游楼层、U_上游轴位、U_配电信息、U_电缆型号、"
-                    + "U_上游类型、回路名称；可选字段：U_厂务开关、U_批次、U_序号、U_软管直径。");
+                    + "U_上游类型、回路名称；可选字段：U_厂务开关、U_批次、U_序号、U_软管直径、U_电缆长度。");
 
             return ReadBoundRows(workbook, sheet, columns);
         }
@@ -262,6 +266,7 @@ namespace UNCAD.Core.Excel
                 int batch = FindUnique(header, "U_批次");
                 int seq = FindUnique(header, "U_序号");
                 int dia = FindUnique(header, "U_软管直径");
+                int cableLength = FindUnique(header, "U_电缆长度");
 
                 if (region < 0 || machineId < 0 || deviceFloor < 0 || deviceAxis < 0
                     || upstreamId < 0 || upstreamFloor < 0 || upstreamAxis < 0
@@ -285,7 +290,8 @@ namespace UNCAD.Core.Excel
                     UpstreamAxis = upstreamAxis,
                     DeviceFloor = deviceFloor,
                     PanelFloor = upstreamFloor,
-                    FacilitySwitch = facilitySwitch
+                    FacilitySwitch = facilitySwitch,
+                    CableLength = cableLength
                 };
                 return true;
             }
@@ -335,7 +341,8 @@ namespace UNCAD.Core.Excel
                 UpstreamAxis = Text(GetCell(row, columns.UpstreamAxis)),
                 DeviceFloor = Text(GetCell(row, columns.DeviceFloor)),
                 PanelFloor = Text(GetCell(row, columns.PanelFloor)),
-                FacilitySwitch = Text(GetCell(row, columns.FacilitySwitch))
+                FacilitySwitch = Text(GetCell(row, columns.FacilitySwitch)),
+                CableLength = Text(GetCell(row, columns.CableLength))
             };
         }
 

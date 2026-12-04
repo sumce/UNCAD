@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Cad.QuickLine;
+using UNCAD.Core.Geometry;
 
 namespace UNCAD.Cad
 {
@@ -32,11 +33,12 @@ namespace UNCAD.Cad
     {
         /// <summary>
         /// 收集输出实体。scopeEntityIds 非空时只收范围内的实体（按图框归组），
-        /// 为 null 时收当前空间全部输出。读失败/无元数据的实体被跳过。
+        /// filterBoundaries 非空时按图框外扩边界预筛，全为 null 时收当前空间全部输出。
         /// </summary>
         public static List<ParallelAnnotationOwnershipEntry> Collect(
             CadContext ctx, Transaction transaction,
-            ICollection<ObjectId> scopeEntityIds = null)
+            ICollection<ObjectId> scopeEntityIds = null,
+            IReadOnlyList<FrameRectangle> filterBoundaries = null)
         {
             var result = new List<ParallelAnnotationOwnershipEntry>();
             if (ctx == null || transaction == null) return result;
@@ -52,11 +54,12 @@ namespace UNCAD.Cad
             }
             if (space == null) return result;
 
+            FrameSpatialFilter spatialFilter = FrameSpatialFilter.Create(filterBoundaries);
             foreach (ObjectId id in space)
             {
                 if (scopeEntityIds != null && !scopeEntityIds.Contains(id))
                     continue;
-                if (!QuickLineCadService.IsCandidateClass(id)) continue;
+                if (!QuickLineCadService.IsParallelOutputClass(id)) continue;
                 Entity entity;
                 try
                 {
@@ -65,6 +68,7 @@ namespace UNCAD.Cad
                 }
                 catch { continue; }
                 if (entity == null || entity.IsErased) continue;
+                if (spatialFilter != null && !spatialFilter.MayOverlap(entity)) continue;
                 try
                 {
                     if (!ParallelAnnotationMetadata.TryRead(entity,

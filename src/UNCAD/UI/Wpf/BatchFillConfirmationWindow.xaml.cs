@@ -13,7 +13,9 @@ namespace UNCAD.UI
         public BatchFillConfirmationRow(string frameHandle, string machineId,
             string deviceName, string deviceState, int rowCount,
             string connectivityText = null, string upstreamId = null,
-            string facilitySwitch = null)
+            string facilitySwitch = null, string referenceCableMeters = null,
+            string cableLengthDiffText = null, bool cableLengthDiffExceeded = false,
+            string originalDeviceBlockName = null)
         {
             FrameHandle = frameHandle ?? "";
             MachineId = machineId ?? "";
@@ -24,6 +26,10 @@ namespace UNCAD.UI
                 ? "—" : connectivityText;
             UpstreamId = upstreamId ?? "";
             FacilitySwitch = facilitySwitch ?? "";
+            ReferenceCableMeters = (referenceCableMeters ?? "").Trim();
+            CableLengthDiffText = (cableLengthDiffText ?? "").Trim();
+            CableLengthDiffExceeded = cableLengthDiffExceeded;
+            OriginalDeviceBlockName = (originalDeviceBlockName ?? "").Trim();
         }
 
         public string FrameHandle { get; }
@@ -37,6 +43,23 @@ namespace UNCAD.UI
         public string UpstreamId { get; }
         /// <summary>D-056：厂务开关。</summary>
         public string FacilitySwitch { get; }
+        /// <summary>来自 Excel 表格的 U_电缆长度（领线长度，仅供对照）。</summary>
+        public string ReferenceCableMeters { get; }
+        public string ReferenceCableDisplay
+            => ReferenceCableMeters.Length > 0 ? ReferenceCableMeters : "—";
+        public bool CableLengthDiffExceeded { get; }
+        public string CableLengthDiffText { get; }
+        public string CableLengthDiffDisplay
+            => CableLengthDiffExceeded && CableLengthDiffText.Length > 0
+                ? CableLengthDiffText : "—";
+        public string OriginalDeviceBlockName { get; }
+        public bool WillUpdateDeviceBlockName
+            => OriginalDeviceBlockName.Length > 0 && DeviceName.Length > 0
+                && !string.Equals(OriginalDeviceBlockName, DeviceName, StringComparison.Ordinal);
+        public string DeviceNameTooltip
+            => WillUpdateDeviceBlockName
+                ? DeviceName + "（设备块当前为“" + OriginalDeviceBlockName + "”，更新时将自动同步）"
+                : DeviceName;
     }
 
     /// <summary>
@@ -112,9 +135,15 @@ namespace UNCAD.UI
             ShowPreviewForSelectedRow();
             // D-056：详情条同步选中行的关键差异字段（同名回路一眼可辨）。
             if (BatchGrid.SelectedItem is BatchFillConfirmationRow row)
-                DetailText.Text = "机台 " + row.MachineId + " · 回路 " + row.DeviceName
+                DetailText.Text = "机台 " + row.MachineId + " · 回路(表格) " + row.DeviceName
+                    + (row.WillUpdateDeviceBlockName
+                        ? "（原设备块 " + row.OriginalDeviceBlockName + " 将自动更新）" : "")
                     + " · 上游编号 " + (row.UpstreamId.Length > 0 ? row.UpstreamId : "—")
                     + " · 厂务开关 " + (row.FacilitySwitch.Length > 0 ? row.FacilitySwitch : "—")
+                    + (row.ReferenceCableMeters.Length > 0
+                        ? " · 领线 " + row.ReferenceCableMeters + " m"
+                            + (row.CableLengthDiffExceeded ? " (" + row.CableLengthDiffText + ")" : "")
+                        : "")
                     + " · 图框 " + row.FrameHandle + " · 清单项 " + row.RowCount;
         }
 

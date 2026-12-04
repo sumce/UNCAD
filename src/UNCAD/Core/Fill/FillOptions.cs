@@ -97,6 +97,10 @@ namespace UNCAD.Core.Fill
         /// <summary>业主统一预留（毫米）：所有回路的电缆总长默认加 3000。</summary>
         public const double DefaultCableOwnerReserveMillimeters = 3000.0;
         public const double MaximumCableOwnerReserveMillimeters = 100000.0;
+        /// <summary>U_电缆长度（领线长度）与图算总长偏差超过此阈值（m）才在 GUI 高亮提醒。</summary>
+        public const double DefaultCableLengthDiffThresholdMeters =
+            CableLengthReferencePolicy.DefaultDiffThresholdMeters;
+        public const double MaximumCableLengthDiffThresholdMeters = 1000.0;
 
         private FillRuntimeOptions(string machineWorkbookPath,
             int startRow, int clearRows,
@@ -106,7 +110,8 @@ namespace UNCAD.Core.Fill
             bool downstreamSocketEnabled, bool downstreamPanelEnabled,
             double cableOwnerReserveMillimeters, CableReserveSettings cableReserve,
             bool deviceReserveAutoDetect = true,
-            DrawingInfoTemplates drawingInfo = null, BoqTitleTemplates boqTitles = null)
+            DrawingInfoTemplates drawingInfo = null, BoqTitleTemplates boqTitles = null,
+            double cableLengthDiffThresholdMeters = DefaultCableLengthDiffThresholdMeters)
         {
             MachineWorkbookPath = machineWorkbookPath;
             StartRow = startRow;
@@ -124,6 +129,7 @@ namespace UNCAD.Core.Fill
             DeviceReserveAutoDetect = deviceReserveAutoDetect;
             DrawingInfo = drawingInfo ?? DrawingInfoTemplates.Default;
             BoqTitles = boqTitles ?? BoqTitleTemplates.Default;
+            CableLengthDiffThresholdMeters = cableLengthDiffThresholdMeters;
         }
 
         public string MachineWorkbookPath { get; }
@@ -180,6 +186,9 @@ namespace UNCAD.Core.Fill
         /// <summary>D-057：清单（BOQ）工作簿标题三行模板；留空用模板 xlsx 里的文字。</summary>
         public BoqTitleTemplates BoqTitles { get; }
 
+        /// <summary>U_电缆长度（领线长度）与图算总长偏差高亮提醒阈值（米）。</summary>
+        public double CableLengthDiffThresholdMeters { get; }
+
         public static FillRuntimeOptions Create(string machineWorkbookPath,
             int startRow, int clearRows, double textHeight, double mmPerGrid,
             FillPlanningOptions planning,
@@ -192,7 +201,8 @@ namespace UNCAD.Core.Fill
             CableReserveSettings cableReserve = null,
             bool deviceReserveAutoDetect = true,
             DrawingInfoTemplates drawingInfo = null,
-            BoqTitleTemplates boqTitles = null)
+            BoqTitleTemplates boqTitles = null,
+            double cableLengthDiffThresholdMeters = DefaultCableLengthDiffThresholdMeters)
         {
             return new FillRuntimeOptions(
                 (machineWorkbookPath ?? "").Trim(),
@@ -212,8 +222,14 @@ namespace UNCAD.Core.Fill
                 cableReserve ?? CableReserveSettings.Default,
                 deviceReserveAutoDetect,
                 drawingInfo ?? DrawingInfoTemplates.Default,
-                boqTitles ?? BoqTitleTemplates.Default);
+                boqTitles ?? BoqTitleTemplates.Default,
+                ThresholdWithin(cableLengthDiffThresholdMeters));
         }
+
+        private static double ThresholdWithin(double value)
+            => value >= 0 && value <= MaximumCableLengthDiffThresholdMeters
+                && !double.IsNaN(value) && !double.IsInfinity(value)
+                ? value : DefaultCableLengthDiffThresholdMeters;
 
         private static int Clamp(int value, int minimum, int maximum, int fallback)
             => value >= minimum && value <= maximum ? value : fallback;

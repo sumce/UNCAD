@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -96,10 +97,16 @@ namespace UNCAD.Core.Report
 
             ISheet frames = workbook.CreateSheet("图框明细");
             IRow frameHeader = frames.CreateRow(0);
-            // D-057：图框明细加“上游编号”列——同机台同名回路靠它分行认领。
-            string[] frameColumns = new[] { "机台 ID", "回路名称", "上游编号", "图框ID" }
+            bool hasReferenceCable = report.Frames.Any(item =>
+                !string.IsNullOrWhiteSpace(item?.ReferenceCableMeters));
+            // D-057：图框明细加“上游编号”列——同机台同名回路靠它分行认领；
+            // 仅当台账存在 U_电缆长度（领线长度）时追加末尾参考列，无数据时保持原列位不变。
+            IEnumerable<string> baseColumns = new[] { "机台 ID", "回路名称", "上游编号", "图框ID" }
                 .Concat(report.MaterialColumns.SelectMany(column =>
-                    new[] { column.ModelHeader, column.QuantityHeader })).ToArray();
+                    new[] { column.ModelHeader, column.QuantityHeader }));
+            string[] frameColumns = (hasReferenceCable
+                ? baseColumns.Concat(new[] { "领线长度(m)" })
+                : baseColumns).ToArray();
             ICellStyle frameHeaderStyle = workbook.CreateCellStyle();
             frameHeaderStyle.CloneStyleFrom(BoldStyle(workbook));
             frameHeaderStyle.WrapText = true;
@@ -137,11 +144,18 @@ namespace UNCAD.Core.Report
                     note.String = helper.CreateRichTextString(material.DetailText);
                     frameRow.GetCell(modelColumn).CellComment = note;
                 }
+                if (hasReferenceCable)
+                {
+                    Set(frameRow, 4 + report.MaterialColumns.Count * 2,
+                        item.ReferenceCableMeters);
+                }
                 frameRow.HeightInPoints = 32;
             }
             int[] identityWidths = { 18, 24, 18, 14 };
+            int trailingRefColumn = hasReferenceCable ? frameColumns.Length - 1 : -1;
             for (int index = 0; index < frameColumns.Length; index++)
                 frames.SetColumnWidth(index, (index < 4 ? identityWidths[index]
+                    : index == trailingRefColumn ? 16
                     : (index - 4) % 2 == 0 ? 38 : 18) * 256);
             FormatTable(frames, 0, report.Frames.Count, frameColumns.Length, bodyStyle);
             frames.CreateFreezePane(4, 1);

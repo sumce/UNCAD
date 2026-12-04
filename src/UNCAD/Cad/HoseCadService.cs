@@ -5,6 +5,7 @@ using Autodesk.AutoCAD.Geometry;
 using UNCAD.Core.Dwg;
 using UNCAD.Core.Geometry;
 using UNCAD.Core.QuickLine;
+using UNCAD.Core.Text;
 
 namespace UNCAD.Cad
 {
@@ -119,6 +120,66 @@ namespace UNCAD.Cad
                 ParallelAnnotationMetadata.Set(text,
                     UncadLayerStandard.HoseAnnotationKind, source);
             }
+        }
+
+        /// <summary>
+        /// 按 U1U 的电缆→软管管径映射结果同步更新框内 U1B 软管标注文字的型号（保留
+        /// 1500mm 或用户手工改过的长度数值，语义与 RuanguanBlockWriter 完全一致）。
+        /// </summary>
+        public static int UpdateAnnotationDiameters(Transaction transaction,
+            IReadOnlyList<ParallelAnnotationOwnershipEntry> frameOutputs,
+            string diameter)
+        {
+            string normalizedDiameter = ConduitDiameter.NormalizeOrEmpty(diameter);
+            if (transaction == null || frameOutputs == null
+                || frameOutputs.Count == 0 || normalizedDiameter.Length == 0)
+            {
+                return 0;
+            }
+
+            int updated = 0;
+            var visited = new HashSet<ObjectId>();
+            foreach (ParallelAnnotationOwnershipEntry entry in frameOutputs)
+            {
+                if (entry == null || entry.EntityId.IsNull || !visited.Add(entry.EntityId)
+                    || !string.Equals(entry.Kind, UncadLayerStandard.HoseAnnotationKind,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                Entity entity;
+                try
+                {
+                    entity = transaction.GetObject(entry.EntityId, OpenMode.ForRead, false)
+                        as Entity;
+                }
+                catch { continue; }
+                if (entity == null || entity.IsErased) continue;
+
+                if (entity is DBText dbText)
+                {
+                    if (!RuanguanLabelFormatter.TryBuild(normalizedDiameter,
+                            dbText.TextString, out string label, out _)
+                        || string.Equals(dbText.TextString, label,
+                            StringComparison.Ordinal))
+                        continue;
+                    dbText.UpgradeOpen();
+                    dbText.TextString = label;
+                    updated++;
+                }
+                else if (entity is MText mText)
+                {
+                    string clean = TextParser.CleanMText(mText.Contents ?? string.Empty);
+                    if (!RuanguanLabelFormatter.TryBuild(normalizedDiameter,
+                            clean, out string label, out _)
+                        || string.Equals(clean, label, StringComparison.Ordinal))
+                        continue;
+                    mText.UpgradeOpen();
+                    mText.Contents = label;
+                    updated++;
+                }
+            }
+            return updated;
         }
     }
 }

@@ -71,7 +71,8 @@ namespace UNCAD.Features.Fill
                         // D-056：复核行来自之前的键/指认匹配，重算键可让
                         // 同名回路复核确定性命中，不再落进歧义分支。
                         CircuitKey = UNCAD.Core.Fill.CircuitIdentityKey.Of(review.Machine)
-                    }, workbook.FindRows(review.Machine?.MachineId), out string identityError);
+                    }, workbook.FindRows(review.Machine?.MachineId),
+                    preferWorkbookCircuitName: true, out _, out string identityError);
                 if (validated == null)
                 {
                     ctx.Write("\n[U1U] " + identityError);
@@ -120,7 +121,9 @@ namespace UNCAD.Features.Fill
             List<TableFillRow> plannedRows, List<TableFillRow> existingRows,
             FrameInfoJsonRecord previous, string selectedHandle,
             string legacyLastUpdated = "", CableReserveInfo reserve = null,
-            FillReviewData finalReview = null)
+            FillReviewData finalReview = null,
+            double cableLengthDiffThresholdMeters = CableLengthReferencePolicy.DefaultDiffThresholdMeters,
+            string currentDeviceBlockName = "")
         {
             bool hasHistory = previous != null
                 && (!string.IsNullOrWhiteSpace(previous.LastModifiedUtc)
@@ -151,6 +154,20 @@ namespace UNCAD.Features.Fill
                             StringComparison.Ordinal))
                     .ToList();
             }
+            string trimmedDeviceBlock = (currentDeviceBlockName ?? "").Trim();
+            string targetCircuit = (machine?.CircuitName ?? "").Trim();
+            if (trimmedDeviceBlock.Length > 0 && targetCircuit.Length > 0
+                && !string.Equals(trimmedDeviceBlock, targetCircuit, StringComparison.Ordinal))
+            {
+                fieldChanges.Add(new FrameInfoJsonChange
+                {
+                    Command = CommandIds.FillUpdate,
+                    Field = "DeviceBlockName",
+                    Before = trimmedDeviceBlock,
+                    After = targetCircuit,
+                    Note = "自动更新设备块 DEVICENAME 为表格名称"
+                });
+            }
             return new FillUpdateCompareItem
             {
                 MachineId = machine.MachineId ?? "",
@@ -171,7 +188,8 @@ namespace UNCAD.Features.Fill
                 PreviousRows = sides.Item1,
                 PlannedRows = sides.Item2,
                 FieldChanges = fieldChanges,
-                CableCard = BuildCableCard(previous, reserve)
+                CableCard = BuildCableCard(previous, reserve, machine?.CableLength,
+                    finalReview?.CableMeters, cableLengthDiffThresholdMeters)
             };
         }
 
@@ -183,13 +201,30 @@ namespace UNCAD.Features.Fill
         /// 显示别的图框的旧总长。
         /// </summary>
         internal static CableLengthCard BuildCableCard(FrameInfoJsonRecord previous,
-            CableReserveInfo reserve)
+            CableReserveInfo reserve, string referenceCableMeters = null,
+            string reviewCableMeters = null,
+            double diffThresholdMeters = CableLengthReferencePolicy.DefaultDiffThresholdMeters)
         {
             if (reserve == null) return null;
             var card = new CableLengthCard
             {
                 NewTotal = TextFormatter.FormatNum(reserve.TotalMeters) + " m"
             };
+            CableLengthReferenceEvaluation refEval = CableLengthReferencePolicy.Evaluate(
+                referenceCableMeters,
+                !string.IsNullOrWhiteSpace(reviewCableMeters)
+                    ? reviewCableMeters : TextFormatter.FormatNum(reserve.TotalMeters),
+                diffThresholdMeters);
+            if (refEval.HasReference)
+            {
+                card.ReferenceCableMeters = refEval.ReferenceMeters.HasValue
+                    ? refEval.ReferenceText + " m" : refEval.ReferenceText;
+                card.ReferenceDiffExceeded = refEval.ExceedsThreshold;
+                card.ReferenceDiffText = refEval.ExceedsThreshold
+                    ? "领线偏差 " + refEval.DeltaText + "（>"
+                        + TextFormatter.FormatNum(refEval.ThresholdMeters) + "m）"
+                    : "";
+            }
             string previousTotal = ((previous?.TotalCableM) ?? "").Trim()
                 .TrimEnd('m', 'M').Trim();
             if (previousTotal.Length > 0 && double.TryParse(previousTotal,

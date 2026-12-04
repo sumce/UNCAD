@@ -22,6 +22,8 @@ namespace UNCAD.Core.Submission
         public string OriginalCable { get; set; } = "";
         public string Cable { get; set; } = "";
         public string CableMeters { get; set; } = "";
+        /// <summary>来自机台数据源 Excel 的 U_电缆长度（领线长度，仅供导出 DATA 参考显示）。</summary>
+        public string ReferenceCableMeters { get; set; } = "";
         public string Fr { get; set; } = "";
         public string Detail { get; set; } = "";
         public string Diameter { get; set; } = "";

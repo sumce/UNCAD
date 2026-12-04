@@ -161,11 +161,27 @@ namespace UNCAD.Core.QuickLine
     {
         private const double BboxEpsilon = 1e-6;
         private const double LabelWidthPaddingFactor = 1.15;
+        private const double DynamicCompressionTriggerRatio = 4.0;
+        private const double TargetMaxCompressedRatio = 7.0;
+        private const double MinCompressionExponent = 0.35;
 
         public static SketchProportionPlan Plan(
             IReadOnlyList<SketchProportionInput> segments, double minFinalUnits,
             double endpointTolerance = 1.0, SketchProportionTarget target = null,
             double fillRatio = 0.65)
+            => Plan(segments, minFinalUnits, endpointTolerance, target,
+                fillRatio, compressDynamicRange: false);
+
+        /// <summary>
+        /// 重排计划完整入口。<paramref name="compressDynamicRange"/> 开启且在目标
+        /// 矩形模式下，对无环拓扑中跨度超过 4:1（如 300mm 与 10000mm 并存）的真实
+        /// 毫米段做单调幂次压缩（将极端比值收拢到约 7:1 以内并维持短长顺序），再
+        /// 按 <paramref name="fillRatio"/> 铺满可用矩形，避免短段在长段主导下缩成不可读小点。
+        /// </summary>
+        public static SketchProportionPlan Plan(
+            IReadOnlyList<SketchProportionInput> segments, double minFinalUnits,
+            double endpointTolerance, SketchProportionTarget target,
+            double fillRatio, bool compressDynamicRange)
         {
             if (segments == null)
                 throw new ArgumentNullException("segments");
@@ -199,10 +215,11 @@ namespace UNCAD.Core.QuickLine
                 endpointTolerance);
 
             var prepared = new List<PreparedComponent>();
+            bool allowDynamicCompression = compressDynamicRange && target != null;
             foreach (List<QuickLineSegment> component in CollectComponents(graph))
             {
                 PreparedComponent item = TryPrepareComponent(graph, component,
-                    inputsById, diagnostics);
+                    inputsById, diagnostics, allowDynamicCompression);
                 if (item != null) prepared.Add(item);
             }
 
@@ -229,7 +246,7 @@ namespace UNCAD.Core.QuickLine
             // 3.2.0.3：钳位下限会撑大二遍包络（二分只按一遍投影估计），装后
             // 校验真实联合包络，超了按比例收缩 k 重装（≤4 轮收敛）——最终
             // 几何保证落在目标矩形内（用户现场报告"超了"的第二个根因）。
-            const int MaxFitAttempts = 4;
+            const int MaxFitAttempts = 8;
             int diagnosticsBefore = diagnostics.Count;
             var anchored = new List<SketchSegmentMove>();
             for (int attempt = 0; attempt < MaxFitAttempts; attempt++)
@@ -305,7 +322,7 @@ namespace UNCAD.Core.QuickLine
         private static PreparedComponent TryPrepareComponent(QuickLineGraph graph,
             List<QuickLineSegment> component,
             IDictionary<string, SketchProportionInput> inputsById,
-            ICollection<string> diagnostics)
+            ICollection<string> diagnostics, bool compressDynamicRange)
         {
             // 3.3.0（D-054）：分量含 Polyline（U1R/Xauto 开洞线为带 bulge 的开放
             // LWPOLYLINE，3.3.0 起进入扫描）整分量跳过并点名——重排只搬 Line
@@ -385,6 +402,12 @@ namespace UNCAD.Core.QuickLine
                 diagnostics.Add("分量包含不可分类线段 "
                     + string.Join("、", missing) + "，整分量未重排。");
                 return null;
+            }
+            if (compressDynamicRange
+                && TryCompressDynamicRange(firstPass, distances, placeholder, display))
+            {
+                firstPass = QuickLineIsometricSceneBuilder.Build(graph, rootId,
+                    distances, display, completed);
             }
 
             double currentMinX, currentMaxX, currentMinY, currentMaxY;
@@ -682,5 +705,49 @@ namespace UNCAD.Core.QuickLine
 
         private static bool IsUsableScale(double scale)
             => !double.IsNaN(scale) && !double.IsInfinity(scale) && scale > 0;
+
+        /// <summary>
+        /// 当无环（树状）组件同时包含极短（如 300mm）与极长（如 10000mm）真实段且
+        /// 跨度比超过 4:1 时，对真实段显示长度施加单调幂次压缩，保证最短段仍清晰可读、
+        /// 同时维持严格长短顺序且不引入闭环闭合偏差。占位段（未确认 00mm）不参与压缩。
+        /// </summary>
+        private static bool TryCompressDynamicRange(
+            QuickLineIsometricScene scene,
+            IDictionary<string, double> realDistances,
+            ISet<string> placeholders,
+            IDictionary<string, double> display)
+        {
+            if (scene == null || scene.Segments.Count == 0
+                || scene.Segments.Count > scene.Nodes.Count - 1)
+                return false;
+
+            double minMm = double.MaxValue;
+            double maxMm = 0.0;
+            var compressibleIds = new List<string>();
+            foreach (QuickLineIsometricSegment segment in scene.Segments)
+            {
+                if (placeholders.Contains(segment.Id)) continue;
+                if (!realDistances.TryGetValue(segment.Id, out double mm) || mm <= 0.0)
+                    continue;
+                compressibleIds.Add(segment.Id);
+                if (mm < minMm) minMm = mm;
+                if (mm > maxMm) maxMm = mm;
+            }
+            if (compressibleIds.Count < 2 || minMm <= 0.0) return false;
+
+            double ratio = maxMm / minMm;
+            if (ratio <= DynamicCompressionTriggerRatio) return false;
+
+            double gamma = Math.Min(1.0, Math.Max(MinCompressionExponent,
+                Math.Log(TargetMaxCompressedRatio) / Math.Log(ratio)));
+            if (gamma >= 0.999) return false;
+
+            foreach (string id in compressibleIds)
+            {
+                double mm = realDistances[id];
+                display[id] = minMm * Math.Pow(mm / minMm, gamma);
+            }
+            return true;
+        }
     }
 }

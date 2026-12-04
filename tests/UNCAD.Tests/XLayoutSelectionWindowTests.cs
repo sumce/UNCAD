@@ -347,6 +347,38 @@ namespace UNCAD.Tests
             });
         }
 
+        [Fact]
+        public void SmartFilter_AndExclusion_SyncTreeAndSelection_AndWarnHiddenChecked()
+        {
+            RunSta(() =>
+            {
+                var window = new XLayoutSelectionWindow(RegionItems());
+                window.Show();
+                Pump(2);
+
+                // M651 !PUMP：树可见回路与 ComputeSelectedItems 必须一致只剩 M651/RCM
+                window.ApplyFilter("M651 !PUMP");
+                Assert.Single(window.Roots);
+                Assert.Single(window.Roots[0].Children);
+                Assert.Equal("RCM", window.Roots[0].Children[0].DeviceName);
+                Assert.Single(window.ComputeSelectedItems());
+                // 其余 3 个已勾选但被隐藏的回路应在底部提示
+                Assert.Contains("3 个已勾选回路不在当前筛选中", window.SelectionCountText.Text,
+                    StringComparison.Ordinal);
+
+                // 状态胶囊：仅已选 / 仅未选
+                window.ApplyFilter("");
+                window.Roots[0].Children[0].IsChecked = false; // M651/RCM 取消
+                window.ApplyCheckStateFilter(2); // 仅未选
+                Assert.Equal(1, window.VisibleCircuitCount);
+                Assert.Equal("RCM", window.Roots[0].Children[0].DeviceName);
+
+                window.ApplyCheckStateFilter(0);
+                Assert.Equal(4, window.VisibleCircuitCount);
+                window.Close();
+            });
+        }
+
         private static IReadOnlyList<XLayoutFrameItem> RegionItems() => new[]
         {
             Item("M651", "RCM", 0),

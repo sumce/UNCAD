@@ -52,7 +52,12 @@ namespace UNCAD.Core.Fill
                         CircuitIdentityKey.UpstreamKey(jsonIdentity.UpstreamId),
                         CircuitIdentityKey.UpstreamKey(physicalIdentity.UpstreamId),
                         StringComparison.Ordinal);
-                if (!deviceDiffers && !upstreamDiffers) return jsonIdentity;
+                if (!deviceDiffers && !upstreamDiffers)
+                {
+                    if (!string.IsNullOrWhiteSpace(physicalIdentity.DeviceBlockName))
+                        jsonIdentity.DeviceBlockName = physicalIdentity.DeviceBlockName;
+                    return jsonIdentity;
+                }
 
                 // 物理标注已改成另一条回路：源框的身份键不能再用于匹配。
                 physicalWins = true;

@@ -66,7 +66,9 @@ namespace UNCAD.Infra
                     Settings.Get(ConfigKeys.FillInfoDate, DrawingInfoTemplates.DefaultDate),
                     Settings.Get(ConfigKeys.FillInfoVersion,
                         DrawingInfoTemplates.DefaultVersion)),
-                BoqTitles());
+                BoqTitles(),
+                Settings.GetNonNegativeDouble(ConfigKeys.CableLengthDiffThresholdMeters,
+                    FillRuntimeOptions.DefaultCableLengthDiffThresholdMeters));
         }
 
         /// <summary>

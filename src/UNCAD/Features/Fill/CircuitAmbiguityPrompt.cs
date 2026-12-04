@@ -38,10 +38,12 @@ namespace UNCAD.Features.Fill
         /// 命中；同名歧义弹窗指认；取消返回 null（error 已给中文提示）。
         /// </summary>
         internal static MachineRow MatchOrPrompt(ExistingFillIdentity identity,
-            IReadOnlyList<MachineRow> candidates, out string error)
+            IReadOnlyList<MachineRow> candidates, out string error,
+            bool preferWorkbookCircuitName = false)
         {
             MachineRow match = ExistingFillIdentityResolver.MatchMachine(identity,
-                candidates, out IReadOnlyList<MachineRow> ambiguous, out error);
+                candidates, preferWorkbookCircuitName,
+                out IReadOnlyList<MachineRow> ambiguous, out error);
             if (match != null || ambiguous.Count == 0) return match;
             match = Resolve(identity, ambiguous);
             if (match == null)

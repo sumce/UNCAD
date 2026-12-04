@@ -70,6 +70,7 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <TextBlock Grid.Row="0" Grid.Column="0" Text="机台ID" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="MachineBox" Grid.Row="0" Grid.Column="1" Margin="0,4,16,4"
@@ -86,6 +87,11 @@
                                     <ui:TextBox x:Name="FrBox" Grid.Row="2" Grid.Column="1" Margin="0,4,16,4" />
                                     <TextBlock Grid.Row="2" Grid.Column="2" Text="项目序号" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="SeqBox" Grid.Row="2" Grid.Column="3" Margin="0,4,0,4" />
+                                    <TextBlock x:Name="DeviceBlockRenameHint" Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="4"
+                                               Margin="0,6,0,0"
+                                               Style="{DynamicResource UncadCaption}"
+                                               Foreground="{DynamicResource UncadWarningFgBrush}"
+                                               Visibility="Collapsed" TextWrapping="Wrap" />
                                 </Grid>
                             </controls:SettingGroup>
 
@@ -100,6 +106,7 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -118,6 +125,13 @@
                                                 TextChanged="OnDeviceReserveChanged" />
                                     <TextBlock Grid.Row="2" Grid.Column="2" Text="盘内/箱内 (mm)" Style="{DynamicResource UncadFormLabel}" />
                                     <ui:TextBox x:Name="PanelReserveBox" Grid.Row="2" Grid.Column="3" Margin="0,4,0,4" IsReadOnly="True" />
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="领线长度 (m)" Style="{DynamicResource UncadFormLabel}" />
+                                    <ui:TextBox x:Name="ReferenceCableMetersBox" Grid.Row="3" Grid.Column="1" Margin="0,4,16,4" IsReadOnly="True"
+                                                ToolTip="来自机台数据源 Excel 的 U_电缆长度（领线长度，仅供对照，不改写总长）" />
+                                    <TextBlock x:Name="ReferenceCableDiffBadge" Grid.Row="3" Grid.Column="2" Grid.ColumnSpan="2"
+                                               VerticalAlignment="Center" Margin="0,4,0,4" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource UncadWarningFgBrush}"
+                                               Visibility="Collapsed" TextWrapping="Wrap" />
                                 </Grid>
                             </controls:SettingGroup>
 

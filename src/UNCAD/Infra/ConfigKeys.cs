@@ -35,7 +35,7 @@ namespace UNCAD.Infra
         public const string PreviewReferenceLevels = "UNC_PREVIEW_REF_LEVELS";
 
         // Xauto 目标模式占用率（D-053 修订，3.2.0.11）：最终 scale = k_fit ×
-        // 占用率，合法域 0.2–1.0，默认 0.65；1.0 恢复旧"铺满图框可用空间"行为。
+        // 占用率，合法域 0.2–1.0，默认 0.88（尽量占满矩形可用区）。
         public const string XAutoFillRatio = "UNC_XAUTO_FILL_RATIO";
 
         // 统计汇总（传统 UNADD；注册表键名保持不变）
@@ -66,6 +66,8 @@ namespace UNCAD.Infra
         public const string FillTextHeight = "UNC_FILL_TEXT_HEIGHT"; // 写入单元格文字高度，默认 500
         public const string FillFlexibleConduitMeters =
             "UNC_FILL_FLEXIBLE_CONDUIT_METERS"; // 软管默认长度，单位米
+        // 领线长度（U_电缆长度）与图算总长偏差高亮提醒阈值（米），默认 2.0 m。
+        public const string CableLengthDiffThresholdMeters = "UNC_CABLE_LENGTH_DIFF_THRESHOLD_M";
         // 电缆业主统一预留（毫米），默认 3000；CABLE_INFO 中标注为「（预留）」。
         public const string FillCableOwnerReserve = "UNC_FILL_CABLE_OWNER_RESERVE_MM";
         public const string FillDeviceColorIndex = "UNC_FILL_DEVICE_COLOR_INDEX";

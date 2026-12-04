@@ -19,10 +19,13 @@ namespace UNCAD.Core.Fill
 
         /// <summary>
         /// D-057：图框记录的上游编号明文（frameinfo_json identity.fr）。只在 JSON
-        /// 身份胜出时才有值；物理标注身份没有上游，保持空串。统计/排版用它给
+        /// 身份胜出时才有值；物理标注没有上游，保持空串。统计/排版用它给
         /// 同名回路标注“（上游 …）”，不参与匹配（匹配走 CircuitKey）。
         /// </summary>
         public string UpstreamId { get; set; } = "";
+
+        /// <summary>当前 CAD 设备块上实际读取到的 DEVICENAME（仅作差异对比与自动更新提示）。</summary>
+        public string DeviceBlockName { get; set; } = "";
     }
 
     public static class ExistingFillIdentityResolver
@@ -30,6 +33,12 @@ namespace UNCAD.Core.Fill
         public static bool TryResolve(IEnumerable<string> powerValues,
             IEnumerable<string> compositeValues, IEnumerable<string> deviceValues,
             out ExistingFillIdentity identity, out string error)
+            => TryResolve(powerValues, compositeValues, deviceValues,
+                allowDeviceMismatch: false, out identity, out error);
+
+        public static bool TryResolve(IEnumerable<string> powerValues,
+            IEnumerable<string> compositeValues, IEnumerable<string> deviceValues,
+            bool allowDeviceMismatch, out ExistingFillIdentity identity, out string error)
         {
             identity = null;
             error = "";
@@ -38,11 +47,12 @@ namespace UNCAD.Core.Fill
                 || !TryUnique(deviceValues, "设备名称", out string device, out error))
                 return false;
 
-            // MACHINEID-DEVICE and DEVICENAME describe the same identity.  A
-            // stale device block must not silently redirect U1U to another
-            // Excel circuit; require the two sources to agree before matching.
-            if (composite.Length > 0 && device.Length > 0
-                && !IdentityTextNormalizer.EndsWith(composite, "-" + device))
+            // MACHINEID-DEVICE and DEVICENAME describe the same identity.
+            // 严格模式（U1S/U1DWG/旧校验）拒绝不一致；U1U 在图框本身已能解析身份时允许放行，
+            // 随后严格匹配 Excel 表格并在写入阶段自动把 DEVICENAME 刷新成表格名称。
+            bool compositeDeviceMismatch = composite.Length > 0 && device.Length > 0
+                && !IdentityTextNormalizer.EndsWith(composite, "-" + device);
+            if (compositeDeviceMismatch && !allowDeviceMismatch)
             {
                 error = "图框属性“" + composite + "”与设备块 DEVICENAME“"
                     + device + "”不一致，请先统一设备名称后再更新。";
@@ -50,6 +60,25 @@ namespace UNCAD.Core.Fill
             }
 
             string machine = MachineFromPower(power);
+            if (compositeDeviceMismatch)
+            {
+                if (machine.Length == 0) machine = MachineFromComposite(composite, "");
+                string fromComposite = DeviceFromComposite(composite, machine);
+                if (machine.Length == 0 || fromComposite.Length == 0)
+                {
+                    error = "图框属性“" + composite + "”与设备块 DEVICENAME“"
+                        + device + "”不一致，请先统一设备名称后再更新。";
+                    return false;
+                }
+                identity = new ExistingFillIdentity
+                {
+                    MachineId = machine,
+                    DeviceName = fromComposite,
+                    DeviceBlockName = device
+                };
+                return true;
+            }
+
             if (machine.Length == 0) machine = MachineFromComposite(composite, device);
             if (device.Length == 0) device = DeviceFromComposite(composite, machine);
             if (machine.Length == 0 || device.Length == 0)
@@ -57,7 +86,13 @@ namespace UNCAD.Core.Fill
                 error = "未从已填充图框读取到完整的机台ID和设备名称。请同时框选图框与设备块。";
                 return false;
             }
-            identity = new ExistingFillIdentity { MachineId = machine, DeviceName = device };
+            identity = new ExistingFillIdentity
+            {
+                MachineId = machine,
+                DeviceName = device,
+                DeviceBlockName = deviceValues?.Any(v => !string.IsNullOrWhiteSpace(v)) == true
+                    ? device : ""
+            };
             return true;
         }
 
@@ -77,6 +112,12 @@ namespace UNCAD.Core.Fill
         public static MachineRow MatchMachine(ExistingFillIdentity identity,
             IEnumerable<MachineRow> candidates,
             out IReadOnlyList<MachineRow> ambiguousCandidates, out string error)
+            => MatchMachine(identity, candidates, preferWorkbookCircuitName: false,
+                out ambiguousCandidates, out error);
+
+        public static MachineRow MatchMachine(ExistingFillIdentity identity,
+            IEnumerable<MachineRow> candidates, bool preferWorkbookCircuitName,
+            out IReadOnlyList<MachineRow> ambiguousCandidates, out string error)
         {
             error = "";
             ambiguousCandidates = new List<MachineRow>();
@@ -95,7 +136,8 @@ namespace UNCAD.Core.Fill
                 List<MachineRow> keyed = machines
                     .Where(row => CircuitIdentityKey.Of(row) == identity.CircuitKey)
                     .ToList();
-                if (keyed.Count == 1) return Adopt(keyed[0], identity);
+                if (keyed.Count == 1)
+                    return Adopt(keyed[0], identity, preferWorkbookCircuitName);
                 if (keyed.Count > 1)
                 {
                     error = "机台 “" + identity.MachineId + "” 的Excel中存在 "
@@ -110,7 +152,8 @@ namespace UNCAD.Core.Fill
                 .Where(row => IdentityTextNormalizer.Equals(row.CircuitName,
                     identity.DeviceName))
                 .ToList();
-            if (byName.Count == 1) return Adopt(byName[0], identity);
+            if (byName.Count == 1)
+                return Adopt(byName[0], identity, preferWorkbookCircuitName);
             if (byName.Count > 1)
             {
                 // 同名回路（上游不同）是不同回路；按行序静默取第一条会把 U1U
@@ -136,15 +179,19 @@ namespace UNCAD.Core.Fill
                     + "但未找到设备 “" + identity.DeviceName + "”。请使用普通清单填充重新选择。";
                 return null;
             }
-            return Adopt(match, identity);
+            return Adopt(match, identity, preferWorkbookCircuitName);
         }
 
-        private static MachineRow Adopt(MachineRow match, ExistingFillIdentity identity)
+        private static MachineRow Adopt(MachineRow match, ExistingFillIdentity identity,
+            bool preferWorkbookCircuitName)
         {
             MachineRow result = Clone(match);
             result.MachineId = identity.MachineId;
-            result.CircuitName = string.IsNullOrWhiteSpace(identity.DeviceName)
-                ? match.CircuitName : identity.DeviceName;
+            if (preferWorkbookCircuitName && !string.IsNullOrWhiteSpace(match.CircuitName))
+                result.CircuitName = match.CircuitName.Trim();
+            else
+                result.CircuitName = string.IsNullOrWhiteSpace(identity.DeviceName)
+                    ? match.CircuitName : identity.DeviceName;
             return result;
         }
 
@@ -201,7 +248,8 @@ namespace UNCAD.Core.Fill
                 UpstreamAxis = source.UpstreamAxis,
                 DeviceFloor = source.DeviceFloor,
                 PanelFloor = source.PanelFloor,
-                FacilitySwitch = source.FacilitySwitch
+                FacilitySwitch = source.FacilitySwitch,
+                CableLength = source.CableLength
             };
         }
     }

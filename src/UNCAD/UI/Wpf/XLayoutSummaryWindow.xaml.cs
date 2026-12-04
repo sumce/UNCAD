@@ -181,9 +181,10 @@ namespace UNCAD.UI
             => LocateButton.IsEnabled = FrameGrid.SelectedItem is XLayoutFrameRow
                 && LocateRequested != null;
 
-        private void OnFrameDoubleClick(object sender, MouseButtonEventArgs e)
+        private void OnFrameDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
-            if (FrameGrid.SelectedItem is XLayoutFrameRow) LocateSelectedFrame();
+            if (UiShell.TrySelectDoubleClickedRow(FrameGrid, e))
+                LocateSelectedFrame();
         }
 
         private void OnLocate(object sender, RoutedEventArgs e) => LocateSelectedFrame();

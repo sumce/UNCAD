@@ -4,18 +4,50 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:controls="clr-namespace:UNCAD.UI.Controls"
                  Title="XLAYOUT · 选择要排版的机台/回路"
-                 Width="760" Height="680" MinWidth="560" MinHeight="480"
+                 Width="840" Height="700" MinWidth="640" MinHeight="500"
                  FontFamily="Microsoft YaHei UI, Segoe UI"
                  WindowBackdropType="None"
                  ExtendsContentIntoTitleBar="True"
                  Background="{DynamicResource UncadCanvasBrush}">
     <ui:FluentWindow.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <Style x:Key="XLayoutStatePillRadio" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="Foreground" Value="{DynamicResource UncadTextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Pill" CornerRadius="4" Padding="9,4"
+                                Background="Transparent" BorderThickness="1"
+                                BorderBrush="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Background"
+                                        Value="{DynamicResource UncadRowHoverBgBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Pill" Property="Background"
+                                        Value="{DynamicResource UncadInkSoftBrush}" />
+                                <Setter TargetName="Pill" Property="BorderBrush"
+                                        Value="{DynamicResource UncadBrandBlueBrush}" />
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource UncadInkBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </ui:FluentWindow.Resources>
     <controls:DialogFrame TitleBarTitle="XLAYOUT · 选择要排版的机台/回路"
                           CommandTag="XLAYOUT"
                           Heading="选择要排版的机台/回路"
-                          Subtitle="勾选后只重排这些回路；筛选框支持空格/逗号分隔多个关键词（机台ID / 回路名称 / 上游编号 任一命中即可，可整段粘贴机台ID）"
+                          Subtitle="树上可见且勾选的回路将参与排版；支持从 Excel/文本直接粘贴多行机台 ID。"
                           BodyMargin="24,12,24,10">
         <controls:DialogFrame.HeaderSubContent>
             <WrapPanel Margin="0,4,0,0" VerticalAlignment="Center">
@@ -41,41 +73,99 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Border Grid.Row="0" Style="{DynamicResource UncadSunkenPanel}" Padding="10,8" Margin="0,0,0,10">
+            <Border Grid.Row="0" Style="{DynamicResource UncadSurfacePanel}" Padding="12,10" Margin="0,0,0,10">
                 <StackPanel>
+                    <!-- 行1：关键词搜索框 + 匹配语义 + 区域 + 一键清空 -->
                     <Grid>
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:TextBox x:Name="FilterBox" Grid.Column="0"
+                                    Icon="{ui:SymbolIcon Search24}"
+                                    ClearButtonEnabled="True"
+                                    PlaceholderText="输入或粘贴机台ID / 回路 / 上游（如 M603-M612、*插座、M651 电脑、!备用）"
+                                    TextChanged="OnFilterTextChanged"
+                                    KeyDown="OnFilterKeyDown" />
+                        <ComboBox x:Name="MatchModeBox" x:FieldModifier="internal"
+                                  Grid.Column="1" Width="138" Margin="8,0,0,0"
+                                  SelectedIndex="0"
+                                  SelectionChanged="OnMatchModeChanged"
+                                  ToolTip="智能匹配：同类机台号/区间之间取 OR，不同条件自动交集 AND（+必含、!排除始终生效）">
+                            <ComboBoxItem Content="智能组合" />
+                            <ComboBoxItem Content="全部满足 (AND)" />
+                            <ComboBoxItem Content="任一命中 (OR)" />
+                        </ComboBox>
+                        <ComboBox x:Name="RegionBox" Grid.Column="2" MinWidth="132" Margin="8,0,0,0"
+                                  Visibility="Collapsed"
+                                  SelectionChanged="OnRegionChanged" ToolTip="按台账 U_区域 筛选机台（与关键词同时生效）" />
+                        <ui:Button x:Name="ClearFilterButton" x:FieldModifier="internal"
+                                   Grid.Column="3" Content="重置" Margin="8,0,0,0"
+                                   IsEnabled="False"
+                                   ToolTip="清空关键词、区域与勾选状态筛选"
+                                   Click="OnClearFilters" />
+                    </Grid>
+
+                    <!-- 行2：批量操作按钮 + 勾选状态过滤胶囊 -->
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <ui:SymbolIcon Grid.Column="0" Symbol="Search24" FontSize="15" Margin="2,0,8,0"
-                                       VerticalAlignment="Center"
-                                       Foreground="{DynamicResource UncadTextSecondaryBrush}" />
-                        <ui:TextBox x:Name="FilterBox" Grid.Column="1"
-                                    PlaceholderText="机台ID / 回路名称 / 上游编号（空格或逗号分隔）"
-                                    TextChanged="OnFilterTextChanged"
-                                    KeyDown="OnFilterKeyDown" />
-                        <ComboBox x:Name="RegionBox" Grid.Column="2" MinWidth="140" Margin="10,0,0,0"
-                                  Visibility="Collapsed"
-                                  SelectionChanged="OnRegionChanged" ToolTip="按台账 U_区域 筛选机台（与关键词同时生效）" />
+                        <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                            <ui:Button x:Name="CheckAllButton" Content="全选"
+                                       Margin="0,2,6,2" Click="OnCheckAll" />
+                            <ui:Button x:Name="UncheckAllButton" Content="全不选"
+                                       Margin="0,2,6,2" Click="OnUncheckAll" />
+                            <ui:Button x:Name="InvertButton" Content="反选"
+                                       Margin="0,2,12,2" Click="OnInvert" />
+                            <ui:Button x:Name="ExpandAllButton" Content="展开"
+                                       Margin="0,2,6,2" Click="OnExpandAll" />
+                            <ui:Button x:Name="CollapseAllButton" Content="折叠"
+                                       Margin="0,2,12,2" Click="OnCollapseAll" />
+                            <ui:Button x:Name="ImportListButton" Content="导入清单…"
+                                       Margin="0,2,0,2" Icon="{ui:SymbolIcon FolderOpen24}"
+                                       ToolTip="从 Excel/CSV 清单导入机台ID+回路名称，按清单预勾选（可继续手动调整）"
+                                       Click="OnImportList" />
+                        </WrapPanel>
+                        <Border Grid.Column="1" Margin="8,2,0,2" Padding="3,2" CornerRadius="6"
+                                Background="{DynamicResource UncadSurfaceSunkenBrush}"
+                                BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
+                                BorderThickness="1" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="StateAllRadio" x:FieldModifier="internal"
+                                             GroupName="XLayoutState" Content="全部"
+                                             IsChecked="True" Style="{StaticResource XLayoutStatePillRadio}"
+                                             Checked="OnCheckStateFilterChanged" />
+                                <RadioButton x:Name="StateCheckedRadio" x:FieldModifier="internal"
+                                             GroupName="XLayoutState" Content="仅已选"
+                                             Style="{StaticResource XLayoutStatePillRadio}"
+                                             Checked="OnCheckStateFilterChanged" />
+                                <RadioButton x:Name="StateUncheckedRadio" x:FieldModifier="internal"
+                                             GroupName="XLayoutState" Content="仅未选"
+                                             Style="{StaticResource XLayoutStatePillRadio}"
+                                             Checked="OnCheckStateFilterChanged" />
+                            </StackPanel>
+                        </Border>
                     </Grid>
-                    <WrapPanel Margin="0,8,0,0">
-                        <ui:Button x:Name="CheckAllButton" Content="全选"
-                                   Margin="0,0,6,2" Click="OnCheckAll" />
-                        <ui:Button x:Name="UncheckAllButton" Content="全不选"
-                                   Margin="0,0,6,2" Click="OnUncheckAll" />
-                        <ui:Button x:Name="InvertButton" Content="反选"
-                                   Margin="0,0,14,2" Click="OnInvert" />
-                        <ui:Button x:Name="ExpandAllButton" Content="展开全部"
-                                   Margin="0,0,6,2" Click="OnExpandAll" />
-                        <ui:Button x:Name="CollapseAllButton" Content="折叠全部"
-                                   Margin="0,0,14,2" Click="OnCollapseAll" />
-                        <ui:Button x:Name="ImportListButton" Content="导入清单…"
-                                   Margin="0,0,0,2" Icon="{ui:SymbolIcon FolderOpen24}"
-                                   ToolTip="从 Excel/CSV 清单导入机台ID+回路名称，按清单预勾选（可继续手动调整）"
-                                   Click="OnImportList" />
-                    </WrapPanel>
+
+                    <!-- 行3：实时命中数量 + 筛选语法速览 -->
+                    <Grid Margin="2,8,2,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="FilterStatsText" x:FieldModifier="internal"
+                                   Grid.Column="0" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource UncadInkBrush}"
+                                   VerticalAlignment="Center" Margin="0,0,14,0" />
+                        <TextBlock Grid.Column="1" FontSize="11.5" VerticalAlignment="Center"
+                                   HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource UncadTextMutedBrush}"
+                                   Text="语法：空格/逗号分隔 · M603-M612 区间 · *关键词* 通配 · !排除 · +必含 · &quot;全称&quot;" />
+                    </Grid>
                 </StackPanel>
             </Border>
 
@@ -91,6 +181,15 @@
                     <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#0F6CBD" />
                     <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#F5F5F5" />
                     <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#242424" />
+                    <Style TargetType="CheckBox">
+                        <Setter Property="MinWidth" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="Width" Value="18" />
+                        <Setter Property="Height" Value="18" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                    </Style>
                 </TreeView.Resources>
                 <TreeView.ItemContainerStyle>
                     <Style TargetType="TreeViewItem">
@@ -123,7 +222,8 @@
         </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
             <TextBlock x:Name="SelectionCountText"
-                       VerticalAlignment="Center" Style="{DynamicResource UncadCaption}" />
+                       VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
+                       TextWrapping="Wrap" />
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">

@@ -118,6 +118,50 @@ namespace UNCAD.Tests
                 "最终包络仍必须落在目标矩形内。");
         }
 
+        [Fact]
+        public void ExtremeSpan_300To10000_CompressesShortRatio_FillsRectangle_AndKeepsOrder()
+        {
+            // 最短 300mm、中间 1500mm、最长 10000mm 并存（33.3:1 跨度），目标可用矩形 50000×35000：
+            // 压缩动态范围 + 0.88 占用率，最短段不再退化成 ~600 单位小点，同时保持 300 < 1500 < 10000 且不出框。
+            var aEnd = new QuickLinePoint(300 * Cos30, 300 * Sin30);
+            var bEnd = new QuickLinePoint(aEnd.X, aEnd.Y + 1500);
+            var cEnd = new QuickLinePoint(bEnd.X + 10000 * Cos30, bEnd.Y + 10000 * Sin30);
+            var target = new SketchProportionTarget(25000.0, 17500.0, 50000.0, 35000.0);
+
+            var linear = SketchProportionPlanner.Plan(new[]
+            {
+                Input("S300", new QuickLinePoint(0, 0), aEnd, 300),
+                Input("S1500", aEnd, bEnd, 1500),
+                Input("S10000", bEnd, cEnd, 10000)
+            }, 450.0, 1.0, target, 0.65, compressDynamicRange: false);
+
+            var compressed = SketchProportionPlanner.Plan(new[]
+            {
+                Input("S300", new QuickLinePoint(0, 0), aEnd, 300),
+                Input("S1500", aEnd, bEnd, 1500),
+                Input("S10000", bEnd, cEnd, 10000)
+            }, 450.0, 1.0, target, 0.88, compressDynamicRange: true);
+
+            double len300Linear = Length(Move(linear, "S300"));
+            double len300 = Length(Move(compressed, "S300"));
+            double len1500 = Length(Move(compressed, "S1500"));
+            double len10000 = Length(Move(compressed, "S10000"));
+
+            Assert.True(len300 < len1500 && len1500 < len10000,
+                $"必须保持短长相对顺序：{len300:0} < {len1500:0} < {len10000:0}");
+            Assert.True(len300 > len300Linear * 2.0,
+                $"300mm 短段应显著拉长可读：{len300:0} vs 旧线性 {len300Linear:0}");
+            Assert.True(len10000 / len300 <= 7.5,
+                $"极端长短视觉比应收敛到约 7:1 以内（实测 {len10000 / len300:0.0}:1）");
+            Assert.True(Width(compressed) <= 50000.0 + 1e-2 && Height(compressed) <= 35000.0 + 1e-2,
+                $"最终联合包络不得超出目标矩形（实测 {Width(compressed):0}×{Height(compressed):0}）");
+            double fillUtilization = Math.Max(Width(compressed) / 50000.0, Height(compressed) / 35000.0);
+            Assert.True(fillUtilization >= 0.84,
+                $"至少一维应接近占满矩形可用区（实测占用 {fillUtilization:P1}）");
+            Assert.Equal(25000.0, (MinX(compressed) + MaxX(compressed)) / 2.0, 1);
+            Assert.Equal(17500.0, (MinY(compressed) + MaxY(compressed)) / 2.0, 1);
+        }
+
         /// <summary>30000mm 的 X 向单段画进 30000×75000 的宽度主导目标。</summary>
         private static SketchProportionPlan PlanSingle30000(double fillRatio)
         {

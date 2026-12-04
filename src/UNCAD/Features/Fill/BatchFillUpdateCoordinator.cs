@@ -92,9 +92,11 @@ namespace UNCAD.Features.Fill
             // 3.3.0（D-054）：整图只扫一次 U1L 线段（含开洞 Polyline），供逐框
             // 连通性/图层矫正/预览场景体检——逐框各扫一遍是 O(图框×实体)；
             // D-059：同一次扫描带回「没有归属线段的毫米标」。
-            UNCAD.Cad.QuickLine.QuickLineScanResult routeScan = FillRouteInspectionStage.Scan(ctx,
-                drawingStyle, regions.All(region => region.Boundary != null)
-                    ? regions.Select(region => region.Boundary).ToArray() : null);
+            UNCAD.Core.Geometry.FrameRectangle[] regionBounds =
+                regions.All(region => region.Boundary != null)
+                    ? regions.Select(region => region.Boundary).ToArray() : null;
+            UNCAD.Cad.QuickLine.QuickLineScanResult routeScan =
+                FillRouteInspectionStage.Scan(ctx, drawingStyle, regionBounds);
             // 千/万级图框：进度窗让用户看到进展，不再“无响应”。
             var preflightProgress = new ProgressWindow("U1U 批量预检");
             preflightProgress.Show();
@@ -114,8 +116,9 @@ namespace UNCAD.Features.Fill
                 var ownershipTimer = System.Diagnostics.Stopwatch.StartNew();
                 parallelOutputs =
                     UNCAD.Cad.ParallelAnnotationOwnership.Collect(
-                        ctx, readTransaction, null);
-                annotationTexts = UNCAD.Cad.QuickLine.RouteAnnotationTextReader.Collect(ctx, readTransaction);
+                        ctx, readTransaction, null, regionBounds);
+                annotationTexts = UNCAD.Cad.QuickLine.RouteAnnotationTextReader.Collect(
+                    ctx, readTransaction, regionBounds);
                 ownershipTimer.Stop();
                 Log.Info("[PERF] U1U 批量平行标注归属扫描: "
                     + ownershipTimer.ElapsedMilliseconds + " ms，实体 "
@@ -364,7 +367,8 @@ namespace UNCAD.Features.Fill
                 .Select(plan => FillFeature.BuildCompareItem(
                     plan.Machine, plan.Rows, plan.ExistingRows, plan.PreviousRecord,
                     plan.Region.Handle, plan.LegacyLastUpdated, plan.Reserve,
-                    plan.Review))
+                    plan.Review, options.CableLengthDiffThresholdMeters,
+                    plan.CurrentDeviceBlockName))
                 .Where(item => item.HasChanges)
                 .ToList();
             if (compareItems.Count == 0)
@@ -380,12 +384,8 @@ namespace UNCAD.Features.Fill
                     return;
                 }
             }
-            var confirmationRows = plans.Select(plan => new BatchFillConfirmationRow(
-                plan.Region.Handle, plan.Machine.MachineId, plan.Machine.CircuitName,
-                plan.DeviceState, plan.Rows.Count,
-                plan.RouteInspection?.ConnectivityText,
-                // D-056：带上上游编号/厂务开关，同名回路在确认窗直接可辨。
-                plan.Machine.Fr, plan.Machine.FacilitySwitch)).ToList();
+            var confirmationRows = plans.Select(plan =>
+                BatchFillUpdatePreflight.BuildConfirmationRow(plan, options)).ToList();
             // D-058：确认窗左侧 3D 预览按图框预建（预检阶段逐框构建，选中行切换）。
             // 整批图层矫正汇总进底部报告行。
             var previewsByFrame = new Dictionary<string,
@@ -560,6 +560,8 @@ namespace UNCAD.Features.Fill
                             ?? plan.Machine.Dia;
                         FillWriteResult ruanguan = RuanguanBlockWriter.FillModelAndLength(ctx,
                             transaction, plan.Selection.RuanguanBlockIds, hoseDiameter);
+                        HoseCadService.UpdateAnnotationDiameters(transaction,
+                            plan.RouteInspection?.ParallelOutputs, hoseDiameter);
                         FillWriteResult frameInfo = FrameInfoJsonBlockWriter.FillOrMigrate(ctx,
                             transaction, plan.Selection.FrameBlockIds,
                             plan.Selection.FrameInfoJsonBlockIds, plan.Machine,

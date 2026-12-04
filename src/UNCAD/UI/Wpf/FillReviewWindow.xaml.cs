@@ -159,6 +159,22 @@ namespace UNCAD.UI
             DownstreamBox.Text = data.Machine.DownstreamAxis ?? "";
             UpstreamBox.Text = data.Machine.UpstreamAxis ?? "";
             DetailBox.Text = data.Machine.Detail ?? "";
+            if (ReferenceCableMetersBox != null)
+            {
+                string refDisplay = CableLengthReferencePolicy.FormatDisplayMeters(data.Machine.CableLength);
+                ReferenceCableMetersBox.Text = refDisplay.Length > 0 ? refDisplay : "—";
+            }
+            if (DeviceBlockRenameHint != null)
+            {
+                string curBlock = (data.CurrentDeviceBlockName ?? "").Trim();
+                string targetCircuit = (data.Machine.CircuitName ?? "").Trim();
+                bool willRename = curBlock.Length > 0 && targetCircuit.Length > 0
+                    && !string.Equals(curBlock, targetCircuit, StringComparison.Ordinal);
+                DeviceBlockRenameHint.Text = willRename
+                    ? "设备块 DEVICENAME 将自动更新为表格名称：“" + curBlock + "” → “" + targetCircuit + "”"
+                    : "";
+                DeviceBlockRenameHint.Visibility = willRename ? Visibility.Visible : Visibility.Collapsed;
+            }
             _synchronizing = false;
             UpdateLiveSummary();
         }
@@ -192,7 +208,21 @@ namespace UNCAD.UI
             string device = string.IsNullOrWhiteSpace(DeviceReserveBox.Text) ? "0" : DeviceReserveBox.Text.Trim();
             string total = string.IsNullOrWhiteSpace(CableMetersBox.Text) ? "—" : CableMetersBox.Text.Trim();
             string dia = string.IsNullOrWhiteSpace(DiameterBox.Text) ? "—" : DiameterBox.Text.Trim();
-            LiveFormulaText.Text = $"实测 {measured} m + 盘内 {panel} mm + 设备 {device} mm = 总长 {total} m  |  软管 {dia}";
+            CableLengthReferenceEvaluation refEval = CableLengthReferencePolicy.Evaluate(
+                Data?.Machine?.CableLength, CableMetersBox.Text,
+                Data?.CableLengthDiffThresholdMeters
+                    ?? CableLengthReferencePolicy.DefaultDiffThresholdMeters);
+            string refSuffix = refEval.HasReference
+                ? "  |  领线 " + refEval.ReferenceText + " m"
+                    + (refEval.ExceedsThreshold ? " (⚠ " + refEval.DeltaText + ")" : "")
+                : "";
+            LiveFormulaText.Text = $"实测 {measured} m + 盘内 {panel} mm + 设备 {device} mm = 总长 {total} m  |  软管 {dia}{refSuffix}";
+            if (ReferenceCableDiffBadge != null)
+            {
+                ReferenceCableDiffBadge.Text = refEval.ExceedsThreshold ? "⚠ " + refEval.WarningMessage : "";
+                ReferenceCableDiffBadge.Visibility = refEval.ExceedsThreshold
+                    ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         private void OnCableMetersChanged(object sender, TextChangedEventArgs e)
@@ -261,6 +291,7 @@ namespace UNCAD.UI
             CableMetersBox.Text = row.Item.Quantity ?? "";
             Data.CableMeters = row.Item.Quantity ?? "";
             _synchronizing = false;
+            UpdateLiveSummary();
         }
 
         /// <summary>未匹配行：强制不勾选；替换为固定清单后恢复可勾选。</summary>

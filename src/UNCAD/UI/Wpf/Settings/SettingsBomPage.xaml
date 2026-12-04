@@ -82,6 +82,13 @@
                                       SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
                                       Minimum="0" Maximum="100000" />
                     </controls:SettingRow>
+                    <controls:SettingRow Title="领线偏差提醒阈值（m）"
+                                         Description="U_电缆长度（领线长度）与图算总长差值超过此值时才在 U1U 窗口高亮告警"
+                                         BadgeText="默认 2" Keywords="U_电缆长度 领线 偏差 阈值">
+                        <ui:NumberBox x:Name="CableLengthDiffThreshold" x:FieldModifier="internal" Width="190"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="1000" />
+                    </controls:SettingRow>
                     <controls:SettingRow Title="设备内预留自动识别"
                                          Description="自动吸收设备旁唯一横排毫米标并删除该标注；发现多处时交人工确认"
                                          Keywords="设备内预留 自动吸收">
