@@ -5,7 +5,21 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.8.0.14` (2026-11-29; 3.8.0.14 makes U1U
+- Current local source version: `3.8.0.15` (2026-12-05; passed full
+  `release.ps1 -NoRestore` gates — Release tests 2,016/2,016,
+  `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
+  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.15.zip` (6,616,001 bytes,
+  SHA-256
+  `BF17A8D05D8C6180C18EB275CEA96881B4AC4271B3A8E3E800E8CC2262EC448E`): adds
+  U1U/U1F spatial + class pre-filtering on large drawings, U1U CAD
+  `DEVICENAME` sync, optional Excel `U_电缆长度` reference + threshold-only
+  warning, `U1B` fixed `1500mm` default + U1U/U1F diameter sync, Fluent 2 UI +
+  double-click hit-testing guards, XLAYOUT multi-token/alias filtering, and
+  Xauto non-linear short-segment compression (`0.88` fill ratio) + frameless
+  selection + U1Q/U1C tray/conduit & endpoint block migration; earlier
+  `3.8.0.14` (2026-11-29; `artifacts/Pro/UNCAD-Pro-v3.8.0.14.zip`, 6,564,796
+  bytes, SHA-256
+  `5C92E5AB27EBD6D8AE4E924C08AE6159167CFFE9C6A63EE640E01E159397796E`) makes U1U
   reuse what was confirmed in U1F (D-060): every fixed-catalog substitute
   picked for an unmatched row — any category except the bus plug box, which
   keeps its dedicated stricter rule — is persisted in `frameinfo_json`
@@ -55,11 +69,7 @@ shorter than the historical release notes.
   on their line; confirmation windows 1440×900 / 1440×820 half-and-half;
   preview page camera fits the route, labels avoid each other, single bold cable,
   coordinate lattice at every grid intersection, endpoint axis chips at grid
-  corners),
-  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.14.zip` (6,564,796 bytes,
-  SHA-256
-  `5C92E5AB27EBD6D8AE4E924C08AE6159167CFFE9C6A63EE640E01E159397796E`); the
-  release commit and tag `v3.8.0.14` are still pending. The previous tagged
+  corners). The previous tagged
   release is `v3.8.0.13` (cross-file copied-frame JSON rebind; package
   SHA-256
   `4A277B43B25567107B84EC9DABFF067445F9C2A70DAA85E071F40B05D9F59681`),
@@ -73,9 +83,9 @@ shorter than the historical release notes.
   before that `v3.8.0.9` (structure/CI cleanup; CI asset SHA-256
   `6852A16D28A03C7F353DC405B5068E641317B72CD63E3D6F39C924B01C00226B`).
   Package/bundle `UNCAD.dll` SHA-256 is
-  `F6CB3046467D978EC838EE33F4D363AA7401CD57BA2564C340D15409D9CB5043`; the
-  development machine's installed copy remains 3.8.0.8 until
-  `installer.ps1 -Mode InstallUser` (AutoCAD must be closed). The previous
+  `56D016DD7AD539B4FFB14556307DECAC0C8E6ABD7D2A2447CD340D3C14DDEE67`; the
+  development machine's installed copy remains `3.8.0.14` (built from `973b5a5`)
+  until `installer.ps1 -Mode InstallUser` is re-run with AutoCAD closed. The previous
   local tagged release is `3.8.0.13` (tag `v3.8.0.13`); before that
   `3.8.0.12` (tag `v3.8.0.12`), `3.8.0.11` (tag `v3.8.0.11`), `3.8.0.10` (tag `v3.8.0.10`; true-white
   plot fix), `3.8.0.9` (tag `v3.8.0.9`; structure/CI cleanup), `3.8.0.0`
