@@ -1,0 +1,47 @@
+# Temporary relay: publish an already-gated package to uncad.aosa.me from a
+# GitHub-hosted runner (the local uplink cannot finish the 6.6 MB PUT before
+# the CDN's origin timeout). Delete this workflow after the one-off publish.
+name: site-publish-tmp
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (for example 3.8.0.16)
+        required: true
+        type: string
+      tag:
+        description: Release tag holding the package asset (for example v3.8.0.16)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download gated package from the release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path site-pkg | Out-Null
+          gh release download "${{ inputs.tag }}" --pattern 'UNCAD-Pro-*.zip' --dir site-pkg
+          Get-ChildItem site-pkg | Format-Table Name,Length
+
+      - name: Publish to uncad.aosa.me
+        shell: powershell
+        env:
+          UNCAD_ADMIN_PASSWORD: ${{ secrets.UNCAD_ADMIN_PASSWORD }}
+        run: |
+          $zip = Get-ChildItem site-pkg\*.zip | Select-Object -First 1
+          if (-not $zip) { throw 'No package asset downloaded.' }
+          Write-Host ("Package: " + $zip.FullName + " " + $zip.Length + " bytes")
+          $publish = Join-Path $PWD 'tools\publish-release.ps1'
+          & $publish -Version "${{ inputs.version }}" -ZipPath $zip.FullName -NotesPath 'docs\RELEASE-3.8.0.md'
