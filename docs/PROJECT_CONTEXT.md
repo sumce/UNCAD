@@ -1,15 +1,23 @@
-﻿# UNCAD Project Context
+# UNCAD Project Context
 
 This is the compact map for day-to-day maintenance. It is intentionally much
 shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.8.0.15` (2026-12-05; passed full
-  `release.ps1 -NoRestore` gates — Release tests 2,016/2,016,
+- Current local source version: `3.8.0.16` (2026-12-07; passed full
+  `release.ps1 -NoRestore` gates — Release tests 2,019/2,019,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
-  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.15.zip` (6,616,001 bytes,
+  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.16.zip` (6,616,901 bytes,
   SHA-256
+  `F3DFA302BF507763757039E765DA036299CAC4CEEA9FD67974CAB29A3B4CE30F`): fixes
+  the Xauto hop relink creating a live `UNCAD_U1LX` association on a
+  geometrically paired horizontal millimetre text (the D-043 device-reserve
+  marker form), which made U1F/U1U stop recognising the marker after a
+  re-layout (field report: "Xauto 之后横着的毫米标识别不到（设备预留）"); only
+  associations that already pointed at the replaced line are retargeted.
+  Earlier `3.8.0.15` (2026-12-05; packaged locally as
+  `artifacts/Pro/UNCAD-Pro-v3.8.0.15.zip`, 6,616,001 bytes, SHA-256
   `BF17A8D05D8C6180C18EB275CEA96881B4AC4271B3A8E3E800E8CC2262EC448E`): adds
   U1U/U1F spatial + class pre-filtering on large drawings, U1U CAD
   `DEVICENAME` sync, optional Excel `U_电缆长度` reference + threshold-only
