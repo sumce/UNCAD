@@ -93,14 +93,16 @@ shorter than the historical release notes.
   Package/bundle `UNCAD.dll` SHA-256 is
   `56D016DD7AD539B4FFB14556307DECAC0C8E6ABD7D2A2447CD340D3C14DDEE67`; the
   development machine's installed copy remains `3.8.0.14` (built from `973b5a5`)
-  until `installer.ps1 -Mode InstallUser` is re-run with AutoCAD closed. The previous
-  local tagged release is `3.8.0.13` (tag `v3.8.0.13`); before that
+  until `installer.ps1 -Mode InstallUser` is re-run with AutoCAD closed. The
+  previous local tagged release is `3.8.0.16` (tag `v3.8.0.16`; Xauto
+  reserve-marker relink fix); before that `3.8.0.13` (tag `v3.8.0.13`), then
   `3.8.0.12` (tag `v3.8.0.12`), `3.8.0.11` (tag `v3.8.0.11`), `3.8.0.10` (tag `v3.8.0.10`; true-white
   plot fix), `3.8.0.9` (tag `v3.8.0.9`; structure/CI cleanup), `3.8.0.0`
   (tag `v3.8.0`, commit `7157aa1`; D-059 preview redesign), then `3.7.0.0`
   (tag `v3.7.0`, commit `5a9b81a`).
-  The latest GitHub Release is `3.8.0.10` (tag `v3.8.0.10`; CI asset SHA-256
-  `384A79B0349F848E30BD4E8EB85058576A2DBCDF7BF5015112E01BFDF58B7C55`);
+  The latest GitHub Release is `3.8.0.16` (tag `v3.8.0.16`; CI asset
+  `UNCAD-Pro-v3.8.0.16.zip`, 6,616,889 bytes, SHA-256
+  `4EB2D020A4013F4DEE2085890E7D994BABDDEE7A9DF2E7E0EE8CF250435ADAB9`);
   the latest site release is `3.6.0.0`
   (2026-11-24, tag `v3.6.0`; D-057 same-name circuits, drawing-info table
   templates, BOQ title templates, XLAYOUT options),
