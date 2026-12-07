@@ -7,6 +7,15 @@ deferred, or important for support diagnosis.
 
 - U1LX-entered distances are not part of U1U/U1F statistics. This is an
   explicit scope decision, not an accidental omission.
+- Xauto pairs labels geometrically by proximity: a horizontal millimetre text
+  in the D-043 reserve-marker form (`^\d+0mm$`) that sits near a cable segment
+  can be taken as that segment's U1L label and moved with it by a re-layout.
+  Since 3.8.0.16 the hop relink no longer writes a `UNCAD_U1LX` association
+  onto such a text — that promotion made the D-043 reader skip the marker
+  forever (field report: "Xauto 之后横着的毫米标识别不到（设备预留）"). The
+  pairing itself is not filtered: excluding the reserve-marker shape would
+  also drop legitimate horizontal U1L labels of legacy drawings, so that
+  filtering stays deferred.
 - `UNCAD_XFRAME_SELFTEST` (tests/UNCAD.CadIntegration, not a release gate)
   still asserts migration behaviour that no longer exists: it expects the
   migration to replace an existing BOQ table and erase the old one, while

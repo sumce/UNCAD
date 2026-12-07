@@ -36,8 +36,19 @@ namespace UNCAD.Tests
             Assert.Contains("diameter * 1.5", feature);
             // 交叉检测必须消费重排后的最终位置（先查 MovesById 再回退原端点）。
             Assert.Contains("frame.MovesById.TryGetValue", feature);
-            // Line→Polyline 后重挂 UNCAD_U1LX 关联，COMPLETED 由存储层保留。
-            Assert.Contains("QuickLineCadService.TryLinkLineAndLabel", feature);
+            // Line→Polyline 后重挂 UNCAD_U1LX 关联，COMPLETED 由存储层保留；
+            // 3.8.0.16 起只改挂本来就指向被替换线的关联（HopLabelRelinkPolicy），
+            // 无关联/垃圾关联的几何配对文字（含 D-043 设备预留标）不得被补写，
+            // 否则下一次 U1F/U1U 的排除口会把预留标判成在役标注而拒绝吸收。
+            Assert.Contains("HopLabelRelinkPolicy.ShouldRelink", feature);
+            Assert.Contains("HopLabelRelinkResult.NotApplicable", feature);
+            Assert.Contains("QuickLineCadService.TryLinkOpenLabel", feature);
+            int relinkGuard = feature.IndexOf("HopLabelRelinkPolicy.ShouldRelink",
+                StringComparison.Ordinal);
+            int relinkWrite = feature.IndexOf("QuickLineCadService.TryLinkOpenLabel",
+                StringComparison.Ordinal);
+            Assert.True(relinkGuard >= 0 && relinkWrite > relinkGuard,
+                "Xauto 开洞重挂必须先判旧关联归属，再决定是否写新关联");
             // 标注随线整体平移（保留原偏移），而不是重写文字。
             Assert.Contains("Matrix3d.Displacement", feature);
             // 单写事务：失败 Abort 整体回退（一次 U 撤销的来源）。

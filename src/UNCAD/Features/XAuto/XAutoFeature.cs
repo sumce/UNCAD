@@ -650,14 +650,66 @@ namespace UNCAD.Features.XAuto
                     ParallelCurveAnnotator.RetargetHandles(tr, hopOutputs,
                         pair.Key, newHandle);
 
-                // Line→Polyline 后重挂 U1LX 关联（保留 COMPLETED 标记），
-                // 下一次 U1LX/U1F 扫描仍能按元数据认领标注。
-                if (!segment.LabelId.IsNull && segment.LabelId.IsValid
-                    && !QuickLineCadService.TryLinkLineAndLabel(ctx, tr, merged.Id,
-                        segment.LabelId))
-                    Log.Warn("[Xauto] 线段 " + pair.Key
-                        + " 毫米标注重挂失败，其元数据仍指向已删除的线。");
+                // Line→Polyline 后只改挂“本来就指向这条线”的 U1LX 关联（3.8.0.16，
+                // 现场“Xauto 之后横着的毫米标识别不到（设备预留）”）：扫描会把
+                // 几何靠近的毫米数文字配成该段毫米标，其中就有现场手写的设备
+                // 预留标（D-043，关联是复制残留的 "0"/悬空）。旧实现无条件补写
+                // 关联，预留标从此被 U1F/U1U 的排除口当在役标注，不再吸收。
+                // 无关联/垃圾关联的文字保持原样，下次扫描照旧按几何配对。
+                if (!segment.LabelId.IsNull && segment.LabelId.IsValid)
+                {
+                    HopLabelRelinkResult relink = RelinkHopLabel(ctx, tr,
+                        pair.Key, merged.Id, segment.LabelId);
+                    if (relink == HopLabelRelinkResult.Failed)
+                        Log.Warn("[Xauto] 线段 " + pair.Key
+                            + " 毫米标注重挂失败，其元数据仍指向已删除的线。");
+                }
             }
+        }
+
+        /// <summary>开洞换线后 U1LX 关联改挂的结果。</summary>
+        internal enum HopLabelRelinkResult
+        {
+            /// <summary>文字没有指向旧线的关联（几何配对/预留标）——按设计不动。</summary>
+            NotApplicable,
+            /// <summary>原本指向旧线的关联已改挂到新实体。</summary>
+            Relinked,
+            /// <summary>应该改挂但失败。</summary>
+            Failed
+        }
+
+        /// <summary>
+        /// 3.8.0.16：Line→Polyline 后把文字的 U1LX 关联从旧线改挂到新实体。
+        /// 只有文字旧关联就是被替换线（<see cref="HopLabelRelinkPolicy"/>）时才写；
+        /// 无关联/垃圾关联一律不补，避免把设备预留标或其他几何配对文字变成
+        /// “在役 U1L 标注”。internal 供真机自检直接调用。
+        /// </summary>
+        internal static HopLabelRelinkResult RelinkHopLabel(CadContext ctx,
+            Transaction tr, string replacedLineHandle, ObjectId newEntityId,
+            ObjectId labelId)
+        {
+            if (ctx == null || tr == null
+                || string.IsNullOrWhiteSpace(replacedLineHandle)
+                || newEntityId.IsNull || !newEntityId.IsValid
+                || labelId.IsNull || !labelId.IsValid)
+                return HopLabelRelinkResult.NotApplicable;
+            Entity label;
+            try
+            {
+                label = tr.GetObject(labelId, OpenMode.ForRead, false) as Entity;
+            }
+            catch
+            {
+                return HopLabelRelinkResult.NotApplicable;
+            }
+            if (label == null || label.IsErased) return HopLabelRelinkResult.NotApplicable;
+            string associated = UNCAD.Cad.QuickLine.QuickLineMetadataStore
+                .ReadAssociatedLineHandle(label);
+            if (!HopLabelRelinkPolicy.ShouldRelink(associated, replacedLineHandle))
+                return HopLabelRelinkResult.NotApplicable;
+            return QuickLineCadService.TryLinkOpenLabel(ctx, tr, newEntityId, label)
+                ? HopLabelRelinkResult.Relinked
+                : HopLabelRelinkResult.Failed;
         }
     }
 }

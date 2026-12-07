@@ -907,17 +907,44 @@ namespace UNCAD.Cad.QuickLine
                 Entity label = transaction.GetObject(labelId, OpenMode.ForWrite, false)
                     as Entity;
                 if (label == null || label.IsErased) return false;
-
-                bool completed = QuickLineMetadataStore.HasCompletionMarker(label);
-                if (!QuickLineMetadataStore.EnsureApplication(ctx.Db, transaction)) return false;
-                label.XData = QuickLineMetadataStore.Build(label,
-                    lineId.Handle.ToString(), completed);
-                return true;
+                return WriteLineAssociation(ctx, transaction, lineId, label);
             }
             catch
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 3.8.0.16：调用方已经持有文字实体（先读旧关联再决定是否改挂时，
+        /// 不能在同一事务里用 ForWrite 二次打开）。必要时升写、写回关联；
+        /// 语义与 <see cref="TryLinkLineAndLabel"/> 一致。
+        /// </summary>
+        internal static bool TryLinkOpenLabel(CadContext ctx,
+            Transaction transaction, ObjectId lineId, Entity label)
+        {
+            if (ctx == null || transaction == null || lineId.IsNull
+                || !lineId.IsValid || label == null || label.IsErased)
+                return false;
+            try
+            {
+                if (!label.IsWriteEnabled) label.UpgradeOpen();
+                return WriteLineAssociation(ctx, transaction, lineId, label);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool WriteLineAssociation(CadContext ctx,
+            Transaction transaction, ObjectId lineId, Entity label)
+        {
+            bool completed = QuickLineMetadataStore.HasCompletionMarker(label);
+            if (!QuickLineMetadataStore.EnsureApplication(ctx.Db, transaction)) return false;
+            label.XData = QuickLineMetadataStore.Build(label,
+                lineId.Handle.ToString(), completed);
+            return true;
         }
 
         /// <summary>
