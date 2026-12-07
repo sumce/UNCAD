@@ -1,4 +1,4 @@
-﻿# Temporary relay: publish an already-gated package to uncad.aosa.me from a
+# Temporary relay: publish an already-gated package to uncad.aosa.me from a
 # GitHub-hosted runner (the local uplink cannot finish the 6.6 MB PUT before
 # the CDN's origin timeout). Delete this workflow after the one-off publish.
 name: site-publish-tmp
@@ -44,14 +44,34 @@ jobs:
           Add-Content -Path $hosts -Value '155.102.82.11 uncad.aosa.me'
           Get-Content $hosts | Select-Object -Last 2
 
-      - name: Publish to uncad.aosa.me
+      - name: Upload package with curl
+        shell: bash
+        env:
+          UNCAD_ADMIN_PASSWORD: ${{ secrets.UNCAD_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '{"identifier":"admin","password":"%s"}' "$UNCAD_ADMIN_PASSWORD" > login.json
+          curl -sS -c cookies.txt -H 'Content-Type: application/json' \
+            --data-binary @login.json -o login.out \
+            https://uncad.aosa.me/api/auth/login
+          cat login.out; echo
+          ZIP=$(ls site-pkg/UNCAD-Pro-*.zip | head -n 1)
+          echo "package: $ZIP ($(stat -c %s "$ZIP") bytes)"
+          code=$(curl -sS -b cookies.txt -X PUT \
+            -H 'Content-Type: application/zip' -H 'Expect:' \
+            --data-binary "@$ZIP" -o put.out -w '%{http_code}' \
+            "https://uncad.aosa.me/api/admin/releases/${{ inputs.version }}/package")
+          echo "upload http=$code"
+          cat put.out; echo
+          test "$code" = "200"
+
+      - name: Update release record and verify download
         shell: powershell
         env:
           UNCAD_ADMIN_PASSWORD: ${{ secrets.UNCAD_ADMIN_PASSWORD }}
         run: |
           $zip = Get-ChildItem site-pkg\*.zip | Select-Object -First 1
           if (-not $zip) { throw 'No package asset downloaded.' }
-          Write-Host ("Package: " + $zip.FullName + " " + $zip.Length + " bytes")
           $publish = Join-Path $PWD 'tools\publish-release.ps1'
-          & $publish -Version "${{ inputs.version }}" -ZipPath $zip.FullName -NotesPath 'docs\RELEASE-3.8.0.md'
-
+          & $publish -Version "${{ inputs.version }}" -ZipPath $zip.FullName `
+              -NotesPath 'docs\RELEASE-3.8.0.md' -NoUpload

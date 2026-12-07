@@ -1,4 +1,4 @@
-﻿# 把客户端安装包发布到服务端（安装包托管 + 标记为最新版本）。
+# 把客户端安装包发布到服务端（安装包托管 + 标记为最新版本）。
 #
 # 为什么需要它：Release.DownloadUrl 一开始只是外部 URL 字符串，服务器上从未托管过
 # 安装包 —— 「打包好了」却没有任何用户能下载。现在安装包由服务端自己托管
@@ -21,7 +21,10 @@ param(
     [string]$Identifier = 'admin',
     [string]$Password,
     [string]$NotesPath,
-    [switch]$NoLatest
+    [switch]$NoLatest,
+    # 安装包已由其它通道（例如 curl 直传）上传成功时，跳过第 2 步 PUT，
+    # 只做版本记录与公开下载校验；适用于本机上行带宽慢、CDN 回源超时的现场。
+    [switch]$NoUpload
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,16 +77,20 @@ Send-Api -Path '/api/auth/login' -Method POST `
     -Json @{ identifier = $Identifier; password = $Password } | Out-Null
 Write-Host '    登录成功'
 
-Write-Host "2/4 上传安装包（PUT /api/admin/releases/$Version/package）…"
-$upload = Send-Api -Path "/api/admin/releases/$Version/package" -Method PUT `
-    -Raw $bytes -ContentType 'application/zip'
-$info = $upload.Data
-if ($info.sha256 -ne $sha) { throw "服务端记录的 SHA-256 与本地不一致：$($info.sha256) vs $sha" }
-if ([int64]$info.sizeBytes -ne $bytes.Length) {
-    throw "服务端记录的字节数与本地不一致：$($info.sizeBytes) vs $($bytes.Length)"
+if ($NoUpload) {
+    Write-Host '2/4 跳过上传（-NoUpload：假定安装包已由其它通道上传成功）…'
+} else {
+    Write-Host "2/4 上传安装包（PUT /api/admin/releases/$Version/package）…"
+    $upload = Send-Api -Path "/api/admin/releases/$Version/package" -Method PUT `
+        -Raw $bytes -ContentType 'application/zip'
+    $info = $upload.Data
+    if ($info.sha256 -ne $sha) { throw "服务端记录的 SHA-256 与本地不一致：$($info.sha256) vs $sha" }
+    if ([int64]$info.sizeBytes -ne $bytes.Length) {
+        throw "服务端记录的字节数与本地不一致：$($info.sizeBytes) vs $($bytes.Length)"
+    }
+    Write-Host ("    已上传：{0} 字节  下载地址={1}  created={2}" -f `
+        $info.sizeBytes, $info.downloadUrl, $info.created)
 }
-Write-Host ("    已上传：{0} 字节  下载地址={1}  created={2}" -f `
-    $info.sizeBytes, $info.downloadUrl, $info.created)
 
 Write-Host '3/4 更新版本记录…'
 $list = (Send-Api -Path '/api/admin/releases').Data
