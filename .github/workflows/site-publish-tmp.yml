@@ -1,4 +1,4 @@
-# Temporary relay: publish an already-gated package to uncad.aosa.me from a
+﻿# Temporary relay: publish an already-gated package to uncad.aosa.me from a
 # GitHub-hosted runner (the local uplink cannot finish the 6.6 MB PUT before
 # the CDN's origin timeout). Delete this workflow after the one-off publish.
 name: site-publish-tmp
@@ -35,6 +35,15 @@ jobs:
           gh release download "${{ inputs.tag }}" --pattern 'UNCAD-Pro-*.zip' --dir site-pkg
           Get-ChildItem site-pkg | Format-Table Name,Length
 
+      - name: Pin the CDN edge with the longer origin timeout
+        shell: powershell
+        run: |
+          # The CN edge expires the request after ~10 s; the US edge allows ~30 s
+          # and is reachable from the hosted runner, so pin it via the hosts file.
+          $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+          Add-Content -Path $hosts -Value '155.102.82.11 uncad.aosa.me'
+          Get-Content $hosts | Select-Object -Last 2
+
       - name: Publish to uncad.aosa.me
         shell: powershell
         env:
@@ -45,3 +54,4 @@ jobs:
           Write-Host ("Package: " + $zip.FullName + " " + $zip.Length + " bytes")
           $publish = Join-Path $PWD 'tools\publish-release.ps1'
           & $publish -Version "${{ inputs.version }}" -ZipPath $zip.FullName -NotesPath 'docs\RELEASE-3.8.0.md'
+
