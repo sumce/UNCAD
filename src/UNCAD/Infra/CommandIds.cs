@@ -14,6 +14,8 @@ namespace UNCAD.Infra
         public const string DwgExportShort = "U1D";
         /// <summary>按**回路**（一个图框一份）导出彩色 PDF 到本地输出目录（2.10.0 起不再上传）。</summary>
         public const string PdfExport = "U1PDF";
+        /// <summary>批量打印（D-062：内嵌 LA 批量打印，图框库/矩形框/单张，PDF/PNG/JPG/DWF/DWG）。</summary>
+        public const string BatchPlot = "U1BP";
         public const string XLayout = "XLAYOUT";
         public const string Statistics = "XSTS";
         public const string Merge = "Xmerge";
@@ -69,6 +71,7 @@ namespace UNCAD.Infra
         public const string DataRefreshFeatureCommands = DataRefresh;
         public const string DwgExportFeatureCommands = DwgExport + ";" + DwgExportShort;
         public const string PdfExportFeatureCommands = PdfExport;
+        public const string BatchPlotFeatureCommands = BatchPlot;
         public const string ArchFeatureCommands = Arch + ";" + LegacyArch;
         public const string HoseFeatureCommands = Hose;
         public const string StatisticsFeatureCommands = LegacyStatistics;
@@ -82,7 +85,7 @@ namespace UNCAD.Infra
         public static IReadOnlyList<string> Canonical { get; } = new[]
         {
             Line, LineQuick, LineLabelAlign, Line3dBatchPreview, DimensionText, Arch, Hose, Tray100, Tray200, Tray400, Fill, FillUpdate, Submit,
-            Conduit, About, Settings, DataRefresh, DwgExport, XLayout, Statistics, Merge, XAuto, Help
+            Conduit, About, Settings, DataRefresh, DwgExport, XLayout, Statistics, Merge, XAuto, Help, BatchPlot
         };
 
         public static IReadOnlyList<string> Aliases { get; } = new[]
@@ -102,6 +105,7 @@ namespace UNCAD.Infra
             Conduit, Conduit20, Conduit25, Conduit38, Conduit51,
             About, Settings, DataRefresh, DwgExport, XLayout, Statistics, Merge, XAuto,
             Help, ClientLogin,
+            BatchPlot,
             PdfExport,
             DwgExportShort,
             LegacyLine, LegacyLineQuick, LegacyArch, LegacyTray100, LegacyTray200,

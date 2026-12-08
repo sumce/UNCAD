@@ -148,6 +148,7 @@ copy in `AGENTS.md` still claimed `3.4.1` while the product was `3.8.0.10`.
 | Statistics | `Features/Stat/`, `Features/Unadd/`, `Core/Stat/` | XSTS and legacy UNADD reports |
 | Export/Submit | `Features/DwgExport/`, `Features/Submit/` | U1DWG and U1S outputs; `Core/Submission/OutputLayout` owns folder layout and write-occupancy precheck |
 | PDF export | `Features/PdfExport/` | U1PDF: one coloured PDF per frame/circuit via the built-in plot engine, written to the output folder (no upload) |
+| Batch plot | `Features/BatchPlot/`, `src/UNCAD.BatchPlot/`, `vendor/la-batchplot/` | U1BP: embedded LA batch plot (MIT, D-062) — frame library / rectangle scan / single-frame plot; PDF/PNG/JPG/DWF output and DWG split; compatibility `ZBP_*` commands stay registered but are gated and undocumented |
 | Host/Settings | `Infra/`, `Cad/`, `UI/` | registration, settings, licensing, dialogs, and AutoCAD adapters |
 
 ## Command Map
@@ -157,7 +158,7 @@ descriptions are in `src/UNCAD/Infra/CommandHelpCatalog.cs`.
 
 | Command family | Commands |
 | --- | --- |
-| Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (colour PDF per circuit), `U1SET`, `U1DATA` |
+| Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (colour PDF per circuit), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
 | Drawing helpers | `U1L`, `U1LX`, `U1UL` (millimetre-label alignment), `U13D`, `U1DT`, `U1C`/`U1C20`/`U1C25`/`U1C38`/`U1C51`, `U1R`, `U1B` (hose), `U1Q1`, `U1Q2`, `U1Q4` |
 | Project tools | `Xauto`, `XLAYOUT`, `XSTS`, `Xmerge`, `U1HELP`, `U1A` |
 | Online account | `UNC_LOGIN` (WebView2 login; account + single-device online) |

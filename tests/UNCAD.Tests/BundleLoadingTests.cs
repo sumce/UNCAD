@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -200,6 +200,24 @@ namespace UNCAD.Tests
                 "Microsoft.Web.WebView2.Wpf.dll",
                 "Wpf.Ui.dll", "Wpf.Ui.Abstractions.dll",
                 "runtimes\\win-x64\\native\\WebView2Loader.dll",
+                // 3.9.0（D-062）：内嵌 LA 批量打印（MIT，vendored）的托管/原生依赖、
+                // 随包 PIA2/PIA3 绘图仪模板与 MIT 许可声明。
+                "UNCAD.BatchPlot.dll", "PianNoCN.dll", "Newtonsoft.Json.dll",
+                "PdfSharp.dll", "PdfSharp.Charting.dll", "QRCoder.dll",
+                "Docnet.Core.dll", "pdfium.dll",
+                "System.Resources.Extensions.dll", "System.Memory.dll",
+                "System.Buffers.dll", "System.Numerics.Vectors.dll",
+                "System.Runtime.CompilerServices.Unsafe.dll",
+                "LICENSE-LA-BatchPlot.txt",
+                "Plotters\\README.md",
+                "Plotters\\PIA2\\LA_dwf.pc3", "Plotters\\PIA2\\LA_jpg.pc3",
+                "Plotters\\PIA2\\LA_pdf.pc3", "Plotters\\PIA2\\LA_png.pc3",
+                "Plotters\\PIA2\\PMP Files\\LA_dwf.pmp",
+                "Plotters\\PIA2\\PMP Files\\LA_jpg.pmp",
+                "Plotters\\PIA2\\PMP Files\\LA_pdf.pmp",
+                "Plotters\\PIA2\\PMP Files\\LA_png.pmp",
+                "Plotters\\PIA3\\LA_pdf.pc3",
+                "Plotters\\PIA3\\PMP Files\\LA_pdf.pmp",
                 // 3.8.0.5：U1U 预览页（WebView2 + three.js，本地虚拟主机）随包发布；
                 // 独立进程 WebV（UNCAD.Preview.exe）仍然退役。
                 "BOQ_Template.xlsx", "Resources\\XFrameTemplate.dwg",

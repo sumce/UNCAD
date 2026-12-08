@@ -1,6 +1,10 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/UNCAD/UNCAD.csproj" />
+    <Project Path="src/UNCAD.BatchPlot/UNCAD.BatchPlot.csproj" />
+  </Folder>
+  <Folder Name="/vendor/">
+    <Project Path="vendor/la-batchplot/src/PianNoCN/PianNoCN.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/UNCAD.CadIntegration/UNCAD.CadIntegration.csproj" />

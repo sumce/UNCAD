@@ -41,11 +41,22 @@ function Assert-FileMatches {
 
 function Assert-TreeMatches {
     param([string]$ExpectedRoot, [string]$ActualRoot, [string]$Label,
-        [string]$Filter = "*")
+        [string]$Filter = "*", [switch]$NoRecurse)
     if (-not (Test-Path $ExpectedRoot -PathType Container)) { throw "Build output folder is missing: $Label" }
     if (-not (Test-Path $ActualRoot -PathType Container)) { throw "Bundle folder is missing: $Label" }
-    $expectedFiles = @(Get-ChildItem -LiteralPath $ExpectedRoot -File -Recurse -Filter $Filter)
-    $actualFiles = @(Get-ChildItem -LiteralPath $ActualRoot -File -Recurse -Filter $Filter)
+    # -NoRecurse：只比较 bundle 根目录负载。构建输出会带 PdfSharp 语言卫星程序集
+    # （de\*.resources.dll）和 NuGet 的 runtimes 原生副本；它们不是插件负载，
+    # 顶层 DLL 集合必须与 bundle 完全一致（D-062 起的批量打印依赖同样按此口径）。
+    $expectedFiles = @(if ($NoRecurse) {
+            Get-ChildItem -LiteralPath $ExpectedRoot -File -Filter $Filter
+        } else {
+            Get-ChildItem -LiteralPath $ExpectedRoot -File -Recurse -Filter $Filter
+        })
+    $actualFiles = @(if ($NoRecurse) {
+            Get-ChildItem -LiteralPath $ActualRoot -File -Filter $Filter
+        } else {
+            Get-ChildItem -LiteralPath $ActualRoot -File -Recurse -Filter $Filter
+        })
     if ($expectedFiles.Count -ne $actualFiles.Count) {
         throw "Bundle folder file count mismatch: $Label"
     }
@@ -90,7 +101,7 @@ if (-not (Test-Path $bundleModule -PathType Leaf) -or
     throw "Bundle UNCAD.dll does not match the verified build output. Run release.ps1 without -NoBuild."
 }
 Assert-FileMatches $buildFrameTemplate $bundleFrameTemplate "Resources\XFrameTemplate.dwg"
-Assert-TreeMatches (Split-Path -Parent $buildOutput) $bundle "DLL payload" "*.dll"
+Assert-TreeMatches (Split-Path -Parent $buildOutput) $bundle "DLL payload" "*.dll" -NoRecurse
 # 3.8.0.5：U1U 3D 预览页随包发布（WebView2 + three.js，本地虚拟主机）。
 # 独立进程 WebV（UNCAD.Preview.exe）仍然退役，不入包。
 Assert-TreeMatches (Join-Path (Split-Path -Parent $buildOutput) "Web") (Join-Path $bundle "Web") "U1U preview page"

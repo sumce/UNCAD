@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UNCAD.Infra;
@@ -64,6 +64,8 @@ namespace UNCAD.UI
                         "按机台 ID 导出图框内容，并将同机台图框横向排列"),
                     RibbonItemDefinition.Button("U1PDF 导出 PDF", CommandIds.PdfExport,
                         "按回路（一个图框一份）导出彩色 PDF（不再上传），保存到本地 PDF 目录"),
+                    RibbonItemDefinition.Button("U1BP 批量打印", CommandIds.BatchPlot,
+                        "图框库/矩形框/单张批量打印：PDF、PNG、JPG、DWF、DWG，支持跨文件与图框库识别"),
                     RibbonItemDefinition.Button("XLAYOUT 排版", CommandIds.XLayout,
                         "按机台 ID 将当前图框分行排版，并统计回路数量"),
                     RibbonItemDefinition.Button("Xmerge 合并 DWG", CommandIds.Merge,

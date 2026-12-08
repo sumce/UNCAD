@@ -101,9 +101,15 @@ function Get-PackageInfo {
     [xml]$manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8
     $package = $manifest.ApplicationPackage
     if ($null -eq $package) { throw "PackageContents.xml has no ApplicationPackage root." }
-    $entry = $package.Components.ComponentEntry
+    $entries = @($package.Components.ComponentEntry)
     $requirements = $package.Components.RuntimeRequirements
-    if ($null -eq $entry) { throw "PackageContents.xml has no ComponentEntry." }
+    if ($entries.Count -eq 0) { throw "PackageContents.xml has no ComponentEntry." }
+    # D-062：包内现在有第二个组件（LA 批量打印）。命令契约只校验主 UNCAD.dll 组件，
+    # 其余组件只校验模块文件存在，避免把 ZBP_* 兼容命令混进 U1 公开命令表。
+    $entry = $entries | Where-Object {
+        ([string]$_.ModuleName).Replace("/", "\").TrimStart([char[]]".\").Trim() -ieq "UNCAD.dll"
+    } | Select-Object -First 1
+    if ($null -eq $entry) { throw "PackageContents.xml has no UNCAD ComponentEntry." }
     if ($requirements.SeriesMin -ne "R24.1" -or $requirements.SeriesMax -ne "R24.1") {
         throw "This package is not restricted to AutoCAD 2022 (R24.1)."
     }
@@ -126,7 +132,7 @@ function Get-PackageInfo {
     # keyboard compatibility commands may trigger package loading. Keep this list in exact
     # sync with CommandIds.Registered; BundleLoadingTests enforces that contract.
     $expectedCommands = @(
-        "U1L", "U1LX", "U1UL", "U13D", "U1D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U", "U1S", "U1C", "U1C20", "U1C25", "U1C38", "U1C51", "U1A", "U1SET", "U1DATA", "U1DWG", "U1PDF", "XLAYOUT", "XSTS", "Xmerge", "Xauto", "U1HELP", "UNC_LOGIN",
+        "U1L", "U1LX", "U1UL", "U13D", "U1D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U", "U1S", "U1C", "U1C20", "U1C25", "U1C38", "U1C51", "U1A", "U1SET", "U1DATA", "U1DWG", "U1PDF", "U1BP", "XLAYOUT", "XSTS", "Xmerge", "Xauto", "U1HELP", "UNC_LOGIN",
         "UNL", "UNLX", "UNR", "UNQ1", "UNQ2", "UNQ4", "UNADD")
     foreach ($requiredCommand in $expectedCommands) {
         if ($declaredCommands -notcontains $requiredCommand) {
@@ -141,6 +147,15 @@ function Get-PackageInfo {
     $moduleRelative = ([string]$entry.ModuleName).Replace("/", "\").TrimStart([char[]]".\")
     $modulePath = Join-Path $BundlePath $moduleRelative
     if (-not (Test-Path $modulePath -PathType Leaf)) { throw "Plugin module is missing: $moduleRelative" }
+    foreach ($extraEntry in @($entries | Where-Object { $_ -ne $entry })) {
+        $extraModule = ([string]$extraEntry.ModuleName).Replace("/", "\").TrimStart([char[]]".\")
+        if ([string]::IsNullOrWhiteSpace($extraModule)) {
+            throw "PackageContents.xml has a ComponentEntry without ModuleName."
+        }
+        if (-not (Test-Path (Join-Path $BundlePath $extraModule) -PathType Leaf)) {
+            throw "Plugin module is missing: $extraModule"
+        }
+    }
     $payloadFiles = @(
         "PackageContents.xml",
         "UNCAD.dll", "NPOI.dll", "NPOI.OOXML.dll", "NPOI.OpenXml4Net.dll",
@@ -148,6 +163,22 @@ function Get-PackageInfo {
         "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
         "Microsoft.Web.WebView2.Wpf.dll", "runtimes\win-x64\native\WebView2Loader.dll",
         "Wpf.Ui.dll", "Wpf.Ui.Abstractions.dll",
+        "UNCAD.BatchPlot.dll", "PianNoCN.dll", "Newtonsoft.Json.dll",
+        "PdfSharp.dll", "PdfSharp.Charting.dll", "QRCoder.dll",
+        "Docnet.Core.dll", "pdfium.dll",
+        "System.Resources.Extensions.dll", "System.Memory.dll",
+        "System.Buffers.dll", "System.Numerics.Vectors.dll",
+        "System.Runtime.CompilerServices.Unsafe.dll",
+        "LICENSE-LA-BatchPlot.txt",
+        "Plotters\README.md",
+        "Plotters\PIA2\LA_dwf.pc3", "Plotters\PIA2\LA_jpg.pc3",
+        "Plotters\PIA2\LA_pdf.pc3", "Plotters\PIA2\LA_png.pc3",
+        "Plotters\PIA2\PMP Files\LA_dwf.pmp",
+        "Plotters\PIA2\PMP Files\LA_jpg.pmp",
+        "Plotters\PIA2\PMP Files\LA_pdf.pmp",
+        "Plotters\PIA2\PMP Files\LA_png.pmp",
+        "Plotters\PIA3\LA_pdf.pc3",
+        "Plotters\PIA3\PMP Files\LA_pdf.pmp",
         "BOQ_Template.xlsx", "Resources\XFrameTemplate.dwg",
         "Web\QuickLineOrbit\index.html", "Web\QuickLineOrbit\styles.css",
         "Web\QuickLineOrbit\app.js", "Web\QuickLineOrbit\vendor\three\LICENSE.txt",

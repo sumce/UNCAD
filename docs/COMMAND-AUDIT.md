@@ -1,4 +1,4 @@
-# UNCAD 命令审计矩阵
+﻿# UNCAD 命令审计矩阵
 
 > 口径版本：当前 **3.3.3**。矩阵全量审计于 **2.10.0** 时点完成，下文“本轮”均指该轮；
 > 3.0 起的行为变更以各命令行内 D-0xx 标注补充，不重写 2.10.0 审计结论。
@@ -57,6 +57,7 @@
 | `U1HELP` | 正式 | `Features/Help/HelpFeature.cs` | ✓ | U1HELP 命令帮助 | 已审计 |
 | `UNC_LOGIN` | 正式 | `Features/About/ClientLoginFeature.cs` | ✓ | 在线登录 | 已审计 |
 | `U1PDF` | 正式 | `Features/PdfExport/PdfExportFeature.cs` | ✓ | U1PDF 出图 | 已审计（A 范围） |
+| `U1BP` | 正式 | `Features/BatchPlot/BatchPlotFeature.cs` | ✓ | U1BP 批量打印 | 已审计（3.9.0 / D-062 内嵌 LA 批量打印；命令入口只做授权门禁 + 打开 LA 面板；ZBP_* 兼容命令不在 U1 公开命令表，统一走 UNCAD 授权；契约：`BatchPlotIntegrationContractTests`） |
 | `U1D` | 别名 | `Features/DwgExport/DwgExportFeature.cs` | ✓ | 同 U1DWG（不重复设按钮） | 已审计 |
 | `UNL` | 兼容旧名 | `Features/Unl/UnlFeature.cs` | ✓ | 无（转发 U1L） | 已审计 |
 | `UNLX` | 兼容旧名 | `Features/Unl/QuickLineAliasCommand.cs` | ✓ | 无（转发 U1LX） | 已审计 |

@@ -79,6 +79,18 @@ if (-not $SkipBundle) {
     $bundleWeb = Join-Path $bundleDir "Web"
     if (Test-Path -LiteralPath $bundleWeb) { Remove-Item -LiteralPath $bundleWeb -Recurse -Force }
     Copy-Item -LiteralPath $webSource -Destination $bundleDir -Recurse -Force
+    # D-062：LA 批量打印随包 PIA2/PIA3 绘图仪模板（AcadPlotterInstaller 在插件目录找 Plotters\），
+    # 以及 MIT 许可要求的版权/许可声明。
+    $plottersSource = Join-Path $outputDir "Plotters"
+    if (-not (Test-Path (Join-Path $plottersSource "PIA2\LA_pdf.pc3") -PathType Leaf)) {
+        throw "Batch plot PIA2 plotter template is missing: $plottersSource"
+    }
+    $bundlePlotters = Join-Path $bundleDir "Plotters"
+    if (Test-Path -LiteralPath $bundlePlotters) { Remove-Item -LiteralPath $bundlePlotters -Recurse -Force }
+    Copy-Item -LiteralPath $plottersSource -Destination $bundleDir -Recurse -Force
+    $laLicense = Join-Path $root "vendor\la-batchplot\LICENSE"
+    if (-not (Test-Path -LiteralPath $laLicense -PathType Leaf)) { throw "LA batch plot license is missing: $laLicense" }
+    Copy-Item -LiteralPath $laLicense -Destination (Join-Path $bundleDir "LICENSE-LA-BatchPlot.txt") -Force
     $bundlePayloadFiles = @(
         "PackageContents.xml", "UNCAD.dll", "NPOI.dll", "NPOI.OOXML.dll",
         "NPOI.OpenXml4Net.dll", "NPOI.OpenXmlFormats.dll",
@@ -86,6 +98,22 @@ if (-not $SkipBundle) {
         "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
         "Microsoft.Web.WebView2.Wpf.dll", "runtimes\win-x64\native\WebView2Loader.dll",
         "Wpf.Ui.dll", "Wpf.Ui.Abstractions.dll",
+        "UNCAD.BatchPlot.dll", "PianNoCN.dll", "Newtonsoft.Json.dll",
+        "PdfSharp.dll", "PdfSharp.Charting.dll", "QRCoder.dll",
+        "Docnet.Core.dll", "pdfium.dll",
+        "System.Resources.Extensions.dll", "System.Memory.dll",
+        "System.Buffers.dll", "System.Numerics.Vectors.dll",
+        "System.Runtime.CompilerServices.Unsafe.dll",
+        "LICENSE-LA-BatchPlot.txt",
+        "Plotters\README.md",
+        "Plotters\PIA2\LA_dwf.pc3", "Plotters\PIA2\LA_jpg.pc3",
+        "Plotters\PIA2\LA_pdf.pc3", "Plotters\PIA2\LA_png.pc3",
+        "Plotters\PIA2\PMP Files\LA_dwf.pmp",
+        "Plotters\PIA2\PMP Files\LA_jpg.pmp",
+        "Plotters\PIA2\PMP Files\LA_pdf.pmp",
+        "Plotters\PIA2\PMP Files\LA_png.pmp",
+        "Plotters\PIA3\LA_pdf.pc3",
+        "Plotters\PIA3\PMP Files\LA_pdf.pmp",
         "BOQ_Template.xlsx", "Resources\XFrameTemplate.dwg",
         "Web\QuickLineOrbit\index.html", "Web\QuickLineOrbit\styles.css",
         "Web\QuickLineOrbit\app.js", "Web\QuickLineOrbit\vendor\three\LICENSE.txt",

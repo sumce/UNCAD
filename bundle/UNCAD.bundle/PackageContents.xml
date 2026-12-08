@@ -1,9 +1,9 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <ApplicationPackage SchemaVersion="1.0"
     AutodeskProduct="AutoCAD"
     Name="UNCAD Pro" LicenseMode="Online" LicenseExpiresUtc="" CustomerCode="" LicenseeCompany="" LicenseeName="" ExpectedAuthorizationYears="" Website="https://www.unsiao.com"
     Description="U1 系列生成、更新、绘制与设置命令 / 保留传统 UN 命令"
-    AppVersion="3.8.0.17"
+    AppVersion="3.9.0.0"
     ProductType="Application"
     ProductCode="{ED3A8883-ED40-4CB7-A915-A1F092B4C355}"
     UpgradeCode="{41F7BA86-67B4-4C2C-BE9C-13FAF437F264}">
@@ -40,6 +40,7 @@
         <Command Global="U1DATA" />
         <Command Global="U1DWG" />
         <Command Global="U1PDF" />
+        <Command Global="U1BP" />
         <Command Global="XLAYOUT" />
         <Command Global="XSTS" />
                         <Command Global="Xmerge" />
@@ -55,5 +56,12 @@
         <Command Global="UNADD" />
       </Commands>
     </ComponentEntry>
+    <!-- D-062：LA 批量打印（MIT，vendored）作为内置模块；U1BP 由 UNCAD.dll 承载，
+         本组件只负责在启动时加载批量打印程序集并注册 ZBP_* 兼容命令。 -->
+    <ComponentEntry AppName="UNCADBatchPlot"
+                    AppDescription="LA 批量打印（UNCAD 内置，MIT 许可）：图框库、矩形框、单张批量打印"
+                    ModuleName="./UNCAD.BatchPlot.dll"
+                    LoadOnAutoCADStartup="True"
+                    LoadOnCommandInvocation="False" />
   </Components>
 </ApplicationPackage>

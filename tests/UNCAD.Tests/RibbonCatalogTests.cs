@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UNCAD.Infra;
@@ -17,8 +17,8 @@ namespace UNCAD.Tests
 
             RibbonItemDefinition[] primary = RibbonCatalog.Panels
                 .SelectMany(panel => panel.Items).ToArray();
-            // D-058：标注面板加「毫米标归位」（U1UL）。
-            Assert.Equal(24, primary.Length);
+            // D-058：标注面板加「毫米标归位」（U1UL）；D-062：清单面板加「U1BP 批量打印」。
+            Assert.Equal(25, primary.Length);
             Assert.All(primary, item =>
             {
                 Assert.False(string.IsNullOrWhiteSpace(item.Text));

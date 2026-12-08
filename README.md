@@ -1,4 +1,4 @@
-﻿<p align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/uncad-brand-dark.svg" />
     <img src="docs/assets/uncad-brand.svg" alt="UNSIAO UNCAD" height="56" />
@@ -50,6 +50,7 @@
 | | `U1S` / `XSTS` | 按整机校验提交 BOQ 与 `DATA` 汇总表 / 图框覆写与图纸覆盖率统计窗口 |
 | **排版与出图** | `XLAYOUT` / `Xmerge` | 按机台/完整性/上游编号自动排版图框（支持导入清单筛选与结果导出）/ 跨文件批量合图 |
 | | `U1DWG`（`U1D`）/ `U1PDF` / `U13D` | 按机台分夹导出 DWG 与 PDF / 多图框按轴位对齐及 3D 总览 |
+| | `U1BP` | 批量打印（内置 LA 批量打印，MIT）：图框库/矩形框/单张，输出 PDF/PNG/JPG/DWF 或按图框拆 DWG |
 
 ---
 

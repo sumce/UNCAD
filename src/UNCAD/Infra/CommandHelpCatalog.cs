@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -66,7 +66,8 @@ namespace UNCAD.Infra
                 E(CommandIds.LegacyStatistics, "文字统计汇总", "UNADD", "统计 TEXT/MTEXT 中的电缆、桥架和线管长度", "多行文字和统计分类可在 U1SET 独立开关。"),
                 E(CommandIds.Help, "命令帮助", "U1HELP", "显示全部公开命令的功能、用法和注意事项", "只读操作。"),
                 E(CommandIds.ClientLogin, "在线登录", "UNC_LOGIN", "使用 UNCAD 账号登录并在本机上线；一个账号同时只有一台设备在线", "授权缺失、过期或被其它设备顶掉时仍可运行，是在线授权的恢复入口；重新登录即在本机抢回授权（服务端不支持免密抢回），成功后立即做一次心跳校验。"),
-                E(CommandIds.PdfExport, "PDF 出图", "U1PDF", "框选图框，每个图框（一个回路）导出一份彩色 PDF 到本地输出目录", "一台机台有多个回路时会有多份 PDF；文件写到输出目录的机台文件夹（与 BOQ/DWG 同夹）；机台内有同名回路时文件名带上上游编号（<机台>_<回路>_<上游>.pdf），其余情况为 <机台>_<回路>.pdf，同名自动去重；不上传、不联网；回路名取自图框已填充身份，与 U1F/U1U 生成口径一致。需要 AutoCAD 自带的“DWG To PDF.pc3”打印设备；出图较慢时命令行会逐份显示进度。")
+                E(CommandIds.PdfExport, "PDF 出图", "U1PDF", "框选图框，每个图框（一个回路）导出一份彩色 PDF 到本地输出目录", "一台机台有多个回路时会有多份 PDF；文件写到输出目录的机台文件夹（与 BOQ/DWG 同夹）；机台内有同名回路时文件名带上上游编号（<机台>_<回路>_<上游>.pdf），其余情况为 <机台>_<回路>.pdf，同名自动去重；不上传、不联网；回路名取自图框已填充身份，与 U1F/U1U 生成口径一致。需要 AutoCAD 自带的“DWG To PDF.pc3”打印设备；出图较慢时命令行会逐份显示进度。"),
+                E(CommandIds.BatchPlot, "批量打印", "U1BP", "打开批量打印面板：图框库识别、矩形框扫描、单张打印；输出 PDF/PNG/JPG/DWF 或按图框拆 DWG", "D-062：内嵌 LA 批量打印（MIT 许可）。支持图框信息库（图名/图号/图幅/比例）、跨文件批量扫描与批打、PDF 合并、图纸目录和拆图；首次加载时把随包 PIA2/PIA3 绘图仪模板安装到当前 CAD 的 Plotters 目录。兼容命令 ZBP_* 仍可用但不在 UNCAD 帮助/审计内；自动加载与自建 Ribbon 的安装命令在 UNCAD 中自动跳过（安装包/Ribbon 已由 UNCAD 统一管理）。")
             };
 
         public static IReadOnlyList<CommandHelpEntry> All => Entries;

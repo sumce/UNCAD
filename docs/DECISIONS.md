@@ -4,6 +4,47 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-062: Embed LA Batch Plot (MIT) As U1BP (2026-12-08)
+
+- Status: accepted (user request 2026-12-08: "gh repo clone Edwardhehe/batchPrintZWCAD
+  ...集成到我们UNCAD内"; choices: embed as a module, add a U1BP entry + Ribbon,
+  disable the upstream installers, release as 3.9.0)
+- Source: <https://github.com/Edwardhehe/batchPrintZWCAD> tag `v1.15.14`
+  (commit `225e699`), MIT (Copyright (c) 2026 lihao). Vendored under
+  `vendor/la-batchplot`; upstream docs, installers, ZWCAD projects and test
+  harness are not vendored.
+- Decision:
+  1. The AutoCAD net48 flavour (`Common` + `AutoCAD` + `PianNoCN`) is compiled
+     by `src/UNCAD.BatchPlot/UNCAD.BatchPlot.csproj` (assembly
+     `UNCAD.BatchPlot.dll`) and shipped as a second `ComponentEntry` of the
+     UNCAD bundle, loaded at AutoCAD startup.
+  2. UNCAD exposes exactly one public command, `U1BP` (批量打印), plus one
+     Ribbon button in the 清单 panel and one help entry. The command lives in
+     `Features/BatchPlot/BatchPlotFeature.cs`: it passes the online license
+     gate and opens the LA panel.
+  3. Upstream commands (`ZBP_*`, `_ZBP_INTERNAL_*`) stay registered for
+     compatibility but are **not** part of the public U1 contract
+     (`CommandIds`/help/audit). Every upstream `[CommandMethod]` calls
+     `BatchPlotHost.EnsureAllowed`, which uses the injected UNCAD gate (or
+     reflects `UNCAD.Infra.ProductMetadata.EnsureCommandAllowed`) so they
+     cannot bypass licensing.
+  4. `BatchPlotHost.HostedByUncad` disables the upstream self-installers: the
+     install/uninstall autoload and install-ribbon commands print a skip
+     message, and `Initialize()` skips `CadMenuInstaller` and PGP alias
+     writes. UNCAD's bundle and Ribbon own startup. The bundled PIA2/PIA3
+     plotter templates are still installed into the current CAD Plotters
+     folder on first load because PDF/PNG/JPG/DWF output needs them.
+  5. U1BP/LA settings, title-block library, signatures and logs stay under
+     `%AppData%\AcadBatchPlot` (upstream behaviour); they are not merged into
+     `U1SET` yet. Deep UI/settings unification is a separate future task.
+- Consequences: the package grows by ~8 MB uncompressed (`pdfium.dll` alone is
+  4.7 MB; the zip grows by roughly 4 MB). Bundle payload allowlists
+  (`build.ps1`, `installer.ps1`) and `BatchPlotIntegrationContractTests` must
+  move together when upstream files or dependencies change. The MIT notice
+  ships as `LICENSE-LA-BatchPlot.txt`. Do not rename the vendored namespaces or
+  split upstream projects without updating `BatchPlotHost` and the vendored
+  README.
+
 ## D-061: Device Reserve Minimum 100 mm, U1U Reminder (2026-12-08)
 
 - Status: accepted (user request 2026-12-08: "U1U 的时候 如果设备内没有预留
