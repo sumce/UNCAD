@@ -122,7 +122,12 @@ namespace UNCAD.Features.Fill
                 WriteRestoredSubstitutions(ctx, review, saved, catalog);
             }
             if (cableReserve != null)
+            {
                 CableReserveReview.InitializeReserveReview(review, cableReserve);
+                // 2026-12-08 用户口径：设备内预留最少 100mm；U1U 在清单确认窗
+                // 对 0/低于最少值的预留做提醒（U1F 暂不提醒，保持重定义口径）。
+                review.RequireDeviceReserveMinimum = updateMode;
+            }
             ResolveMissingCableCatalog(review, catalog);
             return new FillPlanResult
             {

@@ -19,6 +19,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- 统一值快捷行：整批同一个预留一次填完，特殊图框再逐行改 -->
@@ -68,11 +69,20 @@
                     <DataGridTextColumn Header="备注" Binding="{Binding Note}" Width="165" IsReadOnly="True" />
                 </DataGrid.Columns>
             </DataGrid>
+
+            <!-- 2026-12-08 用户口径：设备内预留最少 100mm；留空按 0 提示核对。 -->
+            <TextBlock Grid.Row="2" Margin="0,8,0,0"
+                       Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
+                       Text="现场要求：设备内预留最少 100mm；留空按 0，低于 100mm 的行确认后会在结果窗提示。" />
         </Grid>
 
         <controls:DialogFrame.FooterBanner>
-            <ui:InfoBar x:Name="ErrorBar" Margin="0,0,0,10"
-                        IsOpen="False" IsClosable="False" Severity="Error" />
+            <StackPanel>
+                <ui:InfoBar x:Name="MinReserveBar" Margin="0,0,0,8"
+                            IsOpen="False" IsClosable="False" Severity="Warning" />
+                <ui:InfoBar x:Name="ErrorBar" Margin="0,0,0,10"
+                            IsOpen="False" IsClosable="False" Severity="Error" />
+            </StackPanel>
         </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
             <TextBlock VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"

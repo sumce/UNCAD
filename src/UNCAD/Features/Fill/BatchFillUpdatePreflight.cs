@@ -392,7 +392,12 @@ namespace UNCAD.Features.Fill
                 tablePlan.DefaultCableMeters, tablePlan.AutoFill);
             FillReviewData review = tablePlan.CreateReview(machine, options.Planning,
                 originalCableModel);
-            if (reserve != null) FillFeature.InitializeReserveReview(review, reserve);
+            if (reserve != null)
+            {
+                FillFeature.InitializeReserveReview(review, reserve);
+                // 批量 U1U 与单框同口径：设备内预留最少 100mm，0/低于最少值提醒。
+                review.RequireDeviceReserveMinimum = true;
+            }
             FillFeature.SyncCableReserveTotal(reserve, review.CableMeters);
             review.RestoreBusPlugBoxChoice(previousRecord, workbook.Catalog);
             // 电缆没有软管直径映射时，沿用记录里手填的软管直径（先于替代项沿用，

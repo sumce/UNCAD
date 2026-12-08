@@ -155,6 +155,7 @@ namespace UNCAD.UI
             DeviceReserveBox.Text = data.DeviceReserveMm ?? "";
             PanelReserveBox.Text = data.PanelReserveMm ?? "";
             DeviceReserveBox.IsEnabled = data.CableReserveEditable;
+            UpdateDeviceReserveMinHint();
             DiameterBox.Text = data.Machine.Dia ?? "";
             DownstreamBox.Text = data.Machine.DownstreamAxis ?? "";
             UpstreamBox.Text = data.Machine.UpstreamAxis ?? "";
@@ -243,7 +244,25 @@ namespace UNCAD.UI
             CableMetersBox.Text = Data.CableMeters ?? "";
             _synchronizing = false;
             RefreshItem(Data.CableItem());
+            UpdateDeviceReserveMinHint();
             UpdateLiveSummary();
+        }
+
+        /// <summary>
+        /// 2026-12-08 用户口径：设备内预留最少 100mm。U1U 的清单确认窗在预留为
+        /// 0（没有记录/留空）或低于最少值时给一行黄字提醒；只提醒，不自动填值、
+        /// 不阻止“确认填充”（最终值仍以用户确认的输入为准）。
+        /// </summary>
+        private void UpdateDeviceReserveMinHint()
+        {
+            if (DeviceReserveMinHint == null) return;
+            string hint = Data != null && Data.RequireDeviceReserveMinimum
+                    && Data.CableReserveEditable
+                ? DeviceReserveMinimum.BuildReminderFromText(DeviceReserveBox.Text)
+                : string.Empty;
+            DeviceReserveMinHint.Text = hint;
+            DeviceReserveMinHint.Visibility = hint.Length > 0
+                ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void OnDiameterChanged(object sender, TextChangedEventArgs e)

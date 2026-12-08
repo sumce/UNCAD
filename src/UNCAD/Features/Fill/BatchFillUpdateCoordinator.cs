@@ -232,7 +232,8 @@ namespace UNCAD.Features.Fill
                 }
             }
 
-
+            // 用户口径（D-061）：设备内预留最少 100mm；0/低于最少值的图框进结果窗备注。
+            BatchReserveReminderStage.Append(plans);
             if (!BatchFillUpdateCatalogStage.Resolve(ctx, plans, catalogRequests,
                 workbook, options.Planning)) return;
 

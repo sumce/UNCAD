@@ -1,8 +1,36 @@
-﻿# Product Decisions
+# Product Decisions
 
 This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
+
+## D-061: Device Reserve Minimum 100 mm, U1U Reminder (2026-12-08)
+
+- Status: accepted (user request 2026-12-08: "U1U 的时候 如果设备内没有预留
+  能提醒一下吗？现在最少要求设备内预留是 100mm")
+- Decision:
+  1. The on-site minimum device reserve is **100 mm**. It is a business rule,
+     not a validation gate: U1U never writes a value on the user's behalf and
+     never blocks the fill — an exception still has to be judged by the
+     engineer.
+  2. **U1U reminds** when the resolved device reserve is 0 (no `frameinfo_json`
+     record, nothing absorbed from the D-043 horizontal marker, or the box
+     left empty) or between 0 and 100 mm:
+     - single-frame U1U: a warning line under 设备内预留（mm） in the review
+       window, plus the same reminder on the command line;
+     - batch U1U: a warning bar in the initial 设备内预留 window
+       (`DeviceReserveWindow`) and a per-frame note in the batch result
+       window;
+     - the reminder disappears as soon as the user types ≥ 100.
+  3. **U1F is unchanged** (redefine mode: no reminder; D-052 appendix 7 still
+     governs it). The rule lives in `Core/Fill/DeviceReserveMinimum.cs`
+     (`Millimeters = 100`) and is shared by both U1U paths. Only update mode
+     sets `FillReviewData.RequireDeviceReserveMinimum`.
+- Consequences: no auto-fill, no minimum-value blocking, no change to the
+  reserve formula, `CABLE_INFO`, or `frameinfo_json` persistence — the value
+  written is exactly what the user confirmed. A frame whose recorded reserve is
+  still below 100 mm is reminded on every U1U until the user corrects it; the
+  record is never rewritten automatically.
 
 ## D-060: U1U Reuses What Was Confirmed In U1F — BOQ Substitutes Of Every Category, Typed Hose Diameter (2026-11-29)
 

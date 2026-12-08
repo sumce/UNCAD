@@ -157,6 +157,56 @@ namespace UNCAD.Tests
             Assert.Equal("0", blankHint.ReserveMm);
         }
 
+        [Fact]
+        public void BelowMinimumReserve_ShowsWarningAndClearsAt100()
+        {
+            // 2026-12-08 用户口径：设备内预留最少 100mm；留空按 0，低于最少值
+            // 的行在窗口里黄字点名；只提醒、不阻止确认。
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var rows = new List<DeviceReserveRow>
+                    {
+                        new DeviceReserveRow("M-1", "注塑机"),
+                        new DeviceReserveRow("M-2", "模温机")
+                    };
+                    var window = new DeviceReserveWindow(rows);
+                    window.Show();
+                    Pump(3);
+
+                    Assert.True(window.MinReserveBar.IsOpen);
+                    Assert.Contains("2 行", window.MinReserveBar.Message);
+                    Assert.Contains("100mm", window.MinReserveBar.Message);
+                    Assert.Contains("100mm", window.Heading);
+
+                    rows[0].ReserveMm = "100";
+                    Pump(2);
+                    Assert.True(window.MinReserveBar.IsOpen);
+                    Assert.Contains("1 行", window.MinReserveBar.Message);
+
+                    rows[1].ReserveMm = "100";
+                    Pump(2);
+                    Assert.False(window.MinReserveBar.IsOpen);
+                    Assert.Equal("", window.MinReserveBar.Message);
+
+                    // 低于最少值仍可确认（提醒不阻止写入）。
+                    rows[0].ReserveMm = "50";
+                    Click(window.ConfirmButton);
+                    Pump(2);
+                    Assert.True(window.Confirmed);
+                    Assert.Equal(50d, window.ReserveMillimeters(0));
+                    window.Close();
+                }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null) throw failure;
+        }
+
         private static void Click(System.Windows.Controls.Primitives.ButtonBase button)
         {
             Assert.NotNull(button);

@@ -61,6 +61,12 @@ namespace UNCAD.Core.Fill
         public string OwnerReserveMm { get; set; } = "";
         /// <summary>清单确认窗口是否显示电缆预留输入（U1F/U1U）。</summary>
         public bool CableReserveEditable { get; set; }
+        /// <summary>
+        /// U1U（2026-12-08 用户口径）：设备内预留最少 100mm（见
+        /// <see cref="DeviceReserveMinimum"/>）。为 true 时清单确认窗在设备内预留
+        /// 为 0 或低于最少值时显示提醒——提醒不自动填值、不阻止确认。
+        /// </summary>
+        public bool RequireDeviceReserveMinimum { get; set; }
         /// <summary>当前 CAD 设备块上读取到的 DEVICENAME 原值（不同时在窗口提示自动同步）。</summary>
         public string CurrentDeviceBlockName { get; set; } = "";
         /// <summary>U_电缆长度（领线长度）偏差高亮提醒阈值（米）。</summary>
@@ -145,6 +151,7 @@ namespace UNCAD.Core.Fill
                 DeviceReserveMm = DeviceReserveMm,
                 OwnerReserveMm = OwnerReserveMm,
                 CableReserveEditable = CableReserveEditable,
+                RequireDeviceReserveMinimum = RequireDeviceReserveMinimum,
                 CurrentDeviceBlockName = CurrentDeviceBlockName,
                 CableLengthDiffThresholdMeters = CableLengthDiffThresholdMeters,
                 AutoFill = AutoFill

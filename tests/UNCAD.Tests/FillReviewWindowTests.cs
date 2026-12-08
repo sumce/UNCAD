@@ -635,6 +635,56 @@ namespace UNCAD.Tests
             if (failure != null) throw failure;
         }
 
+        [Fact]
+        public void DeviceReserveBelowMinimum_ShowsU1uReminderAndHidesAt100()
+        {
+            // 2026-12-08 用户口径：U1U 设备内预留最少 100mm。留空/0/低于 100
+            // 显示提醒；达到 100 立即消失；U1F（不要求）不显示。
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var rows = new List<TableFillRow>
+                    {
+                        new TableFillRow { Category = TableFillCategory.Cable, Name = "电缆", Quantity = "5", Code = "1.1", CatalogMatched = true }
+                    };
+                    FillReviewData data = FillReviewData.Create(
+                        new MachineRow { MachineId = "M1", CircuitName = "设备A", Cable = "C1" }, rows);
+                    data.CableReserveEditable = true;
+                    data.RequireDeviceReserveMinimum = true;
+                    data.DeviceReserveMm = "0";
+                    var window = new FillReviewWindow(data);
+                    window.Show();
+                    Pump(3);
+
+                    Assert.Equal(Visibility.Visible, window.DeviceReserveMinHint.Visibility);
+                    Assert.Contains("100mm", window.DeviceReserveMinHint.Text);
+                    Assert.Contains("设备内预留", window.DeviceReserveMinHint.Text);
+
+                    window.DeviceReserveBox.Text = "100";
+                    Pump(2);
+                    Assert.Equal(Visibility.Collapsed, window.DeviceReserveMinHint.Visibility);
+
+                    window.DeviceReserveBox.Text = "50";
+                    Pump(2);
+                    Assert.Equal(Visibility.Visible, window.DeviceReserveMinHint.Visibility);
+
+                    // U1F 口径：不要求最少值时同样为 0 也不提醒。
+                    data.RequireDeviceReserveMinimum = false;
+                    window.DeviceReserveBox.Text = "0";
+                    Pump(2);
+                    Assert.Equal(Visibility.Collapsed, window.DeviceReserveMinHint.Visibility);
+                    window.Close();
+                }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null) throw failure;
+        }
+
         [Theory]
         [InlineData("", true)]
         [InlineData("0", true)]

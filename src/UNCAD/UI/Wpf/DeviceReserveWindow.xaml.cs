@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Input;
+using UNCAD.Core.Fill;
 using UNCAD.Core.Text;
 using Wpf.Ui.Controls;
 
@@ -74,7 +75,9 @@ namespace UNCAD.UI
         public bool Confirmed { get; private set; }
 
         public string Heading => "有 " + _rows.Count + " 个图框还没有设备内预留记录。"
-            + "逐行填写，或先统一填入再单独调整；确认后写入 frameinfo_json，后续 U1U 不再询问。";
+            + "逐行填写，或先统一填入再单独调整；确认后写入 frameinfo_json，后续 U1U 不再询问。"
+            + "现场要求设备内预留最少 "
+            + TextFormatter.FormatNum(DeviceReserveMinimum.Millimeters) + "mm。";
 
         private readonly List<DeviceReserveRow> _rows;
 
@@ -87,7 +90,34 @@ namespace UNCAD.UI
             UiShell.ApplyFluentTheme(this);
             DataContext = this;
             ReserveGrid.ItemsSource = _rows;
+            foreach (DeviceReserveRow row in _rows)
+                row.PropertyChanged += OnRowPropertyChanged;
+            UpdateMinReserveWarning();
             Loaded += (sender, args) => UniformBox.Focus();
+        }
+
+        private void OnRowPropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(DeviceReserveRow.ReserveMm))
+                UpdateMinReserveWarning();
+        }
+
+        /// <summary>
+        /// 2026-12-08 用户口径：设备内预留最少 100mm。留空按 0；低于最少值的行
+        /// 在窗口里黄字点名，不阻止确认（最终值仍按用户输入写入）。
+        /// </summary>
+        private void UpdateMinReserveWarning()
+        {
+            if (MinReserveBar == null) return;
+            int below = _rows.Count(row =>
+                DeviceReserveMinimum.TryParseReserve(row.ReserveMm) is double value
+                && DeviceReserveMinimum.IsBelowMinimum(value));
+            MinReserveBar.Message = below > 0
+                ? "有 " + below + " 行设备内预留低于最少要求的 "
+                    + TextFormatter.FormatNum(DeviceReserveMinimum.Millimeters)
+                    + "mm（留空按 0）；确认前请核对。"
+                : "";
+            MinReserveBar.IsOpen = below > 0;
         }
 
         /// <summary>第 index 行（与构造顺序一致）确认后的设备内预留（毫米）。</summary>

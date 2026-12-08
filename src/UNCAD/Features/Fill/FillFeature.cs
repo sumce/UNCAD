@@ -262,6 +262,16 @@ namespace UNCAD.Features.Fill
                     updateMode, out FillReviewData review, routeInspection)) return;
             if (cableReserve != null)
                 CableReserveReview.ApplyReviewReserve(statistics, cableReserve, review);
+            // 2026-12-08 用户口径：设备内预留最少 100mm。确认窗里已有即时提醒；
+            // 这里按用户确认后的最终值在命令行/记录里再提示一次（≥100 不提示），
+            // 只提醒，不自动填值、不阻止写入。
+            if (updateMode && review.RequireDeviceReserveMinimum)
+            {
+                string reserveReminder = UNCAD.Core.Fill.DeviceReserveMinimum
+                    .BuildReminderFromText(review.DeviceReserveMm);
+                if (reserveReminder.Length > 0)
+                    ctx.Write("\n[" + CommandIds.FillUpdate + "] " + reserveReminder);
+            }
             Log.Info("U1F 审阅窗后清单: " + Describe(review));
             if (!FillReviewStage.ValidateIdentityAfterReview(ctx, updateMode,
                     updateMachineId, updateDeviceName, review, workbook)) return;
