@@ -33,6 +33,13 @@
 
 - `dotnet test UNCAD.slnx`：2,039/2,039 通过（含新增 `BatchPlotIntegrationContractTests`）。
 - `release.ps1 -NoRestore`：构建 + Bundle SHA-256 + Release 全量测试 + `UNCAD_PERF_SMOKE` +
-  `UNCAD_MIGRATION_SELFTEST` + `installer.ps1 -Mode VerifyPackage` 全绿。
+  `UNCAD_MIGRATION_SELFTEST` + `installer.ps1 -Mode VerifyPackage` 全绿（49 个包文件 SHA-256 一致）。
+- 本地安装包：`UNCAD-Pro-v3.9.0.0.zip`，10,449,337 字节，SHA-256
+  `FCC00D136DD61570B2BB33D71734F4DD6942167A3A99086BDE7BA6A1A1067AFD`。
+- GitHub Release `v3.9.0`（Latest）：CI 资产同名 10,449,296 字节，SHA-256
+  `C489EFAA13E339C017B64DCA622ECEBA7E088DB2E4C2DD4F84FA736E22C06DF5`（CI 用 Autodesk NuGet
+  引用程序集打包，故与本地门禁包哈希不同，属预期）。
+- 官网 `uncad.aosa.me` 已发布 `3.9.0.0`（Latest，下载地址 `/api/releases/3.9.0.0/download`），
+  匿名下载 10,449,337 字节、SHA-256 与本地包一致。
 - 真机需确认：AutoCAD 2022 加载 bundle 后 `U1BP` 能打开批量打印面板，图框库识别、矩形框批打、
   单张打印与 PDF/PNG 输出走通；未登录时 `ZBP_*` 应被在线授权拦截。

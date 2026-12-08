@@ -5,7 +5,19 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.8.0.17` (2026-12-08; passed full
+- Current local source version: `3.9.0` (2026-12-08; passed full
+  `release.ps1 -NoRestore` gates — Release tests 2,039/2,039,
+  `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
+  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.9.0.0.zip` (10,449,337 bytes,
+  SHA-256
+  `FCC00D136DD61570B2BB33D71734F4DD6942167A3A99086BDE7BA6A1A1067AFD`): embeds
+  LA batch plot (MIT, v1.15.14) as `U1BP` (D-062) — the `U1BP` command and the
+  Ribbon button open the batch-print panel (frame library / rectangle scan /
+  single frame; PDF/PNG/JPG/DWF output and DWG split); the LA assembly loads as
+  a second bundle component, its `ZBP_*` compatibility commands stay registered
+  but are license-gated through `BatchPlotHost.EnsureAllowed` and undocumented,
+  and its autoload/menu installers are skipped when hosted by UNCAD. Earlier
+  `3.8.0.17` (2026-12-08; passed full
   `release.ps1 -NoRestore` gates — Release tests 2,033/2,033,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
   packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.17.zip` (6,618,302 bytes,
@@ -99,29 +111,29 @@ shorter than the historical release notes.
   before that `v3.8.0.9` (structure/CI cleanup; CI asset SHA-256
   `6852A16D28A03C7F353DC405B5068E641317B72CD63E3D6F39C924B01C00226B`).
   Package/bundle `UNCAD.dll` SHA-256 is
-  `FCB94B443C86879953CCF48A670DCC95DEF0352CBFFBAFEDB99DC1CC278CCF01`; the
+  `5E7EC1FA0D2534AD00C21AEFA9FFDCDA33C6CC2049772896AAC23AC9D1C057A6`; the
   development machine's installed copy remains `3.8.0.14` (built from `973b5a5`)
   until `installer.ps1 -Mode InstallUser` is re-run with AutoCAD closed. The
-  current local tagged release is `3.8.0.17` (tag `v3.8.0.17`; D-061
-  device-reserve minimum reminder); before that `3.8.0.16` (tag `v3.8.0.16`;
+  current local tagged release is `3.9.0` (tag `v3.9.0`; D-062 embedded LA
+  batch plot / `U1BP`); before that `3.8.0.17` (tag `v3.8.0.17`; D-061
+  device-reserve minimum reminder), `3.8.0.16` (tag `v3.8.0.16`;
   Xauto reserve-marker relink fix), `3.8.0.13` (tag `v3.8.0.13`), then
   `3.8.0.12` (tag `v3.8.0.12`), `3.8.0.11` (tag `v3.8.0.11`), `3.8.0.10` (tag `v3.8.0.10`; true-white
   plot fix), `3.8.0.9` (tag `v3.8.0.9`; structure/CI cleanup), `3.8.0.0`
   (tag `v3.8.0`, commit `7157aa1`; D-059 preview redesign), then `3.7.0.0`
   (tag `v3.7.0`, commit `5a9b81a`).
-  The latest GitHub Release is `3.8.0.17` (tag `v3.8.0.17`; CI asset
-  `UNCAD-Pro-v3.8.0.17.zip`, 6,618,287 bytes, SHA-256
-  `F4900F50AA532CEBF47670AA45BA4959CDBA42A48240B4F61F3DF4BE6275F0A1`);
-  the latest site release is `3.8.0.17`
+  The latest GitHub Release is `3.9.0` (tag `v3.9.0`; CI asset
+  `UNCAD-Pro-v3.9.0.0.zip`, 10,449,296 bytes, SHA-256
+  `C489EFAA13E339C017B64DCA622ECEBA7E088DB2E4C2DD4F84FA736E22C06DF5`);
+  the latest site release is `3.9.0.0`
+  (2026-12-08, tag `v3.9.0`; D-062 embedded LA batch plot / `U1BP`),
+  `UNCAD-Pro-v3.9.0.0.zip` (10,449,337 bytes, SHA-256
+  `FCC00D136DD61570B2BB33D71734F4DD6942167A3A99086BDE7BA6A1A1067AFD`),
+  published on uncad.aosa.me and verified by anonymous download; the previous
+  site release was `3.8.0.17`
   (2026-12-08, tag `v3.8.0.17`; D-061 device-reserve minimum reminder),
   `UNCAD-Pro-v3.8.0.17.zip` (6,618,302 bytes, SHA-256
-  `F0BDAB71DC8F15BC919C7D8E0ED35A37B2F604821E051E69F312AE5AB246ACF0`),
-  published on uncad.aosa.me and verified by anonymous download; the previous
-  site release was `3.6.0.0`
-  (2026-11-24, tag `v3.6.0`; D-057 same-name circuits, drawing-info table
-  templates, BOQ title templates, XLAYOUT options),
-  `UNCAD-Pro-v3.6.0.0.zip` (6,549,352 bytes, SHA-256
-  `BDFC5E907A62561F94F9E6F90238B96C0A7CBF474753C72A2451EA3D28C87B36`).
+  `F0BDAB71DC8F15BC919C7D8E0ED35A37B2F604821E051E69F312AE5AB246ACF0`).
   XSTS frame
   details use one row per frame, with separate model and quantity columns for
   all drawn BOQ items and blank cells for missing items. Near-name hints and
