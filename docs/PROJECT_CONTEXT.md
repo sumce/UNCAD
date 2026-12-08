@@ -5,10 +5,18 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.8.0.16` (2026-12-07; passed full
-  `release.ps1 -NoRestore` gates — Release tests 2,019/2,019,
+- Current local source version: `3.8.0.17` (2026-12-08; passed full
+  `release.ps1 -NoRestore` gates — Release tests 2,033/2,033,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
-  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.16.zip` (6,616,901 bytes,
+  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.17.zip` (6,618,302 bytes,
+  SHA-256
+  `F0BDAB71DC8F15BC919C7D8E0ED35A37B2F604821E051E69F312AE5AB246ACF0`): adds
+  the D-061 device-reserve minimum reminder — U1U single-frame and batch warn
+  (without auto-filling or blocking) when the device reserve is 0 (no record,
+  no absorbed marker, or an empty box) or below the 100 mm site minimum; the
+  single-frame review window shows the warning under 设备内预留 and the batch
+  reserve window/result notes name each low row. Earlier `3.8.0.16` (2026-12-07;
+  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.8.0.16.zip`, 6,616,901 bytes,
   SHA-256
   `F3DFA302BF507763757039E765DA036299CAC4CEEA9FD67974CAB29A3B4CE30F`): fixes
   the Xauto hop relink creating a live `UNCAD_U1LX` association on a
