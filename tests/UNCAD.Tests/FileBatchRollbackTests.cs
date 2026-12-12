@@ -281,6 +281,32 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void Rollback_WhenReplacementIsBlocked_RetainsOriginalSnapshot()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad_batch_restore_fail_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, "target.txt");
+            File.WriteAllText(target, "original");
+            try
+            {
+                using (var batch = new FileBatchRollback(new[] { target }))
+                {
+                    batch.BeginWrite(target);
+                    File.WriteAllText(target, "published");
+                    batch.MarkWritten(target);
+                    using (new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        Assert.Throws<AggregateException>(() => batch.Rollback());
+                }
+                string backup = Assert.Single(Directory.GetFiles(folder, "*.uncad-batch-*.bak"));
+                Assert.Equal("original", File.ReadAllText(backup));
+                Assert.Equal("published", File.ReadAllText(target));
+                Assert.False(File.Exists(target + ".uncad.lock"));
+                Assert.Empty(Directory.GetFiles(folder, "*.tmp"));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Fact]
         public void Constructor_BackupFailureReleasesTheUnregisteredEntryLock()
         {
             string folder = Path.Combine(Path.GetTempPath(), "uncad_batch_backup_fail_" + Guid.NewGuid().ToString("N"));
