@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using UNCAD.Features.PdfExport;
 using System.Threading;
 using System.Windows.Threading;
 using UNCAD.Core.Dwg;
@@ -110,6 +112,31 @@ namespace UNCAD.Tests
             thread.Start();
             thread.Join();
             if (failure != null) throw failure;
+        }
+
+        [Fact]
+        public void PdfOutputPreparation_ReturnsCreatedRootForResultWindow()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad-pdf-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string configured = folder + Path.DirectorySeparatorChar + ".";
+                string saved = null;
+                bool ok = PdfExportFeature.TryPrepareOutputDirectory(
+                    () => configured, value => saved = value,
+                    out string root, out string outputDirectory, out string error);
+
+                Assert.True(ok, error);
+                Assert.Equal(Path.GetFullPath(configured), root);
+                Assert.Equal(root, outputDirectory);
+                Assert.Equal(root, saved);
+                Assert.True(Directory.Exists(outputDirectory));
+                Assert.Empty(error);
+            }
+            finally
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
         }
 
         private static void Pump(int rounds)
