@@ -292,7 +292,9 @@ namespace UNCAD.Core.Fill
                     StringComparer.OrdinalIgnoreCase))
             {
                 List<CircuitSelection> sameName = certainMissing
-                    .Where(row => CircuitMatchResult.NameKey(row.CircuitName) == group.Key)
+                    .Where(row => string.Equals(
+                        CircuitMatchResult.NameKey(row.CircuitName), group.Key,
+                        StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 if (sameName.Count == 0) continue;
                 int cover = Math.Min(group.Count(), sameName.Count);

@@ -93,6 +93,29 @@ namespace UNCAD.Tests
             Assert.False(result.IsUniqueName(Circuit));
         }
 
+        [Theory]
+        [InlineData("AC Rack", "AC Rack", "ac rack")]
+        [InlineData("AC Rack", "ac rack", "AC RACK")]
+        [InlineData("AC Rack", "ac rack", " aC   RaCk ")]
+        public void SameNameKeylessFrame_MixedCaseAndWhitespace_ReportsCorrectMissingCount(
+            string firstName, string secondName, string drawnName)
+        {
+            CircuitMatchResult result = Pair(
+                new[] { Row("PP-01", firstName), Row("PP-02", secondName) },
+                new[] { Frame(null, "h1", key: "", name: drawnName) });
+
+            Assert.False(result.Complete);
+            Assert.Empty(result.Pairs);
+            Assert.Single(result.Unresolved);
+            Assert.Empty(result.CertainMissing);
+            Assert.Equal(2, result.Missing.Count);
+            Assert.Equal(1, result.ProvisionalCount);
+            Assert.Equal(1, result.MissingCount);
+            Assert.Equal(1, CircuitMatchText.MissingCount(result));
+            Assert.Contains("其中缺 1 张", Assert.Single(CircuitMatchText.Missing(result)),
+                StringComparison.Ordinal);
+        }
+
         [Fact]
         public void SameNameTwoKeylessFrames_TwoPendingAndNoMissing()
         {

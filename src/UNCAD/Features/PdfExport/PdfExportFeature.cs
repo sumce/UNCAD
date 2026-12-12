@@ -84,8 +84,10 @@ namespace UNCAD.Features.PdfExport
                 ctx.Write("\n[U1PDF] 已跳过：" + problem);
 
             // 输出目录：统一走 OutputLayout（<root>\<机台>\），不再使用 %TEMP%。
-            if (!TryPrepareOutputDirectory(ctx, out string root, out string outputDirectory,
-                out string directoryError))
+            if (!TryPrepareOutputDirectory(
+                () => Settings.Get(ConfigKeys.SubmitFolder, ""),
+                value => Settings.Set(ConfigKeys.SubmitFolder, value),
+                out string root, out string outputDirectory, out string directoryError))
             {
                 ctx.Write("\n[U1PDF] " + directoryError);
                 return;
@@ -196,26 +198,28 @@ namespace UNCAD.Features.PdfExport
         }
 
         /// <summary>
-        /// 解析 PDF 输出目录（&lt;配置根&gt;\&lt;图纸&gt;\PDF），空根时默认
+        /// 解析 PDF 输出根目录（D-042），空根时默认
         /// &lt;我的文档&gt;\UNCAD输出 并写回 UNC_SUBMIT_FOLDER。失败返回中文原因。
         /// </summary>
-        private static bool TryPrepareOutputDirectory(CadContext ctx, out string root,
-            out string outputDirectory, out string error)
+        internal static bool TryPrepareOutputDirectory(
+            System.Func<string> readConfigured, System.Action<string> saveConfigured,
+            out string root, out string outputDirectory, out string error)
         {
             root = "";
             outputDirectory = "";
             error = "";
             try
             {
-                string configured = Settings.Get(ConfigKeys.SubmitFolder, "").Trim();
+                string configured = readConfigured().Trim();
                 root = OutputLayout.NormalizeRoot(configured);
                 Directory.CreateDirectory(root);
                 if (!Directory.Exists(root))
                     throw new DirectoryNotFoundException("输出文件夹不存在：" + root);
                 if (!string.Equals(configured, root, StringComparison.OrdinalIgnoreCase))
-                    Settings.Set(ConfigKeys.SubmitFolder, root);
+                    saveConfigured(root);
                 // D-042：PDF 与 BOQ/DWG 一样落在 <root><机台> 文件夹里，
                 // 每份 PDF 的目录在分配路径时按机台创建。
+                outputDirectory = root;
                 return true;
             }
             catch (System.Exception ex)
