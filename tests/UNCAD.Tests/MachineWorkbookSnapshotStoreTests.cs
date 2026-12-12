@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using UNCAD.Core.Excel;
+using UNCAD.Core.Fill;
 using Xunit;
 
 namespace UNCAD.Tests
@@ -34,6 +35,12 @@ namespace UNCAD.Tests
                         store.FindRows(source, id).Select(row => row.Fr));
                     Assert.Equal(4, store.ReadRowsForMachines(source, new[] { id }).Count);
                 }
+                List<CircuitSelection> expected = store.FindRows(source, "MQ-01")
+                    .Select(CircuitSelection.Of).ToList();
+                CircuitCoverageResult coverage = CircuitCoverage.Evaluate("MQ-01",
+                    expected, expected.Take(1));
+                Assert.False(coverage.Complete);
+                Assert.Equal(3, coverage.Missing.Count);
                 Assert.Equal(5, store.FindRows(source, "设备A").Count);
                 Assert.Equal(4, store.ReadRowsForMachines(source,
                     new[] { "MQ-01", "M Q-01" }).Count);

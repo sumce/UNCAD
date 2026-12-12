@@ -168,18 +168,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             using (WindowsSqliteConnection connection = Open())
             {
                 EnsureSchema(connection);
-                using (WindowsSqliteStatement statement = connection.Prepare(
-                    "SELECT source_key, source_display, workbook_hash, refreshed_utc, row_count "
-                    + "FROM machine_sources WHERE source_key = ?"))
-                {
-                    statement.Bind(1, key);
-                    int resultCode = statement.Step();
-                    if (resultCode == WindowsSqliteConnection.SqliteDone)
-                        return false;
-                    statement.CheckStep(resultCode);
-                    info = ReadInfo(statement);
-                    return true;
-                }
+                info = ReadSnapshotInfo(connection, key);
+                return info != null;
             }
         }
 
@@ -236,8 +226,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         {
             var result = new List<string>();
             using (WindowsSqliteStatement statement = connection.Prepare(
-                "SELECT DISTINCT machine_id COLLATE BINARY FROM machine_rows WHERE source_key = ? "
-                + "ORDER BY machine_id COLLATE NOCASE, machine_id COLLATE BINARY"))
+                "SELECT machine_id FROM machine_rows WHERE source_key = ? "
+                + "GROUP BY machine_id COLLATE BINARY ORDER BY machine_id COLLATE NOCASE, MIN(source_row)"))
             {
                 statement.Bind(1, key);
                 while (true)

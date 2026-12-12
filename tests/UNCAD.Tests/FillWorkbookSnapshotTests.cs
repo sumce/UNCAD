@@ -25,6 +25,7 @@ namespace UNCAD.Tests
                 FillWorkbookSnapshot old = FillWorkbookSnapshot.Load(source, store);
                 MachineRow first = Assert.Single(old.FindRows("M1"));
                 Assert.Equal("32.5m", first.CableLength);
+                Assert.Equal(0, first.SourceRow);
                 first.CableLength = "mutated";
                 Assert.Equal("32.5m", Assert.Single(old.FindRows("M 1")).CableLength);
                 store.RefreshRows(source, new[]
@@ -38,6 +39,7 @@ namespace UNCAD.Tests
                 Assert.Throws<MachineWorkbookSnapshotChangedException>(() =>
                     old.CaptureRowsForMachines(new[] { "M1" }));
                 FillWorkbookSnapshot current = FillWorkbookSnapshot.Load(source, store);
+                Assert.Equal(1, Assert.Single(current.FindRows("M2")).SourceRow);
                 Assert.Equal(new[] { "40", "50" }, current.CaptureRowsForMachines(
                     new[] { "M1", "M2" }).Select(row => row.CableLength));
             }
