@@ -86,15 +86,20 @@ namespace UNCAD.Tests
                             MachineId = "M2", CircuitName = "AP9",
                             FilePath = @"C:\out\M2\M2_AP9.pdf",
                             LastError = "出图失败：打印设备不可用"
+                        },
+                        new PdfExportTarget
+                        {
+                            FrameHandle = "ABC", Skipped = true,
+                            LastError = "无法识别机台"
                         }
                     };
                     var window = new PdfExportResultWindow(targets, 1, 1, @"C:\out");
                     window.Show();
                     Pump(4);
 
-                    Assert.Equal(2, window.RowsGrid.Items.Count);
-                    Assert.Equal(5, window.RowsGrid.Columns.Count);
-                    Assert.Contains("成功 1 / 失败 1（共 2 份）", window.Heading,
+                    Assert.Equal(3, window.RowsGrid.Items.Count);
+                    Assert.Equal(6, window.RowsGrid.Columns.Count);
+                    Assert.Contains("成功 1 / 失败 1 / 跳过 1（共 3 份）", window.Heading,
                         StringComparison.Ordinal);
                     string badges = StatusBadgeBar.Summary(window.BadgeBar);
                     Assert.Contains("成功 1 份", badges, StringComparison.Ordinal);
@@ -102,6 +107,12 @@ namespace UNCAD.Tests
                     var failed = (PdfExportResultRow)window.RowsGrid.Items[1];
                     Assert.Equal("失败", failed.Status);
                     Assert.Contains("打印设备不可用", failed.Error, StringComparison.Ordinal);
+                    Assert.Contains("跳过 1 份", badges, StringComparison.Ordinal);
+                    var skipped = (PdfExportResultRow)window.RowsGrid.Items[2];
+                    Assert.Equal("跳过", skipped.Status);
+                    Assert.Equal("ABC", skipped.FrameHandle);
+                    Assert.Equal("无法识别机台", skipped.Error);
+                    Assert.Empty(skipped.FilePath);
                     // 下一步指引随失败状态变化。
                     Assert.Contains("修复后重跑", window.NextStep, StringComparison.Ordinal);
                     window.Close();

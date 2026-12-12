@@ -55,6 +55,7 @@ namespace UNCAD.Features.PdfExport
         public int Total { get; set; }
         public int Rendered { get; set; }
         public int Failed { get; set; }
+        public int Skipped { get; set; }
         public List<string> Failures { get; } = new List<string>();
 
         /// <summary>首个失败图框的名称（用于回显诊断）。</summary>
@@ -88,7 +89,10 @@ namespace UNCAD.Features.PdfExport
         {
             var text = new StringBuilder();
             text.Append("出图完成：成功 ").Append(Rendered).Append(" 份 / 失败 ")
-                .Append(Failed).Append(" 份（PDF 已保存到输出目录）。");
+                .Append(Failed).Append(" 份");
+            if (Skipped > 0) text.Append(" / 跳过 ").Append(Skipped).Append(" 份");
+            text.Append("（共 ").Append(Total).Append(" 份）。");
+            if (Rendered > 0 || Total == 0) text.Append("PDF 已保存到输出目录。");
             if (Failures.Count > 0)
             {
                 text.Append(" 失败原因：")
@@ -134,6 +138,12 @@ namespace UNCAD.Features.PdfExport
             {
                 PdfExportTarget target = targets[index];
                 progress?.Invoke(index + 1, targets.Count, target.Label);
+                if (target.Skipped)
+                {
+                    run.Skipped++;
+                    _report("跳过图框 " + target.FrameHandle + "：" + target.LastError);
+                    continue;
+                }
                 if (string.IsNullOrWhiteSpace(target.MachineId)
                     || string.IsNullOrWhiteSpace(target.CircuitName))
                 {

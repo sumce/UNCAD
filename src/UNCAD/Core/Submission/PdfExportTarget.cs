@@ -16,6 +16,15 @@ namespace UNCAD.Core.Submission
         public string FilePath { get; set; } = "";
         /// <summary>本份出图失败时的原因（结果窗展示用；成功为空）。</summary>
         public string LastError { get; set; } = "";
+        /// <summary>预检跳过，不进入打印引擎；LastError 保留原因。</summary>
+        public bool Skipped { get; set; }
+
+        public void MarkSkipped(string reason)
+        {
+            Skipped = true;
+            LastError = reason ?? "";
+            FilePath = "";
+        }
 
         public string Label
             => (CircuitName ?? "").Length > 0 ? CircuitName : "(未识别回路)";

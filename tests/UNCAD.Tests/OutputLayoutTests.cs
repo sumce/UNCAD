@@ -48,6 +48,37 @@ namespace UNCAD.Tests
             => Assert.Throws<ArgumentException>(() =>
                 OutputLayout.ResolveMachineDirectory(@"C:\out", "   "));
 
+        [Theory]
+        [InlineData(".")]
+        [InlineData("..")]
+        [InlineData("M-01.")]
+        [InlineData("M/01")]
+        [InlineData("M\\01")]
+        [InlineData("C:outside")]
+        [InlineData("CON")]
+        [InlineData("nul.xlsx")]
+        [InlineData("COM1")]
+        [InlineData("LPT9.foo")]
+        public void AllExportPaths_RejectInvalidMachineDirectory(string machine)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad-layout-root");
+            Assert.Throws<InvalidDataException>(() => OutputLayout.ComposeBoqPath(root, machine));
+            Assert.Throws<InvalidDataException>(() => OutputLayout.ComposeDwgPath(root, machine));
+            Assert.Throws<InvalidDataException>(() => OutputLayout.ComposePdfPath(root, machine, "ok.pdf"));
+            Assert.Throws<InvalidDataException>(() => BoqWorkbookWriter.BuildFileName(machine));
+        }
+
+        [Theory]
+        [InlineData("../outside.pdf")]
+        [InlineData("..\\outside.pdf")]
+        [InlineData("C:\\outside.pdf")]
+        [InlineData("NUL.pdf")]
+        public void ComposePdfPath_RejectsInvalidFileName(string name)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad-layout-root");
+            Assert.Throws<InvalidDataException>(() => OutputLayout.ComposePdfPath(root, "M1", name));
+        }
+
         [Fact]
         public void NormalizeRoot_UsesDocumentsUncadOutputWhenEmpty()
         {
