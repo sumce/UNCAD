@@ -30,6 +30,7 @@ namespace UNCAD.Core.Excel
             ListItems = Catalog.Items;
             MachineSourcePath = snapshot.SourceDisplay;
             LastRefreshUtc = snapshot.RefreshedUtc;
+            WorkbookHash = snapshot.WorkbookHash;
             SnapshotRowCount = snapshot.RowCount;
             // Machine IDs are a small picker list; circuit rows remain query-on-demand.
             _machineIds = _store.ReadMachineIds(_source);
@@ -45,6 +46,7 @@ namespace UNCAD.Core.Excel
         /// <summary>保留旧调用方的语义名称；现在表示已从 SQLite 快照读取。</summary>
         public bool MachineCacheHit => true;
         public string LastRefreshUtc { get; }
+        internal string WorkbookHash { get; }
         public int SnapshotRowCount { get; }
 
         /// <summary>内嵌固定清单的项目数（数据随插件版本固化，不再有外部清单文件）。</summary>

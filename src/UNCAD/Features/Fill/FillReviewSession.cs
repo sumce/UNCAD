@@ -7,7 +7,6 @@ using System.Windows;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Cad;
-using UNCAD.Core.Contracts;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Infra;
@@ -179,7 +178,9 @@ namespace UNCAD.Features.Fill
                 && current != null
                 && string.Equals(current.RefreshedUtc, _workbook.LastRefreshUtc,
                     StringComparison.Ordinal)
-                && current.RowCount == _workbook.SnapshotRowCount;
+                && current.RowCount == _workbook.SnapshotRowCount
+                && string.Equals(current.WorkbookHash, _workbook.WorkbookHash,
+                    StringComparison.Ordinal);
         }
 
         private async void OnClosed(object sender, EventArgs args)
