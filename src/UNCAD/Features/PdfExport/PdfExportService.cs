@@ -54,6 +54,18 @@ namespace UNCAD.Features.PdfExport
         internal static PdfRenderResult Render(CadContext ctx, FrameRegionGroup region,
             string circuitName, string outputFile)
         {
+            PdfRenderResult result = PdfOutputPublisher.RenderAndPublish(outputFile,
+                temporary => RenderTemporary(ctx, region, circuitName, temporary));
+            if (result.Ok)
+                Log.Info("U1PDF 出图完成（" + circuitName + "）：" + outputFile);
+            else
+                Log.Warn("U1PDF 出图失败（" + circuitName + "）：" + result.Error);
+            return result;
+        }
+
+        private static PdfRenderResult RenderTemporary(CadContext ctx, FrameRegionGroup region,
+            string circuitName, string outputFile)
+        {
             if (ctx == null) return PdfRenderResult.Fail("缺少图形上下文。");
             if (region == null || region.Boundary == null)
                 return PdfRenderResult.Fail("找不到图框边界。");
@@ -103,7 +115,7 @@ namespace UNCAD.Features.PdfExport
                             // 3.2.0.6（审计修复）：残件清理必须先释放会话——此前在
                             // using 内直接 return（return 表达式先于 Dispose 求值），
                             // 管线中途失败且引擎仍持有 PDF 句柄时 TryDelete 被吞，
-                            // 半个 PDF（有头无尾）留在机台文件夹，打开是空白页。
+                            // 半个 PDF（有头无尾）留在机台文件夹；这里只清理本次临时文件。
                             session.Dispose();
                             TryDelete(file);
                             return failure;
@@ -141,7 +153,7 @@ namespace UNCAD.Features.PdfExport
                 TryDelete(file);
                 return PdfRenderResult.Fail(pdfError, diagnostics.Lines);
             }
-            Log.Info("U1PDF 出图完成（" + circuitName + "）：" + note
+            Log.Info("U1PDF 临时出图已校验（" + circuitName + "）：" + note
                 + " 文件=" + PdfExportNaming.DescribeFile(file));
             return PdfRenderResult.Success(file, note + "  文件=" + PdfExportNaming.DescribeFile(file));
         }
