@@ -11,6 +11,17 @@ namespace UNCAD.Core.IO
     /// </summary>
     public static class AtomicFileWriter
     {
+        /// <summary>Publish a first-time output without ever replacing an existing destination.</summary>
+        internal static void PublishNew(string target, string temporary)
+            => File.Move(temporary, target);
+
+        /// <summary>
+        /// Replace an existing output only. The caller owns the displaced-file backup and
+        /// must retain it on conflict or failed recovery. No non-atomic fallback.
+        /// </summary>
+        internal static void ReplaceExisting(string target, string temporary, string backup)
+            => File.Replace(temporary, target, backup, true);
+
         /// <summary>
         /// Replaces <paramref name="target"/> with <paramref name="temporary"/>.
         /// If the target disappeared, <paramref name="onTargetMissing"/> may throw

@@ -116,7 +116,7 @@ namespace UNCAD.Infra
                             + "未使用旧备份覆盖最新版：" + entry.Target);
                     if (entry.Existed)
                     {
-                        File.Copy(entry.Backup, entry.Target, true);
+                        RestoreExisting(entry);
                     }
                     else if (File.Exists(entry.Target))
                     {
@@ -153,6 +153,46 @@ namespace UNCAD.Infra
                         + string.Join("；", retained)
                         : ""), failures);
             }
+        }
+
+        private static void RestoreExisting(Entry entry)
+        {
+            // Never truncate the current output in place. Keep the original snapshot
+            // until the staged restore has succeeded; keep the actually displaced
+            // file as well if an external rename raced the restoration.
+            string temporary = entry.Target + ".uncad-batch-restore-"
+                + Guid.NewGuid().ToString("N") + ".tmp";
+            string displaced = temporary + ".bak";
+            try
+            {
+                File.Copy(entry.Backup, temporary, false);
+                if (!File.Exists(entry.Target))
+                {
+                    if (entry.WriteCompleted && entry.WrittenFileExists)
+                        throw new IOException("回滚前输出文件被外部删除：" + entry.Target);
+                    AtomicFileWriter.PublishNew(entry.Target, temporary);
+                    return;
+                }
+
+                using (var guard = new FileStream(entry.Target, FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete))
+                using (SHA256 sha = SHA256.Create())
+                {
+                    if (entry.WriteCompleted && (!entry.WrittenFileExists
+                        || !SameFingerprint(entry.WrittenFingerprint, sha.ComputeHash(guard))))
+                        throw new IOException("回滚前输出文件被外部修改：" + entry.Target);
+                    AtomicFileWriter.ReplaceExisting(entry.Target, temporary, displaced);
+                }
+                if (entry.WriteCompleted && !SameFingerprint(entry.WrittenFingerprint,
+                    ComputeFingerprint(displaced)))
+                    throw new IOException("回滚替换期间发生外部修改，已保留实际被替换版本：" + displaced);
+                FileCleanup.TryDelete(displaced);
+            }
+            catch (Exception ex) when (File.Exists(displaced))
+            {
+                throw new IOException("回滚未正常完成，已保留被替换文件：" + displaced, ex);
+            }
+            finally { FileCleanup.TryDelete(temporary); }
         }
 
         public void Dispose()
@@ -220,14 +260,25 @@ namespace UNCAD.Infra
                 UpdateLock = FileUpdateLock.Acquire(fullPath),
                 Existed = File.Exists(fullPath)
             };
-            if (entry.Existed)
+            try
             {
-                entry.Backup = fullPath + ".uncad-batch-"
-                    + Guid.NewGuid().ToString("N") + ".bak";
-                File.Copy(fullPath, entry.Backup, false);
-                entry.InitialFingerprint = ComputeFingerprint(entry.Backup);
+                if (entry.Existed)
+                {
+                    entry.Backup = fullPath + ".uncad-batch-"
+                        + Guid.NewGuid().ToString("N") + ".bak";
+                    File.Copy(fullPath, entry.Backup, false);
+                    entry.InitialFingerprint = ComputeFingerprint(entry.Backup);
+                }
+                return entry;
             }
-            return entry;
+            catch
+            {
+                // The caller has not added this entry yet; its outer cleanup cannot
+                // release this lease or remove a partially copied snapshot.
+                try { FileCleanup.TryDelete(entry.Backup); }
+                finally { entry.UpdateLock.Dispose(); }
+                throw;
+            }
         }
 
         private Entry TryFind(string path)
