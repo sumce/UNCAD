@@ -214,6 +214,7 @@ namespace UNCAD.Features.Fill
                         plan.DeviceReserveHintMm.HasValue ? "复制源预填，请核对" : ""));
                 // 3.0 WPF 窗体（D-038）：确认与否用 Confirmed 表达。
                 var reserveWindow = new DeviceReserveWindow(reserveRows);
+                FillDrawingBrowse.Attach(ctx, reserveWindow, reserveWindow.BrowseDrawingButton);
                 UNCAD.UI.ModalWindowHost.Show(reserveWindow);
                 if (!reserveWindow.Confirmed)
                 {
@@ -378,6 +379,7 @@ namespace UNCAD.Features.Fill
             {
                 // 3.0 WPF 窗体（D-038）：结果用 Confirmed 表达。
                 var compareWindow = new FillUpdateCompareWindow(compareItems);
+                FillDrawingBrowse.Attach(ctx, compareWindow, compareWindow.BrowseDrawingButton);
                 UNCAD.UI.ModalWindowHost.Show(compareWindow);
                 if (!compareWindow.Confirmed)
                 {
@@ -422,6 +424,7 @@ namespace UNCAD.Features.Fill
             // 3.0 WPF 窗体（D-038）：结果用 Confirmed 表达，取消/关闭/Esc 一律 false。
             var confirmationWindow = new BatchFillConfirmationWindow(confirmationRows,
                 previewsByFrame, layerCorrectionText);
+            FillDrawingBrowse.Attach(ctx, confirmationWindow, confirmationWindow.BrowseDrawingButton);
             UNCAD.UI.ModalWindowHost.Show(confirmationWindow);
             if (!confirmationWindow.Confirmed) return;
 

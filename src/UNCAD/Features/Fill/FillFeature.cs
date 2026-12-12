@@ -258,7 +258,7 @@ namespace UNCAD.Features.Fill
             string updateMachineId = picked.MachineId;
             string updateDeviceName = picked.CircuitName;
             Log.Info("U1F 审阅窗前清单: " + Describe(plan.Review));
-            if (!FillReviewStage.ShowReview(plan.Review, catalog, options.Planning,
+            if (!FillReviewStage.ShowReview(ctx, plan.Review, catalog, options.Planning,
                     updateMode, out FillReviewData review, routeInspection)) return;
             if (cableReserve != null)
                 CableReserveReview.ApplyReviewReserve(statistics, cableReserve, review);
@@ -637,6 +637,7 @@ namespace UNCAD.Features.Fill
                 // 3.0 WPF 窗体（D-038）：结果用 Confirmed 表达。
                 var window = new FillUpdateCompareWindow(
                     new List<FillUpdateCompareItem> { item });
+                FillDrawingBrowse.Attach(ctx, window, window.BrowseDrawingButton);
                 UNCAD.UI.ModalWindowHost.Show(window);
                 return window.Confirmed;
             }

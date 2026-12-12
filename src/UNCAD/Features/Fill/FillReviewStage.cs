@@ -26,7 +26,7 @@ namespace UNCAD.Features.Fill
         /// 3.3.0（D-054）：routeInspection（U1F/U1U 路由体检）非空时——U1U 的
         /// 3D 路由预览显示在左侧（U1F 不带预览），两者的图层矫正报告都列出。
         /// </summary>
-        internal static bool ShowReview(FillReviewData review, BoqCatalogIndex catalog,
+        internal static bool ShowReview(CadContext ctx, FillReviewData review, BoqCatalogIndex catalog,
             FillPlanningOptions planning, bool updateMode,
             out FillReviewData confirmed,
             FillRouteInspection routeInspection = null)
@@ -36,6 +36,7 @@ namespace UNCAD.Features.Fill
             var window = new FillReviewWindow(review, catalog, planning, updateMode,
                 updateMode ? routeInspection?.Preview : null,
                 routeInspection?.LayerCorrectionText);
+            FillDrawingBrowse.Attach(ctx, window, window.BrowseDrawingButton);
             UNCAD.UI.ModalWindowHost.Show(window);
             if (!window.Confirmed) return false;
             confirmed = window.Data;
