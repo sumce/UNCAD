@@ -27,13 +27,13 @@ namespace UNCAD.Cad
             var stopwatch = Stopwatch.StartNew();
             // 2.10.0：命令标签进文件日志；操作记录写本地 JSONL（失败不影响命令）。
             using (Log.Command(command))
-            using (OperationLogScope operation = OperationLog.Begin(command, summary))
             {
+                OperationLogScope operation = OperationLog.Begin(command, summary);
                 ctx.Operation = operation;
                 try
                 {
                     Execute(ctx, state);
-                    operation.Complete();
+                    if (!ctx.OperationDeferred) operation.Complete();
                 }
                 catch (Autodesk.AutoCAD.Runtime.Exception ex) when (ex.ErrorStatus == ErrorStatus.UserBreak)
                 {
@@ -58,6 +58,7 @@ namespace UNCAD.Cad
                     // AutoCAD keeps implied selection after ESC or an exception. Clear it for
                     // every command so the next UsePickSet command cannot silently reuse stale IDs.
                     try { SelectionService.ClearPickFirst(ctx); } catch { }
+                    if (!ctx.OperationDeferred) operation.Dispose();
                     stopwatch.Stop();
                     Log.Info(command + " finished in " + stopwatch.ElapsedMilliseconds + "ms");
                 }

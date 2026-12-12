@@ -24,6 +24,9 @@ namespace UNCAD.Cad
         /// </summary>
         public OperationLogScope Operation { get; internal set; }
 
+        /// <summary>非模态评审接管操作记录；命令返回时不得提前记为成功。</summary>
+        internal bool OperationDeferred { get; set; }
+
         public Editor Ed => Doc.Editor;
         public Database Db => Doc.Database;
         public ObjectId CurrentSpaceId => Db.CurrentSpaceId;

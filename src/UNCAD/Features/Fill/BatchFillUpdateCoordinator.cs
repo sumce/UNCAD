@@ -214,7 +214,6 @@ namespace UNCAD.Features.Fill
                         plan.DeviceReserveHintMm.HasValue ? "复制源预填，请核对" : ""));
                 // 3.0 WPF 窗体（D-038）：确认与否用 Confirmed 表达。
                 var reserveWindow = new DeviceReserveWindow(reserveRows);
-                FillDrawingBrowse.Attach(ctx, reserveWindow, reserveWindow.BrowseDrawingButton);
                 UNCAD.UI.ModalWindowHost.Show(reserveWindow);
                 if (!reserveWindow.Confirmed)
                 {
@@ -379,7 +378,6 @@ namespace UNCAD.Features.Fill
             {
                 // 3.0 WPF 窗体（D-038）：结果用 Confirmed 表达。
                 var compareWindow = new FillUpdateCompareWindow(compareItems);
-                FillDrawingBrowse.Attach(ctx, compareWindow, compareWindow.BrowseDrawingButton);
                 UNCAD.UI.ModalWindowHost.Show(compareWindow);
                 if (!compareWindow.Confirmed)
                 {
@@ -424,356 +422,361 @@ namespace UNCAD.Features.Fill
             // 3.0 WPF 窗体（D-038）：结果用 Confirmed 表达，取消/关闭/Esc 一律 false。
             var confirmationWindow = new BatchFillConfirmationWindow(confirmationRows,
                 previewsByFrame, layerCorrectionText);
-            FillDrawingBrowse.Attach(ctx, confirmationWindow, confirmationWindow.BrowseDrawingButton);
-            UNCAD.UI.ModalWindowHost.Show(confirmationWindow);
-            if (!confirmationWindow.Confirmed) return;
+            FillReviewSession.Show(ctx, confirmationWindow,
+                () => confirmationWindow.Confirmed, CommitReview,
+                path, workbook, CommandIds.FillUpdate);
 
-            try
+            bool CommitReview()
             {
+
+                try
+                {
+                    AutomaticSubmissionService.ValidateTargetRevisions(
+                        automaticExcelRevisions);
+                }
+                catch (System.Exception ex)
+                {
+                    ctx.Write("\n[U1U] BOQ 文件在确认期间发生变化，图纸未修改: "
+                        + ex.Message);
+                    return false;
+                }
+
+                AutomaticSubmissionWriteResult automaticExcel = null;
+                var machineStats = new Dictionary<string, BatchUpdateMachineRow>(
+                    UNCAD.Core.Text.IdentityTextNormalizer.Comparer);
+                int tableRows = 0;
+                int frameBlocks = 0;
+                int attributeValues = 0;
+                int layerGovernorMoved = 0;
+                int correctedCableLabels = 0;
+                int correctedTrayRuns = 0;
+                int correctedConduitRuns = 0;
+                int correctedHoseLabels = 0;
+                XFrameMigrationResult xframeMigration = new XFrameMigrationResult(0, 0, 0);
+                int deviceColorBlocks = 0;
+                int upstreamColorBlocks = 0;
+                short deviceColorIndex = FillColorSettings.DeviceColorIndex();
+                short upstreamColorIndex = FillColorSettings.UpstreamColorIndex();
+                using (var outputBatch = new FileBatchRollback(
+                    AutomaticSubmissionService.TargetPaths(automaticExcelPath,
+                        boqPlans.Select(plan => plan.Machine.MachineId))))
+                {
+                // Close the gap between the post-confirmation check and batch snapshot.
+                // BeginWrite performs the final check after the CAD work is prepared.
                 AutomaticSubmissionService.ValidateTargetRevisions(
                     automaticExcelRevisions);
-            }
-            catch (System.Exception ex)
-            {
-                ctx.Write("\n[U1U] BOQ 文件在确认期间发生变化，图纸未修改: "
-                    + ex.Message);
-                return;
-            }
-
-            AutomaticSubmissionWriteResult automaticExcel = null;
-            var machineStats = new Dictionary<string, BatchUpdateMachineRow>(
-                UNCAD.Core.Text.IdentityTextNormalizer.Comparer);
-            int tableRows = 0;
-            int frameBlocks = 0;
-            int attributeValues = 0;
-            int layerGovernorMoved = 0;
-            int correctedCableLabels = 0;
-            int correctedTrayRuns = 0;
-            int correctedConduitRuns = 0;
-            int correctedHoseLabels = 0;
-            XFrameMigrationResult xframeMigration = new XFrameMigrationResult(0, 0, 0);
-            int deviceColorBlocks = 0;
-            int upstreamColorBlocks = 0;
-            short deviceColorIndex = FillColorSettings.DeviceColorIndex();
-            short upstreamColorIndex = FillColorSettings.UpstreamColorIndex();
-            using (var outputBatch = new FileBatchRollback(
-                AutomaticSubmissionService.TargetPaths(automaticExcelPath,
-                    boqPlans.Select(plan => plan.Machine.MachineId))))
-            {
-            // Close the gap between the post-confirmation check and batch snapshot.
-            // BeginWrite performs the final check after the CAD work is prepared.
-            AutomaticSubmissionService.ValidateTargetRevisions(
-                automaticExcelRevisions);
-            try
-            {
-                perfPhase.Restart();
-                using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
+                try
                 {
-                    xframeMigration = XFrameMigrationService.Migrate(ctx, transaction,
-                        plans.Select(plan => plan.Selection));
-                    // 3.3.0（D-054 特性①）：各框图层矫正放进这一个写事务——
-                    // 一次 U 连同整批填充一起回退；单框失败不阻断批次。
-                    foreach (BatchFillUpdatePlan plan in plans)
-                        layerGovernorMoved += LayerGovernorService.Apply(ctx,
-                            transaction, plan.RouteInspection?.LayerPlan);
-                    foreach (BatchFillUpdatePlan plan in plans)
+                    perfPhase.Restart();
+                    using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
                     {
-                        int migratedCapacity = FillFeature.ResolveTableWriteCapacity(
-                            transaction, plan.Selection.TableIds, options.StartRow,
-                            options.ClearRows);
-                        if (plan.Rows.Count > migratedCapacity)
-                            throw new InvalidOperationException("图框 "
-                                + plan.Region.Handle + " 迁移后的新版清单表容量只有 "
-                                + migratedCapacity + " 行，当前清单需要 "
-                                + plan.Rows.Count + " 行；本次已回滚。");
-                    }
-                    // Shared once-per-batch state: scanning frameinfo_json inserts and
-                    // normalizing shared block definitions per frame used to repeat
-                    // whole-space/whole-definition walks inside the write transaction.
-                    FrameInfoJsonBlockWriter.MetadataBlockIndex metadataIndex =
-                        FrameInfoJsonBlockWriter.MetadataBlockIndex.Scan(ctx, transaction);
-                    var normalizedDefinitions = new HashSet<ObjectId>();
-                    int writeDone = 0;
-                    var writeProgress = new ProgressWindow("U1U 写入图纸");
-                    writeProgress.Show();
-                    int writeStep = Math.Max(1, plans.Count / 100);
-                    try
-                    {
-                    foreach (BatchFillUpdatePlan plan in plans)
-                    {
-                        writeDone++;
-                        if (writeDone % writeStep == 0 || writeDone == plans.Count)
+                        xframeMigration = XFrameMigrationService.Migrate(ctx, transaction,
+                            plans.Select(plan => plan.Selection));
+                        // 3.3.0（D-054 特性①）：各框图层矫正放进这一个写事务——
+                        // 一次 U 连同整批填充一起回退；单框失败不阻断批次。
+                        foreach (BatchFillUpdatePlan plan in plans)
+                            layerGovernorMoved += LayerGovernorService.Apply(ctx,
+                                transaction, plan.RouteInspection?.LayerPlan);
+                        foreach (BatchFillUpdatePlan plan in plans)
                         {
-                            writeProgress.Update("写入图框（表格/块/JSON）",
-                                writeDone, plans.Count);
-                            FlushProgress(ctx);
+                            int migratedCapacity = FillFeature.ResolveTableWriteCapacity(
+                                transaction, plan.Selection.TableIds, options.StartRow,
+                                options.ClearRows);
+                            if (plan.Rows.Count > migratedCapacity)
+                                throw new InvalidOperationException("图框 "
+                                    + plan.Region.Handle + " 迁移后的新版清单表容量只有 "
+                                    + migratedCapacity + " 行，当前清单需要 "
+                                    + plan.Rows.Count + " 行；本次已回滚。");
                         }
-                        // D-043：删除已吸收的老版设备预留横排标注。
-                        FillDrawingSettingsCorrectionResult styleCorrection =
-                            FillRouteInspectionStage.CorrectDrawingSettings(ctx,
-                                transaction, plan.RouteInspection, drawingStyle,
-                                correctCableLabelPlacement:
-                                    drawingStyle.CorrectCableLabelPlacement,
-                                correctCableTrayConduitStyles: false);
-                        correctedCableLabels += styleCorrection.CableLabels;
-                        correctedTrayRuns += styleCorrection.TrayRuns;
-                        correctedConduitRuns += styleCorrection.ConduitRuns;
-                        correctedHoseLabels += styleCorrection.HoseLabels;
-                        DeviceReserveMarkerReader.EraseAbsorbed(transaction,
-                            plan.DeviceReserveEraseIds.ToArray(), CommandIds.FillUpdate);
-                        int filled = FillTableModule.Write(ctx, transaction,
-                            plan.Selection.TableIds, options.StartRow, options.ClearRows,
-                            plan.Rows, options.TextHeight);
-                        if (filled < 0)
-                            throw new InvalidOperationException("图框 " + plan.Region.Handle
-                                + " 的清单表写入失败。");
-                        tableRows += filled;
-                        // D-057：制图信息表六列按 U1SET 模板写（留空的列不动图框里的
-                        // 内容）；时间与写进 frameinfo_json 的同源。
-                        CadDrawingInfoTableWriter.Write(transaction,
-                            plan.Selection.DrawingInfoTableIds, plan.Machine,
-                            DateTime.UtcNow, options.DrawingInfo, plan.PreviousRecord,
-                            CommandIds.FillUpdate);
+                        // Shared once-per-batch state: scanning frameinfo_json inserts and
+                        // normalizing shared block definitions per frame used to repeat
+                        // whole-space/whole-definition walks inside the write transaction.
+                        FrameInfoJsonBlockWriter.MetadataBlockIndex metadataIndex =
+                            FrameInfoJsonBlockWriter.MetadataBlockIndex.Scan(ctx, transaction);
+                        var normalizedDefinitions = new HashSet<ObjectId>();
+                        int writeDone = 0;
+                        var writeProgress = new ProgressWindow("U1U 写入图纸");
+                        writeProgress.Show();
+                        int writeStep = Math.Max(1, plans.Count / 100);
+                        try
+                        {
+                        foreach (BatchFillUpdatePlan plan in plans)
+                        {
+                            writeDone++;
+                            if (writeDone % writeStep == 0 || writeDone == plans.Count)
+                            {
+                                writeProgress.Update("写入图框（表格/块/JSON）",
+                                    writeDone, plans.Count);
+                                FlushProgress(ctx);
+                            }
+                            // D-043：删除已吸收的老版设备预留横排标注。
+                            FillDrawingSettingsCorrectionResult styleCorrection =
+                                FillRouteInspectionStage.CorrectDrawingSettings(ctx,
+                                    transaction, plan.RouteInspection, drawingStyle,
+                                    correctCableLabelPlacement:
+                                        drawingStyle.CorrectCableLabelPlacement,
+                                    correctCableTrayConduitStyles: false);
+                            correctedCableLabels += styleCorrection.CableLabels;
+                            correctedTrayRuns += styleCorrection.TrayRuns;
+                            correctedConduitRuns += styleCorrection.ConduitRuns;
+                            correctedHoseLabels += styleCorrection.HoseLabels;
+                            DeviceReserveMarkerReader.EraseAbsorbed(transaction,
+                                plan.DeviceReserveEraseIds.ToArray(), CommandIds.FillUpdate);
+                            int filled = FillTableModule.Write(ctx, transaction,
+                                plan.Selection.TableIds, options.StartRow, options.ClearRows,
+                                plan.Rows, options.TextHeight);
+                            if (filled < 0)
+                                throw new InvalidOperationException("图框 " + plan.Region.Handle
+                                    + " 的清单表写入失败。");
+                            tableRows += filled;
+                            // D-057：制图信息表六列按 U1SET 模板写（留空的列不动图框里的
+                            // 内容）；时间与写进 frameinfo_json 的同源。
+                            CadDrawingInfoTableWriter.Write(transaction,
+                                plan.Selection.DrawingInfoTableIds, plan.Machine,
+                                DateTime.UtcNow, options.DrawingInfo, plan.PreviousRecord,
+                                CommandIds.FillUpdate);
 
-                        // 2026-11-06：复制框先清空源框遗留旧信息再写新数据。
-                        // 3.0.0.14 修正顺序：清空必须先于 FillFrame。旧代码清空排
-                        // 在 FillFrame 之后，把本次刚写入的 CABLE_INFO/CONDUIT_INFO
-                        // 一并抹掉——复制框的电缆信息永远为空（用户报告：左下角
-                        // 电缆信息直接不出现）。
-                        if (plan.CopiedFrame)
-                            CadBlockAttributeWriter.ClearStaleInfo(transaction,
-                                plan.Selection.FrameBlockIds);
-                        // 3.0.0.16：复制框不走“保留旧值”——旧值刚被清空，“保留”
-                        // 保住的是一个空串（CABLE_INFO 停留空，与 U1F 写型号行的
-                        // 结果不一致）。复制框一律按 U1F 口径现算现写。
-                        FillWriteResult frame = CadBlockAttributeWriter.FillFrame(ctx, transaction,
-                            plan.Selection.FrameBlockIds, plan.Machine,
-                            plan.Statistics,
-                            !plan.CopiedFrame
-                                && plan.Statistics.CableState == MeasurementState.Unknown,
-                            !plan.CopiedFrame
-                                && plan.Statistics.ConduitState == MeasurementState.Unknown,
-                            !plan.CopiedFrame
-                                && plan.Statistics.BridgeState == MeasurementState.Unknown,
-                            !plan.CopiedFrame
-                                && plan.Statistics.ConduitState == MeasurementState.Unknown);
-                        FillWriteResult device = CadBlockAttributeWriter.FillDeviceName(ctx,
-                            transaction, plan.Selection.DeviceBlockIds,
-                            DeviceBlockFiller.BuildValue(plan.Machine));
-                        string hoseDiameter = plan.Review?.Machine?.Dia
-                            ?? plan.Machine.Dia;
-                        FillWriteResult ruanguan = RuanguanBlockWriter.FillModelAndLength(ctx,
-                            transaction, plan.Selection.RuanguanBlockIds, hoseDiameter);
-                        HoseCadService.UpdateAnnotationDiameters(transaction,
-                            plan.RouteInspection?.ParallelOutputs, hoseDiameter);
-                        FillWriteResult frameInfo = FrameInfoJsonBlockWriter.FillOrMigrate(ctx,
-                            transaction, plan.Selection.FrameBlockIds,
-                            plan.Selection.FrameInfoJsonBlockIds, plan.Machine,
-                            plan.Review, CommandIds.FillUpdate, metadataIndex,
-                            plan.Reserve, plan.PreviousRecord);
-                        FillWriteResult upstreamInfo = CadBlockAttributeWriter.FillTagged(ctx,
-                            transaction, plan.Selection.UpstreamInfoBlockIds,
-                            ConnectionBlockFiller.TagUpstreamInfo,
-                            ConnectionBlockFiller.UpstreamInfo(plan.Machine), true);
-                        FillWriteResult upstreamState = CadDynamicBlockStateService.FillUpstreamState(
-                            ctx, transaction, plan.Selection.UpstreamStateBlockIds,
-                            plan.Machine.Next);
-                        FillWriteResult upstreamAxis = CadBlockAttributeWriter.FillTagged(ctx,
-                            transaction, plan.Selection.UpstreamAxisBlockIds,
-                            ConnectionBlockFiller.TagUpstreamAxis,
-                            ConnectionBlockFiller.UpstreamAxis(plan.Machine), false);
-                        FillWriteResult downstreamAxis = CadBlockAttributeWriter.FillTagged(ctx,
-                            transaction, plan.Selection.DownstreamAxisBlockIds,
-                            ConnectionBlockFiller.TagDownstreamAxis,
-                            ConnectionBlockFiller.DownstreamAxis(plan.Machine), false);
-                        deviceColorBlocks += CadBlockColorWriter.Apply(transaction,
-                            plan.Selection.DeviceBlockIds.Concat(
-                                plan.Selection.DownstreamAxisBlockIds)
-                                .Concat(plan.Selection.DeviceColorBlockIds),
-                            deviceColorIndex, normalizedDefinitions);
-                        upstreamColorBlocks += CadBlockColorWriter.Apply(transaction,
-                            plan.Selection.UpstreamStateBlockIds
-                                .Concat(plan.Selection.UpstreamInfoBlockIds)
-                                .Concat(plan.Selection.UpstreamAxisBlockIds)
-                                .Concat(plan.Selection.UpstreamColorBlockIds),
-                            upstreamColorIndex, normalizedDefinitions);
-                        frameBlocks += frame.Blocks + device.Blocks + ruanguan.Blocks
-                            + frameInfo.Blocks
-                            + upstreamInfo.Blocks
-                            + upstreamState.Blocks + upstreamAxis.Blocks + downstreamAxis.Blocks;
-                        attributeValues += frame.Values + device.Values + ruanguan.Values
-                            + frameInfo.Values
-                            + upstreamInfo.Values
-                            + upstreamState.Values + upstreamAxis.Values + downstreamAxis.Values;
-                        // D-042 批量结果窗：按机台聚合写入量与提示，命令行不再展开。
-                        string machineKey = plan.Machine.MachineId ?? "";
-                        if (!machineStats.TryGetValue(machineKey,
-                                out BatchUpdateMachineRow machineRow))
-                            machineStats[machineKey] = machineRow =
-                                new BatchUpdateMachineRow(machineKey);
-                        machineRow.Frames++;
-                        machineRow.CountCircuit(
-                            UNCAD.Core.Fill.CircuitIdentityKey.Of(plan.Machine),
-                            plan.Machine.CircuitName);
-                        machineRow.TableRows += filled;
-                        machineRow.AttributeValues += frame.Values + device.Values
-                            + ruanguan.Values + frameInfo.Values + upstreamInfo.Values
-                            + upstreamState.Values + upstreamAxis.Values
-                            + downstreamAxis.Values;
-                        foreach (string note in plan.Notes) machineRow.AddNote(note);
+                            // 2026-11-06：复制框先清空源框遗留旧信息再写新数据。
+                            // 3.0.0.14 修正顺序：清空必须先于 FillFrame。旧代码清空排
+                            // 在 FillFrame 之后，把本次刚写入的 CABLE_INFO/CONDUIT_INFO
+                            // 一并抹掉——复制框的电缆信息永远为空（用户报告：左下角
+                            // 电缆信息直接不出现）。
+                            if (plan.CopiedFrame)
+                                CadBlockAttributeWriter.ClearStaleInfo(transaction,
+                                    plan.Selection.FrameBlockIds);
+                            // 3.0.0.16：复制框不走“保留旧值”——旧值刚被清空，“保留”
+                            // 保住的是一个空串（CABLE_INFO 停留空，与 U1F 写型号行的
+                            // 结果不一致）。复制框一律按 U1F 口径现算现写。
+                            FillWriteResult frame = CadBlockAttributeWriter.FillFrame(ctx, transaction,
+                                plan.Selection.FrameBlockIds, plan.Machine,
+                                plan.Statistics,
+                                !plan.CopiedFrame
+                                    && plan.Statistics.CableState == MeasurementState.Unknown,
+                                !plan.CopiedFrame
+                                    && plan.Statistics.ConduitState == MeasurementState.Unknown,
+                                !plan.CopiedFrame
+                                    && plan.Statistics.BridgeState == MeasurementState.Unknown,
+                                !plan.CopiedFrame
+                                    && plan.Statistics.ConduitState == MeasurementState.Unknown);
+                            FillWriteResult device = CadBlockAttributeWriter.FillDeviceName(ctx,
+                                transaction, plan.Selection.DeviceBlockIds,
+                                DeviceBlockFiller.BuildValue(plan.Machine));
+                            string hoseDiameter = plan.Review?.Machine?.Dia
+                                ?? plan.Machine.Dia;
+                            FillWriteResult ruanguan = RuanguanBlockWriter.FillModelAndLength(ctx,
+                                transaction, plan.Selection.RuanguanBlockIds, hoseDiameter);
+                            HoseCadService.UpdateAnnotationDiameters(transaction,
+                                plan.RouteInspection?.ParallelOutputs, hoseDiameter);
+                            FillWriteResult frameInfo = FrameInfoJsonBlockWriter.FillOrMigrate(ctx,
+                                transaction, plan.Selection.FrameBlockIds,
+                                plan.Selection.FrameInfoJsonBlockIds, plan.Machine,
+                                plan.Review, CommandIds.FillUpdate, metadataIndex,
+                                plan.Reserve, plan.PreviousRecord);
+                            FillWriteResult upstreamInfo = CadBlockAttributeWriter.FillTagged(ctx,
+                                transaction, plan.Selection.UpstreamInfoBlockIds,
+                                ConnectionBlockFiller.TagUpstreamInfo,
+                                ConnectionBlockFiller.UpstreamInfo(plan.Machine), true);
+                            FillWriteResult upstreamState = CadDynamicBlockStateService.FillUpstreamState(
+                                ctx, transaction, plan.Selection.UpstreamStateBlockIds,
+                                plan.Machine.Next);
+                            FillWriteResult upstreamAxis = CadBlockAttributeWriter.FillTagged(ctx,
+                                transaction, plan.Selection.UpstreamAxisBlockIds,
+                                ConnectionBlockFiller.TagUpstreamAxis,
+                                ConnectionBlockFiller.UpstreamAxis(plan.Machine), false);
+                            FillWriteResult downstreamAxis = CadBlockAttributeWriter.FillTagged(ctx,
+                                transaction, plan.Selection.DownstreamAxisBlockIds,
+                                ConnectionBlockFiller.TagDownstreamAxis,
+                                ConnectionBlockFiller.DownstreamAxis(plan.Machine), false);
+                            deviceColorBlocks += CadBlockColorWriter.Apply(transaction,
+                                plan.Selection.DeviceBlockIds.Concat(
+                                    plan.Selection.DownstreamAxisBlockIds)
+                                    .Concat(plan.Selection.DeviceColorBlockIds),
+                                deviceColorIndex, normalizedDefinitions);
+                            upstreamColorBlocks += CadBlockColorWriter.Apply(transaction,
+                                plan.Selection.UpstreamStateBlockIds
+                                    .Concat(plan.Selection.UpstreamInfoBlockIds)
+                                    .Concat(plan.Selection.UpstreamAxisBlockIds)
+                                    .Concat(plan.Selection.UpstreamColorBlockIds),
+                                upstreamColorIndex, normalizedDefinitions);
+                            frameBlocks += frame.Blocks + device.Blocks + ruanguan.Blocks
+                                + frameInfo.Blocks
+                                + upstreamInfo.Blocks
+                                + upstreamState.Blocks + upstreamAxis.Blocks + downstreamAxis.Blocks;
+                            attributeValues += frame.Values + device.Values + ruanguan.Values
+                                + frameInfo.Values
+                                + upstreamInfo.Values
+                                + upstreamState.Values + upstreamAxis.Values + downstreamAxis.Values;
+                            // D-042 批量结果窗：按机台聚合写入量与提示，命令行不再展开。
+                            string machineKey = plan.Machine.MachineId ?? "";
+                            if (!machineStats.TryGetValue(machineKey,
+                                    out BatchUpdateMachineRow machineRow))
+                                machineStats[machineKey] = machineRow =
+                                    new BatchUpdateMachineRow(machineKey);
+                            machineRow.Frames++;
+                            machineRow.CountCircuit(
+                                UNCAD.Core.Fill.CircuitIdentityKey.Of(plan.Machine),
+                                plan.Machine.CircuitName);
+                            machineRow.TableRows += filled;
+                            machineRow.AttributeValues += frame.Values + device.Values
+                                + ruanguan.Values + frameInfo.Values + upstreamInfo.Values
+                                + upstreamState.Values + upstreamAxis.Values
+                                + downstreamAxis.Values;
+                            foreach (string note in plan.Notes) machineRow.AddNote(note);
+                        }
+                        }
+                        finally { writeProgress.CloseByOwner(); }
+                        // 提交前只做 CAD：读表会让 AutoCAD 懒重算，提交前先按固定行高回写一次。
+                        foreach (BatchFillUpdatePlan plan in plans)
+                            CadTableFillWriter.FixGeneratedRowHeights(transaction,
+                                plan.Selection.TableIds, options.StartRow, options.ClearRows);
+                        transaction.Commit();
                     }
+                }
+                catch (System.Exception ex)
+                {
+                    // 事务没有提交 → 全部图框自动回滚；BOQ 文件此时还没有 BeginWrite。
+                    string rollbackStatus = "所有图框和 BOQ 修改均已回滚。";
+                    try { outputBatch.Rollback(); }
+                    catch (System.Exception rollbackError)
+                    {
+                        rollbackStatus = "所有图框修改均已回滚；BOQ 文件未开始写入。";
+                        Log.Error("U1U batch rollback failed (CAD already rolled back)",
+                            rollbackError);
                     }
-                    finally { writeProgress.CloseByOwner(); }
-                    // 提交前只做 CAD：读表会让 AutoCAD 懒重算，提交前先按固定行高回写一次。
-                    foreach (BatchFillUpdatePlan plan in plans)
-                        CadTableFillWriter.FixGeneratedRowHeights(transaction,
-                            plan.Selection.TableIds, options.StartRow, options.ClearRows);
-                    transaction.Commit();
+                    Log.Error("U1U batch write failed", ex);
+                    ctx.Write("\n[U1U] 批量写入失败；" + rollbackStatus + " " + ex.Message);
+                    MessageBox.Show(Owner(), "批量写入失败；" + rollbackStatus
+                        + "\r\n\r\n" + ex.Message,
+                        "U1U", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return false;
                 }
-            }
-            catch (System.Exception ex)
-            {
-                // 事务没有提交 → 全部图框自动回滚；BOQ 文件此时还没有 BeginWrite。
-                string rollbackStatus = "所有图框和 BOQ 修改均已回滚。";
-                try { outputBatch.Rollback(); }
-                catch (System.Exception rollbackError)
-                {
-                    rollbackStatus = "所有图框修改均已回滚；BOQ 文件未开始写入。";
-                    Log.Error("U1U batch rollback failed (CAD already rolled back)",
-                        rollbackError);
-                }
-                Log.Error("U1U batch write failed", ex);
-                ctx.Write("\n[U1U] 批量写入失败；" + rollbackStatus + " " + ex.Message);
-                MessageBox.Show(Owner(), "批量写入失败；" + rollbackStatus
-                    + "\r\n\r\n" + ex.Message,
-                    "U1U", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-            perfWrite = perfPhase.ElapsedMilliseconds;
+                perfWrite = perfPhase.ElapsedMilliseconds;
 
-            // CAD 已提交：按 docs/DEVELOPMENT.md 的顺序，现在才读真实 CAD 结果并写 BOQ。
-            // 这一段失败不再回滚图纸，只回滚本批 BOQ 文件，并明确要求重跑 U1S。
-            // 3.0.0.16：全部机台都缺回路且没有一个强制生成时 boqPlans 为空——
-            // 必须像单图路径一样整段跳过（D-044：图纸照常更新、BOQ 跳过是正常
-            // 结果）。旧代码照样调 Write，空记录触发“没有可写入 Excel 的图框
-            // 记录”异常，弹“BOQ 输出失败请重跑 U1S”的假错误——而 U1S 的回路
-            // 硬门禁又会把用户拦住，等于指了条死路。
-            perfPhase.Restart();
-            if (boqPlans.Count == 0)
-            {
-                outputBatch.Complete();
-            }
-            else
-            try
-            {
-                AutomaticSubmissionService.ValidateTargetRevisions(
-                    automaticExcelRevisions);
-                using (Transaction readTransaction = ctx.Db.TransactionManager.StartTransaction())
+                // CAD 已提交：按 docs/DEVELOPMENT.md 的顺序，现在才读真实 CAD 结果并写 BOQ。
+                // 这一段失败不再回滚图纸，只回滚本批 BOQ 文件，并明确要求重跑 U1S。
+                // 3.0.0.16：全部机台都缺回路且没有一个强制生成时 boqPlans 为空——
+                // 必须像单图路径一样整段跳过（D-044：图纸照常更新、BOQ 跳过是正常
+                // 结果）。旧代码照样调 Write，空记录触发“没有可写入 Excel 的图框
+                // 记录”异常，弹“BOQ 输出失败请重跑 U1S”的假错误——而 U1S 的回路
+                // 硬门禁又会把用户拦住，等于指了条死路。
+                perfPhase.Restart();
+                if (boqPlans.Count == 0)
                 {
-                    automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
-                        automaticExcelPath, boqPlans.Select(plan => plan.Selection.SourceIds),
-                        outputBatch);
-                    readTransaction.Commit();
+                    outputBatch.Complete();
                 }
-                // 读清单表会触发 AutoCAD 懒重算，提交后必须再按固定行高回写一次。
-                using (Transaction fixTransaction = ctx.Db.TransactionManager.StartTransaction())
+                else
+                try
                 {
-                    foreach (BatchFillUpdatePlan plan in plans)
-                        CadTableFillWriter.FixGeneratedRowHeights(fixTransaction,
-                            plan.Selection.TableIds, options.StartRow, options.ClearRows);
-                    fixTransaction.Commit();
+                    AutomaticSubmissionService.ValidateTargetRevisions(
+                        automaticExcelRevisions);
+                    using (Transaction readTransaction = ctx.Db.TransactionManager.StartTransaction())
+                    {
+                        automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
+                            automaticExcelPath, boqPlans.Select(plan => plan.Selection.SourceIds),
+                            outputBatch);
+                        readTransaction.Commit();
+                    }
+                    // 读清单表会触发 AutoCAD 懒重算，提交后必须再按固定行高回写一次。
+                    using (Transaction fixTransaction = ctx.Db.TransactionManager.StartTransaction())
+                    {
+                        foreach (BatchFillUpdatePlan plan in plans)
+                            CadTableFillWriter.FixGeneratedRowHeights(fixTransaction,
+                                plan.Selection.TableIds, options.StartRow, options.ClearRows);
+                        fixTransaction.Commit();
+                    }
+                    outputBatch.Complete();
+                    FillFeature.RecordOutputs(ctx, "BOQ", automaticExcel.FilePath);
                 }
-                outputBatch.Complete();
-                FillFeature.RecordOutputs(ctx, "BOQ", automaticExcel.FilePath);
-            }
-            catch (System.Exception ex)
-            {
-                string rollbackStatus = "本批 BOQ 文件已恢复为修改前的版本。";
-                try { outputBatch.Rollback(); }
-                catch (System.Exception rollbackError)
+                catch (System.Exception ex)
                 {
-                    rollbackStatus = "部分 BOQ 文件无法安全恢复，已保留当前文件。";
-                    Log.Error("图纸已提交，但部分 BOQ 文件回滚不完整。", new AggregateException(
-                        "图纸已提交，但部分 BOQ 文件回滚不完整。", ex, rollbackError));
+                    string rollbackStatus = "本批 BOQ 文件已恢复为修改前的版本。";
+                    try { outputBatch.Rollback(); }
+                    catch (System.Exception rollbackError)
+                    {
+                        rollbackStatus = "部分 BOQ 文件无法安全恢复，已保留当前文件。";
+                        Log.Error("图纸已提交，但部分 BOQ 文件回滚不完整。", new AggregateException(
+                            "图纸已提交，但部分 BOQ 文件回滚不完整。", ex, rollbackError));
+                    }
+                    Log.Error("U1U BOQ 输出失败（CAD 已提交）", ex);
+                    ctx.Write("\n[U1U] 图纸已更新，但 BOQ 输出失败；" + rollbackStatus
+                        + " 请重跑 " + CommandIds.Submit + " 重新导出清单：" + ex.Message);
+                    MessageBox.Show(Owner(), "图纸已更新，但 BOQ 输出失败；" + rollbackStatus
+                        + "\r\n\r\n请重跑 " + CommandIds.Submit + " 重新导出清单。\r\n\r\n"
+                        + ex.Message, "U1U", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
                 }
-                Log.Error("U1U BOQ 输出失败（CAD 已提交）", ex);
-                ctx.Write("\n[U1U] 图纸已更新，但 BOQ 输出失败；" + rollbackStatus
-                    + " 请重跑 " + CommandIds.Submit + " 重新导出清单：" + ex.Message);
-                MessageBox.Show(Owner(), "图纸已更新，但 BOQ 输出失败；" + rollbackStatus
-                    + "\r\n\r\n请重跑 " + CommandIds.Submit + " 重新导出清单。\r\n\r\n"
-                    + ex.Message, "U1U", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            }
+                }
 
-            SelectionService.ClearPickFirst(ctx);
-            perfBoq = perfPhase.ElapsedMilliseconds;
-            perfTotal.Stop();
-            Log.Info("[PERF] U1U total=" + perfTotal.ElapsedMilliseconds + "ms"
-                + " preflight=" + perfPreflight + "ms"
-                + " gui+plan=" + (perfTotal.ElapsedMilliseconds - perfPreflight
-                    - perfWrite - perfBoq) + "ms"
-                + " write=" + perfWrite + "ms"
-                + " boq=" + perfBoq + "ms"
-                + " frames=" + plans.Count);
-            if (xframeMigration.Frames > 0 || xframeMigration.BoqTables > 0
-                || xframeMigration.DrawingInfoTables > 0)
-                ctx.Write("\n[U1U] 图框已升级：" + FrameRegionCollector.CurrentFrameName
-                    + " " + xframeMigration.Frames
-                    + " 个，BOQ 表替换 " + xframeMigration.BoqTables
-                    + " 个，制图信息表替换 " + xframeMigration.DrawingInfoTables + " 个。");
-            if (layerGovernorMoved > 0)
-                ctx.Write("\n[U1U] 图层矫正完成：" + layerGovernorMoved
-                    + " 个实体已移正到法定图层（U_CABLE/U_TRAY/U_CONDUIT/U_HOSE）。");
-            FillRouteInspectionStage.WriteDrawingStyleCorrectionResult(ctx,
-                CommandIds.FillUpdate, correctedCableLabels, correctedTrayRuns,
-                correctedConduitRuns, correctedHoseLabels);
-            foreach (BatchFillUpdatePlan plan in plans)
-                foreach (string handle in plan.RouteInspection?.LayerPlan
-                    ?.UndeterminableHandles ?? new List<string>())
-                    ctx.Write("\n[U1U] 图框 " + plan.Region.Handle + " 实体 " + handle
-                        + " 带平行标注元数据但种类无法判定（非 U1Q/U1C/U1B），未移动。");
-            if (deviceColorBlocks + upstreamColorBlocks > 0)
-                ctx.Write("\n[U1U] 颜色已校正：设备端 " + deviceColorBlocks
-                    + " 个块，上游端 " + upstreamColorBlocks + " 个块。");
-            // D-042 交互（2026-11-03）：批量“做了什么/结果如何/文件在哪”在结果窗里看，
-            // 命令行只留一行摘要——不再把逐个 BOQ 路径刷进终端。
-            List<BatchUpdateMachineRow> resultRows = machineStats.Values
-                .OrderBy(row => row.MachineId, StringComparer.OrdinalIgnoreCase).ToList();
-            foreach (BatchUpdateMachineRow row in resultRows)
-            {
-                if (coverageSet.Contains(row.MachineId)
-                    && forcedSet.Contains(row.MachineId))
+                SelectionService.ClearPickFirst(ctx);
+                perfBoq = perfPhase.ElapsedMilliseconds;
+                perfTotal.Stop();
+                Log.Info("[PERF] U1U total=" + perfTotal.ElapsedMilliseconds + "ms"
+                    + " preflight=" + perfPreflight + "ms"
+                    + " gui+plan=" + (perfTotal.ElapsedMilliseconds - perfPreflight
+                        - perfWrite - perfBoq) + "ms"
+                    + " write=" + perfWrite + "ms"
+                    + " boq=" + perfBoq + "ms"
+                    + " frames=" + plans.Count);
+                if (xframeMigration.Frames > 0 || xframeMigration.BoqTables > 0
+                    || xframeMigration.DrawingInfoTables > 0)
+                    ctx.Write("\n[U1U] 图框已升级：" + FrameRegionCollector.CurrentFrameName
+                        + " " + xframeMigration.Frames
+                        + " 个，BOQ 表替换 " + xframeMigration.BoqTables
+                        + " 个，制图信息表替换 " + xframeMigration.DrawingInfoTables + " 个。");
+                if (layerGovernorMoved > 0)
+                    ctx.Write("\n[U1U] 图层矫正完成：" + layerGovernorMoved
+                        + " 个实体已移正到法定图层（U_CABLE/U_TRAY/U_CONDUIT/U_HOSE）。");
+                FillRouteInspectionStage.WriteDrawingStyleCorrectionResult(ctx,
+                    CommandIds.FillUpdate, correctedCableLabels, correctedTrayRuns,
+                    correctedConduitRuns, correctedHoseLabels);
+                foreach (BatchFillUpdatePlan plan in plans)
+                    foreach (string handle in plan.RouteInspection?.LayerPlan
+                        ?.UndeterminableHandles ?? new List<string>())
+                        ctx.Write("\n[U1U] 图框 " + plan.Region.Handle + " 实体 " + handle
+                            + " 带平行标注元数据但种类无法判定（非 U1Q/U1C/U1B），未移动。");
+                if (deviceColorBlocks + upstreamColorBlocks > 0)
+                    ctx.Write("\n[U1U] 颜色已校正：设备端 " + deviceColorBlocks
+                        + " 个块，上游端 " + upstreamColorBlocks + " 个块。");
+                // D-042 交互（2026-11-03）：批量“做了什么/结果如何/文件在哪”在结果窗里看，
+                // 命令行只留一行摘要——不再把逐个 BOQ 路径刷进终端。
+                List<BatchUpdateMachineRow> resultRows = machineStats.Values
+                    .OrderBy(row => row.MachineId, StringComparer.OrdinalIgnoreCase).ToList();
+                foreach (BatchUpdateMachineRow row in resultRows)
                 {
-                    // D-048：用户确认强制生成的机台照常出了 BOQ，标注来源。
-                    row.BoqStatus = "已强制生成（缺回路）";
+                    if (coverageSet.Contains(row.MachineId)
+                        && forcedSet.Contains(row.MachineId))
+                    {
+                        // D-048：用户确认强制生成的机台照常出了 BOQ，标注来源。
+                        row.BoqStatus = "已强制生成（缺回路）";
+                        row.BoqPath = UNCAD.Core.Submission.BoqWorkbookWriter.ComposeTargetPath(
+                            automaticExcelPath, row.MachineId);
+                        continue;
+                    }
+                    if (coverageSet.Contains(row.MachineId))
+                    {
+                        row.BoqStatus = "跳过（回路不全）";
+                        row.AddNote("回路不全：本次只更新图纸、不生成该机 BOQ；全部回路画完后执行 "
+                            + CommandIds.Submit + " 生成清单。");
+                        continue;
+                    }
+                    row.BoqStatus = "已生成";
                     row.BoqPath = UNCAD.Core.Submission.BoqWorkbookWriter.ComposeTargetPath(
                         automaticExcelPath, row.MachineId);
-                    continue;
                 }
-                if (coverageSet.Contains(row.MachineId))
-                {
-                    row.BoqStatus = "跳过（回路不全）";
-                    row.AddNote("回路不全：本次只更新图纸、不生成该机 BOQ；全部回路画完后执行 "
-                        + CommandIds.Submit + " 生成清单。");
-                    continue;
-                }
-                row.BoqStatus = "已生成";
-                row.BoqPath = UNCAD.Core.Submission.BoqWorkbookWriter.ComposeTargetPath(
-                    automaticExcelPath, row.MachineId);
+                ctx.Write("\n[U1U] 批量完成：图框 " + plans.Count + " 个 / 机台 "
+                    + resultRows.Count + " 台，表格 " + tableRows + " 行、块 " + frameBlocks
+                    + " 个共更新 " + attributeValues + " 项属性"
+                    + "；明细见结果窗。"
+                    + (coverageFailed.Count > 0
+                        ? " 有 " + coverageFailed.Count + " 台回路不全（其中 "
+                            + forcedSet.Count + " 台按确认强制生成了 BOQ）。" : ""));
+                var resultWindow = new BatchUpdateResultWindow(resultRows, plans.Count,
+                    tableRows, frameBlocks, attributeValues,
+                    automaticExcel?.AddedCount ?? 0, automaticExcel?.ReplacedCount ?? 0,
+                    automaticExcelPath);
+                UNCAD.UI.ModalWindowHost.Show(resultWindow);
+                return true;
             }
-            ctx.Write("\n[U1U] 批量完成：图框 " + plans.Count + " 个 / 机台 "
-                + resultRows.Count + " 台，表格 " + tableRows + " 行、块 " + frameBlocks
-                + " 个共更新 " + attributeValues + " 项属性"
-                + "；明细见结果窗。"
-                + (coverageFailed.Count > 0
-                    ? " 有 " + coverageFailed.Count + " 台回路不全（其中 "
-                        + forcedSet.Count + " 台按确认强制生成了 BOQ）。" : ""));
-            var resultWindow = new BatchUpdateResultWindow(resultRows, plans.Count,
-                tableRows, frameBlocks, attributeValues,
-                automaticExcel?.AddedCount ?? 0, automaticExcel?.ReplacedCount ?? 0,
-                automaticExcelPath);
-            UNCAD.UI.ModalWindowHost.Show(resultWindow);
         }
 
         /// <summary>批量写入时的界面刷新：事务内的改动必须先进图形队列再刷屏，

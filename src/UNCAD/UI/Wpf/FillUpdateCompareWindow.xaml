@@ -297,9 +297,6 @@
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">
-                <ui:Button x:Name="BrowseDrawingButton" Content="查看 CAD 图纸" MinWidth="118"
-                           Margin="0,0,10,0" Visibility="Collapsed"
-                           ToolTip="临时返回 CAD 缩放/平移；按 Enter 或 Esc 返回核对窗口，不提交清单。" />
                 <ui:Button x:Name="CancelButton" Content="取消" MinWidth="100"
                            Margin="0,0,10,0" IsCancel="True" Click="OnCancel" />
                 <ui:Button x:Name="ContinueButton" Content="继续更新" MinWidth="116"

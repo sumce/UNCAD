@@ -25,7 +25,6 @@ namespace UNCAD.Features.Fill
             if (catalogRequests != null && catalogRequests.Count > 0)
             {
                 var picker = new BatchCatalogSelectionWindow(catalogRequests);
-                FillDrawingBrowse.Attach(ctx, picker, picker.BrowseDrawingButton);
                 ModalWindowHost.Show(picker);
                 if (!picker.Confirmed) return false;
 
@@ -108,7 +107,6 @@ namespace UNCAD.Features.Fill
             if (hoseRequests.Count == 0) return true;
 
             var hosePicker = new BatchCatalogSelectionWindow(hoseRequests);
-            FillDrawingBrowse.Attach(ctx, hosePicker, hosePicker.BrowseDrawingButton);
             ModalWindowHost.Show(hosePicker);
             if (!hosePicker.Confirmed)
             {
