@@ -17,10 +17,12 @@ namespace UNCAD.Core.IO
         /// the caller's conflict exception; otherwise the temporary is moved into
         /// place.  <paramref name="verifyBeforeFallback"/> runs only after
         /// File.Replace reports an unsupported/locked filesystem, immediately
-        /// before the non-atomic move fallback.
+        /// before the non-atomic move fallback. Set <paramref name="allowMoveFallback"/>
+        /// to false to fail rather than move the original out of place.
         /// </summary>
         public static void Replace(string target, string temporary,
-            Action onTargetMissing = null, Action verifyBeforeFallback = null)
+            Action onTargetMissing = null, Action verifyBeforeFallback = null,
+            bool allowMoveFallback = true)
         {
             if (string.IsNullOrWhiteSpace(target))
                 throw new ArgumentException("目标文件路径为空。", nameof(target));
@@ -47,9 +49,9 @@ namespace UNCAD.Core.IO
                 FileCleanup.TryDelete(backup);
                 return;
             }
-            catch (PlatformNotSupportedException) { }
-            catch (NotSupportedException) { }
-            catch (IOException) { }
+            catch (PlatformNotSupportedException) when (allowMoveFallback) { }
+            catch (NotSupportedException) when (allowMoveFallback) { }
+            catch (IOException) when (allowMoveFallback) { }
 
             verifyBeforeFallback?.Invoke();
 

@@ -55,8 +55,6 @@ namespace UNCAD.Tests
         [Theory]
         [InlineData("MDIDA03", "MDIDA03-1", "MDIDA03_MDIDA03-1.pdf")]
         [InlineData("  MDIDA03  ", "  MDIDA03-1  ", "MDIDA03_MDIDA03-1.pdf")]
-        [InlineData("MDIDA03", "MDIDA03-1.pdf", "MDIDA03_MDIDA03-1.pdf")]
-        [InlineData("MDIDA03", "A/B:C*D?", "MDIDA03_A_B_C_D_.pdf")]
         [InlineData("", "MDIDA03-1", "MDIDA03-1.pdf")]
         [InlineData("MDIDA03", "", "MDIDA03.pdf")]
         [InlineData("", "", "circuit.pdf")]
@@ -86,8 +84,8 @@ namespace UNCAD.Tests
             string third = PdfExportNaming.AllocateFileName(Machine, Circuit, used);
 
             Assert.Equal("MDIDA03_MDIDA03-1.pdf", first);
-            Assert.Equal("MDIDA03_MDIDA03-1-2.pdf", second);
-            Assert.Equal("MDIDA03_MDIDA03-1-3.pdf", third);
+            Assert.Equal("MDIDA03_MDIDA03-1~dup-2.pdf", second);
+            Assert.Equal("MDIDA03_MDIDA03-1~dup-3.pdf", third);
             Assert.Equal(3, used.Count);
         }
 
@@ -98,7 +96,7 @@ namespace UNCAD.Tests
             Assert.Equal("MDIDA03_MDIDA03-1.pdf",
                 PdfExportNaming.AllocateFileName(Machine, Circuit, used));
             // 冲突后缀保留这次调用的原始写法（Windows 文件名不区分大小写，集合已忽略大小写）。
-            Assert.Equal("mdida03_mdida03-1-2.pdf",
+            Assert.Equal("mdida03_mdida03-1~dup-2.pdf",
                 PdfExportNaming.AllocateFileName("mdida03", "mdida03-1", used));
             Assert.Equal("MDIDA03_MDIDA03-1.pdf",
                 PdfExportNaming.AllocateFileName(Machine, Circuit, null));
@@ -117,6 +115,95 @@ namespace UNCAD.Tests
             Assert.True(second.Length <= 104, "加冲突后缀后仍必须截断：" + second.Length);
             Assert.True(PdfExportNaming.HasPdfExtension(second));
             Assert.Contains("-2.pdf", second);
+        }
+
+        [Fact]
+        public void BuildFileName_LossyPartsAndLongSameNameCircuits_AreStableAcrossBatches()
+        {
+            string[] names = { "AC/RACK", "AC:RACK", "AC_RACK", "AC_RACK.pdf", "AC_RACK~dup-2" };
+            string[] files = names.Select(name => PdfExportNaming.BuildFileName(Machine, name)).ToArray();
+            Assert.Equal(names.Length, files.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+            Assert.All(files, file =>
+            {
+                Assert.True(file.Length <= 104);
+                Assert.True(PdfExportNaming.HasPdfExtension(file));
+                Assert.Contains("~", file);
+            });
+            string longCircuit = new string('回', 150);
+            string first = PdfExportNaming.BuildFileName(Machine, longCircuit, "PP-01");
+            string second = PdfExportNaming.BuildFileName(Machine, longCircuit, "PP-02");
+            Assert.NotEqual(first, second);
+            Assert.True(first.Length <= 104);
+            Assert.True(second.Length <= 104);
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Assert.Equal(second, PdfExportNaming.AllocateFileName(Machine, longCircuit, used, "PP-02"));
+            Assert.Equal(first, PdfExportNaming.AllocateFileName(Machine, longCircuit, used, "PP-01"));
+            Assert.NotEqual(PdfExportNaming.BuildFileName(Machine, "AC_PP-01"),
+                PdfExportNaming.BuildFileName(Machine, "AC", "PP-01"));
+            Assert.NotEqual(PdfExportNaming.BuildFileName(Machine, "AC"),
+                PdfExportNaming.BuildFileName(Machine, "AC.pdf"));
+            string duplicate = PdfExportNaming.AllocateFileName(Machine, longCircuit, used, "PP-02");
+            Assert.NotEqual(second, duplicate);
+            Assert.True(duplicate.Length <= 104);
+        }
+
+        [Theory]
+        [InlineData("failure")]
+        [InlineData("exception")]
+        [InlineData("invalid")]
+        [InlineData("success")]
+        public void RenderAndPublish_PreservesOldFileUnlessNewPdfIsValidated(string outcome)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad-pdf-publish-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, "existing.pdf");
+            byte[] old = Encoding.ASCII.GetBytes("%PDF-1.7\n" + new string('O', 1200) + "\n%%EOF");
+            byte[] next = Encoding.ASCII.GetBytes("%PDF-1.7\n" + new string('N', 1200) + "\n%%EOF");
+            File.WriteAllBytes(target, old);
+            try
+            {
+                string stage = null;
+                PdfRenderResult result = PdfOutputPublisher.RenderAndPublish(target, temporary =>
+                {
+                    stage = temporary;
+                    Assert.NotEqual(target, temporary);
+                    Assert.Equal(folder, Path.GetDirectoryName(temporary));
+                    Assert.True(PdfExportNaming.HasPdfExtension(temporary));
+                    Assert.Equal(old, File.ReadAllBytes(target));
+                    File.WriteAllBytes(temporary, outcome == "invalid" ? new byte[] { 1 } : next);
+                    if (outcome == "exception") throw new IOException("模拟打印异常");
+                    if (outcome == "failure") return PdfRenderResult.Fail("模拟打印失败");
+                    return PdfRenderResult.Success(temporary);
+                });
+
+                Assert.Equal(outcome == "success", result.Ok);
+                Assert.Equal(outcome == "success" ? next : old, File.ReadAllBytes(target));
+                if (result.Ok) Assert.Equal(target, result.FilePath);
+                Assert.NotNull(stage);
+                Assert.False(File.Exists(stage));
+                Assert.Equal(new[] { target }, Directory.GetFiles(folder));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Fact]
+        public void RenderAndPublish_FailedFirstRenderLeavesNoFinalFile()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad-pdf-publish-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, "first.pdf");
+            try
+            {
+                PdfRenderResult result = PdfOutputPublisher.RenderAndPublish(target, temporary =>
+                {
+                    File.WriteAllText(temporary, "partial");
+                    return PdfRenderResult.Fail("模拟失败");
+                });
+                Assert.False(result.Ok);
+                Assert.False(File.Exists(target));
+                Assert.Empty(Directory.GetFiles(folder));
+            }
+            finally { Directory.Delete(folder, true); }
         }
 
         [Fact]
