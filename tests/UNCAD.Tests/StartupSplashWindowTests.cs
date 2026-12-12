@@ -16,7 +16,7 @@ using Xunit;
 namespace UNCAD.Tests
 {
     /// <summary>
-    /// 3.1.0.1 起启动动画单路径化（原生粒子唯一路径）：宿主限制、像素级覆盖
+    /// 3.1.0.1 起启动动画单路径化（原生 WPF 唯一路径）：宿主限制、像素级覆盖
     /// 区域、点击/按键跳过直达关闭、品牌标语与版本说明、自动关闭时序。
     /// 2026-11-15 用户报告三项（每次启动换手闪烁/点击跳过失效/要展示版本标语）
     /// 的根因都是 3.0~3.1.0 的 WebView2+原生双路径换手机制，见
@@ -73,14 +73,16 @@ namespace UNCAD.Tests
                     Assert.Empty(FindAll<Microsoft.Web.WebView2.Wpf.WebView2>(window));
                     StartupSplashCanvas canvas = Assert.Single(
                         FindAll<StartupSplashCanvas>(window));
-                    Assert.Equal(2400, canvas.ParticleCount);
+                    Assert.NotNull(canvas);
 
                     // 内容 Grid 带背景画刷：整窗任意位置可命中，点击跳过不依赖落点。
                     var grid = Assert.IsType<Grid>(window.Content);
                     Assert.NotNull(grid.Background);
 
-                    // 5 秒自动关闭时序不变。
-                    Assert.Equal(5000, StartupSplashWindow.AutoCloseMilliseconds);
+                    // 缩短模态占用时间；最终画面仍有停留时间。
+                    Assert.Equal(2400, StartupSplashWindow.AutoCloseMilliseconds);
+                    Assert.True(StartupSplashCanvas.FinalFrameMilliseconds <
+                        StartupSplashWindow.AutoCloseMilliseconds);
                     window.Close();
                 }
                 catch (Exception ex) { failure = ex; }
@@ -130,10 +132,76 @@ namespace UNCAD.Tests
             if (failure != null) throw failure;
         }
 
+        [Theory]
+        [InlineData(1920, 1080, 1.6)]
+        [InlineData(720, 420, 1)]
+        [InlineData(360, 210, 0.5)]
+        [InlineData(210, 840, 0.2916666666666667)]
+        [InlineData(0, 420, 0)]
+        public void Splash_SceneFitsAvailableBounds(double width, double height, double expected)
+        {
+            double scale = StartupSplashCanvas.SceneScale(width, height);
+            Assert.Equal(expected, scale, 8);
+            Assert.True(720 * scale <= width + 0.001);
+            Assert.True(420 * scale <= height + 0.001);
+        }
+
+        [Fact]
+        public void Splash_TimelineClampsAndSettlesBeforeClose()
+        {
+            Assert.Equal(0d, StartupSplashCanvas.Progress(0, 180, 700));
+            Assert.Equal(0.5d, StartupSplashCanvas.Progress(530, 180, 700), 8);
+            Assert.Equal(1d, StartupSplashCanvas.Progress(880, 180, 700));
+            Assert.Equal(1d, StartupSplashCanvas.Progress(5000, 180, 700));
+            Assert.Equal(1d, StartupSplashCanvas.Progress(
+                StartupSplashCanvas.FinalFrameMilliseconds, 1080, 420));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Splash_AutoClosesAndStopsAtFinalFrame(bool animate)
+        {
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var window = new StartupSplashWindow(new Rectangle(0, 0, 400, 300), animate);
+                    var canvas = Assert.Single(FindAll<StartupSplashCanvas>(window.Content as DependencyObject));
+                    if (!animate)
+                        Assert.Equal(StartupSplashCanvas.FinalFrameMilliseconds, canvas.ElapsedMilliseconds);
+                    var frame = new DispatcherFrame();
+                    bool closed = false;
+                    window.Closed += (s, e) => { closed = true; frame.Continue = false; };
+                    var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+                    timeout.Tick += (s, e) => frame.Continue = false;
+                    try
+                    {
+                        window.Show();
+                        timeout.Start();
+                        Dispatcher.PushFrame(frame);
+                        Assert.True(closed, "启动动画应自动关闭");
+                        Assert.Equal(StartupSplashCanvas.FinalFrameMilliseconds, canvas.ElapsedMilliseconds);
+                    }
+                    finally
+                    {
+                        timeout.Stop();
+                        if (!closed) window.Close();
+                    }
+                }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null) throw failure;
+        }
+
         [Fact]
         public void Splash_ShowsBrandMottoAndVersionCaption()
         {
-            // 3.1 版本标语：动画尾段在版本号下方淡入（DrawBrandMotto）。
+            // 品牌标语仍在版本号下方淡入（DrawBrandMotto）。
             Assert.Equal("如切如磋，如琢如磨", StartupSplashCanvas.BrandMotto);
             string source = File.ReadAllText(RepoFile(
                 "src", "UNCAD", "UI", "Wpf", "StartupSplashWindow.cs"));
