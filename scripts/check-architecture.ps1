@@ -1,6 +1,7 @@
 # Architecture report (report-only by default).
 # Scans using directives and prints layer / cross-feature violations.
-# Exit 0 unless -FailOnViolation is supplied.
+# Reports source-size advisories separately from dependency violations.
+# Source size alone never changes the exit code, even with -FailOnViolation.
 param(
     [switch]$FailOnViolation
 )
@@ -97,5 +98,22 @@ foreach ($file in Get-CsFiles (Join-Path $src "Core")) {
 Write-Host ("Architecture report: {0} violation(s)." -f $violations.Count)
 foreach ($item in $violations) { Write-Host "  $item" }
 
+# 6. Size is a review signal, not a correctness or dependency violation.
+$sizeAdvisoryLines = 800
+$sizeAdvisories = @(foreach ($file in Get-CsFiles (Join-Path $src "Features")) {
+    $lineCount = [IO.File]::ReadAllLines($file).Length
+    if ($lineCount -gt $sizeAdvisoryLines) {
+        [pscustomobject]@{
+            Path = $file.Substring($root.Length).TrimStart('\', '/')
+            Lines = $lineCount
+        }
+    }
+})
+Write-Host ("Source size report: {0} advisory item(s); review threshold {1} lines (non-blocking)." -f $sizeAdvisories.Count, $sizeAdvisoryLines)
+foreach ($item in ($sizeAdvisories | Sort-Object -Property @{Expression='Lines';Descending=$true}, Path)) {
+    Write-Warning ("Source-size advisory: {0} ({1} lines). Review responsibilities, complexity and transaction boundaries; do not split solely for size." -f $item.Path, $item.Lines) -WarningAction Continue
+}
+
+# Only dependency violations affect strict mode. Advisories never enter $violations.
 if ($FailOnViolation -and $violations.Count -gt 0) { exit 1 }
 exit 0
