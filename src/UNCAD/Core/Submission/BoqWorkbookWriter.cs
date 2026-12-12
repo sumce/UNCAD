@@ -244,20 +244,19 @@ namespace UNCAD.Core.Submission
             IWorkbook workbook = null;
             IDisposable updateLock = null;
             bool replacementApplied = false;
+            bool keepVerificationBackup = false;
             byte[] writtenFingerprint = null;
             try
             {
                 updateLock = FileUpdateLock.Acquire(fullPath,
                     "BOQ 正在被另一个 UNCAD 用户更新，请稍后重试。");
-                // Keep an independent rollback copy until the post-write readback has
-                // succeeded. Replace() removes its own transient backup immediately.
+                // Retain the actual displaced file until post-write readback succeeds.
+                // Unlike a pre-read copy, it reveals an external rename at publication.
                 existedBeforeWrite = File.Exists(fullPath);
                 originalFingerprint = existedBeforeWrite ? ComputeFingerprint(fullPath) : null;
                 verificationBackup = existedBeforeWrite
                     ? fullPath + ".uncad-verify-" + Guid.NewGuid().ToString("N") + ".bak"
                     : null;
-                if (existedBeforeWrite)
-                    File.Copy(fullPath, verificationBackup, false);
                 workbook = Load(fullPath, templatePath);
                 // D-057：清单标题三行按 U1SET 模板重写（留空的行用模板 xlsx/文件里现有的文字）。
                 ApplyTitles(workbook, titles, machineIds[0], DateTime.Now,
@@ -330,10 +329,12 @@ namespace UNCAD.Core.Submission
                     throw new BoqExternalModificationException(
                         "BOQ 文件在写入期间被其他程序创建，未覆盖该文件。");
                 }
-                Replace(fullPath, temporary, originalFingerprint);
-                temporary = null;
+                // Fingerprint our staged bytes, never adopt an external edit made immediately
+                // after publication as our own write (including at batch handoff).
+                writtenFingerprint = ComputeFingerprint(temporary);
+                Replace(fullPath, temporary, originalFingerprint, verificationBackup);
                 replacementApplied = true;
-                writtenFingerprint = ComputeFingerprint(fullPath);
+                temporary = null;
                 progress?.MarkReplaced(writtenFingerprint);
                 afterReplace?.Invoke();
                 // 写后回读硬对账:逐设备列核对非零工程量与内存聚合一致,
@@ -346,6 +347,18 @@ namespace UNCAD.Core.Submission
             }
             catch (Exception error)
             {
+                if (!replacementApplied)
+                {
+                    // ReplaceFile can fail after moving a file. Do not erase any backup
+                    // left by the OS, including a displaced external revision.
+                    if (verificationBackup != null && File.Exists(verificationBackup))
+                    {
+                        keepVerificationBackup = true;
+                        throw new BoqExternalModificationException(
+                            "BOQ 替换未正常完成，已保留备份，请核对目标文件：" + verificationBackup, error);
+                    }
+                    throw;
+                }
                 if (replacementApplied)
                 {
                     try
@@ -360,7 +373,17 @@ namespace UNCAD.Core.Submission
                             if (!File.Exists(verificationBackup))
                                 throw new FileNotFoundException(
                                     "BOQ 写后校验失败且恢复备份已丢失。", verificationBackup);
-                            File.Copy(verificationBackup, fullPath, true);
+                            // Restore from a staged copy; never truncate the published file
+                            // in place. Keep the original backup until recovery succeeds.
+                            string restore = fullPath + ".uncad-restore-" + Guid.NewGuid().ToString("N") + ".tmp";
+                            string displaced = restore + ".bak";
+                            try
+                            {
+                                File.Copy(verificationBackup, restore, false);
+                                Replace(fullPath, restore, writtenFingerprint, displaced);
+                                FileCleanup.TryDelete(displaced);
+                            }
+                            finally { FileCleanup.TryDelete(restore); }
                         }
                         else if (!existedBeforeWrite && File.Exists(fullPath))
                             File.Delete(fullPath);
@@ -368,27 +391,35 @@ namespace UNCAD.Core.Submission
                     }
                     catch (BoqExternalModificationException conflict)
                     {
+                        keepVerificationBackup = true;
                         throw new BoqExternalModificationException(
-                            "BOQ 写后校验失败，且文件已被外部修改；已保留外部最新版。",
-                            new AggregateException(error, conflict));
+                            "BOQ 写后校验失败，且文件已被外部修改；已保留外部最新版。"
+                            + (verificationBackup == null ? "" : " 原版备份：" + verificationBackup)
+                            + " " + conflict.Message, new AggregateException(error, conflict));
                     }
                     catch (Exception restoreError)
                     {
+                        keepVerificationBackup = true;
                         throw new AggregateException(
-                            "BOQ 写入校验失败且原文件恢复失败。", error, restoreError);
+                            "BOQ 写入校验失败且原文件恢复失败。"
+                            + (verificationBackup == null ? "" : " 原版备份：" + verificationBackup),
+                            error, restoreError);
                     }
                 }
                 throw;
             }
             finally
             {
-                workbook?.Close();
-                if (updateLock != null)
+                try { workbook?.Close(); }
+                finally
                 {
-                    updateLock.Dispose();
+                    try
+                    {
+                        FileCleanup.TryDelete(temporary);
+                        if (!keepVerificationBackup) FileCleanup.TryDelete(verificationBackup);
+                    }
+                    finally { updateLock?.Dispose(); }
                 }
-                FileCleanup.TryDelete(temporary);
-                FileCleanup.TryDelete(verificationBackup);
             }
         }
 
@@ -658,36 +689,54 @@ namespace UNCAD.Core.Submission
             return true;
         }
 
-        private static void Replace(string target, string temporary,
-            byte[] expectedFingerprint)
+        // Exposed internally for deterministic file-level regression tests.
+        internal static void Replace(string target, string temporary,
+            byte[] expectedFingerprint, string backup)
         {
             if (expectedFingerprint == null)
             {
-                if (File.Exists(target))
+                // No File.Exists -> overwrite branch: File.Move on .NET Framework
+                // fails if another program creates the destination before the move.
+                try { AtomicFileWriter.PublishNew(target, temporary); }
+                catch (IOException ex) when (File.Exists(target))
+                {
                     throw new BoqExternalModificationException(
-                        "BOQ 文件在替换期间被其他程序创建，未覆盖该文件。");
-                AtomicFileWriter.Replace(target, temporary);
+                        "BOQ 文件在替换期间被其他程序创建，未覆盖该文件。", ex);
+                }
                 return;
             }
 
             if (!File.Exists(target))
                 throw new BoqExternalModificationException(
                     "BOQ 文件在替换期间被删除，未覆盖原文件。");
-            if (!SameFingerprint(expectedFingerprint, ComputeFingerprint(target)))
-                throw new BoqExternalModificationException(
-                    "BOQ 文件在替换期间发生外部修改，未覆盖最新内容。");
 
-            AtomicFileWriter.Replace(target, temporary,
-                () => throw new BoqExternalModificationException(
-                    "BOQ 文件在替换期间被删除，未覆盖原文件。"),
-                () =>
-                {
-                    if (!File.Exists(target)
-                        || !SameFingerprint(expectedFingerprint,
-                            ComputeFingerprint(target)))
-                        throw new BoqExternalModificationException(
-                            "BOQ 文件在替换期间发生外部修改，未覆盖最新内容。");
-                });
+            // Deny in-place writes from other processes from final fingerprint check
+            // through ReplaceFile. Delete sharing is needed for Windows atomic replace;
+            // an uncooperative rename can still race, so check the actual displaced file.
+            using (var guard = new FileStream(target, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete))
+            using (SHA256 sha = SHA256.Create())
+            {
+                if (!SameFingerprint(expectedFingerprint, sha.ComputeHash(guard)))
+                    throw new BoqExternalModificationException(
+                        "BOQ 文件在替换期间发生外部修改，未覆盖最新内容。");
+                AtomicFileWriter.ReplaceExisting(target, temporary, backup);
+            }
+
+            try
+            {
+                if (SameFingerprint(expectedFingerprint, ComputeFingerprint(backup))) return;
+            }
+            catch (Exception ex)
+            {
+                throw new BoqExternalModificationException(
+                    "BOQ 无法核实实际被替换的版本，已保留备份，请核对：" + backup, ex);
+            }
+            // No atomic compare-and-swap by content exists for non-cooperating writers.
+            // Retain the displaced external version instead of silently deleting it or
+            // performing a second unchecked overwrite during automatic rollback.
+            throw new BoqExternalModificationException(
+                "BOQ 替换时发生外部修改，实际被替换版本已保留，请核对恢复：" + backup);
         }
 
     }

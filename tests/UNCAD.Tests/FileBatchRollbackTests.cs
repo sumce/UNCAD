@@ -280,6 +280,29 @@ namespace UNCAD.Tests
             finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
         }
 
+        [Fact]
+        public void Constructor_BackupFailureReleasesTheUnregisteredEntryLock()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad_batch_backup_fail_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, "target.txt");
+            File.WriteAllText(target, "original");
+            try
+            {
+                using (new FileStream(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    Assert.ThrowsAny<IOException>(() => new FileBatchRollback(new[] { target }));
+
+                // A same-thread Acquire is re-entrant and would hide a leaked lease.
+                // Opening the physical sidecar exclusively verifies the OS lock is gone.
+                Assert.False(File.Exists(target + ".uncad.lock"));
+                Assert.Empty(Directory.GetFiles(folder, "*.uncad-batch-*.bak"));
+                using (var batch = new FileBatchRollback(new[] { target }))
+                    batch.Complete();
+                Assert.Equal("original", File.ReadAllText(target));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
         private static byte[] Fingerprint(string path)
         {
             using (var stream = File.OpenRead(path))

@@ -220,14 +220,25 @@ namespace UNCAD.Infra
                 UpdateLock = FileUpdateLock.Acquire(fullPath),
                 Existed = File.Exists(fullPath)
             };
-            if (entry.Existed)
+            try
             {
-                entry.Backup = fullPath + ".uncad-batch-"
-                    + Guid.NewGuid().ToString("N") + ".bak";
-                File.Copy(fullPath, entry.Backup, false);
-                entry.InitialFingerprint = ComputeFingerprint(entry.Backup);
+                if (entry.Existed)
+                {
+                    entry.Backup = fullPath + ".uncad-batch-"
+                        + Guid.NewGuid().ToString("N") + ".bak";
+                    File.Copy(fullPath, entry.Backup, false);
+                    entry.InitialFingerprint = ComputeFingerprint(entry.Backup);
+                }
+                return entry;
             }
-            return entry;
+            catch
+            {
+                // The caller has not added this entry yet; its outer cleanup cannot
+                // release this lease or remove a partially copied snapshot.
+                try { FileCleanup.TryDelete(entry.Backup); }
+                finally { entry.UpdateLock.Dispose(); }
+                throw;
+            }
         }
 
         private Entry TryFind(string path)

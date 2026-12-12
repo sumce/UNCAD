@@ -81,6 +81,40 @@ namespace UNCAD.Tests
             finally { Directory.Delete(folder, true); }
         }
 
+        [Fact]
+        public void PublishNew_NeverOverwritesAnExistingDestination()
+        {
+            string folder = NewFolder();
+            try
+            {
+                string target = Path.Combine(folder, "target.txt");
+                string temporary = Path.Combine(folder, "candidate.txt");
+                File.WriteAllText(temporary, "our staged output");
+                File.WriteAllText(target, "external");
+                Assert.ThrowsAny<IOException>(() => AtomicFileWriter.PublishNew(target, temporary));
+                Assert.Equal("external", File.ReadAllText(target));
+                Assert.Equal("our staged output", File.ReadAllText(temporary));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Fact]
+        public void ReplaceExisting_DoesNotCreateMissingDestination()
+        {
+            string folder = NewFolder();
+            try
+            {
+                string target = Path.Combine(folder, "target.txt");
+                string temporary = Path.Combine(folder, "candidate.txt");
+                string backup = Path.Combine(folder, "backup.txt");
+                File.WriteAllText(temporary, "new");
+                Assert.ThrowsAny<IOException>(() => AtomicFileWriter.ReplaceExisting(target, temporary, backup));
+                Assert.False(File.Exists(target));
+                Assert.Equal("new", File.ReadAllText(temporary));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
         private static string NewFolder()
         {
             string path = Path.Combine(Path.GetTempPath(),

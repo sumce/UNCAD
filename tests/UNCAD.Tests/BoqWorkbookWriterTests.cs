@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using NPOI.SS.UserModel;
 using NPOI.XSSF.UserModel;
 using UNCAD.Core.Submission;
@@ -624,6 +625,85 @@ namespace UNCAD.Tests
                 Assert.Equal("external", ReadNote(target));
             }
             finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+
+        [Fact]
+        public void Publish_FirstCreationConflictPreservesBothFiles()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad_boq_publish_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string target = Path.Combine(root, "target.xlsx");
+                string stage = Path.Combine(root, "stage.tmp");
+                File.WriteAllText(target, "external");
+                File.WriteAllText(stage, "candidate");
+                Assert.Throws<BoqExternalModificationException>(() =>
+                    BoqWorkbookWriter.Replace(target, stage, null, null));
+                Assert.Equal("external", File.ReadAllText(target));
+                Assert.Equal("candidate", File.ReadAllText(stage));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Fact]
+        public void Publish_ExistingTargetRetainsActualDisplacedVersion()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad_boq_publish_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string target = Path.Combine(root, "target.xlsx");
+                string stage = Path.Combine(root, "stage.tmp");
+                string backup = Path.Combine(root, "original.bak");
+                File.WriteAllText(target, "original");
+                File.WriteAllText(stage, "candidate");
+                byte[] original;
+                using (SHA256 sha = SHA256.Create()) original = sha.ComputeHash(File.ReadAllBytes(target));
+
+                BoqWorkbookWriter.Replace(target, stage, original, backup);
+                Assert.Equal("candidate", File.ReadAllText(target));
+                Assert.Equal("original", File.ReadAllText(backup));
+                Assert.False(File.Exists(stage));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Fact]
+        public void WriteTracked_RecoveryBlockedRetainsOriginalBackup()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad_boq_recovery_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            string template = Path.Combine(root, "template.xlsx");
+            string target = Path.Combine(root, "target.xlsx");
+            FileStream held = null;
+            try
+            {
+                CreateWorkbook(template, 0d);
+                CreateWorkbook(target, 7d);
+                var progress = new BoqWorkbookWriteProgress();
+                Assert.Throws<AggregateException>(() => BoqWorkbookWriter.WriteTracked(
+                    target, template, Records("12"), false, progress, afterReplace: () =>
+                    {
+                        held = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        throw new InvalidOperationException("模拟写后校验失败");
+                    }));
+                held.Dispose();
+                held = null;
+                string backup = Assert.Single(Directory.GetFiles(root, "*.uncad-verify-*.bak"));
+                Assert.Equal(7d, ReadQuantity(backup));
+                Assert.Equal(12d, ReadQuantity(target));
+                Assert.Equal(BoqWorkbookWriteState.Replaced, progress.State);
+                byte[] published;
+                using (SHA256 sha = SHA256.Create()) published = sha.ComputeHash(File.ReadAllBytes(target));
+                Assert.Equal(published, progress.WrittenFingerprint);
+                Assert.False(File.Exists(target + ".uncad.lock"));
+            }
+            finally
+            {
+                held?.Dispose();
+                Directory.Delete(root, true);
+            }
         }
 
         private static List<SubmissionRecord> Records(string quantity)
