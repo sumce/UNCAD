@@ -5,7 +5,18 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.9.0` (2026-12-08; passed full
+- Current local source version: `3.9.0` (patch `3.9.0.1`, 2026-12-12; passed
+  full `release.ps1 -NoRestore` gates — Release tests 2,070/2,070,
+  `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
+  packaged locally as `artifacts/Pro/UNCAD-Pro-v3.9.0.1.zip` (10,450,879 bytes,
+  SHA-256
+  `B55D2CFCBAC53B52127753092FB937BC4834113DCDE20A218FD6C1ECE6AA8FD2`): the
+  Issue #1 audit patch — U1PDF publishes through a validated temporary PDF so a
+  failed re-export keeps the previous file, lossy/truncated names get a stable
+  identity suffix, BOQ/DWG/PDF share one path validator, skipped U1PDF frames
+  stay in the result window, and BOQ publication/batch rollback no longer
+  overwrite external revisions (BUG-002/003/004/005/007). Earlier `3.9.0.0`
+  (2026-12-08; passed full
   `release.ps1 -NoRestore` gates — Release tests 2,039/2,039,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
   packaged locally as `artifacts/Pro/UNCAD-Pro-v3.9.0.0.zip` (10,449,337 bytes,
