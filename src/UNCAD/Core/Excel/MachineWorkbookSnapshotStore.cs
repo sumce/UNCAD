@@ -354,8 +354,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 string placeholders = string.Join(",", batch.Select(_ => "?"));
                 using (WindowsSqliteStatement statement = connection.Prepare(
                     "SELECT " + SelectColumns + " FROM machine_rows WHERE source_key = ? "
-                    + "AND machine_id COLLATE NOCASE IN (" + placeholders
-                    + ") ORDER BY source_row"))
+                    + "AND machine_id COLLATE NOCASE IN (" + placeholders + ")"))
                 {
                     statement.Bind(1, key);
                     for (int index = 0; index < batch.Count; index++)
