@@ -233,7 +233,7 @@ namespace UNCAD.Tests
         {
             string source = Read("src", "UNCAD", "Features", "PdfExport",
                 "PdfExportFeature.cs");
-            Assert.Contains("GetInvalidFileNameChars", source, StringComparison.Ordinal);
+            Assert.Contains("OutputLayout.ValidateMachineId", source, StringComparison.Ordinal);
             Assert.Contains("CreateDirectory", source, StringComparison.Ordinal);
 
             // 失败清理必须在会话释放之后（此前在 using 内 return，引擎仍持有

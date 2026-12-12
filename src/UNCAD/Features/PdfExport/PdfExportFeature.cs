@@ -75,14 +75,11 @@ namespace UNCAD.Features.PdfExport
             List<PdfExportTarget> targets;
             Dictionary<string, FrameRegionGroup> regionsByHandle;
             if (!TryResolveTargets(ctx, regions.Groups, out targets, out regionsByHandle,
-                out List<string> resolveProblems, out string resolveError))
+                out string resolveError))
             {
                 ctx.Write("\n[U1PDF] " + resolveError);
                 return;
             }
-            foreach (string problem in resolveProblems)
-                ctx.Write("\n[U1PDF] 已跳过：" + problem);
-
             // 输出目录：统一走 OutputLayout（<root>\<机台>\），不再使用 %TEMP%。
             if (!TryPrepareOutputDirectory(
                 () => Settings.Get(ConfigKeys.SubmitFolder, ""),
@@ -93,65 +90,21 @@ namespace UNCAD.Features.PdfExport
                 return;
             }
 
-            // 预先分配每份 PDF 的文件名与最终路径：同批同名冲突加 -2/-3，
-            // 这样出图前就能做"文件被占用"预检，也不会让后出的图覆盖前一份。
-            // 3.2.0.6（审计修复）两处：
-            // ① 逐机台创建 <root>\<机台>\ 目录——全链此前只建根目录（本文件下方
-            //   注释却声称"每份 PDF 的目录在分配路径时按机台创建"），首跑新机台
-            //   （从未出过 BOQ/DWG、无人替它建目录）时 HDI 打印驱动写文件失败，
-            //   该份出图必败。BOQ/DWG 侧一直各自建目录，唯 PDF 漏建。
-            // ② 机台ID先过文件名合法性——目录部分此前原样进路径：含 "/" 会被当
-            //   分隔符静默产生嵌套目录（D-042"BOQ/DWG/PDF 同夹"被击穿），含 ":"
-            //   等字符则写盘抛系统级异常。非法即点名跳过该份（与"一份失败只跳
-            //   一份"的协程语义一致），与 BOQ/DWG 的 ValidatePathPart 口径对齐。
-            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var pathProblems = new List<string>();
-            var printable = new List<PdfExportTarget>();
-            foreach (PdfExportTarget target in targets)
-            {
-                if ((target.MachineId ?? "").IndexOfAny(
-                        System.IO.Path.GetInvalidFileNameChars()) >= 0)
-                {
-                    pathProblems.Add("机台 " + target.MachineId
-                        + "：机台ID含非法文件名字符，不能作为输出文件夹名。");
-                    continue;
-                }
-                // D-057：机台内有同名回路（上游编号不同）时文件名带上上游编号——
-                // 旧版靠 -2/-3 后缀按选择顺序区分，只重出其中一条会顶掉另一条的 PDF。
-                string fileName = PdfExportNaming.AllocateFileName(target.MachineId,
-                    target.CircuitName, usedNames, target.UpstreamId);
-                target.FilePath = OutputLayout.ComposePdfPath(root, target.MachineId,
-                    fileName);
-                try
-                {
-                    System.IO.Directory.CreateDirectory(
-                        System.IO.Path.GetDirectoryName(target.FilePath));
-                }
-                catch (System.Exception ex)
-                {
-                    pathProblems.Add("机台 " + target.MachineId
-                        + "：无法创建输出目录（" + ex.Message + "）。");
-                    continue;
-                }
-                printable.Add(target);
-            }
-            foreach (string problem in pathProblems)
-                ctx.Write("\n[U1PDF] 已跳过：" + problem);
-            if (printable.Count == 0)
-            {
-                ctx.Write("\n[U1PDF] 没有可出图的目标，未生成 PDF。");
-                return;
-            }
-            targets = printable;
+            // 逐框预检保留原目标及顺序；不可打印的目标仍进入最终结果统计。
+            PrepareTargetPaths(root, targets);
+            foreach (PdfExportTarget target in targets.Where(target => target.Skipped))
+                ctx.Write("\n[U1PDF] 已跳过：图框 " + target.FrameHandle + "：" + target.LastError);
             try
             {
-                OutputLayout.ValidateNotLocked(targets.Select(target => target.FilePath));
+                OutputLayout.ValidateNotLocked(targets.Where(target => !target.Skipped)
+                    .Select(target => target.FilePath));
             }
             catch (System.Exception ex)
             {
                 ctx.Write("\n[U1PDF] PDF 输出文件被占用或被锁定，已中止（未出图）：");
                 ctx.Write("\n[U1PDF]   " + ex.Message);
-                return;
+                foreach (PdfExportTarget target in targets.Where(target => !target.Skipped))
+                    target.MarkSkipped("整批出图已中止：" + ex.Message);
             }
 
             // 渲染在主线程同步逐份执行；进度在进度窗（命令行不再逐份刷屏），
@@ -197,6 +150,28 @@ namespace UNCAD.Features.PdfExport
             UNCAD.UI.ModalWindowHost.Show(resultWindow);
         }
 
+        // 路径计算、目录创建均在逐框异常边界内；不丢弃失败目标。
+        internal static void PrepareTargetPaths(string root, IReadOnlyList<PdfExportTarget> targets)
+        {
+            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (PdfExportTarget target in targets)
+            {
+                if (target.Skipped) continue;
+                try
+                {
+                    OutputLayout.ValidateMachineId(target.MachineId);
+                    string fileName = PdfExportNaming.AllocateFileName(target.MachineId,
+                        target.CircuitName, usedNames, target.UpstreamId);
+                    target.FilePath = OutputLayout.ComposePdfPath(root, target.MachineId, fileName);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target.FilePath));
+                }
+                catch (System.Exception ex)
+                {
+                    target.MarkSkipped("无法准备输出路径：" + ex.Message);
+                }
+            }
+        }
+
         /// <summary>
         /// 解析 PDF 输出根目录（D-042），空根时默认
         /// &lt;我的文档&gt;\UNCAD输出 并写回 UNC_SUBMIT_FOLDER。失败返回中文原因。
@@ -238,11 +213,10 @@ namespace UNCAD.Features.PdfExport
             IReadOnlyList<FrameRegionGroup> regions,
             out List<PdfExportTarget> targets,
             out Dictionary<string, FrameRegionGroup> regionsByHandle,
-            out List<string> problems, out string error)
+            out string error)
         {
             targets = new List<PdfExportTarget>();
             regionsByHandle = new Dictionary<string, FrameRegionGroup>(StringComparer.OrdinalIgnoreCase);
-            problems = new List<string>();
             error = "";
 
             FillRuntimeOptions options = FillSettings.Current();
@@ -275,7 +249,9 @@ namespace UNCAD.Features.PdfExport
                         definitions, out string machineId, out string circuitName,
                         out string upstreamId, out string frameError))
                     {
-                        problems.Add("图框 " + region.Handle + "：" + frameError);
+                        var skipped = new PdfExportTarget { FrameHandle = region.Handle };
+                        skipped.MarkSkipped(frameError);
+                        targets.Add(skipped);
                         continue;
                     }
                     targets.Add(new PdfExportTarget
@@ -291,12 +267,6 @@ namespace UNCAD.Features.PdfExport
                 transaction.Commit();
             }
 
-            if (targets.Count == 0)
-            {
-                error = "所有图框都无法识别机台/回路，未生成 PDF"
-                    + (problems.Count == 0 ? "。" : "：" + string.Join("；", problems));
-                return false;
-            }
             return true;
         }
     }

@@ -22,6 +22,7 @@
         <DataGrid x:Name="RowsGrid"
                   Style="{DynamicResource UncadDataGrid}" IsReadOnly="True">
             <DataGrid.Columns>
+                <DataGridTextColumn Header="图框句柄" Binding="{Binding FrameHandle}" Width="85" />
                 <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="110" />
                 <DataGridTextColumn Header="回路" Binding="{Binding CircuitName}" Width="150" />
                 <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="90">

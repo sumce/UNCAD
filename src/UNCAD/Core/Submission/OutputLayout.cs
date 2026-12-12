@@ -50,12 +50,48 @@ namespace UNCAD.Core.Submission
         /// <summary>机台输出目录 &lt;root&gt;\&lt;机台&gt;（BOQ/DWG/PDF 共用同一个机台文件夹）。</summary>
         internal static string ResolveMachineDirectory(string root, string machineId)
         {
+            string machine = ValidateMachineId(machineId);
+            return CombineChild(NormalizeRoot(root), machine);
+        }
+
+        internal static string ValidateMachineId(string machineId)
+        {
             string machine = (machineId ?? "").Trim();
             if (machine.Length == 0)
                 throw new ArgumentException("机台ID不能为空。", nameof(machineId));
-            string directory = Path.GetFullPath(
-                string.IsNullOrWhiteSpace(root) ? DefaultRootDirectory() : root.Trim());
-            return Path.Combine(directory, machine);
+            ValidatePathPart(machine, "机台ID");
+            return machine;
+        }
+
+        private static void ValidatePathPart(string value, string label)
+        {
+            if (value == "." || value == ".." || value.EndsWith(".", StringComparison.Ordinal)
+                || value.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+                || Path.IsPathRooted(value))
+                throw new InvalidDataException(label + "不能作为文件夹或文件名：" + value);
+
+            // Windows 保留设备名即使附带扩展名也不是普通文件/目录。
+            string stem = value.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+            if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL"
+                || stem == "CONIN$" || stem == "CONOUT$"
+                || (stem.Length == 4
+                    && (stem.StartsWith("COM", StringComparison.Ordinal)
+                        || stem.StartsWith("LPT", StringComparison.Ordinal))
+                    && "123456789¹²³".IndexOf(stem[3]) >= 0))
+                throw new InvalidDataException(label + "是 Windows 保留设备名称：" + value);
+        }
+
+        // 词法边界校验；不将已存在的 junction / symlink 当作普通路径穿越输入处理。
+        private static string CombineChild(string directory, string name)
+        {
+            string parent = Path.GetFullPath(directory);
+            string prefix = parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            string full = Path.GetFullPath(Path.Combine(parent, name));
+            if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(full, prefix + name, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("输出路径不在预期目录内：" + name);
+            return full;
         }
 
         /// <summary>BOQ 目标文件：&lt;root&gt;\&lt;机台&gt;\[BOQ]&lt;机台&gt;.xlsx（与 BoqWorkbookWriter 同一套命名）。</summary>
@@ -76,7 +112,8 @@ namespace UNCAD.Core.Submission
             string name = (fileName ?? "").Trim();
             if (name.Length == 0)
                 throw new ArgumentException("PDF 文件名不能为空。", nameof(fileName));
-            return Path.Combine(ResolveMachineDirectory(root, machineId), name);
+            ValidatePathPart(name, "PDF 文件名");
+            return CombineChild(ResolveMachineDirectory(root, machineId), name);
         }
 
         /// <summary>

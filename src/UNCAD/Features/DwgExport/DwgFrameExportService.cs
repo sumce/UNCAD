@@ -65,7 +65,7 @@ namespace UNCAD.Features.DwgExport
                 SubmissionRecord record = FrameIdentityReader.Read(ctx, transaction, group, definitions);
                 string machineId = (record.MachineId ?? "").Trim();
                 string deviceName = (record.DeviceName ?? "").Trim();
-                ValidatePathPart(machineId, "机台ID");
+                OutputLayout.ValidateMachineId(machineId);
                 if (deviceName.Length == 0)
                     throw new InvalidDataException("第 " + index + " 个图框缺少设备名称。");
                 frames.Add(new DwgExportFrame(group, machineId, deviceName,
@@ -176,13 +176,6 @@ namespace UNCAD.Features.DwgExport
             if (!string.Equals(configured, folder, StringComparison.OrdinalIgnoreCase))
                 Settings.Set(ConfigKeys.SubmitFolder, folder);
             return folder;
-        }
-
-        private static void ValidatePathPart(string value, string label)
-        {
-            if (string.IsNullOrWhiteSpace(value) || value == "." || value == ".."
-                || value.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-                throw new InvalidDataException(label + "包含非法文件名字符：" + value);
         }
 
         internal static void WriteMachine(Database sourceDatabase, string target,

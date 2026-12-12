@@ -98,11 +98,7 @@ namespace UNCAD.Core.Submission
 
         public static string BuildFileName(string machineId)
         {
-            string value = (machineId ?? "").Trim();
-            if (value.Length == 0) throw new ArgumentException("机台ID不能为空。", nameof(machineId));
-            if (value.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-                || value == "." || value == ".." || value.EndsWith(".", StringComparison.Ordinal))
-                throw new InvalidDataException("机台ID不能作为文件夹或文件名：" + value);
+            string value = OutputLayout.ValidateMachineId(machineId);
             return OutputPrefix + value + ".xlsx";
         }
 
@@ -122,7 +118,7 @@ namespace UNCAD.Core.Submission
             if (string.IsNullOrWhiteSpace(outputRoot))
                 throw new ArgumentException("BOQ 输出文件夹不能为空。", nameof(outputRoot));
             string fileName = BuildFileName(machineId);
-            string machineFolder = Path.Combine(Path.GetFullPath(outputRoot), (machineId ?? "").Trim());
+            string machineFolder = OutputLayout.ResolveMachineDirectory(outputRoot, machineId);
             return Path.Combine(machineFolder, fileName);
         }
 
