@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using NPOI.XSSF.UserModel;
 using UNCAD.Core.Excel;
 using Xunit;
@@ -8,6 +9,41 @@ namespace UNCAD.Tests
 {
     public class FillWorkbookSnapshotTests
     {
+        [Fact]
+        public void CachedRows_KeepReferenceLengthAndRejectMixedGeneration()
+        {
+            string root = TempDirectory("snapshot_generation");
+            string source = Path.Combine(root, "machine.xlsx");
+            var store = new MachineWorkbookSnapshotStore(Path.Combine(root, "machine.db"));
+            try
+            {
+                store.RefreshRows(source, new[]
+                {
+                    new MachineRow { MachineId = "M1", CircuitName = "C1", CableLength = "32.5m" },
+                    new MachineRow { MachineId = "M2", CircuitName = "C2", CableLength = "20" }
+                }, "v1");
+                FillWorkbookSnapshot old = FillWorkbookSnapshot.Load(source, store);
+                MachineRow first = Assert.Single(old.FindRows("M1"));
+                Assert.Equal("32.5m", first.CableLength);
+                first.CableLength = "mutated";
+                Assert.Equal("32.5m", Assert.Single(old.FindRows("M 1")).CableLength);
+                store.RefreshRows(source, new[]
+                {
+                    new MachineRow { MachineId = "M1", CircuitName = "C1", CableLength = "40" },
+                    new MachineRow { MachineId = "M2", CircuitName = "C2", CableLength = "50" }
+                }, "v2");
+                Assert.Equal("32.5m", Assert.Single(old.FindRows("M1")).CableLength);
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => old.FindRows("M2"));
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => old.ValidateCurrent());
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() =>
+                    old.CaptureRowsForMachines(new[] { "M1" }));
+                FillWorkbookSnapshot current = FillWorkbookSnapshot.Load(source, store);
+                Assert.Equal(new[] { "40", "50" }, current.CaptureRowsForMachines(
+                    new[] { "M1", "M2" }).Select(row => row.CableLength));
+            }
+            finally { DeleteDirectory(root); }
+        }
+
         [Fact]
         public void Load_UsesExplicitRefreshAndIgnoresLaterSourceChanges()
         {

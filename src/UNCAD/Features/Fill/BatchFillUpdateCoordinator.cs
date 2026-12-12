@@ -437,6 +437,8 @@ namespace UNCAD.Features.Fill
                 return;
             }
 
+            List<MachineRow> pinnedWorkbookRows = workbook.CaptureRowsForMachines(
+                plans.Select(plan => plan.Machine.MachineId));
             AutomaticSubmissionWriteResult automaticExcel = null;
             var machineStats = new Dictionary<string, BatchUpdateMachineRow>(
                 UNCAD.Core.Text.IdentityTextNormalizer.Comparer);
@@ -669,7 +671,7 @@ namespace UNCAD.Features.Fill
                 {
                     automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
                         automaticExcelPath, boqPlans.Select(plan => plan.Selection.SourceIds),
-                        outputBatch);
+                        outputBatch, pinnedWorkbookRows);
                     readTransaction.Commit();
                 }
                 // 读清单表会触发 AutoCAD 懒重算，提交后必须再按固定行高回写一次。

@@ -6,6 +6,7 @@ using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Cad;
 using UNCAD.Cad.Frame;
 using UNCAD.Core.Fill;
+using UNCAD.Core.Excel;
 using UNCAD.Core.Submission;
 using UNCAD.Core.Text;
 using UNCAD.Infra;
@@ -112,9 +113,11 @@ namespace UNCAD.Features.Submit
             => WriteCore(ctx, transaction, filePath, sourceGroups, null, false, true);
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, Transaction transaction,
-            string filePath, IEnumerable<ObjectId[]> sourceGroups, FileBatchRollback batch)
+            string filePath, IEnumerable<ObjectId[]> sourceGroups, FileBatchRollback batch,
+            List<MachineRow> pinnedWorkbookRows = null)
             // Batch U1U follows the same post-edit contract as single-frame U1U.
-            => WriteCore(ctx, transaction, filePath, sourceGroups, batch, false, true);
+            => WriteCore(ctx, transaction, filePath, sourceGroups, batch, false, true,
+                pinnedWorkbookRows);
 
         public static IReadOnlyList<string> TargetPaths(string outputRoot,
             IEnumerable<string> machineIds)
@@ -181,7 +184,7 @@ namespace UNCAD.Features.Submit
         private static AutomaticSubmissionWriteResult WriteCore(CadContext ctx,
             Transaction transaction, string filePath, IEnumerable<ObjectId[]> sourceGroups,
             FileBatchRollback externalBatch, bool inferLegacySocketPanels,
-            bool allowEmptyMaterials = false)
+            bool allowEmptyMaterials = false, List<MachineRow> pinnedWorkbookRows = null)
         {
             if (ctx == null) throw new ArgumentNullException(nameof(ctx));
             if (string.IsNullOrWhiteSpace(filePath))
@@ -195,7 +198,7 @@ namespace UNCAD.Features.Submit
 
             // D-057：同机台同名回路（上游编号不同）在清单里各占一列/DATA 各占一行。
             // 列名按台账判定是否重名，带“（上游 X）”后缀；快照不可用时退回旧口径。
-            List<UNCAD.Core.Excel.MachineRow> workbookRows = LoadRowsForDeviceLabels(
+            List<UNCAD.Core.Excel.MachineRow> workbookRows = pinnedWorkbookRows ?? LoadRowsForDeviceLabels(
                 records.Select(record => record.MachineId));
             BoqDeviceLabels.Apply(records, workbookRows);
             ApplyReferenceCableLengths(records, workbookRows);
