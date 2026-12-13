@@ -706,6 +706,59 @@ namespace UNCAD.Tests
             }
         }
 
+        [Theory]
+        [InlineData("设备")]
+        [InlineData("设 备")]
+        public void Write_DistinctCircuitKeysWithCollidingLabels_PreservesExistingWorkbook(string secondLabel)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad_boq_collision_"
+                + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string target = Path.Combine(root, "existing.xlsx");
+                CreateWorkbook(target, 42);
+                byte[] before = File.ReadAllBytes(target);
+                List<SubmissionRecord> records = Records("100");
+                records[0].CircuitKey = "circuit-a";
+                SubmissionRecord second = Records("200")[0];
+                second.CircuitKey = "circuit-b";
+                second.DeviceLabel = secondLabel;
+                records.Add(second);
+
+                var error = Assert.Throws<InvalidDataException>(() =>
+                    BoqWorkbookWriter.Write(target, target, records));
+                Assert.Contains("同一设备列", error.Message);
+                Assert.Equal(before, File.ReadAllBytes(target));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Fact]
+        public void Write_DistinctLabelsThatReuseOneLegacyColumn_PreservesExistingWorkbook()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad_boq_legacy_collision_"
+                + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string target = Path.Combine(root, "existing.xlsx");
+                CreateWorkbook(target, 42);
+                byte[] before = File.ReadAllBytes(target);
+                List<SubmissionRecord> records = Records("100");
+                records[0].CircuitKey = "circuit-a";
+                SubmissionRecord second = Records("200")[0];
+                second.CircuitKey = "circuit-b";
+                second.DeviceLabel = "设备（上游 PP-02）";
+                records.Add(second);
+                var error = Assert.Throws<InvalidDataException>(() =>
+                    BoqWorkbookWriter.Write(target, target, records));
+                Assert.Contains("同一设备列", error.Message);
+                Assert.Equal(before, File.ReadAllBytes(target));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
         private static List<SubmissionRecord> Records(string quantity)
             => new List<SubmissionRecord>
             {

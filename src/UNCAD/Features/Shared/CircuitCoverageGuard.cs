@@ -20,11 +20,23 @@ namespace UNCAD.Features.Shared
 
         internal static bool Ensure(CadContext ctx, string command,
             IEnumerable<CircuitSelection> machineCircuits)
+            => Ensure(ctx, command, machineCircuits, out _);
+
+        // U1S uses the very same generation for coverage and BOQ labels/lengths.
+        // An empty list explicitly pins the existing no-snapshot fallback.
+        internal static bool Ensure(CadContext ctx, string command,
+            IEnumerable<CircuitSelection> machineCircuits, out List<MachineRow> pinnedWorkbookRows)
         {
+            pinnedWorkbookRows = new List<MachineRow>();
+            List<CircuitSelection> selections = (machineCircuits
+                ?? Enumerable.Empty<CircuitSelection>()).ToList();
             FillWorkbookSnapshot workbook = TryLoadSnapshot(ctx, command);
             if (workbook == null) return true;
-            return FillCoverageGate.EnsureCircuitCoverage(ctx, workbook, command,
-                machineCircuits);
+            if (!FillCoverageGate.EnsureCircuitCoverage(ctx, workbook, command,
+                selections)) return false;
+            pinnedWorkbookRows = workbook.CaptureRowsForMachines(
+                selections.Select(selection => selection.MachineId));
+            return true;
         }
 
         internal static List<CircuitCoverageResult> Evaluate(CadContext ctx, string command,

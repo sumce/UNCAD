@@ -49,6 +49,38 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void CaptureRowsForMachines_PinsDataAndRejectsStaleCoverageGeneration()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad_submit_snapshot_"
+                + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string source = Path.Combine(root, "machine.xlsx");
+                var store = new MachineWorkbookSnapshotStore(Path.Combine(root, "machine.db"));
+                store.RefreshRows(source, new[]
+                {
+                    new MachineRow { MachineId = "M1", CircuitName = "C1", CableLength = "100" }
+                }, "generation-a");
+                FillWorkbookSnapshot snapshot = FillWorkbookSnapshot.Load(source, store);
+                Assert.Single(snapshot.FindRows("M1"));
+                List<MachineRow> pinned = snapshot.CaptureRowsForMachines(new[] { "M1" });
+
+                store.RefreshRows(source, new[]
+                {
+                    new MachineRow { MachineId = "M1", CircuitName = "C1", CableLength = "200" }
+                }, "generation-b");
+
+                Assert.Equal("100", Assert.Single(pinned).CableLength);
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() =>
+                    snapshot.CaptureRowsForMachines(new[] { "M1" }));
+                Assert.Equal("200", Assert.Single(FillWorkbookSnapshot.Load(source, store)
+                    .CaptureRowsForMachines(new[] { "M1" })).CableLength);
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Fact]
         public void ReadRowsForMachines_SplitsLargeSelectionsAndPreservesFields()
         {
             string root = Path.Combine(Path.GetTempPath(), "uncad_sqlite_中文_"
