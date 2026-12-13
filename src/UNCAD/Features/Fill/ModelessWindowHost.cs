@@ -1,6 +1,6 @@
 using System.Windows;
 
-namespace UNCAD.Cad
+namespace UNCAD.Features.Fill
 {
     /// <summary>AutoCAD 拥有非模态窗口；不使用 ShowDialog 或嵌套 DispatcherFrame。</summary>
     internal static class ModelessWindowHost
