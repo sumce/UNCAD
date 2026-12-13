@@ -87,6 +87,9 @@
   减少动画设置（0.9 秒）；保留 U1SET 开关、点击/按键跳过、Core Console 禁用、显示器
   像素覆盖与更新日志顺序，仍为原生单路径，不引入浏览器。
 
-验证：本候选的最终 `release.ps1` 全绿结果、测试总数与包大小/SHA-256 在发布前记录到
-`docs/PROJECT_CONTEXT.md`；开屏另需 AutoCAD 2022 真机验收（双屏/DPI/减少动画/点击
-跳过/更新日志顺序）。
+验证（2026-12-14，本机 Windows + AutoCAD 2022）：`release.ps1 -NoRestore` 全绿 —— Release
+测试 2,121/2,121、`UNCAD_PERF_SMOKE`、`UNCAD_MIGRATION_SELFTEST`、`VerifyPackage` 49 个
+包文件 SHA-256 一致；本地包 `artifacts/Pro/UNCAD-Pro-v3.9.0.2.zip`，10,451,783 字节，
+SHA-256 `C9A94D35BB3EB7721B7C0B821BF6196397B2CDCC8A8ADC306F15614590D1AC46`。尚未发布；
+开屏与核心业务仍需 AutoCAD 2022 真机验收（双屏/DPI/减少动画/点击跳过/更新日志顺序，
+U1F/U1U/XSTS/U1PDF 冒烟）。

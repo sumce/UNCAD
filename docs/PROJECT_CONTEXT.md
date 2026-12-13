@@ -5,10 +5,17 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current source version candidate: `3.9.0.2` (cumulative patch: Issue #1/#10 fixes,
-  D-063, build/CI/dependency and version-tooling baseline, Excel/BOQ/result-page
-  fixes and the startup splash refactor; not release-verified).
-- Last locally verified package: `3.9.0` (patch `3.9.0.1`, 2026-12-12; passed
+- Current local source version: `3.9.0` (patch `3.9.0.2`, 2026-12-14; passed full
+  `release.ps1 -NoRestore` gates — Release tests 2,121/2,121,
+  `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` (49 files,
+  all SHA-256 matched) — packaged locally as
+  `artifacts/Pro/UNCAD-Pro-v3.9.0.2.zip` (10,451,783 bytes, SHA-256
+  `C9A94D35BB3EB7721B7C0B821BF6196397B2CDCC8A8ADC306F15614590D1AC46`); not
+  published yet. This cumulative patch contains the Issue #1/#10 fixes, D-063 /
+  D-064, the unified version tooling, build/CI/dependency baseline, the
+  Excel/BOQ/result-page fixes and the startup splash refactor. AutoCAD 2022 live
+  acceptance is the remaining release step.
+- Previous locally verified package: `3.9.0` (patch `3.9.0.1`, 2026-12-12; passed
   full `release.ps1 -NoRestore` gates — Release tests 2,070/2,070,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
   packaged locally as `artifacts/Pro/UNCAD-Pro-v3.9.0.1.zip` (10,450,879 bytes,
