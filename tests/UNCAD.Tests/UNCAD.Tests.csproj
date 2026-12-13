@@ -7,19 +7,12 @@
     <UseWPF>true</UseWPF>
     <!-- AutoCAD 2022 与插件都是 x64-only；AnyCPU 会让测试宿主按 x86 启动，
          加载 AcDbMgd 失败后整个程序集被静默跳过（退出码仍为 0）。 -->
-    <PlatformTarget>x64</PlatformTarget>
-    <LangVersion>13</LangVersion>
     <IsPackable>false</IsPackable>
     <!-- 见 tests.runsettings：本机默认宿主加载不了 x64 AcDbMgd，会让测试被静默跳过。 -->
     <RunSettingsFilePath>$(MSBuildProjectDirectory)\tests.runsettings</RunSettingsFilePath>
     <RootNamespace>UNCAD.Tests</RootNamespace>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>8.0</AnalysisLevel>
-    <AutoCADDir Condition="'$(AutoCADDir)' == ''">D:\Program Files\Autodesk\AutoCAD 2022</AutoCADDir>
-    <!-- 托管 CI 没有 AutoCAD：用 Autodesk 官方 NuGet 包把运行时程序集复制到测试输出。
-         本地仍用 AutoCADDir，保持与发布构建相同的 DLL 版本。 -->
-    <UseAutoCadNuGet Condition="'$(UseAutoCadNuGet)' == ''">false</UseAutoCadNuGet>
-    <AutoCadNuGetVersion Condition="'$(AutoCadNuGetVersion)' == ''">24.1.51000</AutoCadNuGetVersion>
   </PropertyGroup>
 
   <ItemGroup>

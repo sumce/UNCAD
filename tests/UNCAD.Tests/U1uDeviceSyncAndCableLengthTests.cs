@@ -65,6 +65,25 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void ReferenceLookup_RejectsDuplicateIdentityRegardlessOfRowOrder()
+        {
+            var first = new MachineRow { MachineId = "M1", CircuitName = "C1",
+                Fr = "PP-1", CableLength = "20" };
+            var duplicate = new MachineRow { MachineId = "M1", CircuitName = "C1",
+                Fr = "PP-1", CableLength = "40" };
+            var distinct = new MachineRow { MachineId = "M1", CircuitName = "C1",
+                Fr = "PP-2", CableLength = "30" };
+            foreach (MachineRow[] rows in new[] {
+                new[] { first, duplicate, distinct }, new[] { duplicate, first, distinct } })
+            {
+                var lookup = CableLengthReferencePolicy.BuildLookup(rows);
+                Assert.Equal("", lookup.Resolve("M1", "C1", "PP-1"));
+                Assert.Equal("", lookup.Resolve("M1", "C1", ""));
+                Assert.Equal("30", lookup.Resolve("M1", "C1", "PP-2"));
+            }
+        }
+
+        [Fact]
         public void CableLengthReferencePolicy_ThresholdSuppressesSmallDifferencesAndFlagsLargeOnes()
         {
             CableLengthReferenceEvaluation small = CableLengthReferencePolicy.Evaluate("25m", "26.5", 2.0);

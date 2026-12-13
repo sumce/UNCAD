@@ -230,6 +230,19 @@ namespace UNCAD.Core.Submission
                 && !sourceRecords.Any(record => record.Materials != null
                     && record.Materials.Count > 0))
                 throw new InvalidDataException("没有可写入 BOQ 的清单材料。");
+            // D-057: distinct identities must never resolve to the same visible
+            // column, even when the workbook snapshot is missing or ambiguous.
+            var deviceGroups = sourceRecords.GroupBy(BoqDeviceLabels.ColumnKey,
+                StringComparer.OrdinalIgnoreCase).ToList();
+            var labels = new HashSet<string>(IdentityTextNormalizer.Comparer);
+            foreach (var group in deviceGroups)
+            {
+                string label = BoqDeviceLabels.LabelOf(group.First());
+                if (!labels.Add(label))
+                    throw new InvalidDataException("BOQ 不同回路对应同一设备列：" + label
+                        + "。请刷新机台数据并核对回路及上游编号，未写入清单。");
+            }
+
             string fullPath = Path.GetFullPath(targetPath);
             string folder = Path.GetDirectoryName(fullPath);
             Directory.CreateDirectory(folder);
@@ -265,10 +278,8 @@ namespace UNCAD.Core.Submission
                 // D-057：设备列按回路身份分组（有键用键，无键退回回路名）——同机台
                 // 同名回路（上游编号不同）不再并成一列。列名在机台内有重名时
                 // 带“（上游 X）”后缀，由 BoqDeviceLabels 在写入前补到记录上。
-                foreach (IGrouping<string, SubmissionRecord> deviceGroup in sourceRecords
-                    .Where(record => record != null)
-                    .GroupBy(record => BoqDeviceLabels.ColumnKey(record),
-                        StringComparer.OrdinalIgnoreCase))
+                var usedColumns = new HashSet<int>();
+                foreach (IGrouping<string, SubmissionRecord> deviceGroup in deviceGroups)
                 {
                     SubmissionRecord lead = deviceGroup.First();
                     string deviceLabel = BoqDeviceLabels.LabelOf(lead);
@@ -276,9 +287,13 @@ namespace UNCAD.Core.Submission
                         throw new InvalidDataException("BOQ 设备名称不能为空，不能创建设备列。");
                     int deviceColumn = GetOrCreateDeviceColumn(sheet, deviceColumns,
                         deviceLabel, lead.DeviceName.Trim());
+                    // Legacy column migration can also alias two distinct labels.
+                    if (!usedColumns.Add(deviceColumn))
+                        throw new InvalidDataException("BOQ 不同回路对应同一设备列：" + deviceLabel
+                            + "。请核对旧版清单列名，未写入清单。");
                     Dictionary<string, decimal> deviceQuantities = ReadQuantities(
                         deviceGroup, rows, allowEmptyMaterials);
-                    expected[deviceLabel] = deviceQuantities;
+                    expected.Add(deviceLabel, deviceQuantities);
                     // 只清空当前设备列；同一机台其他设备列必须完整保留。
                     foreach (KeyValuePair<string, int> item in rows)
                         SetNumber(GetOrCreateCell(sheet.GetRow(item.Value), deviceColumn), 0m);

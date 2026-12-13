@@ -19,46 +19,54 @@
             <WrapPanel x:Name="BadgeBar" x:FieldModifier="internal" Margin="0,2,0,0" />
         </controls:DialogFrame.HeaderSubContent>
 
-        <DataGrid x:Name="RowsGrid"
-                  Style="{DynamicResource UncadDataGrid}" IsReadOnly="True">
-            <DataGrid.Columns>
-                <DataGridTextColumn Header="图框句柄" Binding="{Binding FrameHandle}" Width="85" />
-                <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="110" />
-                <DataGridTextColumn Header="回路" Binding="{Binding CircuitName}" Width="150" />
-                <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="90">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="VerticalAlignment" Value="Center" />
-                            <Setter Property="FontWeight" Value="SemiBold" />
-                            <Setter Property="Foreground"
-                                    Value="{DynamicResource UncadTextPrimaryBrush}" />
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
-                <DataGridTextColumn Header="原因" Binding="{Binding Error}" Width="*">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="VerticalAlignment" Value="Center" />
-                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                            <Setter Property="ToolTip" Value="{Binding Error}" />
-                            <Setter Property="Foreground"
-                                    Value="{DynamicResource UncadDangerFgBrush}" />
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
-                <DataGridTextColumn Header="PDF 文件" Binding="{Binding FilePath}" Width="2*">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="VerticalAlignment" Value="Center" />
-                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                            <Setter Property="ToolTip" Value="{Binding FilePath}" />
-                            <Setter Property="Foreground"
-                                    Value="{DynamicResource UncadTextSecondaryBrush}" />
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
-            </DataGrid.Columns>
-        </DataGrid>
+        <DockPanel>
+            <TextBlock x:Name="OutputFeedback" DockPanel.Dock="Top" Visibility="Collapsed"
+                       Margin="0,0,0,8" TextWrapping="Wrap"
+                       AutomationProperties.Name="打开目录结果"
+                       AutomationProperties.LiveSetting="Polite"
+                       Foreground="{DynamicResource UncadTextPrimaryBrush}" />
+            <DataGrid x:Name="RowsGrid"
+                      SelectionChanged="OnOutputSelectionChanged"
+                      Style="{DynamicResource UncadDataGrid}" IsReadOnly="True">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="图框句柄" Binding="{Binding FrameHandle}" Width="85" />
+                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="110" />
+                    <DataGridTextColumn Header="回路" Binding="{Binding CircuitName}" Width="150" />
+                    <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="90">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource UncadTextPrimaryBrush}" />
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="原因" Binding="{Binding Error}" Width="*">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                <Setter Property="ToolTip" Value="{Binding Error}" />
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource UncadDangerFgBrush}" />
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="PDF 文件" Binding="{Binding FilePath}" Width="2*">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                <Setter Property="ToolTip" Value="{Binding FilePath}" />
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource UncadTextSecondaryBrush}" />
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
 
         <controls:DialogFrame.FooterLeft>
             <TextBlock VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
@@ -70,6 +78,10 @@
                 <ui:Button x:Name="OpenFolderButton" Content="打开输出目录"
                            MinWidth="110" Margin="0,0,10,0"
                            Icon="{ui:SymbolIcon FolderOpen24}" Click="OnOpenFolder" />
+                <ui:Button x:Name="OpenSelectedFolderButton" Content="打开所在目录"
+                           MinWidth="110" Margin="0,0,10,0" IsEnabled="False"
+                           ToolTip="打开单个所选成果文件所在的目录"
+                           Click="OnOpenSelectedFolder" />
                 <ui:Button x:Name="CloseButton" Content="关闭" MinWidth="100"
                            IsCancel="True" IsDefault="True" Click="OnClose" />
             </StackPanel>

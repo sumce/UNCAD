@@ -9,7 +9,6 @@
     <RootNamespace>UNCAD.UiPreview</RootNamespace>
     <AssemblyName>UNCAD.UiPreview</AssemblyName>
     <Nullable>disable</Nullable>
-    <AutoCADDir Condition="'$(AutoCADDir)' == ''">D:\Program Files\Autodesk\AutoCAD 2022</AutoCADDir>
     <!-- 预览/截图工具：实例化主工程里已迁移的真实 WPF 窗体并截图。
          不进主解决方案、不进安装包；仅 UI/UX 评审与视觉回归用。 -->
   </PropertyGroup>

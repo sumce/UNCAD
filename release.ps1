@@ -27,6 +27,8 @@ if ($PackageOnly) {
     Write-Warning "PackageOnly: full tests, PERF_SMOKE and MIGRATION_SELFTEST are skipped; build uses Autodesk NuGet reference assemblies. Use only for GitHub Actions packaging from an already-gated tag."
 }
 $productName = "UNCAD Pro"
+# Reject drift or an interrupted stable version update before building.
+if (-not $Dev) { & (Join-Path $root "scripts\Bump-Version.ps1") -Kind Verify }
 $bundle = Join-Path $root "bundle\UNCAD.bundle"
 
 function Assert-FileMatches {
@@ -82,7 +84,7 @@ $bundleFrameTemplate = Join-Path $bundle "Resources\XFrameTemplate.dwg"
 if (-not (Test-Path $buildOutput -PathType Leaf)) { throw "Build output is missing: $buildOutput" }
 if ($NoBuild) {
     $sourceInputs = @(Get-ChildItem (Join-Path $root "src") -Recurse -File |
-        Where-Object { $_.Extension -in @(".cs", ".csproj", ".tsv", ".svg", ".xlsx", ".dwg", ".html", ".css", ".js", ".txt") })
+        Where-Object { $_.Extension -in @(".cs", ".csproj", ".props", ".tsv", ".svg", ".xlsx", ".dwg", ".html", ".css", ".js", ".txt") })
     $sourceInputs += @(Get-Item (Join-Path $root "BOQ_Template.xlsx"))
     # Scripts and manifests affect the package without touching UNCAD.dll;
     # their staleness must also reject a -NoBuild shortcut.
@@ -155,6 +157,16 @@ if ($LASTEXITCODE -ne 0) { throw "Release package validation failed." }
 [xml]$manifest = Get-Content (Join-Path $bundle "PackageContents.xml") -Raw -Encoding UTF8
 $package = $manifest.ApplicationPackage
 $version = [string]$package.AppVersion
+if (-not $Dev) {
+    foreach ($module in @("UNCAD.dll", "UNCAD.BatchPlot.dll")) {
+        $modulePath = Join-Path $bundle $module
+        $assemblyVersion = [Reflection.AssemblyName]::GetAssemblyName($modulePath).Version.ToString()
+        $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($modulePath).FileVersion
+        if ($assemblyVersion -ne $version -or $fileVersion -ne $version) {
+            throw "Bundle version mismatch: $module (assembly $assemblyVersion, file $fileVersion, expected $version)."
+        }
+    }
+}
 if ([string]$package.Name -ne $productName -or
     [string]$package.LicenseMode -ne "Online" -or
     -not [string]::IsNullOrWhiteSpace([string]$package.LicenseExpiresUtc)) {
