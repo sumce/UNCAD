@@ -1,6 +1,6 @@
 # ADR 提案：SQLite 与 JSON 库复用边界（#23）
 
-- 状态：提议，保留现状；PoC 未运行，禁止据此宣称迁移通过。
+- 状态：提议，保留现状；PoC 已在维护者本机运行（2026-12-14，Windows x64 / net48：SQLite 探针全部 MATCH，JSON 有 6 项兼容差异），迁移仍未通过验收，禁止据此宣称可迁移；历史 fixtures、依赖大小/性能与 AutoCAD 宿主装载待补。
 - 审计基线：`32aa2a1c76dbbf7a2e3ec943e59b3775ca0fb029`。
 - 范围：AutoCAD 2022 / .NET Framework 4.8 / x64；不变更生产 SQL、协议、CAD、授权、发布依赖。
 
@@ -62,6 +62,20 @@ dotnet list tools/LibraryReusePoc/LibraryReusePoc.csproj package --vulnerable --
 |性能|同机同 OS/SQLite 版本，独立目录、禁池/相同超时、相同 SQL/参数、预热后分别重复 30 次；1k/10k/100k 行批写与查询，报告中位数/p95/峰值内存；现有探针只输出 baseline 耗时和 busy 等待，不是候选基准|待执行|
 |JSON golden|固定历史分享码及 SHA256、脱敏 DWG 提取的 v1/v2 FRAMEINFO、历史 JSONL；双方读写、字段顺序、Unicode/大小写、缺失/null、日期、数字、超限及损坏数据；zh-CN/en-US 两 culture，已有 ConfigShareTests、FrameInfoJsonCodecTests、OperationLogTests|合成样例及 baseline config 往返已编码，历史数据/执行待补|
 |宿主|AutoCAD 2022 clean profile 及常用插件先/后加载，记录实际程序集位置/版本；U1DATA/U1SET/U1F/U1U/U1S/XSTS/XLAYOUT 和迁移自检；验证包内容/大小、全量测试与回滚|待真机执行|
+
+### PoC 运行记录（2026-12-14，维护者 Windows x64 / net48）
+
+`dotnet restore` / `dotnet build tools/LibraryReusePoc` 均通过（0 错误），随后运行
+`LibraryReusePoc.exe`，退出码 **2**（按程序约定：发现兼容差异，不得忽略）：
+
+- SQLite：Unicode 读写、只读写入拒绝、ADO.NET 整数/NULL 适配、回滚可见性、busy 写入
+  拒绝（约 1.1 s）及失败后行数一致，全部 MATCH；
+- JSON：config 规范化 SHA-256、旧 decoder 读取新 config、JSONL 字节表示、number/null
+  等 6 项 DIFF（合成样例）；
+- frame v1/v2 与多数 JSONL 历史读取往返 MATCH。
+
+结论不变：保留现有 WindowsSqlite / JavaScriptSerializer，不迁移；上述差异说明即使
+低层能力可复用，领域 codec 的字节级契约仍需逐项验证。
 
 ## 4. 决策与复审门槛
 
