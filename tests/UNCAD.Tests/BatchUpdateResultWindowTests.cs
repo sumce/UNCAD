@@ -50,6 +50,12 @@ namespace UNCAD.Tests
                     Assert.Contains("BOQ 新建 1 / 覆盖 0", window.SummaryText);
                     var incomplete = (BatchUpdateMachineRow)window.RowsGrid.Items[1];
                     Assert.Equal("跳过（回路不全）", incomplete.BoqStatus);
+                    window.RowsGrid.SelectedIndex = -1;
+                    Assert.False(window.OpenSelectedFolderButton.IsEnabled);
+                    window.RowsGrid.SelectedIndex = 0;
+                    Assert.True(window.OpenSelectedFolderButton.IsEnabled);
+                    window.RowsGrid.SelectedIndex = 1;
+                    Assert.False(window.OpenSelectedFolderButton.IsEnabled);
                     Assert.True(window.CloseButton.IsDefault);
                     Assert.True(window.CloseButton.IsCancel);
                     window.Close();
