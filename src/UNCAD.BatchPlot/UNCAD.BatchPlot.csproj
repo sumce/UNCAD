@@ -3,9 +3,9 @@
     <TargetFramework>net48</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <UseWPF>true</UseWPF>
-    <LangVersion>latest</LangVersion>
+    <!-- Preserve the .NET 10 SDK's stable language level for vendored code. -->
+    <LangVersion>14.0</LangVersion>
     <Nullable>enable</Nullable>
-    <PlatformTarget>x64</PlatformTarget>
     <AssemblyName>UNCAD.BatchPlot</AssemblyName>
     <RootNamespace>ZwcadBatchPlot</RootNamespace>
     <DefineConstants>$(DefineConstants);AUTOCAD</DefineConstants>
@@ -13,9 +13,6 @@
     <EnableDefaultPageItems>false</EnableDefaultPageItems>
     <GenerateResourceUsePreserializedResources>true</GenerateResourceUsePreserializedResources>
     <RepoRoot>$(MSBuildThisFileDirectory)..\..\vendor\la-batchplot\</RepoRoot>
-    <AutoCADDir Condition="'$(AutoCADDir)' == ''">D:\Program Files\Autodesk\AutoCAD 2022</AutoCADDir>
-    <UseAutoCadNuGet Condition="'$(UseAutoCadNuGet)' == ''">false</UseAutoCadNuGet>
-    <AutoCadNuGetVersion Condition="'$(AutoCadNuGetVersion)' == ''">24.1.51000</AutoCadNuGetVersion>
     <OutputPath>bin\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!-- Vendored upstream code is outside the UNCAD analyzer gate. -->
@@ -41,9 +38,9 @@
 
   <!-- AutoCAD 通过 NETLOAD/bundle 从插件目录加载原生库：pdfium.dll 必须与主 DLL 同级。 -->
   <ItemGroup>
-    <None Include="$(NuGetPackageRoot)docnet.core\2.6.0\runtimes\win-x64\native\pdfium.dll"
+    <None Include="$(PkgDocnet_Core)\runtimes\win-x64\native\pdfium.dll"
           Link="pdfium.dll"
-          Condition="Exists('$(NuGetPackageRoot)docnet.core\2.6.0\runtimes\win-x64\native\pdfium.dll')">
+          Condition="'$(PkgDocnet_Core)' != '' and Exists('$(PkgDocnet_Core)\runtimes\win-x64\native\pdfium.dll')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
@@ -56,19 +53,9 @@
     </None>
   </ItemGroup>
 
+  <Import Project="..\..\msbuild\AutoCAD.CompileReferences.props" />
   <ItemGroup Condition="'$(UseAutoCadNuGet)' != 'true'">
-    <Reference Include="AcMgd"><HintPath>$(AutoCADDir)\AcMgd.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="AcDbMgd"><HintPath>$(AutoCADDir)\AcDbMgd.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="AcCoreMgd"><HintPath>$(AutoCADDir)\AcCoreMgd.dll</HintPath><Private>False</Private></Reference>
     <Reference Include="AdWindows"><HintPath>$(AutoCADDir)\AdWindows.dll</HintPath><Private>False</Private></Reference>
-  </ItemGroup>
-  <ItemGroup Condition="'$(UseAutoCadNuGet)' == 'true'">
-    <PackageReference Include="AutoCAD.NET" Version="$(AutoCadNuGetVersion)"
-                      ExcludeAssets="runtime" PrivateAssets="all" />
-    <PackageReference Include="AutoCAD.NET.Core" Version="$(AutoCadNuGetVersion)"
-                      ExcludeAssets="runtime" PrivateAssets="all" />
-    <PackageReference Include="AutoCAD.NET.Model" Version="$(AutoCadNuGetVersion)"
-                      ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
@@ -77,6 +64,13 @@
     <PackageReference Include="QRCoder" Version="1.4.3" />
     <PackageReference Include="SharpZipLib" Version="1.3.3" />
     <PackageReference Include="System.Resources.Extensions" Version="7.0.0" />
-    <PackageReference Include="Docnet.Core" Version="2.6.0" />
+    <PackageReference Include="Docnet.Core" Version="2.6.0" GeneratePathProperty="true" />
   </ItemGroup>
+
+  <!-- Fail before compilation instead of silently dropping a required native payload. -->
+  <Target Name="CheckPdfiumNativePayload" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(PkgDocnet_Core)' == '' or !Exists('$(PkgDocnet_Core)\runtimes\win-x64\native\pdfium.dll')"
+           Text="Docnet.Core win-x64 pdfium.dll is missing. Restore this project and verify the resolved package contains runtimes\win-x64\native\pdfium.dll." />
+  </Target>
 </Project>

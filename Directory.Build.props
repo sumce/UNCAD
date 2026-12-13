@@ -1,0 +1,21 @@
+<Project>
+  <!-- Shared defaults for the AutoCAD solution projects; do not affect vendored
+       PianNoCN (net45/netstandard2.0) or unrelated standalone tools. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'UNCAD' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.BatchPlot' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.Tests' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.CadIntegration'">
+    <!-- AutoCAD 2022 and the test host are x64. AnyCPU can silently skip tests. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>13</LangVersion>
+    <UseAutoCadNuGet Condition="'$(UseAutoCadNuGet)' == ''">false</UseAutoCadNuGet>
+    <AutoCadNuGetVersion Condition="'$(AutoCadNuGetVersion)' == ''">24.1.51000</AutoCadNuGetVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'UNCAD' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.BatchPlot' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.Tests' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.CadIntegration' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.UiPreview'">
+    <AutoCADDir Condition="'$(AutoCADDir)' == ''">D:\Program Files\Autodesk\AutoCAD 2022</AutoCADDir>
+  </PropertyGroup>
+</Project>
