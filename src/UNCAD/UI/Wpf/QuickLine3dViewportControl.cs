@@ -25,8 +25,7 @@ namespace UNCAD.UI
         private static readonly Dictionary<string, Color> LabelPalette =
             new Dictionary<string, Color>(StringComparer.Ordinal)
             {
-                // 对齐 Web/QuickLineOrbit styles.css 的标签配色（页面已退役，
-                // 视觉口径随控件延续）。
+                // 沿用 Web/QuickLineOrbit styles.css 的标签配色；页面已在 3.8.0.5 恢复为 U1U 预览主渲染器。
                 ["mm"] = FromRgb(0xF2, 0xF7, 0xFC),
                 ["axis"] = FromRgb(0x8F, 0xA0, 0xB3),
                 ["ref"] = FromRgb(0xE0, 0xA9, 0x4A),

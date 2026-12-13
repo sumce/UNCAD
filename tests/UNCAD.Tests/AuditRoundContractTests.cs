@@ -253,8 +253,14 @@ namespace UNCAD.Tests
             // 结构收敛（1b）：原子写已下沉到 Core/IO/AtomicFileWriter；导出器
             // 必须调用共享实现，而不是各写一套 File.Replace 降级分支。
             string xsts = Read("src", "UNCAD", "Core", "Report", "XstsExcelReporter.cs");
-            Assert.Contains(".tmp-", xsts, StringComparison.Ordinal);
-            Assert.Contains("AtomicFileWriter.Replace", xsts, StringComparison.Ordinal);
+            string xlayout = Read("src", "UNCAD", "Core", "Report",
+                "XLayoutResultExcelReporter.cs");
+            Assert.Contains("ExcelReportWriter.WriteToFile", xsts, StringComparison.Ordinal);
+            Assert.Contains("ExcelReportWriter.WriteToFile", xlayout, StringComparison.Ordinal);
+            string reportWriter = Read("src", "UNCAD", "Core", "Report",
+                "ExcelReportWriter.cs");
+            Assert.Contains(".tmp-", reportWriter, StringComparison.Ordinal);
+            Assert.Contains("AtomicFileWriter.Replace", reportWriter, StringComparison.Ordinal);
 
             string dwg = Read("src", "UNCAD", "Features", "DwgExport",
                 "DwgFrameExportService.cs");

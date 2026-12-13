@@ -1,0 +1,67 @@
+name: architecture-semantic
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: architecture-semantic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semantic-guard:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test analyzer and baseline gate without AutoCAD
+        run: dotnet test head/tools/ArchitectureGuard.Tests/ArchitectureGuard.Tests.csproj -c Release
+      - name: Build with real compiler references and collect diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tool = Join-Path $env:GITHUB_WORKSPACE 'head/tools/ArchitectureGuard'
+          $analyzer = Join-Path $tool 'bin/Release/netstandard2.0/ArchitectureGuard.dll'
+          $targets = Join-Path $tool 'Inject.targets'
+          $reports = Join-Path $env:GITHUB_WORKSPACE 'architecture-reports'
+          New-Item -ItemType Directory -Path $reports -Force | Out-Null
+          $checkouts = @('head')
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { $checkouts += 'base' }
+          foreach ($checkout in $checkouts) {
+            $project = Join-Path $env:GITHUB_WORKSPACE "$checkout/src/UNCAD/UNCAD.csproj"
+            $report = Join-Path $reports "$checkout.sarif"
+            dotnet build $project -c Release --no-incremental -p:UseAutoCadNuGet=true "-p:CustomAfterMicrosoftCommonTargets=$targets" "-p:ArchitectureGuardAnalyzer=$analyzer" "-p:ArchitectureGuardLog=$report"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Test-Path -LiteralPath $report)) { throw "Missing compiler report: $report" }
+          }
+      - name: Reject new semantic violations
+        shell: pwsh
+        run: |
+          $reports = Join-Path $env:GITHUB_WORKSPACE 'architecture-reports'
+          $reportArgs = @((Join-Path $reports 'head.sarif'))
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { $reportArgs += (Join-Path $reports 'base.sarif') }
+          dotnet run --project head/tools/ArchitectureGuard.Gate/ArchitectureGuard.Gate.csproj -c Release --no-build -- @reportArgs
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semantic-architecture-reports
+          path: architecture-reports/*.sarif
+          if-no-files-found: warn

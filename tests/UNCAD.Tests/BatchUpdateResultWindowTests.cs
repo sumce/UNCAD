@@ -50,6 +50,23 @@ namespace UNCAD.Tests
                     Assert.Contains("BOQ 新建 1 / 覆盖 0", window.SummaryText);
                     var incomplete = (BatchUpdateMachineRow)window.RowsGrid.Items[1];
                     Assert.Equal("跳过（回路不全）", incomplete.BoqStatus);
+                    window.RowsGrid.SelectedIndex = -1;
+                    Assert.False(window.OpenSelectedFolderButton.IsEnabled);
+                    window.RowsGrid.SelectedIndex = 0;
+                    Assert.True(window.OpenSelectedFolderButton.IsEnabled);
+                    window.RowsGrid.SelectedIndex = 1;
+                    Assert.False(window.OpenSelectedFolderButton.IsEnabled);
+                    // A missing root must be reported in the result window, without launching Explorer.
+                    var emptyRoot = new BatchUpdateResultWindow(rows, 4, 16, 30, 80,
+                        1, 0, "");
+                    try
+                    {
+                        emptyRoot.OpenFolderButton.RaiseEvent(new System.Windows.RoutedEventArgs(
+                            System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                        Assert.Equal(System.Windows.Visibility.Visible, emptyRoot.OutputFeedback.Visibility);
+                        Assert.Contains("未设置输出目录", emptyRoot.OutputFeedback.Text);
+                    }
+                    finally { emptyRoot.Close(); }
                     Assert.True(window.CloseButton.IsDefault);
                     Assert.True(window.CloseButton.IsCancel);
                     window.Close();

@@ -1,0 +1,27 @@
+<Project>
+  <!-- Shared defaults for the AutoCAD solution projects; do not affect vendored
+       PianNoCN (net45/netstandard2.0) or unrelated standalone tools. -->
+  <!-- WPF XAML compilation generates temporary projects such as
+       UNCAD_qlvl2zal_wpftmp.csproj in the project directory. Those generated
+       projects copy the project file (so local overrides are absent) but do not
+       match an exact project-name condition, which silently fell back to C# 7.3
+       and broke the hosted build. Keep the defaults for the temporary projects. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'UNCAD' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.BatchPlot' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.Tests' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.CadIntegration' Or
+                            $([System.String]::Copy('$(MSBuildProjectName)').EndsWith('_wpftmp'))">
+    <!-- AutoCAD 2022 and the test host are x64. AnyCPU can silently skip tests. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>13</LangVersion>
+    <UseAutoCadNuGet Condition="'$(UseAutoCadNuGet)' == ''">false</UseAutoCadNuGet>
+    <AutoCadNuGetVersion Condition="'$(AutoCadNuGetVersion)' == ''">24.1.51000</AutoCadNuGetVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'UNCAD' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.BatchPlot' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.Tests' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.CadIntegration' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.UiPreview'">
+    <AutoCADDir Condition="'$(AutoCADDir)' == ''">D:\Program Files\Autodesk\AutoCAD 2022</AutoCADDir>
+  </PropertyGroup>
+</Project>
