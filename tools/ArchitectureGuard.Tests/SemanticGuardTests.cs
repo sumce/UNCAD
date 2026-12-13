@@ -73,6 +73,20 @@ public class SemanticGuardTests
     }
 
     [Fact]
+    public async Task LocalFunctionsAreAttributedToTheEnclosingMember()
+    {
+        var diagnostics = await Analyze(
+            ("Features/A/A.cs", "namespace UNCAD.Features.A { class A { void M() { void L() { var x = new UNCAD.Features.B.Deep.BType(); x.GetType(); } L(); } } }"),
+            ("Features/B/BType.cs", "namespace UNCAD.Features.B.Deep { class BType { } }"));
+        var violations = diagnostics
+            .Where(d => d.Id == "UA001" && d.GetMessage().Contains("Features.A -> Features.B"))
+            .ToArray();
+        Assert.NotEmpty(violations);
+        Assert.All(violations, d => Assert.Contains(" in UNCAD.Features.A.A.M(", d.GetMessage()));
+        Assert.All(violations, d => Assert.DoesNotContain(".L(", d.GetMessage()));
+    }
+
+    [Fact]
     public async Task CoreAndSharedAreLegalAndCommentsAreNotDependencies()
     {
         var diagnostics = await Analyze(
