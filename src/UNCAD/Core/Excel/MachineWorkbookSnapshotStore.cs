@@ -45,6 +45,12 @@ namespace UNCAD.Core.Excel
                 : string.Join(" ", DuplicateCircuitKeyNotes);
     }
 
+    internal sealed class MachineWorkbookSnapshotChangedException : InvalidOperationException
+    {
+        internal MachineWorkbookSnapshotChangedException()
+            : base("机台数据快照已刷新或移除，请关闭当前核对窗口并重新执行命令。") { }
+    }
+
     /// <summary>
     /// Persists the parsed machine workbook in SQLite.  The XLSX is an input to
     /// a refresh only; command paths query this store and never inspect the source
@@ -162,94 +168,157 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             using (WindowsSqliteConnection connection = Open())
             {
                 EnsureSchema(connection);
-                using (WindowsSqliteStatement statement = connection.Prepare(
-                    "SELECT source_key, source_display, workbook_hash, refreshed_utc, row_count "
-                    + "FROM machine_sources WHERE source_key = ?"))
+                info = ReadSnapshotInfo(connection, key);
+                return info != null;
+            }
+        }
+
+        // Read the header and all distinct raw ID spellings in one short read
+        // transaction. Only ID strings are loaded; circuit rows stay on demand.
+        internal MachineWorkbookSnapshotInfo ReadSnapshotHeader(string source,
+            out List<string> aliases)
+        {
+            aliases = new List<string>();
+            if (!File.Exists(_databasePath)) return null;
+            string key = SourceKey(source);
+            using (WindowsSqliteConnection connection = Open())
+            {
+                EnsureSchema(connection);
+                SnapshotHeader header = ReadTransaction(connection,
+                    () => ReadHeaderAndAliases(connection, key));
+                aliases = header.Aliases;
+                return header.Info;
+            }
+        }
+
+        private sealed class SnapshotHeader
+        {
+            internal MachineWorkbookSnapshotInfo Info;
+            internal List<string> Aliases;
+
+        }
+
+        private static SnapshotHeader ReadHeaderAndAliases(
+            WindowsSqliteConnection connection, string key)
+            => new SnapshotHeader
+            {
+                Info = ReadSnapshotInfo(connection, key),
+                Aliases = ReadMachineAliases(connection, key)
+            };
+
+        private static MachineWorkbookSnapshotInfo ReadSnapshotInfo(
+            WindowsSqliteConnection connection, string key)
+        {
+            using (WindowsSqliteStatement statement = connection.Prepare(
+                "SELECT source_key, source_display, workbook_hash, refreshed_utc, row_count "
+                + "FROM machine_sources WHERE source_key = ?"))
+            {
+                statement.Bind(1, key);
+                int code = statement.Step();
+                if (code == WindowsSqliteConnection.SqliteDone) return null;
+                statement.CheckStep(code);
+                return ReadInfo(statement);
+            }
+        }
+
+        private static List<string> ReadMachineAliases(
+            WindowsSqliteConnection connection, string key)
+        {
+            var result = new List<string>();
+            using (WindowsSqliteStatement statement = connection.Prepare(
+                "SELECT machine_id FROM machine_rows WHERE source_key = ? "
+                + "GROUP BY machine_id COLLATE BINARY ORDER BY machine_id COLLATE NOCASE, MIN(source_row)"))
+            {
+                statement.Bind(1, key);
+                while (true)
                 {
-                    statement.Bind(1, key);
-                    int resultCode = statement.Step();
-                    if (resultCode == WindowsSqliteConnection.SqliteDone)
-                        return false;
-                    statement.CheckStep(resultCode);
-                    info = ReadInfo(statement);
-                    return true;
+                    int code = statement.Step();
+                    if (code == WindowsSqliteConnection.SqliteDone) break;
+                    statement.CheckStep(code);
+                    string value = statement.Text(0);
+                    if (!string.IsNullOrWhiteSpace(value)) result.Add(value);
                 }
             }
+            return result;
         }
 
         internal List<string> ReadMachineIds(string source)
         {
-            string key = SourceKey(source);
-            var result = new List<string>();
-            if (!File.Exists(_databasePath)) return result;
-            using (WindowsSqliteConnection connection = Open())
-            {
-                EnsureSchema(connection);
-                using (WindowsSqliteStatement statement = connection.Prepare(
-                    "SELECT DISTINCT machine_id COLLATE NOCASE FROM machine_rows WHERE source_key = ? "
-                    + "ORDER BY machine_id COLLATE NOCASE"))
-                {
-                    statement.Bind(1, key);
-                    while (true)
-                    {
-                        int resultCode = statement.Step();
-                        if (resultCode == WindowsSqliteConnection.SqliteDone) break;
-                        statement.CheckStep(resultCode);
-                        string value = statement.Text(0).Trim();
-                        if (value.Length > 0) result.Add(value);
-                    }
-                }
-            }
-            return result
-                .GroupBy(IdentityTextNormalizer.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First())
-                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            ReadSnapshotHeader(source, out List<string> aliases);
+            return DisplayMachineIds(aliases);
         }
 
-        internal List<MachineRow> FindRows(string source, string keyword)
+        internal static List<string> DisplayMachineIds(IEnumerable<string> aliases)
+            => aliases.Select(value => value.Trim())
+                .GroupBy(IdentityTextNormalizer.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
+
+        private static T ReadTransaction<T>(WindowsSqliteConnection connection, Func<T> read)
+        {
+            connection.Execute("BEGIN");
+            try
+            {
+                T result = read();
+                connection.Execute("COMMIT");
+                return result;
+            }
+            catch
+            {
+                TryRollback(connection);
+                throw;
+            }
+        }
+
+        private static void EnsureSameSnapshot(MachineWorkbookSnapshotInfo expected,
+            MachineWorkbookSnapshotInfo current)
+        {
+            if (expected == null) return;
+            if (current == null || expected.SourceKey != current.SourceKey
+                || expected.WorkbookHash != current.WorkbookHash
+                || expected.RefreshedUtc != current.RefreshedUtc
+                || expected.RowCount != current.RowCount)
+                throw new MachineWorkbookSnapshotChangedException();
+        }
+
+        internal void ValidateSnapshot(string source, MachineWorkbookSnapshotInfo expected)
+        {
+            TryGetSnapshot(source, out MachineWorkbookSnapshotInfo current);
+            EnsureSameSnapshot(expected, current);
+        }
+
+        internal List<MachineRow> FindRows(string source, string keyword,
+            MachineWorkbookSnapshotInfo expected = null, IReadOnlyList<string> aliases = null)
         {
             string key = SourceKey(source);
             string value = (keyword ?? "").Trim();
-            if (!File.Exists(_databasePath) || value.Length == 0)
+            if (value.Length == 0) return new List<MachineRow>();
+            if (!File.Exists(_databasePath))
+            {
+                EnsureSameSnapshot(expected, null);
                 return new List<MachineRow>();
+            }
 
             using (WindowsSqliteConnection connection = Open())
             {
                 EnsureSchema(connection);
-                List<MachineRow> exact = QueryRows(connection,
-                    "SELECT " + SelectColumns + " FROM machine_rows "
-                    + "WHERE source_key = ? AND machine_id COLLATE NOCASE = ? "
-                    + "ORDER BY source_row",
-                    key, value);
-                if (exact.Count > 0) return exact;
+                return ReadTransaction(connection, () =>
+                {
+                    if (expected != null)
+                        EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
+                    var wanted = new HashSet<string>(IdentityTextNormalizer.Comparer) { value };
+                    List<MachineRow> rows = ReadMatchingMachines(connection, key, wanted,
+                        aliases ?? ReadMachineAliases(connection, key));
+                    if (rows.Count > 0) return rows;
 
-                // SQLite's NOCASE collation does not ignore whitespace inside an
-                // identity. Read this source only on an exact miss, then apply the
-                // shared Core key so M Q-01 and MQ-01 address the same rows.
-                // ponytail: keep the fallback scan on rare normalized-key misses;
-                // add a persisted compact identity column only if snapshots grow large.
-                List<MachineRow> normalized = QueryRows(connection,
-                    "SELECT " + SelectColumns + " FROM machine_rows "
-                    + "WHERE source_key = ? ORDER BY source_row", key)
-                    .Where(row => IdentityTextNormalizer.Equals(row.MachineId, value))
-                    .ToList();
-                if (normalized.Count > 0) return normalized;
-
-                // Preserve the old picker fallback: when no machine ID matches,
-                // search the circuit-name column.  Escape wildcard characters so
-                // user input is a literal substring, not a SQL pattern.
-                string pattern = "%" + EscapeLike(value) + "%";
-                List<MachineRow> byCircuit = QueryRows(connection,
-                    "SELECT " + SelectColumns + " FROM machine_rows "
-                    + "WHERE source_key = ? AND circuit_name LIKE ? ESCAPE '\\' "
-                    + "ORDER BY source_row", key, pattern);
-                if (byCircuit.Count > 0) return byCircuit;
-                return QueryRows(connection,
-                    "SELECT " + SelectColumns + " FROM machine_rows "
-                    + "WHERE source_key = ? ORDER BY source_row", key)
-                    .Where(row => IdentityTextNormalizer.Contains(row.CircuitName, value))
-                    .ToList();
+                    // A circuit-name search is the uncommon fallback. Apply the
+                    // same Core comparison to every candidate; a partial LIKE
+                    // hit cannot hide another normalized match.
+                    return QueryRows(connection, "SELECT " + SelectColumns
+                        + " FROM machine_rows WHERE source_key = ? ORDER BY source_row", key)
+                        .Where(row => IdentityTextNormalizer.Contains(row.CircuitName, value))
+                        .ToList();
+                });
             }
         }
 
@@ -257,49 +326,47 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             IEnumerable<string> machineIds)
         {
             string key = SourceKey(source);
-            List<string> ids = (machineIds ?? Enumerable.Empty<string>())
-                .Select(id => (id ?? "").Trim())
-                .Where(id => id.Length > 0)
-                .GroupBy(IdentityTextNormalizer.Key, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First()).ToList();
-            if (!File.Exists(_databasePath) || ids.Count == 0)
+            var wanted = new HashSet<string>((machineIds ?? Enumerable.Empty<string>())
+                .Where(id => !string.IsNullOrWhiteSpace(id)), IdentityTextNormalizer.Comparer);
+            if (!File.Exists(_databasePath) || wanted.Count == 0)
                 return new List<MachineRow>();
 
             using (WindowsSqliteConnection connection = Open())
             {
                 EnsureSchema(connection);
-                var result = new List<MachineRow>();
-                for (int offset = 0; offset < ids.Count; offset += MaxMachineIdsPerQuery)
-                {
-                    List<string> batch = ids.Skip(offset).Take(MaxMachineIdsPerQuery).ToList();
-                    string placeholders = string.Join(",", batch.Select(_ => "?"));
-                    using (WindowsSqliteStatement statement = connection.Prepare(
-                        "SELECT " + SelectColumns + " FROM machine_rows WHERE source_key = ? "
-                        + "AND machine_id COLLATE NOCASE IN (" + placeholders
-                        + ") ORDER BY source_row"))
-                    {
-                        statement.Bind(1, key);
-                        for (int index = 0; index < batch.Count; index++)
-                            statement.Bind(index + 2, batch[index]);
-                        result.AddRange(ReadRows(statement));
-                    }
-                }
-                HashSet<string> found = new HashSet<string>(
-                    result.Select(row => IdentityTextNormalizer.Key(row.MachineId)),
-                    StringComparer.OrdinalIgnoreCase);
-                HashSet<string> missing = new HashSet<string>(
-                    ids.Select(IdentityTextNormalizer.Key), StringComparer.OrdinalIgnoreCase);
-                missing.ExceptWith(found);
-                if (missing.Count > 0)
-                {
-                    result.AddRange(QueryRows(connection,
-                        "SELECT " + SelectColumns + " FROM machine_rows "
-                        + "WHERE source_key = ? ORDER BY source_row", key)
-                        .Where(row => missing.Contains(
-                            IdentityTextNormalizer.Key(row.MachineId))));
-                }
-                return result.OrderBy(row => row.SourceRow).ToList();
+                return ReadTransaction(connection, () => ReadMatchingMachines(
+                    connection, key, wanted, ReadMachineAliases(connection, key)));
             }
+        }
+
+        private static List<MachineRow> ReadMatchingMachines(
+            WindowsSqliteConnection connection, string key, HashSet<string> wanted,
+            IEnumerable<string> aliases)
+        {
+            // Expand normalized IDs to every stored spelling before indexed SQL
+            // queries. SQLite NOCASE is ASCII-only; raw aliases also cover .NET
+            // Unicode case comparisons and internal/edge whitespace.
+            List<string> ids = aliases.Where(wanted.Contains).ToList();
+            var result = new List<MachineRow>();
+            for (int offset = 0; offset < ids.Count; offset += MaxMachineIdsPerQuery)
+            {
+                List<string> batch = ids.Skip(offset).Take(MaxMachineIdsPerQuery).ToList();
+                string placeholders = string.Join(",", batch.Select(_ => "?"));
+                using (WindowsSqliteStatement statement = connection.Prepare(
+                    "SELECT " + SelectColumns + " FROM machine_rows WHERE source_key = ? "
+                    + "AND machine_id COLLATE NOCASE IN (" + placeholders + ")"))
+                {
+                    statement.Bind(1, key);
+                    for (int index = 0; index < batch.Count; index++)
+                        statement.Bind(index + 2, batch[index]);
+                    result.AddRange(ReadRows(statement));
+                }
+            }
+            // Case aliases can overlap across SQL batches. Deduplicate only the
+            // same physical source row, never distinct circuit rows.
+            return result.Where(row => wanted.Contains(row.MachineId))
+                .GroupBy(row => row.SourceRow).Select(group => group.First())
+                .OrderBy(row => row.SourceRow).ToList();
         }
 
         internal List<MachineRow> ReadAllRows(string source)
@@ -591,10 +658,6 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             catch { }
         }
 
-        private static string EscapeLike(string value)
-            => (value ?? "").Replace("\\", "\\\\")
-                .Replace("%", "\\%").Replace("_", "\\_");
-
         private static string HashFile(string path)
         {
             using (SHA256 sha = SHA256.Create())
@@ -606,7 +669,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             }
         }
 
-        private static MachineRow Clone(MachineRow source)
+        internal static MachineRow Clone(MachineRow source)
             => new MachineRow
             {
                 SourceRow = source?.SourceRow ?? 0,

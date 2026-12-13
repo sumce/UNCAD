@@ -102,6 +102,48 @@ namespace UNCAD.Tests
                 preview);
 
         [Fact]
+        public void NormalizedMachineAliasesAndStaleSnapshot_AreHandledInPicker()
+        {
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    bool stale = false;
+                    var rows = new List<MachineRow>
+                    {
+                        new MachineRow { MachineId = "M 100", CircuitName = "设备 A", Fr = "PP-1" },
+                        new MachineRow { MachineId = "M100", CircuitName = "设备A", Fr = "PP-2" }
+                    };
+                    var window = Window(id =>
+                    {
+                        if (stale) throw new MachineWorkbookSnapshotChangedException();
+                        return rows;
+                    }, machineIds: new[] { "M100" });
+                    window.Show();
+                    Pump(2);
+                    window.MachineInput.Text = "M100";
+                    Pump(2);
+                    Assert.Equal(2, window.CircuitGrid.Items.Count);
+                    Assert.True(window.ConfirmButton.IsEnabled);
+                    Assert.Contains("上游 PP-1",
+                        ((MachinePickerWindow.CircuitRow)window.CircuitGrid.Items[0]).DisplayName);
+                    stale = true;
+                    window.CommitMachine();
+                    Assert.Empty(window.CircuitGrid.Items);
+                    Assert.False(window.ConfirmButton.IsEnabled);
+                    Assert.Contains("重新执行命令", window.MachineSummary.Text);
+                    window.Close();
+                }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null) throw failure;
+        }
+
+        [Fact]
         public void Suggestions_PrefixFirstMaxEight_CommitOnExactMatch()
         {
             Exception failure = null;

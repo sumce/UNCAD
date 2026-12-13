@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using UNCAD.Core.Excel;
+using UNCAD.Core.Text;
 using UNCAD.Infra;
 using Wpf.Ui.Controls;
 
@@ -172,9 +173,18 @@ namespace UNCAD.UI
                 return;
             }
 
-            List<MachineRow> rows = _lookup(mid) ?? new List<MachineRow>();
+            List<MachineRow> rows;
+            try
+            {
+                rows = _lookup(mid) ?? new List<MachineRow>();
+            }
+            catch (MachineWorkbookSnapshotChangedException ex)
+            {
+                SetSummary(ex.Message, true);
+                return;
+            }
             bool exact = rows.Count > 0
-                && rows[0].MachineId.Equals(mid, StringComparison.OrdinalIgnoreCase);
+                && IdentityTextNormalizer.Equals(rows[0].MachineId, mid);
             if (!exact)
             {
                 SetSummary("未找到机台 " + mid + "，请选择上方相似机台", true);
@@ -183,7 +193,7 @@ namespace UNCAD.UI
 
             // D-057：同机台同名回路（上游编号不同）在「设备 / 回路」上带上游后缀——
             // 两条同名回路在列表里不再长得一模一样，选错回路的概率降到最低。
-            var nameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var nameCounts = new Dictionary<string, int>(IdentityTextNormalizer.Comparer);
             foreach (MachineRow row in rows)
             {
                 string countKey = (row.CircuitName ?? "").Trim();

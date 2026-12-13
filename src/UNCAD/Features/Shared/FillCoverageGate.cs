@@ -100,6 +100,11 @@ namespace UNCAD.Features.Shared
                     expected = workbook.FindRows(machineId)
                         .Select(CircuitSelection.Of).ToList();
                 }
+                catch (MachineWorkbookSnapshotChangedException)
+                {
+                    // A known stale generation must not silently bypass coverage.
+                    throw;
+                }
                 catch (System.Exception ex)
                 {
                     // 快照查询失败时不要误判为"回路不全"，交给后续流程给出真实错误。

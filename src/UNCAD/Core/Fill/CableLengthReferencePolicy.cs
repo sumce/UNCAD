@@ -131,6 +131,8 @@ namespace UNCAD.Core.Fill
         {
             private readonly Dictionary<string, string> _byKey =
                 new Dictionary<string, string>(StringComparer.Ordinal);
+            private readonly HashSet<string> _duplicateKeys =
+                new HashSet<string>(StringComparer.Ordinal);
             private readonly Dictionary<string, int> _byNameCount =
                 new Dictionary<string, int>(IdentityTextNormalizer.Comparer);
             private readonly Dictionary<string, string> _byUniqueName =
@@ -143,7 +145,11 @@ namespace UNCAD.Core.Fill
                 {
                     if (row == null) continue;
                     string formatted = FormatDisplayMeters(row.CableLength);
-                    _byKey[CircuitIdentityKey.Of(row)] = formatted;
+                    string key = CircuitIdentityKey.Of(row);
+                    if (_byKey.ContainsKey(key))
+                        _duplicateKeys.Add(key);
+                    else
+                        _byKey.Add(key, formatted);
                     string nameKey = NameKey(row.MachineId, row.CircuitName);
                     _byNameCount[nameKey] = _byNameCount.TryGetValue(nameKey, out int cnt)
                         ? cnt + 1 : 1;
@@ -159,6 +165,7 @@ namespace UNCAD.Core.Fill
                     : (!string.IsNullOrWhiteSpace(upstreamId)
                         ? CircuitIdentityKey.Of(machineId, circuitName, upstreamId)
                         : "");
+                if (key.Length > 0 && _duplicateKeys.Contains(key)) return "";
                 if (key.Length > 0 && _byKey.TryGetValue(key, out string matched))
                     return matched;
                 string nameKey = NameKey(machineId, circuitName);

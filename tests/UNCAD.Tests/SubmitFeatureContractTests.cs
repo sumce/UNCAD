@@ -92,7 +92,7 @@ namespace UNCAD.Tests
             // U1F/U1U must pass true for allowEmptyMaterials so a deliberately
             // empty CAD table clears the corresponding BOQ device column.
             Assert.Contains("sourceGroups, null, false, true);", service);
-            Assert.Contains("sourceGroups, batch, false, true);", service);
+            Assert.Contains("sourceGroups, batch, false, true,", service);
         }
 
         private static string RepoFile(params string[] parts)

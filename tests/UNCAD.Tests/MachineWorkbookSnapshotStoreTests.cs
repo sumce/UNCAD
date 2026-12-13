@@ -4,12 +4,50 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using UNCAD.Core.Excel;
+using UNCAD.Core.Fill;
 using Xunit;
 
 namespace UNCAD.Tests
 {
     public sealed class MachineWorkbookSnapshotStoreTests
     {
+        [Fact]
+        public void Queries_IncludeEveryNormalizedAlias_WithoutCollapsingCircuits()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad_alias_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            string source = Path.Combine(root, "machine.xlsx");
+            var store = new MachineWorkbookSnapshotStore(Path.Combine(root, "machine.db"));
+            try
+            {
+                store.RefreshRows(source, new[]
+                {
+                    new MachineRow { MachineId = "MQ-01", CircuitName = "设备A", Fr = "PP-1" },
+                    new MachineRow { MachineId = "M Q-01", CircuitName = "设备 A", Fr = "PP-2" },
+                    new MachineRow { MachineId = "mq-01", CircuitName = "设备A", Fr = "PP-3" },
+                    new MachineRow { MachineId = "M\u3000Q-01", CircuitName = "设备 A", Fr = "PP-4" },
+                    new MachineRow { MachineId = "OTHER", CircuitName = "设备A", Fr = "PP-5" }
+                });
+                Assert.Equal(2, store.ReadMachineIds(source).Count);
+                foreach (string id in new[] { "MQ-01", "M Q-01", "mq-01" })
+                {
+                    Assert.Equal(new[] { "PP-1", "PP-2", "PP-3", "PP-4" },
+                        store.FindRows(source, id).Select(row => row.Fr));
+                    Assert.Equal(4, store.ReadRowsForMachines(source, new[] { id }).Count);
+                }
+                List<CircuitSelection> expected = store.FindRows(source, "MQ-01")
+                    .Select(CircuitSelection.Of).ToList();
+                CircuitCoverageResult coverage = CircuitCoverage.Evaluate("MQ-01",
+                    expected, expected.Take(1));
+                Assert.False(coverage.Complete);
+                Assert.Equal(3, coverage.Missing.Count);
+                Assert.Equal(5, store.FindRows(source, "设备A").Count);
+                Assert.Equal(4, store.ReadRowsForMachines(source,
+                    new[] { "MQ-01", "M Q-01" }).Count);
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
         [Fact]
         public void ReadRowsForMachines_SplitsLargeSelectionsAndPreservesFields()
         {
