@@ -41,8 +41,9 @@ namespace UNCAD.Tests
         [InlineData(@"relative\test.pdf", true)]
         public void InvalidOrEmptyPath_DoesNotLaunch(string path, bool containingFile)
         {
-            Assert.NotNull(ResultOutputActions.TryOpenDirectory(path, containingFile,
-                _ => throw new InvalidOperationException("unexpected launch")));
+            int calls = 0;
+            Assert.NotNull(ResultOutputActions.TryOpenDirectory(path, containingFile, _ => calls++));
+            Assert.Equal(0, calls);
         }
 
         [Theory]
