@@ -5,7 +5,9 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current source version candidate: `3.9.0.2` (version tooling fix, #20; not release-verified).
+- Current source version candidate: `3.9.0.2` (cumulative patch: Issue #1/#10 fixes,
+  D-063, build/CI/dependency and version-tooling baseline, Excel/BOQ/result-page
+  fixes and the startup splash refactor; not release-verified).
 - Last locally verified package: `3.9.0` (patch `3.9.0.1`, 2026-12-12; passed
   full `release.ps1 -NoRestore` gates — Release tests 2,070/2,070,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
