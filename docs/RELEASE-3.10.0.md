@@ -21,13 +21,15 @@ BOQ 列冲突与 U1S 台账固定（#17）、结果页导航（#30）、仓库�
 
 ## 验证
 
-- Release 构建：0 错误。
-- 全量 xUnit：2,125/2,125 通过（含新增 `FillReviewSessionStateTests`）。
-- `release.ps1 -NoRestore`（本机 Windows + AutoCAD 2022）：CAD 集成自检 PASS、
-  `VerifyPackage` 49 个包文件 SHA-256 全部一致；脚本按功能版本规则停在「缺少 v3.10.0
-  tag」——本分支尚未打 tag / 发布，最终 tag 与本文件证据在合并后由发布流程补齐。
-- 真机验收：按 `docs/FILL-REVIEW-MODELESS.md` 的 7 项清单在 AutoCAD 2022 上执行；
-  未完成前保持 Draft，不合并。
+- Release 构建：0 错误；全量 xUnit：**2,125/2,125** 通过。
+- `release.ps1 -NoRestore`（Windows + AutoCAD 2022，本地以临时 tag 验证）：`UNCAD_PERF_SMOKE` /
+  `UNCAD_MIGRATION_SELFTEST` PASS，`VerifyPackage` 49 个包文件 SHA-256 全部一致；本地包
+  `artifacts/Pro/UNCAD-Pro-v3.10.0.0.zip`，10,455,494 字节，SHA-256
+  `4D5DF4B4A8664C26A50C8F879C4236457C61349136ED1711E4359D39941FF96B`。
+- 本 PR head 的 hosted CI：`build` / `semantic-guard` / `report` 全绿；安装包在 AutoCAD
+  2022 Core Console 中 `NETLOAD` 成功并注册全部命令。
+- 真机交互验收：按 `docs/FILL-REVIEW-MODELESS.md` 的 7 项清单在 AutoCAD 2022 上执行；
+  正式 `v3.10.0` tag 与发布包在合并后生成（本地临时 tag 未推送、已删除）。
 
 ## 回滚
 
