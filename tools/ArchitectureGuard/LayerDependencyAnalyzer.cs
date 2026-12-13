@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -88,9 +88,22 @@ namespace UNCAD.ArchitectureGuard
                     if (reported.Add(module + "|" + name + "|" + rule))
                         context.ReportDiagnostic(Diagnostic.Create(Violation, node.GetLocation(),
                             source, module, name, rule,
-                            model.GetEnclosingSymbol(node.SpanStart, token)?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat) ?? "<global>"));
+                            EnclosingMember(model.GetEnclosingSymbol(node.SpanStart, token))));
                 }
             }
+        }
+
+        private static string EnclosingMember(ISymbol symbol)
+        {
+            // A local function or lambda is an implementation detail of its
+            // enclosing member. Attribute the dependency to the member so moving
+            // existing code into a local function is not reported as new debt.
+            while (symbol is IMethodSymbol method &&
+                   (method.MethodKind == MethodKind.LocalFunction ||
+                    method.MethodKind == MethodKind.AnonymousFunction))
+                symbol = method.ContainingSymbol;
+            return symbol?.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat)
+                ?? "<global>";
         }
 
         private static bool IsDeclarationOrImportName(SimpleNameSyntax name)
