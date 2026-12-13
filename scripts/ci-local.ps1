@@ -62,10 +62,15 @@ if ($HostedTier) {
         exit $exitEnv
     }
     # Keep the existing six contract classes and add only reviewed pure behavior.
+    # The version and dependency contract classes are file-only: they read XML,
+    # PowerShell scripts and repository paths, never the AutoCAD API. They are
+    # included explicitly because the old substring filter matched them by
+    # accident and the exact class-prefix filter introduced here would drop them.
     $hostedClasses = @(switch ($HostedTier) {
         "SourceContract" {
             "LayerGuardTests"; "BundleLoadingTests"; "CommandAuditTests"
             "ConfigKeysTests"; "FillFeatureStageContractTests"; "ArchitectureHealthReportTests"
+            "VersionBumpBundleLoadingTests"; "DependencyBundleLoadingTests"
         }
         "PureBehavior" {
             "BlockNameNormalizerTests"; "CircuitIdentityKeyTests"; "BoqFeatureNameTests"

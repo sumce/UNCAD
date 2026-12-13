@@ -6,7 +6,7 @@ subsets of the existing net48 xUnit project. The full tests are unchanged.
 
 | Tier | Test classes | Source cases at baseline |
 | --- | --- | ---: |
-| SourceContract | LayerGuardTests, BundleLoadingTests, CommandAuditTests, ConfigKeysTests, FillFeatureStageContractTests, ArchitectureHealthReportTests | 43 |
+| SourceContract | LayerGuardTests, BundleLoadingTests, VersionBumpBundleLoadingTests, CommandAuditTests, ConfigKeysTests, FillFeatureStageContractTests, ArchitectureHealthReportTests, DependencyBundleLoadingTests | 60 |
 | PureBehavior | BlockNameNormalizerTests, CircuitIdentityKeyTests, BoqFeatureNameTests, StatCalculatorTests, TextParserTests, CableReservePolicyTests | 117 |
 
 Counts above are static Fact/InlineData counts at the implementation baseline,
