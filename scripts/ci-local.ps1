@@ -225,7 +225,8 @@ try {
         $expectedCount, $factCount, $inlineCount, $testFiles.Count) -ForegroundColor Cyan
 
     # ---------- 3. 运行 dotnet test,逐行回显并缓存(tee) ----------
-    $testArgs = @("test", $slnx, "--nologo")
+    $testTarget = if ($HostedTier) { Join-Path $testRoot "UNCAD.Tests.csproj" } else { $slnx }
+    $testArgs = @("test", $testTarget, "--nologo")
     if ($NoRestore) { $testArgs += "--no-restore" }
     if ($HostedTier) {
         $testArgs += @("-c", "Release", "--no-build", "-p:UseAutoCadNuGet=true",
