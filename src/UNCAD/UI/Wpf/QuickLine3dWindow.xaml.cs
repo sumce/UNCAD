@@ -5,7 +5,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
-using System.Threading.Tasks;
 using UNCAD.Infra;
 using Wpf.Ui.Controls;
 
