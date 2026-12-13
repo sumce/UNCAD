@@ -31,6 +31,10 @@ namespace UNCAD.Infra
         public static readonly IReadOnlyList<VersionChangeLogEntry> Entries =
                 new List<VersionChangeLogEntry>
             {
+                new VersionChangeLogEntry("3.10.0", "2026-12-14",
+                    "新增（UX-007）：U1F/U1U 单框清单评审与批量 U1U 最终确认改为非模态窗口——评审期间可以直接在 CAD 里缩放、平移、选择，不需要先关闭窗口返回；窗口保持打开，确认后才在 CAD 命令上下文里执行一次写事务。",
+                    "安全提交会话：同一 CAD 进程只允许一个待确认写入会话，重复执行命令会激活已有窗口；关闭原图纸、切换文档或取消时不提交；写入前重新校验 DWG/空间/事务、工程对象失效、配置、台账快照代际与授权状态，旧计划失效时要求重跑。写入仍为一次事务，失败整体回滚。",
+                    "范围限制：第一阶段仅主评审窗口与批量最终确认非模态；单框后续差异确认、批量前置差异/预留/替代选择仍为模态；未实现 CAD 双向定位、自动增量刷新、XSTS/U13D 非模态化或可停靠面板。包含 3.9.0.2 累积补丁（Issue #1/#10 修复、台账快照一致性、BOQ、Excel、结果页与开屏重构）。"),
                 new VersionChangeLogEntry("3.9.0", "2026-12-08",
                     "新增（D-062）：U1BP 批量打印——把 LA 批量打印（MIT，v1.15.14）内嵌进 UNCAD。清单面板新增「U1BP 批量打印」按钮：图框信息库（图名/图号/图幅/比例）、矩形框扫描、单张打印；输出 PDF/PNG/JPG/DWF 或按图框拆 DWG；支持跨文件批量扫描与批打、PDF 合并、图纸目录、图框库/签章/三点库，以及随包 PIA2/PIA3 绘图仪（首次加载自动安装到当前 CAD 的 Plotters 目录）。",
                     "集成口径：U1BP 是 UNCAD 唯一公开入口，统一走在线授权；LA 原有 ZBP_* 兼容命令保留但不在 UNCAD 帮助/审计内，且同样受在线授权约束。LA 的「安装自动加载 / 安装 Ribbon」在 UNCAD 内自动跳过（安装包与 Ribbon 由 UNCAD 统一管理），菜单与 PGP 快捷键写入不再执行；图框库、签章库、设置与日志仍保存在 %AppData%\\AcadBatchPlot，暂未并入 U1SET（后续任务）。",

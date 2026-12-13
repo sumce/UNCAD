@@ -5,7 +5,9 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.9.0` (patch `3.9.0.2`, 2026-12-14; passed full
+- Current source version candidate: `3.10.0` (modeless U1F/U1U review sessions,
+  UX-007; not release-verified).
+- Last locally verified package: `3.9.0` (patch `3.9.0.2`, 2026-12-14; passed full
   `release.ps1 -NoRestore` gates — Release tests 2,121/2,121,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` (49 files,
   all SHA-256 matched) — packaged locally as
