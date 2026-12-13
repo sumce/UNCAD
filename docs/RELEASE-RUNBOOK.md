@@ -126,6 +126,13 @@ $env:UNCAD_ADMIN_PASSWORD = '<管理员密码>'
 | 加功能 | 前三段 `X.Y.Z` +1、第四段归 0；新 tag `v<X.Y.Z>`、新 `docs/RELEASE-X.Y.Z.md`、VersionChangeLog 条目 | `.\scripts\Bump-Version.ps1 -Kind Feature -Label X.Y.Z` |
 | 非功能（修 bug/测试/文档） | 只动第四段 +1；不新开 tag、不新建 RELEASE 文档 | `.\scripts\Bump-Version.ps1 -Kind Patch` |
 
-两种 Kind 都会同步 `UNCAD.csproj`（AssemblyVersion/FileVersion）与
-`PackageContents.xml`（AppVersion）；`installer.ps1` 要求 DLL FileVersion 与
+两种 Kind 都会同步 `src/UNCAD.Version.props`（主程序集与 BatchPlot 共用）与
+`PackageContents.xml`（AppVersion）；Feature 同步 ProductMetadata，发布模板默认为未验证。`installer.ps1` 要求 DLL FileVersion 与
 AppVersion 完全相等（`-dev` 版按前三段比对），所以版本号永远用脚本改，不手改。
+
+### 版本推进预检与恢复
+
+- `scripts/Bump-Version.ps1 -Kind Verify` 检查当前稳定版本；`-Kind Patch -WhatIf` 或 `-Kind Feature -Label X.Y.Z -WhatIf` 只预览，不写源文件。
+- 同一 checkout 的脚本通过互斥锁拒绝并发；不要在推进期间手工修改版本文件或运行发布。上游 LA 版本独立记录于 `vendor/la-batchplot/README.md`。
+- 普通写入失败回滚原字节；跨文件操作不是文件系统原子事务，进程强制退出或恢复失败可能留下根目录 `.uncad-version-transaction`。先停止构建/发布，按每个 `N.path` 对应路径检查 `N.original` 与当前文件；保留外部修改，人工恢复确认后才移走该目录并执行 Verify。无 original 的新文件仅在确认属于本次事务时删除。不要提交该目录。
+- 仅真实运行测试/发布门禁后填写验证结果；本脚本不会运行测试或创建 tag。

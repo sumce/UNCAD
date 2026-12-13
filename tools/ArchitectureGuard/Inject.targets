@@ -1,0 +1,16 @@
+<Project>
+  <!-- Opt-in only; no analyzer dependency enters the plugin or its distribution. -->
+  <Target Name="InjectArchitectureGuard" BeforeTargets="CoreCompile"
+          Condition="'$(MSBuildProjectName)' == 'UNCAD'">
+    <Error Condition="!Exists('$(ArchitectureGuardAnalyzer)')" Text="Architecture guard analyzer missing." />
+    <Error Condition="'$(ArchitectureGuardLog)' == ''" Text="Architecture guard SARIF path missing." />
+    <ItemGroup>
+      <Analyzer Include="$(ArchitectureGuardAnalyzer)" />
+    </ItemGroup>
+    <PropertyGroup>
+      <ErrorLog>$(ArchitectureGuardLog),version=2.1</ErrorLog>
+      <RunAnalyzers>true</RunAnalyzers>
+      <RunAnalyzersDuringBuild>true</RunAnalyzersDuringBuild>
+    </PropertyGroup>
+  </Target>
+</Project>

@@ -46,24 +46,6 @@ namespace UNCAD
         private static bool _startupSplashShown;
 
         /// <summary>
-        /// AutoCAD 的 CMDACTIVE 非 0 表示有命令正在执行（1=命令、2=选择对象、4=脚本…）。
-        /// 读不到系统变量时按"进行中"处理：宁可推迟提示，也绝不打断用户输入。
-        /// </summary>
-        private static bool IsCommandActive()
-        {
-            try
-            {
-                object value = Autodesk.AutoCAD.ApplicationServices.Application
-                    .GetSystemVariable("CMDACTIVE");
-                return Convert.ToInt32(value) != 0;
-            }
-            catch
-            {
-                return true;
-            }
-        }
-
-        /// <summary>
         /// CAD 界面就绪后(Idle)展示一次全屏品牌动画。U1SET 可关闭;Core Console、
         /// 后续文档切换不重复展示。更新日志弹窗在动画之后触发。
         /// </summary>
