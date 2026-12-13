@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
-using UNCAD.Infra;
 using Wpf.Ui.Controls;
 
 namespace UNCAD.UI
@@ -51,8 +49,8 @@ namespace UNCAD.UI
 
     /// <summary>
     /// U1U 批量更新结果窗（3.0 WPF，D-038/D-042）：批量“做了什么、结果如何、
-    /// 文件在哪”都在这里看，命令行只留一行摘要。只读汇报；打开输出目录、
-    /// 关闭（Esc/Enter 同关）是仅有的两个操作。
+    /// 文件在哪”都在这里看，命令行只留一行摘要。只读汇报；可打开输出根目录、
+    /// 所选成果所在目录，关闭（Esc/Enter 同关）不影响已提交结果。
     /// </summary>
     public sealed partial class BatchUpdateResultWindow : FluentWindow
     {
@@ -92,22 +90,21 @@ namespace UNCAD.UI
             RowsGrid.ItemsSource = rows ?? new List<BatchUpdateMachineRow>();
         }
 
-        private void OnOpenFolder(object sender, System.Windows.RoutedEventArgs e)
+        private string SelectedOutputPath => RowsGrid.SelectedItems.Count == 1
+            && RowsGrid.SelectedItem is BatchUpdateMachineRow row ? row.BoqPath : null;
+
+        private void OnOutputSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(_outputRoot)) return;
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = _outputRoot,
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex)
-            {
-                Log.Warn("打开输出目录失败: " + ex.Message);
-            }
+            if (OpenSelectedFolderButton == null || OutputFeedback == null) return;
+            OpenSelectedFolderButton.IsEnabled = !string.IsNullOrWhiteSpace(SelectedOutputPath);
+            OutputFeedback.Visibility = System.Windows.Visibility.Collapsed;
         }
+
+        private void OnOpenFolder(object sender, System.Windows.RoutedEventArgs e)
+            => ResultOutputActions.OpenDirectory(OutputFeedback, _outputRoot, false);
+
+        private void OnOpenSelectedFolder(object sender, System.Windows.RoutedEventArgs e)
+            => ResultOutputActions.OpenDirectory(OutputFeedback, SelectedOutputPath, true);
 
         private void OnClose(object sender, System.Windows.RoutedEventArgs e) => Close();
     }

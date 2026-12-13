@@ -1,0 +1,17 @@
+<Project>
+  <!-- Compile-only references. Import in production/integration projects,
+       never in the unit test or UI preview projects that need copy-local DLLs. -->
+  <ItemGroup Condition="'$(UseAutoCadNuGet)' != 'true'">
+    <Reference Include="AcMgd"><HintPath>$(AutoCADDir)\AcMgd.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="AcDbMgd"><HintPath>$(AutoCADDir)\AcDbMgd.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="AcCoreMgd"><HintPath>$(AutoCADDir)\AcCoreMgd.dll</HintPath><Private>False</Private></Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseAutoCadNuGet)' == 'true'">
+    <PackageReference Include="AutoCAD.NET" Version="$(AutoCadNuGetVersion)"
+                      ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="AutoCAD.NET.Core" Version="$(AutoCadNuGetVersion)"
+                      ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="AutoCAD.NET.Model" Version="$(AutoCadNuGetVersion)"
+                      ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

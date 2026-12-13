@@ -1,27 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\UNCAD.Version.props" />
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
-    <LangVersion>13</LangVersion>
-    <PlatformTarget>x64</PlatformTarget>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisLevel>8.0</AnalysisLevel>
     <RootNamespace>UNCAD</RootNamespace>
     <AssemblyName>UNCAD</AssemblyName>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <AutoCADDir Condition="'$(AutoCADDir)' == ''">D:\Program Files\Autodesk\AutoCAD 2022</AutoCADDir>
-    <!-- CI/托管 runner 没有 AutoCAD 安装：用 Autodesk 官方 NuGet 包做编译引用。
-         本地发布仍用 AutoCADDir 的 DLL，保持 Private=False 的打包行为。 -->
-    <UseAutoCadNuGet Condition="'$(UseAutoCadNuGet)' == ''">false</UseAutoCadNuGet>
-    <AutoCadNuGetVersion Condition="'$(AutoCadNuGetVersion)' == ''">24.1.51000</AutoCadNuGetVersion>
 
     <AssemblyTitle>UNCAD - AutoCAD 轻量插件集</AssemblyTitle>
     <AssemblyDescription>AutoCAD 2022 U1 命令集：清单生成、批量更新、自动记录、绘制与统计</AssemblyDescription>
     <AssemblyCompany>UNSIAO.Ltd</AssemblyCompany>
-    <AssemblyVersion>3.9.0.1</AssemblyVersion>
-    <FileVersion>3.9.0.1</FileVersion>
-    <Version>3.9.0</Version>
     <BuildTimestampCompact>$([System.DateTime]::UtcNow.ToString("yyyyMMddHHmmss"))</BuildTimestampCompact>
     <InformationalVersion>$(Version)+build.$(BuildTimestampCompact)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -40,31 +31,12 @@
     <None Update="Web\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <Import Project="..\..\msbuild\AutoCAD.CompileReferences.props" />
   <ItemGroup Condition="'$(UseAutoCadNuGet)' != 'true'">
-    <Reference Include="AcMgd">
-      <HintPath>$(AutoCADDir)\AcMgd.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="AcDbMgd">
-      <HintPath>$(AutoCADDir)\AcDbMgd.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="AcCoreMgd">
-      <HintPath>$(AutoCADDir)\AcCoreMgd.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
     <Reference Include="AdWindows">
       <HintPath>$(AutoCADDir)\AdWindows.dll</HintPath>
       <Private>False</Private>
     </Reference>
-  </ItemGroup>
-  <ItemGroup Condition="'$(UseAutoCadNuGet)' == 'true'">
-    <PackageReference Include="AutoCAD.NET" Version="$(AutoCadNuGetVersion)"
-                      ExcludeAssets="runtime" PrivateAssets="all" />
-    <PackageReference Include="AutoCAD.NET.Core" Version="$(AutoCadNuGetVersion)"
-                      ExcludeAssets="runtime" PrivateAssets="all" />
-    <PackageReference Include="AutoCAD.NET.Model" Version="$(AutoCadNuGetVersion)"
-                      ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
@@ -101,6 +73,18 @@
 
   <ItemGroup>
     <!-- WPF 程序集由 UseWPF 自动引入（原 Ribbon 手工引用已合并） -->
+  </ItemGroup>
+
+  <!-- Opt-in diagnostics only; ordinary builds and release packages are unchanged. -->
+  <PropertyGroup Condition="'$(CodeHealthAudit)' == 'true'">
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <RunAnalyzersDuringBuild>true</RunAnalyzersDuringBuild>
+    <!-- IDE0005 requires XML documentation generation for build diagnostics. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CodeHealthAudit)' == 'true'">
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)..\..\scripts\code-health.globalconfig" />
   </ItemGroup>
 
   <Target Name="CheckAutoCADReferences" BeforeTargets="ResolveAssemblyReferences"

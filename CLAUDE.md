@@ -64,7 +64,7 @@ run the full `release.ps1` before creating the tag.
 
 - **Adding a feature** → bump `X.Y.Z` (fourth component back to `0`), add a
   new `docs/RELEASE-X.Y.Z.md`, a `VersionChangeLog` entry, and a tag.
-  Touches: `src/UNCAD/UNCAD.csproj` (AssemblyVersion / FileVersion / Version),
+  Touches: `src/UNCAD.Version.props` (shared AssemblyVersion / FileVersion / Version),
   `src/UNCAD/Infra/ProductMetadata.cs` (`VersionLabel`, `ReleaseDateUtc`),
   `src/UNCAD/Infra/VersionChangeLog.cs`, `bundle/UNCAD.bundle/PackageContents.xml`,
   `docs/RELEASE-X.Y.Z.md`, `tests/UNCAD.Tests/ConfigKeysTests.cs`,

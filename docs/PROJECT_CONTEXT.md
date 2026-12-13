@@ -5,7 +5,8 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.9.0` (patch `3.9.0.1`, 2026-12-12; passed
+- Current source version candidate: `3.9.0.2` (version tooling fix, #20; not release-verified).
+- Last locally verified package: `3.9.0` (patch `3.9.0.1`, 2026-12-12; passed
   full `release.ps1 -NoRestore` gates — Release tests 2,070/2,070,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
   packaged locally as `artifacts/Pro/UNCAD-Pro-v3.9.0.1.zip` (10,450,879 bytes,

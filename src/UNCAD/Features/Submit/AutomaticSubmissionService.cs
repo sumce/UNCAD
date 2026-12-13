@@ -102,10 +102,11 @@ namespace UNCAD.Features.Submit
         }
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, string filePath,
-            IEnumerable<ObjectId[]> sourceGroups)
+            IEnumerable<ObjectId[]> sourceGroups, List<MachineRow> pinnedWorkbookRows = null)
             // U1S is the explicit migration path for drawings whose table predates
             // socket-panel rows, so it may infer the missing 4.x panel material.
-            => WriteCore(ctx, null, filePath, sourceGroups, null, true, false);
+            => WriteCore(ctx, null, filePath, sourceGroups, null, true, false,
+                pinnedWorkbookRows);
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, Transaction transaction,
             string filePath, IEnumerable<ObjectId[]> sourceGroups)

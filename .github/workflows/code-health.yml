@@ -1,0 +1,54 @@
+# Advisory findings do not fail this job; an incomplete audit does.
+# Separate from the required hosted build and from AutoCAD runtime tests.
+name: code-health
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'vendor/**'
+      - 'bundle/**'
+      - '.editorconfig'
+      - 'scripts/check-code-health.ps1'
+      - 'scripts/code-health.globalconfig'
+      - '.github/workflows/code-health.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'vendor/**'
+      - 'bundle/**'
+      - '.editorconfig'
+      - 'scripts/check-code-health.ps1'
+      - 'scripts/code-health.globalconfig'
+      - '.github/workflows/code-health.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-health-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Generate advisory code health report
+        shell: pwsh
+        run: ./scripts/check-code-health.ps1
+      - name: Upload code health report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-health
+          path: tmp/code-health/
+          if-no-files-found: warn

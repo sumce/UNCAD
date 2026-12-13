@@ -1,9 +1,6 @@
-using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using UNCAD.Core.Dwg;
-using UNCAD.Infra;
 using Wpf.Ui.Controls;
 
 namespace UNCAD.UI
@@ -64,22 +61,21 @@ namespace UNCAD.UI
             });
         }
 
-        private void OnOpenFolder(object sender, System.Windows.RoutedEventArgs e)
+        private string SelectedOutputPath => RowsGrid.SelectedItems.Count == 1
+            && RowsGrid.SelectedItem is DwgExportMachineRow row ? row.FilePath : null;
+
+        private void OnOutputSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(_outputRoot)) return;
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = _outputRoot,
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex)
-            {
-                Log.Warn("打开输出目录失败: " + ex.Message);
-            }
+            if (OpenSelectedFolderButton == null || OutputFeedback == null) return;
+            OpenSelectedFolderButton.IsEnabled = !string.IsNullOrWhiteSpace(SelectedOutputPath);
+            OutputFeedback.Visibility = System.Windows.Visibility.Collapsed;
         }
+
+        private void OnOpenFolder(object sender, System.Windows.RoutedEventArgs e)
+            => ResultOutputActions.OpenDirectory(OutputFeedback, _outputRoot, false);
+
+        private void OnOpenSelectedFolder(object sender, System.Windows.RoutedEventArgs e)
+            => ResultOutputActions.OpenDirectory(OutputFeedback, SelectedOutputPath, true);
 
         private void OnClose(object sender, System.Windows.RoutedEventArgs e) => Close();
     }
