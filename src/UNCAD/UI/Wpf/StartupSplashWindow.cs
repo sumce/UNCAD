@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -13,17 +12,15 @@ using UNCAD.Infra;
 namespace UNCAD.UI
 {
     /// <summary>
-    /// 原生粒子启动动画（3.1.0.1 起单路径，D-038 P6 瞬时提示：无交互、无边框
-    /// 全屏）。3.0~3.1.0 的双路径设计是每次启动闪烁的根源：原生粒子先播，
-    /// WebView2 就绪后接管，网页动画从 0 帧重播——早换手肉眼可见重播闪烁
-    /// （2026-11-04 只修了晚换手），WebView2 环境创建还让启动卡顿一下，点击
-    /// 跳过换手后要经浏览器层中转时灵时不灵（2026-11-15 用户报告三项）。
-    /// 现移除 WebView2 换手机制：原生动画是唯一路径——无切换、无启动开销，
-    /// 点击/按键直达 Close；时序不变：5 秒自动关闭，关闭只走 Close()。
+    /// 单路径原生 WPF 品牌开屏（D-038）。保留点击/按键跳过和宿主窗口时序；
+    /// 使用轻量制图线框代替粒子，避免 WebView2 换手造成的闪烁。
     /// </summary>
     public sealed class StartupSplashWindow : Window
     {
-        internal const int AutoCloseMilliseconds = 5000;
+        internal const int AutoCloseMilliseconds = 2400;
+        internal const int ReducedMotionMilliseconds = 900;
+        private readonly bool _animate;
+        private readonly int _closeMilliseconds;
 
         private readonly DispatcherTimer _timer =
             new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
@@ -40,19 +37,28 @@ namespace UNCAD.UI
 
         /// <param name="screenBounds">要覆盖的屏幕区域（像素）；空矩形覆盖主屏。</param>
         public StartupSplashWindow(System.Drawing.Rectangle screenBounds)
+            : this(screenBounds, SystemParameters.ClientAreaAnimation)
         {
+        }
+
+        internal StartupSplashWindow(System.Drawing.Rectangle screenBounds, bool animate)
+        {
+            _animate = animate;
+            _closeMilliseconds = animate ? AutoCloseMilliseconds : ReducedMotionMilliseconds;
+            if (!animate)
+                _canvas.ElapsedMilliseconds = StartupSplashCanvas.FinalFrameMilliseconds;
             _screenBounds = screenBounds;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
             WindowStartupLocation = WindowStartupLocation.Manual;
             Topmost = true;
-            Background = Brushes.White;
+            Background = StartupSplashCanvas.Paper;
             Title = "UNCAD";
 
             // 内容 Grid 显式带背景画刷：整窗任意位置都可命中测试，点击跳过
             // 不依赖落点（空背景 Grid 对鼠标透明）。
-            var layout = new Grid { Background = Brushes.White };
+            var layout = new Grid { Background = StartupSplashCanvas.Paper };
             layout.Children.Add(_canvas);
             Content = layout;
 
@@ -89,266 +95,189 @@ namespace UNCAD.UI
 
         private void OnShown(object sender, EventArgs args)
         {
+            if (_clock.IsRunning) return;
             _clock.Restart();
+            if (!_animate)
+                _timer.Interval = TimeSpan.FromMilliseconds(_closeMilliseconds);
             _timer.Start();
         }
 
         private void OnTick(object sender, EventArgs args)
         {
             int elapsed = (int)_clock.ElapsedMilliseconds;
-            if (elapsed >= AutoCloseMilliseconds)
+            if (elapsed >= _closeMilliseconds)
             {
                 Close();
                 return;
             }
-            _canvas.ElapsedMilliseconds = elapsed;
-            _canvas.InvalidateVisual();
+            if (!_animate) return;
+            int frame = Math.Min(elapsed, StartupSplashCanvas.FinalFrameMilliseconds);
+            if (_canvas.ElapsedMilliseconds != frame)
+            {
+                _canvas.ElapsedMilliseconds = frame;
+                _canvas.InvalidateVisual();
+            }
+            // 定格后不再逐帧绘制，只保留自动关闭计时。
+            if (frame == StartupSplashCanvas.FinalFrameMilliseconds)
+                _timer.Interval = TimeSpan.FromMilliseconds(_closeMilliseconds - elapsed);
         }
 
         private void OnClosedStopTimer(object sender, EventArgs args)
         {
-            // 3.2.0.6（审计修复）：DispatcherTimer 不 Stop 就被调度器强持有——
-            // 此前 5 秒结束/点击跳过后定时器仍每 16ms 空转（Render 优先级还与
-            // 真实渲染抢档），窗口/画布/2400 粒子/Logo 位图经 Tick 处理器常驻
-            // 内存，每次 CAD 启动累积一份，直到进程退出。
             _timer.Stop();
+            _timer.Tick -= OnTick;
+            _clock.Stop();
         }
     }
 
     /// <summary>
-    /// 原生粒子启动动画（WPF 版）：粒子从全屏边缘汇聚成品牌标志，再浮出
-    /// “UNSIAO”字标、产品说明与版本标语。粒子布局与旧 GDI+ 版完全一致
-    /// （同一采样步长、同一随机种子），只是渲染 API 从 GDI+ 换成 DrawingContext。
+    /// 以 CAD 图纸为视觉语言：基准线描绘、原品牌标志揭示、版本与标语淡入。
+    /// 全部内容使用固定设计坐标，统一缩放，不依赖屏幕像素或逐帧随机数据。
     /// </summary>
-    public sealed class StartupSplashCanvas : System.Windows.FrameworkElement
+    public sealed class StartupSplashCanvas : FrameworkElement
     {
         private const string LogoResourceName = "UNCAD.Assets.unsiao-mark.png";
-        private const int MaximumParticles = 2400;
-        /// <summary>版本标语（3.1 版本语，动画尾段在版本号下方淡入）。</summary>
         internal const string BrandMotto = "如切如磋，如琢如磨";
-        private readonly BitmapFrame _logo;
-        private readonly List<Particle> _particles;
-
-        public StartupSplashCanvas()
-        {
-            _logo = LoadLogo();
-            _particles = BuildParticles(_logo);
-        }
+        internal const int FinalFrameMilliseconds = 1500;
+        internal static readonly Brush Paper = FrozenBrush(248, 250, 252);
+        private static readonly Brush Ink = FrozenBrush(21, 30, 43);
+        private static readonly Brush Muted = FrozenBrush(78, 94, 113);
+        private static readonly Pen Guide = FrozenPen(210, 220, 231, 1);
+        private static readonly Pen Accent = FrozenPen(37, 99, 162, 1.5);
+        private static readonly Typeface Brand = new Typeface(
+            new FontFamily(UiTheme.BrandFontFamily), FontStyles.Normal,
+            FontWeights.Bold, FontStretches.Normal);
+        private static readonly Typeface Regular = new Typeface(
+            new FontFamily(UiTheme.BrandFontFamily), FontStyles.Normal,
+            FontWeights.Normal, FontStretches.Normal);
+        private readonly BitmapFrame _logo = LoadLogo();
 
         public int ElapsedMilliseconds { get; set; }
 
-        internal int ParticleCount => _particles.Count;
+        internal static double SceneScale(double width, double height)
+            => Math.Max(0d, Math.Min(1.6d, Math.Min(width / 720d, height / 420d)));
+
+        internal static double Progress(int elapsed, int start, int duration)
+        {
+            double t = Math.Max(0d, Math.Min(1d, (elapsed - start) / (double)duration));
+            return t * t * (3d - 2d * t);
+        }
 
         protected override void OnRender(DrawingContext graphics)
         {
             base.OnRender(graphics);
-            double width = ActualWidth;
-            double height = ActualHeight;
-            double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-
-            double logoHeight = Math.Max(96d, Math.Min(width, height) * 0.18d);
-            double logoWidth = logoHeight * _logo.PixelWidth / _logo.PixelHeight;
-            var centeredLogo = new Rect(
-                (width - logoWidth) / 2d,
-                (height - logoHeight) / 2d,
-                logoWidth,
-                logoHeight);
-
-            double wordSize = logoHeight * 0.27d;
-            var wordFont = new Typeface(new FontFamily(UiTheme.BrandFontFamily),
-                FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-            double wordWidth = MeasureWord(wordFont, wordSize, "UNSIAO", pixelsPerDip);
-            double gap = logoHeight * 0.14d;
-            double groupWidth = logoWidth + gap + wordWidth;
-            var finalLogo = new Rect(
-                (width - groupWidth) / 2d,
-                centeredLogo.Top,
-                logoWidth,
-                logoHeight);
-            double shift = Ease(Progress(ElapsedMilliseconds, 1700, 400));
-            var visibleLogo = new Rect(
-                Lerp(centeredLogo.Left, finalLogo.Left, shift),
-                centeredLogo.Top,
-                logoWidth,
-                logoHeight);
-
-            DrawParticles(graphics, centeredLogo);
-            DrawImage(graphics, _logo, visibleLogo,
-                Ease(Progress(ElapsedMilliseconds, 1450, 350)));
-            DrawWordmark(graphics, wordFont, wordSize, finalLogo.Right + gap,
-                finalLogo.Top + (logoHeight - wordSize) / 2d, pixelsPerDip);
-            double captionTop = finalLogo.Bottom + logoHeight * 0.18d;
-            DrawProductCaption(graphics, finalLogo.Left,
-                captionTop, groupWidth, logoHeight,
-                pixelsPerDip);
-            DrawBrandMotto(graphics, finalLogo.Left,
-                captionTop, groupWidth, logoHeight,
-                pixelsPerDip);
-        }
-
-        private void DrawParticles(DrawingContext graphics, Rect logoBounds)
-        {
-            double fade = 1d - Ease(Progress(ElapsedMilliseconds, 1450, 450));
-            if (fade <= 0d) return;
-
-            int alpha = Math.Max(0, Math.Min(220, (int)(220d * fade)));
-            var brush = new SolidColorBrush(Color.FromArgb((byte)alpha, 10, 10, 10));
-            brush.Freeze();
-            double centerX = ActualWidth / 2d;
-            double centerY = ActualHeight / 2d;
-            double radius = Math.Sqrt(ActualWidth * ActualWidth
-                + ActualHeight * ActualHeight) * 0.72d;
-            double sizeScale = Math.Sqrt(Math.Max(0.5d, logoBounds.Height / 180d));
-            foreach (Particle particle in _particles)
-            {
-                double progress = Progress(ElapsedMilliseconds,
-                    particle.DelayMilliseconds, particle.DurationMilliseconds);
-                if (progress <= 0d) continue;
-                double eased = Ease(progress);
-                double targetX = logoBounds.Left + particle.Target.X * logoBounds.Width;
-                double targetY = logoBounds.Top + particle.Target.Y * logoBounds.Height;
-                double startX = centerX + particle.StartDirection.X * radius;
-                double startY = centerY + particle.StartDirection.Y * radius;
-                double bendX = -(targetY - startY) * particle.Bend;
-                double bendY = (targetX - startX) * particle.Bend;
-                double remaining = 1d - eased;
-                double middle = 2d * remaining * eased;
-                double x = remaining * remaining * startX
-                    + middle * ((startX + targetX) / 2d + bendX)
-                    + eased * eased * targetX;
-                double y = remaining * remaining * startY
-                    + middle * ((startY + targetY) / 2d + bendY)
-                    + eased * eased * targetY;
-                double size = particle.Size * sizeScale * Math.Min(1d, progress * 4d);
-                graphics.DrawRectangle(brush, null,
-                    new Rect(x - size / 2d, y - size / 2d, size, size));
-            }
-        }
-
-        private void DrawWordmark(DrawingContext graphics, Typeface font, double fontSize,
-            double left, double top, double pixelsPerDip)
-        {
-            const string word = "UNSIAO";
-            double x = left;
-            for (int index = 0; index < word.Length; index++)
-            {
-                string letter = word[index].ToString();
-                double progress = Ease(Progress(ElapsedMilliseconds, 1850 + index * 70, 480));
-                double letterWidth = MeasureWord(font, fontSize, letter, pixelsPerDip);
-                if (progress > 0d)
-                {
-                    var brush = new SolidColorBrush(Color.FromArgb(
-                        (byte)(255 * progress), 10, 10, 10));
-                    brush.Freeze();
-                    var text = MakeText(font, fontSize, letter, brush, pixelsPerDip);
-                    graphics.DrawText(text,
-                        new System.Windows.Point(x + (1d - progress) * fontSize * 0.9d,
-                            top + (1d - progress) * fontSize * 0.15d));
-                }
-                x += letterWidth - fontSize * 0.08d;
-            }
-        }
-
-        private static void DrawImage(DrawingContext graphics, ImageSource image,
-            Rect bounds, double alpha)
-        {
-            if (alpha <= 0d) return;
-            graphics.PushOpacity(Math.Min(1d, alpha));
-            graphics.DrawImage(image, bounds);
+            double width = ActualWidth, height = ActualHeight;
+            if (width <= 0 || height <= 0) return;
+            graphics.DrawRectangle(Paper, null, new Rect(0, 0, width, height));
+            double scale = SceneScale(width, height);
+            double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            graphics.PushTransform(new TranslateTransform(
+                (width - 720 * scale) / 2, (height - 420 * scale) / 2));
+            graphics.PushTransform(new ScaleTransform(scale, scale));
+            DrawDraftingFrame(graphics);
+            DrawBrand(graphics, dpi);
+            DrawProductCaption(graphics, dpi);
+            DrawBrandMotto(graphics, dpi);
+            DrawCenteredText(graphics, "点击或按任意键跳过", Regular, 12, Muted, 378, dpi);
+            graphics.Pop();
             graphics.Pop();
         }
 
-        private void DrawProductCaption(DrawingContext graphics, double left, double top,
-            double width, double logoHeight, double pixelsPerDip)
+        private void DrawDraftingFrame(DrawingContext graphics)
         {
-            double progress = Ease(Progress(ElapsedMilliseconds, 2250, 450));
-            if (progress <= 0d) return;
-            double fontSize = Math.Max(14d, logoHeight * 0.10d);
-            var font = new Typeface(new FontFamily(UiTheme.BrandFontFamily),
-                FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-            var brush = new SolidColorBrush(Color.FromArgb(
-                (byte)(150 * progress), 70, 78, 86));
-            brush.Freeze();
-            var text = MakeText(font, fontSize,
-                "UNCAD Pro · v" + ProductMetadata.DetailedVersionText, brush, pixelsPerDip);
-            double textX = left + (width - text.Width) / 2d;
-            graphics.DrawText(text, new System.Windows.Point(textX, top));
-        }
-
-        /// <summary>版本标语（如切如磋，如琢如磨）：版本号下方居中，尾段淡入。</summary>
-        private void DrawBrandMotto(DrawingContext graphics, double left, double top,
-            double width, double logoHeight, double pixelsPerDip)
-        {
-            double progress = Ease(Progress(ElapsedMilliseconds, 2700, 450));
-            if (progress <= 0d) return;
-            double captionFontSize = Math.Max(14d, logoHeight * 0.10d);
-            double fontSize = Math.Max(15d, logoHeight * 0.115d);
-            var font = new Typeface(new FontFamily(UiTheme.BrandFontFamily),
-                FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-            var brush = new SolidColorBrush(Color.FromArgb(
-                (byte)(185 * progress), 70, 78, 86));
-            brush.Freeze();
-            var text = MakeText(font, fontSize, BrandMotto, brush, pixelsPerDip);
-            double textX = left + (width - text.Width) / 2d;
-            graphics.DrawText(text, new System.Windows.Point(textX,
-                top + captionFontSize * 1.9d));
-        }
-
-        private static FormattedText MakeText(Typeface font, double fontSize,
-            string text, Brush brush, double pixelsPerDip)
-            => new FormattedText(text,
-                System.Globalization.CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight, font, fontSize, brush, pixelsPerDip);
-
-        private static double MeasureWord(Typeface font, double fontSize, string text,
-            double pixelsPerDip)
-            => MakeText(font, fontSize, text, Brushes.Black, pixelsPerDip).Width;
-
-        private static List<Particle> BuildParticles(BitmapFrame logo)
-        {
-            int logoWidth = logo.PixelWidth;
-            int logoHeight = logo.PixelHeight;
-            var pixels = new byte[logoWidth * logoHeight * 4];
-            var converted = new FormatConvertedBitmap(logo, PixelFormats.Bgra32, null, 0);
-            converted.CopyPixels(pixels, logoWidth * 4, 0);
-            bool IsOpaque(int x, int y) => pixels[(y * logoWidth + x) * 4 + 3] >= 128;
-
-            var targets = new List<System.Windows.Point>();
-            const int sampleStep = 8;
-            for (int y = sampleStep / 2; y < logoHeight; y += sampleStep)
+            double p = Progress(ElapsedMilliseconds, 0, 650);
+            // 只绘制少量矢量线；角标和中轴保留为极淡的图纸辅助线。
+            graphics.DrawLine(Guide, new Point(360, 68), new Point(360, 103));
+            graphics.DrawLine(Guide, new Point(360, 241), new Point(360, 257));
+            foreach (double x in new[] { 100d, 620d })
             {
-                for (int x = sampleStep / 2; x < logoWidth; x += sampleStep)
+                double direction = x < 360 ? 1 : -1;
+                foreach (double y in new[] { 80d, 338d })
                 {
-                    if (!IsOpaque(x, y)) continue;
-                    targets.Add(new System.Windows.Point(
-                        x / (double)logoWidth, y / (double)logoHeight));
+                    double vertical = y < 210 ? 1 : -1;
+                    graphics.DrawLine(Guide, new Point(x, y),
+                        new Point(x + direction * 24 * p, y));
+                    graphics.DrawLine(Guide, new Point(x, y),
+                        new Point(x, y + vertical * 24 * p));
                 }
             }
+            graphics.DrawLine(Guide, new Point(180, 254), new Point(540, 254));
+            graphics.DrawLine(Accent, new Point(360 - 180 * p, 254),
+                new Point(360 + 180 * p, 254));
+            graphics.DrawLine(Accent, new Point(360 - 5, 254), new Point(360 + 5, 254));
+        }
 
-            var random = new Random(2402);
-            for (int index = 0; index < Math.Min(MaximumParticles, targets.Count); index++)
+        private void DrawBrand(DrawingContext graphics, double dpi)
+        {
+            var word = MakeText("UNSIAO", Brand, 42, Ink, dpi);
+            double logoHeight = Math.Min(112, 170d * _logo.PixelHeight / _logo.PixelWidth);
+            double logoWidth = logoHeight * _logo.PixelWidth / _logo.PixelHeight;
+            const double gap = 24;
+            double left = (720 - logoWidth - gap - word.Width) / 2;
+            var logo = new Rect(left, 163 - logoHeight / 2, logoWidth, logoHeight);
+            double reveal = Progress(ElapsedMilliseconds, 180, 700);
+            if (reveal > 0)
             {
-                int swap = random.Next(index, targets.Count);
-                System.Windows.Point value = targets[index];
-                targets[index] = targets[swap];
-                targets[swap] = value;
+                graphics.PushClip(new RectangleGeometry(new Rect(
+                    logo.Left, logo.Top, logo.Width * reveal, logo.Height)));
+                graphics.DrawImage(_logo, logo);
+                graphics.Pop();
             }
-            if (targets.Count > MaximumParticles)
-                targets.RemoveRange(MaximumParticles, targets.Count - MaximumParticles);
+            if (reveal > 0 && reveal < 1)
+            {
+                double x = logo.Left + logo.Width * reveal;
+                graphics.DrawLine(Accent, new Point(x, logo.Top - 7),
+                    new Point(x, logo.Bottom + 7));
+            }
+            double wordOpacity = Progress(ElapsedMilliseconds, 470, 580);
+            if (wordOpacity > 0)
+            {
+                graphics.PushOpacity(wordOpacity);
+                graphics.DrawText(word, new Point(logo.Right + gap + 8 * (1 - wordOpacity),
+                    163 - word.Height / 2));
+                graphics.Pop();
+            }
+        }
 
-            var particles = new List<Particle>(targets.Count);
-            foreach (System.Windows.Point target in targets)
-            {
-                double angle = random.NextDouble() * Math.PI * 2.0;
-                particles.Add(new Particle(
-                    target,
-                    new System.Windows.Point(Math.Cos(angle), Math.Sin(angle)),
-                    70 + (int)(target.X * 360) + random.Next(0, 90),
-                    780 + random.Next(0, 260),
-                    2.0f + (float)random.NextDouble() * 1.2f,
-                    (float)(random.NextDouble() - 0.5) * 0.32f));
-            }
-            return particles;
+        private void DrawProductCaption(DrawingContext graphics, double dpi)
+        {
+            graphics.PushOpacity(Progress(ElapsedMilliseconds, 780, 420));
+            DrawCenteredText(graphics, "UNCAD Pro · v" + ProductMetadata.DetailedVersionText,
+                Regular, 20, Ink, 274, dpi);
+            graphics.Pop();
+        }
+
+        private void DrawBrandMotto(DrawingContext graphics, double dpi)
+        {
+            graphics.PushOpacity(Progress(ElapsedMilliseconds, 1080, 420));
+            DrawCenteredText(graphics, BrandMotto, Regular, 16, Muted, 306, dpi);
+            graphics.Pop();
+        }
+
+        private static void DrawCenteredText(DrawingContext graphics, string value,
+            Typeface typeface, double size, Brush brush, double top, double dpi)
+        {
+            var text = MakeText(value, typeface, size, brush, dpi);
+            graphics.DrawText(text, new Point((720 - text.Width) / 2, top));
+        }
+
+        private static FormattedText MakeText(string text, Typeface font,
+            double fontSize, Brush brush, double dpi)
+            => new FormattedText(text, System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, font, fontSize, brush, dpi);
+
+        private static Brush FrozenBrush(byte red, byte green, byte blue)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
+            brush.Freeze();
+            return brush;
+        }
+
+        private static Pen FrozenPen(byte red, byte green, byte blue, double thickness)
+        {
+            var pen = new Pen(FrozenBrush(red, green, blue), thickness);
+            pen.Freeze();
+            return pen;
         }
 
         private static BitmapFrame LoadLogo()
@@ -357,45 +286,12 @@ namespace UNCAD.UI
             using (Stream stream = assembly.GetManifestResourceStream(LogoResourceName))
             {
                 if (stream == null)
-                    throw new InvalidOperationException("启动动画品牌资源不存在: "
-                        + LogoResourceName);
-                // OnLoad：解码进内存，stream 关闭后仍可反复绘制。
-                return BitmapDecoder.Create(stream, BitmapCreateOptions.None,
+                    throw new InvalidOperationException("启动动画品牌资源不存在: " + LogoResourceName);
+                var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.None,
                     BitmapCacheOption.OnLoad).Frames[0];
+                frame.Freeze();
+                return frame;
             }
-        }
-
-        private static double Progress(int elapsed, int start, int duration)
-            => Math.Max(0d, Math.Min(1d, (elapsed - start) / (double)duration));
-
-        private static double Ease(double value)
-        {
-            double remaining = 1d - value;
-            return 1d - remaining * remaining * remaining * remaining;
-        }
-
-        private static double Lerp(double start, double end, double progress)
-            => start + (end - start) * progress;
-
-        private readonly struct Particle
-        {
-            public Particle(System.Windows.Point target, System.Windows.Point startDirection,
-                int delayMilliseconds, int durationMilliseconds, double size, double bend)
-            {
-                Target = target;
-                StartDirection = startDirection;
-                DelayMilliseconds = delayMilliseconds;
-                DurationMilliseconds = durationMilliseconds;
-                Size = size;
-                Bend = bend;
-            }
-
-            public System.Windows.Point Target { get; }
-            public System.Windows.Point StartDirection { get; }
-            public int DelayMilliseconds { get; }
-            public int DurationMilliseconds { get; }
-            public double Size { get; }
-            public double Bend { get; }
         }
     }
 }

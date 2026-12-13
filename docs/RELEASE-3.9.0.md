@@ -67,3 +67,29 @@
 
 真机待验收：U1PDF 实际出图（打印驱动需接受同目录临时文件名）、UNC/SMB 输出目录上的
 原子替换、BOQ 双进程 / Excel 外部编辑并发。
+
+## 3.9.0.2 补丁（累计修复、工具链与开屏重构，候选）
+
+本补丁累计未单独发布的 3.9.0.1，以及 Issue #1/#10 修复、D-063、构建/CI/依赖治理和
+开屏重构。
+
+- 机台回路查询按统一身份规则包含所有空白/大小写别名；恢复领线长度参考字段；台账快照
+  短读事务、代际复核与写前固定本次数据（#11）。
+- 代码规模从硬门禁调整为健康度提醒，依赖违规仍受原有门禁保护（#9）。
+- 统一 UNCAD 与 UNCAD.BatchPlot 的四段版本：`src/UNCAD.Version.props` 作为单一事实源，
+  `Bump-Version.ps1` 支持 Verify/WhatIf、事务式推进与失败恢复，`release.ps1` 校验两个
+  实际打包 DLL 的 AssemblyVersion/FileVersion（#24）。
+- 集中 AutoCAD 编译引用与构建默认值，新增 `global.json` SDK 策略与依赖清单，并修复
+  WPF 临时工程 `*_wpftmp` 未继承语言版本导致的 hosted 构建失败（#25）。
+- 收敛 XSTS/XLAYOUT Excel 写入与样式（#27）、修复 BOQ 列冲突与 U1S 台账固定（#17）、
+  统一 U1U/U1DWG/U1PDF 结果页输出导航（#30）。
+- 开屏改为原生 WPF 图纸辅助线动画：普通模式 2.4 秒关闭（1.5 秒定格），尊重 Windows
+  减少动画设置（0.9 秒）；保留 U1SET 开关、点击/按键跳过、Core Console 禁用、显示器
+  像素覆盖与更新日志顺序，仍为原生单路径，不引入浏览器。
+
+验证（2026-12-14，本机 Windows + AutoCAD 2022）：`release.ps1 -NoRestore` 全绿 —— Release
+测试 2,121/2,121、`UNCAD_PERF_SMOKE`、`UNCAD_MIGRATION_SELFTEST`、`VerifyPackage` 49 个
+包文件 SHA-256 一致；本地包 `artifacts/Pro/UNCAD-Pro-v3.9.0.2.zip`，10,451,783 字节，
+SHA-256 `C9A94D35BB3EB7721B7C0B821BF6196397B2CDCC8A8ADC306F15614590D1AC46`。尚未发布；
+开屏与核心业务仍需 AutoCAD 2022 真机验收（双屏/DPI/减少动画/点击跳过/更新日志顺序，
+U1F/U1U/XSTS/U1PDF 冒烟）。

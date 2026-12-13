@@ -4,6 +4,56 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-064: Documentation-Only Changes Do Not Advance The Fourth Version Component (2026-12-14)
+
+- Status: accepted (maintainer decision during the 3.9.0.2 integration, when the
+  draft governance PR #12 asked whether pure documentation must bump the patch).
+- Rationale: D-032 advances the fourth component for every non-feature change so
+  that a shipped artifact can be identified. Documentation-only changes do not
+  alter the build, the bundle, the installer or any user-facing runtime
+  behavior; bumping for each documentation PR would create version numbers with
+  no corresponding artifact and blur which version an evidence package
+  describes.
+- Decision:
+  1. A PR that only changes documentation (README/docs/CHANGELOG/SECURITY/
+     CONTRIBUTING/PR template/comments) does not change the product version and
+     does not create a new package or tag. It ships with the next code patch or
+     feature release.
+  2. Any change to compiled code, build scripts, bundle manifests, shipped
+     resources, tests that are part of a release gate, or installers still
+     follows D-032 and advances the version.
+  3. A mixed PR counts as a version-changing change if it contains any item from
+     point 2.
+  4. `release.ps1` and the component-version gates remain authoritative: they
+     verify the built artifacts, not whether documentation changed.
+- Consequences: documentation PRs can merge without version churn; the version
+  in `docs/PROJECT_CONTEXT.md` always points at the last built artifact; a
+  documentation-only merge does not by itself justify a new tag, package or
+  published update.
+
+## D-063: Source Size Is An Advisory, Not A Release Gate (2026-12-13)
+
+- Status: accepted (user approved replacing the 800-line hard limit with a
+  non-blocking architecture health report).
+- Rationale: physical line count is a weak proxy for cohesion, responsibility
+  and cognitive complexity. A few lines of validation or comments must not
+  force arbitrary splits or cause a release test failure. The historical
+  November 3/9 size guards helped identify oversized orchestrators, but the
+  numerical cutoff is not itself a correctness contract.
+- Decision: retain 800 physical lines per Features source file as a review
+  signal. Report every file above it in `scripts/check-architecture.ps1`;
+  size advisories are separate from dependency violations and never alter the
+  exit code (including strict dependency mode). Remove the hard size assertions
+  and size-only whitelist. Keep the seven-stage FillFeature source contract.
+  Entry/method length and complexity are review signals, not hard line-count
+  limits. Split by coherent responsibility, not solely to satisfy a number.
+- Consequences: existing architecture dependency tests, licensing, engineering
+  calculations, CAD transaction boundaries, BOQ consistency, compatibility,
+  performance and regression gates remain unchanged. This decision does not
+  approve any pending feature PR or relax its runtime acceptance criteria.
+  Report behavior is covered by isolated boundary and strict-mode regression
+  tests in hosted CI; no plugin runtime behavior or package version changes.
+
 ## D-062: Embed LA Batch Plot (MIT) As U1BP (2026-12-08)
 
 - Status: accepted (user request 2026-12-08: "gh repo clone Edwardhehe/batchPrintZWCAD

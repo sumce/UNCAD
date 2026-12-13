@@ -344,6 +344,8 @@ namespace UNCAD.Features.Fill
                     return false;
                 }
 
+                List<MachineRow> pinnedWorkbookRows = workbook.CaptureRowsForMachines(
+                    new[] { picked.MachineId });
                 int filled;
                 int layerGovernorMoved = 0;
                 var drawingStyleCorrection = new FillDrawingSettingsCorrectionResult();
@@ -509,7 +511,7 @@ namespace UNCAD.Features.Fill
                     using (Transaction readTransaction = ctx.Db.TransactionManager.StartTransaction())
                     {
                         automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
-                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch);
+                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, pinnedWorkbookRows);
                         readTransaction.Commit();
                     }
                     // 读清单表会让 AutoCAD 懒重算表几何，提交后必须再按固定行高回写一次，

@@ -128,7 +128,9 @@ namespace UNCAD.Tests
             // 编排只调阶段类；确认窗接收体检报告。D-058：U1U 的 3D 预览在阶段类
             // 里构建，编排器不碰场景（U1F 不建）。
             Assert.Contains("FillRouteInspectionStage.InspectSelectionAndReport", fill);
-            Assert.Contains("out FillReviewData review, routeInspection", fill);
+            // #7 modeless review: the orchestrator hands the reviewed data to the
+            // deferred local commit function instead of receiving it as an out parameter.
+            Assert.Contains("bool CommitReview(FillReviewData review)", fill);
             Assert.Contains("U1F 不建", fill);
 
             // 阶段类承载报告口径：连通性报告级（不拦截）+ 图层矫正文案。

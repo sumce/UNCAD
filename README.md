@@ -60,4 +60,4 @@
 - **本地全量测试**：`dotnet test UNCAD.slnx --no-restore`（或 `.\scripts\ci-local.ps1 -NoRestore`）
 - **无本机 AutoCAD 的纯编译检查**：`dotnet build UNCAD.slnx -p:UseAutoCadNuGet=true`
 - **完整发布打包（含真机 AutoCAD 门禁）**：`.\release.ps1 -NoRestore`（详见 [发布运维手册](docs/RELEASE-RUNBOOK.md)）
-- **版本更新说明**：[RELEASE-3.8.0.md](docs/RELEASE-3.8.0.md)
+- **版本更新说明**：[项目状态地图（当前版本及验证记录）](docs/PROJECT_CONTEXT.md)
