@@ -69,18 +69,18 @@ namespace UNCAD.Features.Submit
                     + record.Materials.Count + " 项（含当前 M 数量）。");
             }
             AutomaticSubmissionService.ValidateIdentityKeys(identities);
-            // 2.10.0 整机回路校验：一个机台的所有回路都必须选中，否则不生成 BOQ。
-            if (!CircuitCoverageGuard.Ensure(ctx, CommandIds.Submit, identities)) return;
-            // 输出目录按当前图纸名分目录；路径/占用预检必须在写盘之前完成。
-
             AutomaticSubmissionWriteResult result;
             string outputRoot;
             try
             {
+                // 整机校验与输出固定在同一代台账；快照变化时在写盘前中止。
+                if (!CircuitCoverageGuard.Ensure(ctx, CommandIds.Submit, identities,
+                    out var pinnedWorkbookRows)) return;
                 outputRoot = AutomaticSubmissionService.PrepareTargetPath(
                     records.Select(record => record.MachineId));
                 result = AutomaticSubmissionService.Write(ctx, outputRoot,
-                    regions.Groups.Select(region => region.EntityIds.ToArray()));
+                    regions.Groups.Select(region => region.EntityIds.ToArray()),
+                    pinnedWorkbookRows);
             }
             catch (System.Exception ex)
             {

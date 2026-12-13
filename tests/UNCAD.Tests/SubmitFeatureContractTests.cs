@@ -38,6 +38,14 @@ namespace UNCAD.Tests
             Assert.Contains("AutomaticSubmissionService.Write", submit);
             Assert.Contains("record.Materials.Count", submit);
             Assert.DoesNotContain("FillWorkbookSnapshot", submit);
+            string guard = File.ReadAllText(RepoFile("src", "UNCAD", "Features",
+                "Shared", "CircuitCoverageGuard.cs"));
+            Assert.Contains("out var pinnedWorkbookRows", submit);
+            Assert.Contains("pinnedWorkbookRows);", submit);
+            Assert.Contains("workbook.CaptureRowsForMachines(", guard);
+            Assert.Contains("pinnedWorkbookRows = new List<MachineRow>();", guard);
+            Assert.Contains("sourceGroups, null, true, false,", service);
+            Assert.Contains("pinnedWorkbookRows ?? LoadRowsForDeviceLabels(", service);
             Assert.DoesNotContain("StartTransaction", submit);
             // 2.6.4：BOQ 输出移到 CAD 提交之后（读真实 CAD 结果再写）。
             Assert.Contains("Write(ctx, readTransaction", fill);
