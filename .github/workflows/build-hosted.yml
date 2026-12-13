@@ -1,14 +1,7 @@
-# Hosted compile-check CI.
-#
-# The full test suite needs the real AutoCAD 2022 managed DLLs at test runtime
-# (the NuGet packages are reference assemblies, so calling AutoCAD APIs throws
-# InvalidProgramException).  Therefore this workflow only restores/builds on a
-# GitHub-hosted runner using the official Autodesk NuGet packages.  The full
-# unit/integration gates still run on the self-hosted runner via tests.yml.
-#
-# Why this exists: pull requests from forks must never execute on the
-# self-hosted machine.  This job gives PRs a fast, safe compile + architecture
-# report without touching the self-hosted runner.
+# Hosted compile + selected behavioral and source-contract tests.
+# Autodesk NuGet assemblies are reference-only; do not execute CAD runtime APIs.
+# Full tests still use the trusted Windows/AutoCAD runner (tests.yml).
+# Untrusted PRs run only on GitHub-hosted runners.
 name: build-hosted
 
 on:
@@ -49,14 +42,28 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-architecture.ps1
 
-      # File/string contract tests only; none of them call AutoCAD runtime APIs,
-      # so they work against the NuGet reference assemblies. They catch the
-      # "script changed, assertion not updated" breaks that a compile-only job
-      # misses (146eb1a broke BundleLoadingTests exactly that way).
+      - name: Test result gate regression checks
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-ci-trx-gate.ps1
+
       - name: Contract tests (file-only)
-        run: >
-          dotnet test UNCAD.slnx -c Release --no-build -p:UseAutoCadNuGet=true
-          --filter "FullyQualifiedName~LayerGuardTests|FullyQualifiedName~BundleLoadingTests|FullyQualifiedName~CommandAuditTests|FullyQualifiedName~ConfigKeysTests|FullyQualifiedName~FillFeatureStageContractTests|FullyQualifiedName~ArchitectureHealthReportTests"
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci-local.ps1 -HostedTier SourceContract
+
+      - name: Pure behavior tests (no CAD runtime)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci-local.ps1 -HostedTier PureBehavior
+
+      - name: Upload hosted test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hosted-test-evidence
+          path: |
+            tmp/ci/**/*.trx
+            tmp/ci/ci-*.log
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload plugin DLL
         uses: actions/upload-artifact@v4

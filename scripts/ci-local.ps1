@@ -17,6 +17,9 @@
 #   .\scripts\ci-local.ps1 -Filter "FullyQualifiedName~Fill" # 透传 --filter;
 #     过滤运行只跑子集,期望数门禁自动关闭(仅看退出码与汇总行)
 #
+# Hosted: -HostedTier SourceContract / PureBehavior (after Release NuGet build).
+# Reuses the same executor; requires nonzero source/console/TRX counts and zero skips.
+#
 # 日志:
 #   完整控制台输出逐行回显并落盘 tmp\ci\ci-YYYYMMDD-HHmmss.log(UTF-8);
 #   tmp/ 已在 .gitignore,目录不存在时脚本自建。
@@ -39,7 +42,10 @@ param(
     # 透传 dotnet test 的 --no-restore(本机已还原过时跳过还原,加快启动)
     [switch]$NoRestore,
     # 透传 dotnet test 的 --filter,如 "FullyQualifiedName~Fill"
-    [string]$Filter = ""
+    [string]$Filter = "",
+    # Hosted: explicitly reviewed test classes; requires an existing Release build.
+    [ValidateSet("SourceContract", "PureBehavior")]
+    [string]$HostedTier
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +55,31 @@ $exitTest = 1
 $exitBusy = 2
 $exitEnv = 3
 $exitCode = $exitTest
+$hostedClasses = @()
+if ($HostedTier) {
+    if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+        Write-Host "Do not combine -HostedTier and -Filter."
+        exit $exitEnv
+    }
+    # Keep the existing six contract classes and add only reviewed pure behavior.
+    # The version and dependency contract classes are file-only: they read XML,
+    # PowerShell scripts and repository paths, never the AutoCAD API. They are
+    # included explicitly because the old substring filter matched them by
+    # accident and the exact class-prefix filter introduced here would drop them.
+    $hostedClasses = @(switch ($HostedTier) {
+        "SourceContract" {
+            "LayerGuardTests"; "BundleLoadingTests"; "CommandAuditTests"
+            "ConfigKeysTests"; "FillFeatureStageContractTests"; "ArchitectureHealthReportTests"
+            "VersionBumpBundleLoadingTests"; "DependencyBundleLoadingTests"
+        }
+        "PureBehavior" {
+            "BlockNameNormalizerTests"; "CircuitIdentityKeyTests"; "BoqFeatureNameTests"
+            "StatCalculatorTests"; "TextParserTests"; "CableReservePolicyTests"
+        }
+    })
+    $Filter = ($hostedClasses | ForEach-Object { "FullyQualifiedName~UNCAD.Tests.$_." }) -join "|"
+    . (Join-Path $PSScriptRoot "ci-trx-gate.ps1")
+}
 
 # ---------- 0. 环境自检(退出码 3) ----------
 $slnx = Join-Path $root "UNCAD.slnx"
@@ -158,7 +189,10 @@ $expectedCount = 0
 $testArgs = @()
 $console = New-Object System.Collections.Generic.List[string]
 $testExit = -1
-$logPath = Join-Path $ciDir ("ci-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+$runId = (Get-Date -Format "yyyyMMdd-HHmmss-fff") + "-$PID"
+$logPath = Join-Path $ciDir ("ci-" + $runId + ".log")
+$trxDir = Join-Path $ciDir ("hosted-" + $HostedTier + "-" + $runId)
+$trxPath = Join-Path $trxDir "results.trx"
 
 try {
     # ---------- 2. 源码期望数(与 tests.runsettings:9-14 注释同口径) ----------
@@ -166,8 +200,26 @@ try {
     # [InlineData] 按"出现行数"计;bin/obj 下的生成代码不计。
     $testFiles = @(Get-ChildItem -LiteralPath $testRoot -Filter *.cs -File -Recurse |
         Where-Object { $_.FullName -notmatch "\\(bin|obj)\\" })
+    if ($HostedTier) {
+        $testFiles = @(foreach ($className in $hostedClasses) {
+            $filePath = Join-Path $testRoot ($className + ".cs")
+            if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) {
+                throw "Missing hosted test class source: $filePath"
+            }
+            Get-Item -LiteralPath $filePath
+        })
+        New-Item -ItemType Directory -Path $trxDir | Out-Null
+    }
     foreach ($file in $testFiles) {
         $text = [IO.File]::ReadAllText($file.FullName)
+        if ($HostedTier) {
+            # The existing source-count convention only supports Fact/InlineData.
+            # Reject unsupported discovery styles rather than silently undercount.
+            if ($text -match '(?m)^\s*\[(MemberData|ClassData|Fact\s*\(|Theory\s*\()' -or
+                $text -notmatch '(?m)^\s*\[(Fact|InlineData)\b') {
+                throw "Unsupported or empty hosted test source: $($file.Name)"
+            }
+        }
         $factCount += [regex]::Matches($text, "\[Fact\]").Count
         foreach ($line in ($text -split "\r?\n")) {
             if ($line -match "\[InlineData") { $inlineCount++ }
@@ -178,8 +230,13 @@ try {
         $expectedCount, $factCount, $inlineCount, $testFiles.Count) -ForegroundColor Cyan
 
     # ---------- 3. 运行 dotnet test,逐行回显并缓存(tee) ----------
-    $testArgs = @("test", $slnx, "--nologo")
+    $testTarget = if ($HostedTier) { Join-Path $testRoot "UNCAD.Tests.csproj" } else { $slnx }
+    $testArgs = @("test", $testTarget, "--nologo")
     if ($NoRestore) { $testArgs += "--no-restore" }
+    if ($HostedTier) {
+        $testArgs += @("-c", "Release", "--no-build", "-p:UseAutoCadNuGet=true",
+            "--results-directory", $trxDir, "--logger", "trx;LogFileName=results.trx")
+    }
     if (-not [string]::IsNullOrWhiteSpace($Filter)) { $testArgs += @("--filter", $Filter) }
     Write-Host ("运行: dotnet " + ($testArgs -join " ")) -ForegroundColor Cyan
     # PS5.1:EAP=Stop 时 2>&1 会把 dotnet 写 stderr 的告警升级成终止错误,
@@ -240,6 +297,23 @@ try {
         $exitCode = $exitTest
         Write-Host ("结果:失败 —— {0} 项失败(通过 {1},跳过 {2},汇总总数 {3})。" -f `
             $failedCount, $passedCount, $skippedCount, $totalCount) -ForegroundColor Red
+    } elseif ($HostedTier) {
+        try {
+            if ($expectedCount -le 0 -or $executedCount -ne $expectedCount -or
+                $totalCount -ne $expectedCount -or $skippedCount -ne 0) {
+                throw "Hosted $HostedTier count mismatch: expected=$expectedCount executed=$executedCount total=$totalCount skipped=$skippedCount"
+            }
+            if (-not (Test-Path -LiteralPath $trxPath -PathType Leaf)) {
+                throw "Missing TRX: $trxPath"
+            }
+            [xml]$trx = Get-Content -LiteralPath $trxPath -Raw
+            Assert-CiTrxPassed -Trx $trx -ExpectedCount $expectedCount
+            $exitCode = $exitOk
+            Write-Host "Hosted $HostedTier passed: $executedCount/$expectedCount; TRX: $trxPath" -ForegroundColor Green
+        } catch {
+            $exitCode = $exitTest
+            Write-Host $_.Exception.Message -ForegroundColor Red
+        }
     } elseif (-not [string]::IsNullOrWhiteSpace($Filter)) {
         $exitCode = $exitOk
         Write-Host ("结果:通过(过滤运行,期望数门禁关闭)—— 执行 {0} 项全过;源码期望数 {1} 仅供比对。" -f `
