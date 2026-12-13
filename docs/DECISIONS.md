@@ -4,6 +4,29 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-063: Source Size Is An Advisory, Not A Release Gate (2026-12-13)
+
+- Status: accepted (user approved replacing the 800-line hard limit with a
+  non-blocking architecture health report).
+- Rationale: physical line count is a weak proxy for cohesion, responsibility
+  and cognitive complexity. A few lines of validation or comments must not
+  force arbitrary splits or cause a release test failure. The historical
+  November 3/9 size guards helped identify oversized orchestrators, but the
+  numerical cutoff is not itself a correctness contract.
+- Decision: retain 800 physical lines per Features source file as a review
+  signal. Report every file above it in `scripts/check-architecture.ps1`;
+  size advisories are separate from dependency violations and never alter the
+  exit code (including strict dependency mode). Remove the hard size assertions
+  and size-only whitelist. Keep the seven-stage FillFeature source contract.
+  Entry/method length and complexity are review signals, not hard line-count
+  limits. Split by coherent responsibility, not solely to satisfy a number.
+- Consequences: existing architecture dependency tests, licensing, engineering
+  calculations, CAD transaction boundaries, BOQ consistency, compatibility,
+  performance and regression gates remain unchanged. This decision does not
+  approve any pending feature PR or relax its runtime acceptance criteria.
+  Report behavior is covered by isolated boundary and strict-mode regression
+  tests in hosted CI; no plugin runtime behavior or package version changes.
+
 ## D-062: Embed LA Batch Plot (MIT) As U1BP (2026-12-08)
 
 - Status: accepted (user request 2026-12-08: "gh repo clone Edwardhehe/batchPrintZWCAD
