@@ -39,8 +39,16 @@ namespace UNCAD.UI
             }
         }
 
-        public string Footer => "机台标签颜色与本统计只反映本次实际参与重排的回路。"
-            + (_skippedInPlace > 0 ? " 原位跳过 " + _skippedInPlace + " 个图框。" : "");
+        public string Footer
+        {
+            get
+            {
+                string footer = "机台标签颜色与本统计只反映本次实际参与重排的回路。"
+                    + (_skippedInPlace > 0 ? " 原位跳过 " + _skippedInPlace + " 个图框。" : "");
+                return string.IsNullOrWhiteSpace(_scopeNote)
+                    ? footer : footer + " " + _scopeNote;
+            }
+        }
 
         /// <summary>
         /// 导出回调（Features 注入，D-055）：写出 Excel 并返回文件路径；
@@ -62,6 +70,7 @@ namespace UNCAD.UI
         private readonly int _unknownMachines;
         private readonly int _unresolvedMachines;
         private readonly int _skippedInPlace;
+        private readonly string _scopeNote;
 
         /// <summary>详情条当前显示的行（测试/外部断言用）。</summary>
         internal IReadOnlyList<KeyValuePair<string, string>> DetailRows => _detailRows;
@@ -71,11 +80,12 @@ namespace UNCAD.UI
             new List<KeyValuePair<string, string>>();
 
         public XLayoutSummaryWindow(IReadOnlyList<XLayoutMachineSummary> summaries,
-            int frameCount, int skippedInPlace = 0)
+            int frameCount, int skippedInPlace = 0, string scopeNote = null)
         {
             _frameCount = frameCount;
             _rowCount = summaries?.Count ?? 0;
             _skippedInPlace = Math.Max(0, skippedInPlace);
+            _scopeNote = scopeNote ?? "";
             foreach (XLayoutMachineSummary summary in summaries
             ?? (IReadOnlyList<XLayoutMachineSummary>)new List<XLayoutMachineSummary>())
             {

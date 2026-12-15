@@ -48,7 +48,6 @@ namespace UNCAD.Features.XLayout
             return mode;
         }
 
-        private const short DuplicateMarkerColorIndex = 2;
         // 只在明显变慢时输出一行 [PERF]；用户交互/对话框时间不计入。
         private const long PerfThresholdMilliseconds = 500;
 
@@ -85,7 +84,7 @@ namespace UNCAD.Features.XLayout
             }
 
             var phaseWatch = Stopwatch.StartNew();
-            FrameRegionCollection regions = FrameRegionCollector.CollectForLayout(ctx, selected);
+            FrameRegionCollection regions = FrameRegionCollector.CollectForLayoutSafe(ctx, selected);
             long collectMilliseconds = phaseWatch.ElapsedMilliseconds;
             if (regions.Errors.Count > 0)
             {
@@ -196,13 +195,13 @@ namespace UNCAD.Features.XLayout
             // 统一配对内核——同名回路按身份键区分，不再按回路名判重/塌缩。
             XLayoutWorkbookContext workbook = XLayoutWorkbookContext.Load(
                 items.Select(item => item.MachineId));
-            var warningHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, XLayoutMachineSummary> allSummaries =
-                XLayoutCircuitStatus.Evaluate(items, workbook, warningHandles);
-            // D-045：排列对照数据（机台就绪等级 + Excel 行序 + 上游编号）。
-            Core.Dwg.XLayoutArrangeContext arrangeContext = XLayoutCircuitStatus
-                .BuildArrangeContext(workbook, allSummaries);
             long prepareMilliseconds = phaseWatch.ElapsedMilliseconds;
+            // 选择窗的预勾选/警示上下文用初始选中集（旧行为）；最终参与集的
+            // 警告句柄/标签/统计在勾选确认后重新评估（XL-005）。
+            Dictionary<string, XLayoutMachineSummary> initialSummaries =
+                XLayoutCircuitStatus.Evaluate(items, workbook, null);
+            Core.Dwg.XLayoutArrangeContext arrangeContext = XLayoutCircuitStatus
+                .BuildArrangeContext(workbook, initialSummaries);
 
             // 排版前让用户挑选机台/回路：树形勾选 + 关键词筛选（空格/逗号分隔，AND）。
             // 只有"勾选且命中当前筛选"的回路参与重排，其余图框保持原位。
@@ -240,185 +239,232 @@ namespace UNCAD.Features.XLayout
                 Log.Info("[XLAYOUT] cancelled: no circuits selected for arrangement");
                 return;
             }
-            // 就绪度取“本次参与集”——与标签颜色、统计窗同一口径。旧实现用全图
-            // 就绪度排行：取消勾选几条回路后，行序仍按完整机台排，颜色却是红的。
+            // 就绪度、黄框句柄、标签颜色、统计窗统一取“最终参与集”。旧实现用
+            // 筛选前集合生成 warningHandles：排除原件/副本后旧副本仍画黄框。
+            phaseWatch.Restart();
+            var warningHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, XLayoutMachineSummary> arrangedSummaries =
-                XLayoutCircuitStatus.Evaluate(arrangedItems, workbook, null);
+                XLayoutCircuitStatus.Evaluate(arrangedItems, workbook, warningHandles);
             arrangeContext = XLayoutCircuitStatus.BuildArrangeContext(workbook,
                 arrangedSummaries);
+            prepareMilliseconds += phaseWatch.ElapsedMilliseconds;
             phaseWatch.Restart();
             IReadOnlyList<XLayoutPlacement> placements = XLayoutLayout.Arrange(
                 arrangedItems, arrangeContext, _arrangeMode, layout.Spacing);
             long arrangeMilliseconds = phaseWatch.ElapsedMilliseconds;
-            if (!TryGetLayoutOrigin(ctx, out Point3d layoutOrigin))
+
+            // XL-002：事务前算好移动计划与静止图框碰撞预检。静止图框 = 未选中
+            // 图框 + 已选中但最终未参与排版的图框；参与移动的图框之间做合法
+            // 目标交换不判碰撞。碰撞时可重新选点或取消，绝不写入一半。
+            List<XLayoutStationaryFrame> stationaryFrames = BuildStationaryFrames(
+                regions, items, arrangedItems, groupsByItem);
+            var sourceElevations = new Dictionary<string, double>(
+                StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<XLayoutFrameItem, FrameRegionGroup> pair in groupsByItem)
             {
-                SelectionService.ClearPickFirst(ctx);
-                ctx.Operation?.Cancel("用户取消位置选择");
-                Log.Info("[XLAYOUT] cancelled while selecting layout origin");
-                return;
+                string handle = pair.Key?.Handle ?? "";
+                if (handle.Length == 0) continue;
+                sourceElevations[handle] = pair.Value?.Elevation ?? 0d;
+            }
+
+            XLayoutMovePlan movePlan;
+            Point3d layoutOrigin;
+            while (true)
+            {
+                if (!TryGetLayoutOrigin(ctx, out layoutOrigin))
+                {
+                    SelectionService.ClearPickFirst(ctx);
+                    ctx.Operation?.Cancel("用户取消位置选择");
+                    Log.Info("[XLAYOUT] cancelled while selecting layout origin");
+                    return;
+                }
+                movePlan = XLayoutMovePlan.Build(placements, layoutOrigin.X,
+                    layoutOrigin.Y, layoutOrigin.Z, stationaryFrames, sourceElevations);
+                if (!movePlan.HasCollisions) break;
+                string collisionReport = XLayoutSafetyDiagnostics.FormatCollisionReport(
+                    movePlan.Collisions);
+                Log.Error("[XLAYOUT] 目标位置碰撞，未写入图形："
+                    + collisionReport.Replace("\r\n", " | ").Replace("\n", " | "));
+                ShowFailureWindow("XLAYOUT 目标位置冲突（未写入图形）",
+                    collisionReport + Environment.NewLine
+                    + "请重新指定排版原点，或取消本次排版。");
+                if (!PromptRetryAfterCollision(ctx, movePlan.Collisions.Count))
+                {
+                    SelectionService.ClearPickFirst(ctx);
+                    ctx.Operation?.Cancel("目标位置冲突，用户取消排版");
+                    Log.Info("[XLAYOUT] cancelled: target collision, user cancelled");
+                    return;
+                }
             }
 
             phaseWatch.Restart();
             long commitMilliseconds = 0;
             int skippedInPlace = 0;
-            using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
+            XLayoutManagedWriter.WriteResult writeResult = null;
+            bool committed = false;
+            try
             {
-                HashSet<string> targetHandles = new HashSet<string>(
-                    placements.Select(placement => placement.Item.Handle ?? ""),
-                    StringComparer.OrdinalIgnoreCase);
-                if (layout.WarningMarker) RemoveDuplicateMarkers(ctx, transaction, targetHandles);
-                var moved = new HashSet<ObjectId>();
-                int written = 0;
-                // 千/万级图框：进度窗 + 边写边刷，替代“无响应到最后一次性蹦完”。
-                var progress = new ProgressWindow("XLAYOUT 排版写入");
-                progress.Show();
-                int progressStep = Math.Max(1, placements.Count / 100);
-                try
+                using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
                 {
-                foreach (XLayoutPlacement placement in placements)
-                {
-                    FrameRegionGroup group = groupsByItem[placement.Item];
-                    Vector3d displacement = new Vector3d(
-                        placement.TranslationX + layoutOrigin.X,
-                        placement.TranslationY + layoutOrigin.Y,
-                        layoutOrigin.Z);
-                    // 已在目标位的图框整框跳过：重复排版时避免十几万次无谓的
-                    // 实体改写（每次改写都产生 undo 记录，这是重复 XLAYOUT
-                    // 又慢又肿的主因之一）。
-                    if (displacement.Length <= 1e-9)
+                    // 千/万级图框：进度窗 + 边写边刷，替代“无响应到最后一次性蹦完”。
+                    var progress = new ProgressWindow("XLAYOUT 排版写入");
+                    progress.Show();
+                    int progressStep = Math.Max(1, placements.Count / 100);
+                    int lastProgress = 0;
+                    try
                     {
-                        skippedInPlace++;
-                        continue;
+                        writeResult = XLayoutManagedWriter.Apply(ctx, transaction,
+                            movePlan, EntityGroupsByHandle(groupsByItem),
+                            row => RowLabelColor(arrangedSummaries, row),
+                            layout, warningHandles,
+                            onProgress: (movedFrames, total, skipped) =>
+                            {
+                                skippedInPlace = skipped;
+                                if (movedFrames != lastProgress
+                                    && (movedFrames % progressStep == 0
+                                        || movedFrames == total))
+                                {
+                                    lastProgress = movedFrames;
+                                    progress.Update("排版写入图框（已跳过 "
+                                        + skippedInPlace + " 个在位图框）",
+                                        movedFrames, total);
+                                }
+                                // 大批量时边写边刷：定期冲刷图形，替代“憋在
+                                // 事务里 30 秒无响应、最后一次性蹦完”。
+                                if (movedFrames % 50 == 0)
+                                {
+                                    ctx.Db.TransactionManager.QueueForGraphicsFlush();
+                                    Autodesk.AutoCAD.ApplicationServices.Application
+                                        .DocumentManager.MdiActiveDocument.Editor
+                                        .UpdateScreen();
+                                }
+                            });
+                        skippedInPlace = writeResult.SkippedInPlace;
+                        // 提交段（AutoCAD 统一重生成被移动实体 + 写撤销记录）才是
+                        // 真正的重活：1537 框实测约 50s 全在 Commit。进度窗转不
+                        // 确定态罩住它，不再“进度条飞完后死画面”。
+                        progress.SetIndeterminate("提交变更：AutoCAD 正在重生成 "
+                            + writeResult.MovedFrames + " 个图框（大图可能需要几十秒）…");
+                        var commitWatch = System.Diagnostics.Stopwatch.StartNew();
+                        transaction.Commit();
+                        commitWatch.Stop();
+                        commitMilliseconds = commitWatch.ElapsedMilliseconds;
+                        committed = true;
                     }
-                    written++;
-                    if (written % progressStep == 0 || written == placements.Count)
-                        progress.Update("排版写入图框（已跳过 "
-                            + skippedInPlace + " 个在位图框）", written, placements.Count);
-                    foreach (ObjectId id in group.EntityIds)
+                    finally
                     {
-                        if (!moved.Add(id)) continue;
-                        Entity entity = transaction.GetObject(id, OpenMode.ForWrite, true) as Entity;
-                        if (entity == null || entity.IsErased) continue;
-                        entity.TransformBy(Matrix3d.Displacement(displacement));
-                    }
-                    // 大批量时边写边刷：定期冲刷图形，
-                    // 替代“憋在事务里 30 秒无响应、最后一次性蹦完”。
-                    if (written % 50 == 0)
-                    {
-                        ctx.Db.TransactionManager.QueueForGraphicsFlush();
-                        Autodesk.AutoCAD.ApplicationServices.Application
-                            .DocumentManager.MdiActiveDocument.Editor.UpdateScreen();
-                    }
-                }
-                // 提交段（AutoCAD 统一重生成被移动实体 + 写撤销记录）才是真正的
-                // 重活：1537 框实测约 50s 全在 Commit。进度窗转不确定态罩住它，
-                // 不再“进度条飞完后死画面”。
-                progress.SetIndeterminate("提交变更：AutoCAD 正在重生成 "
-                    + written + " 个图框（大图可能需要几十秒）…");
-
-                ObjectId textStyle = StyleManager.GetDrawingStandardStyle(ctx, transaction);
-                foreach (IGrouping<int, XLayoutPlacement> row in placements.GroupBy(
-                    placement => placement.RowIndex))
-                {
-                    // TranslationX is relative to each source frame's original MinX. It is
-                    // not a comparable world coordinate when source frames start at different
-                    // X positions; compare the final placed left edge instead.
-                    XLayoutPlacement first = row.OrderBy(placement =>
-                            placement.TranslationX + placement.Item.Boundary.MinX)
-                        .ThenBy(placement => placement.Item.Handle,
-                            StringComparer.OrdinalIgnoreCase).First();
-                    Point3d firstFrameMin = new Point3d(
-                        first.Item.Boundary.MinX + first.TranslationX + layoutOrigin.X,
-                        first.Item.Boundary.MinY + first.TranslationY + layoutOrigin.Y,
-                        layoutOrigin.Z);
-                    Point3d labelAnchor = new Point3d(
-                        firstFrameMin.X - layout.LabelLeftDistance,
-                        firstFrameMin.Y + first.Item.Boundary.Height / 2d,
-                        firstFrameMin.Z);
-                    string rowLabelText = string.IsNullOrWhiteSpace(first.RowLabel)
-                        ? first.Item.MachineId : first.RowLabel;
-                    DBText label = EntityFactory.DBText(ctx, rowLabelText,
-                        labelAnchor, layout.LabelTextHeight, 0d,
-                        AttachmentPoint.BaseLeft,
-                        // D-057：颜色取整行最差机台——上游模式一行跨多台机台，
-                        // 旧行为取最左图框的机台，颜色随图框位置随机。
-                        colorIndex: RowLabelColor(arrangedSummaries, row),
-                        textStyleId: textStyle);
-                    ctx.AddToCurrentSpace(transaction, label);
-                }
-                XLayoutDuplicateMarker.EnsureApplication(ctx.Db, transaction);
-                // 重复图框与同名回路待确认的图框都画黄框（都是黄标签口径）；U1SET 可关。
-                if (layout.WarningMarker)
-                {
-                    foreach (XLayoutPlacement placement in placements)
-                    {
-                        if (!warningHandles.Contains(placement.Item.Handle)) continue;
-                        DrawDuplicateMarker(ctx, transaction, placement, layoutOrigin);
+                        progress.CloseByOwner();
                     }
                 }
-                var commitWatch = System.Diagnostics.Stopwatch.StartNew();
-                transaction.Commit();
-                commitWatch.Stop();
-                commitMilliseconds = commitWatch.ElapsedMilliseconds;
             }
-            finally { progress.CloseByOwner(); }
+            catch (System.Exception ex) when (committed)
+            {
+                // 提交后才抛出的异常（如进度窗收尾失败）：图形已落库，不得报成
+                // “执行失败”，也不得诱导重试重复移动（移动计划本身幂等）。
+                ReportPostCommitFailure(ctx, ex);
+                return;
             }
             long writeMilliseconds = phaseWatch.ElapsedMilliseconds;
             long perfTotal = collectMilliseconds + identityMilliseconds
                 + prepareMilliseconds + arrangeMilliseconds + writeMilliseconds;
-            if (perfTotal >= PerfThresholdMilliseconds)
+            try
             {
-                Log.Info("[PERF] XLAYOUT total=" + perfTotal + "ms"
-                    + " collect=" + collectMilliseconds + "ms"
-                    + " identity=" + identityMilliseconds + "ms"
-                    + " prepare=" + prepareMilliseconds + "ms"
-                    + " arrange=" + arrangeMilliseconds + "ms"
-                    + " write=" + writeMilliseconds + "ms"
-                    + " commit=" + commitMilliseconds + "ms"
-                    + " frames=" + regions.SelectedFrameCount
-                    + " machines=" + summaries.Count
-                    + " arranged=" + arrangedItems.Count);
-            }
+                if (perfTotal >= PerfThresholdMilliseconds)
+                {
+                    Log.Info("[PERF] XLAYOUT total=" + perfTotal + "ms"
+                        + " collect=" + collectMilliseconds + "ms"
+                        + " identity=" + identityMilliseconds + "ms"
+                        + " prepare=" + prepareMilliseconds + "ms"
+                        + " arrange=" + arrangeMilliseconds + "ms"
+                        + " write=" + writeMilliseconds + "ms"
+                        + " commit=" + commitMilliseconds + "ms"
+                        + " frames=" + regions.SelectedFrameCount
+                        + " machines=" + summaries.Count
+                        + " arranged=" + arrangedItems.Count);
+                }
 
-            SelectionService.ClearPickFirst(ctx);
-            Log.Info("[XLAYOUT] 排版完成：参与 " + arrangedItems.Count
-                + " 个图框，" + arrangedSummaries.Count + " 个机台；原位跳过 "
-                + skippedInPlace + " 个。");
-            // 统计窗展示所有非完整机台，文件日志保留逐机台诊断。
-            foreach (XLayoutMachineSummary summary in arrangedSummaries.Values
-                .Where(item => !item.IsComplete))
-            {
-                Log.Info("[XLAYOUT] 机台 " + summary.MachineId + "：应有 "
-                    + summary.ExpectedCircuitCount + " 回路，本次参与 "
-                    + summary.CircuitCount + " 框，"
-                    + summary.StatusText
-                    + (summary.DetailText.Length > 0
-                        ? "（" + summary.DetailText + "）" : ""));
-            }
+                // 清隐式选集失败不应把已提交的排版误报成后处理失败；基类 finally 还会再清一次。
+                try { SelectionService.ClearPickFirst(ctx); }
+                catch (System.Exception ex) { Log.Warn("[XLAYOUT] 清除隐式选集失败：" + ex.Message); }
+                var arrangedHandleSet = new HashSet<string>(
+                    arrangedItems.Select(item => item.Handle ?? ""),
+                    StringComparer.OrdinalIgnoreCase);
+                List<XLayoutOwnershipIssue> ownershipIssues =
+                    ActiveOwnershipIssues(regions.OwnershipIssues, arrangedHandleSet);
+                string ownershipNote = XLayoutSafetyDiagnostics.FormatOwnershipSummary(
+                    ownershipIssues);
+                foreach (XLayoutOwnershipIssue issue in ownershipIssues)
+                    Log.Warn("[XLAYOUT] " + issue.Message);
+                foreach (string note in writeResult.Notes)
+                    Log.Warn("[XLAYOUT] " + note);
+                string writerNote = writeResult.Notes.Count > 0
+                    ? string.Join("；", writeResult.Notes) : "";
+                string scopeNote = "全图共 " + regions.TotalFrameCount + " 个图框，初始选中 "
+                    + items.Count + " 个，本次参与 " + arrangedItems.Count + " 个"
+                    + (writerNote.Length > 0 ? "；" + writerNote : "")
+                    + (ownershipNote.Length > 0 ? "；" + ownershipNote : "") + "。";
+                Log.Info("[XLAYOUT] 排版完成：" + scopeNote + "原位跳过 "
+                    + skippedInPlace + " 个；托管标签新建 " + writeResult.RowLabelsCreated
+                    + " / 更新 " + writeResult.RowLabelsUpdated + " / 复用 "
+                    + writeResult.RowLabelsReused + " / 清理 " + writeResult.RowLabelsErased
+                    + "；黄框清理 " + writeResult.MarkersErased + " / 重画 "
+                    + writeResult.MarkersDrawn + "。");
+                // 统计窗展示所有非完整机台，文件日志保留逐机台诊断。
+                foreach (XLayoutMachineSummary summary in arrangedSummaries.Values
+                    .Where(item => !item.IsComplete))
+                {
+                    Log.Info("[XLAYOUT] 机台 " + summary.MachineId + "：应有 "
+                        + summary.ExpectedCircuitCount + " 回路，本次参与 "
+                        + summary.CircuitCount + " 框，"
+                        + summary.StatusText
+                        + (summary.DetailText.Length > 0
+                            ? "（" + summary.DetailText + "）" : ""));
+                }
 
-            // 3.0 WPF 窗体（D-038）：统计窗 + 结果导出（D-055：导入清单时以清单
-            // 为纲逐条 Done/找不到；未导入时导出全部参与图框）。
-            XLayoutResultReport resultReport = XLayoutResultReport.Build(
-                importedFilter, items, arrangedItems, arrangedSummaries,
-                workbook.Available ? workbook.RowsInOrder : null);
-            // D-057：统计窗“定位图框”用的最终位置（排版原点 + 平移量，含原位
-            // 跳过的图框）。只平移视图，不改图形。
-            var frameCenters = new Dictionary<string, Point3d>(StringComparer.OrdinalIgnoreCase);
-            foreach (XLayoutPlacement placement in placements)
-            {
-                FrameRectangle boundary = placement.Item.Boundary;
-                frameCenters[placement.Item.Handle ?? ""] = new Point3d(
-                    (boundary.MinX + boundary.MaxX) / 2d + placement.TranslationX + layoutOrigin.X,
-                    (boundary.MinY + boundary.MaxY) / 2d + placement.TranslationY + layoutOrigin.Y,
-                    layoutOrigin.Z);
+                // 3.0 WPF 窗体（D-038）：统计窗 + 结果导出（D-055：导入清单时以
+                // 清单为纲逐条 Done/找不到；未导入时导出全部参与图框）。
+                XLayoutResultReport resultReport = XLayoutResultReport.Build(
+                    importedFilter, items, arrangedItems, arrangedSummaries,
+                    workbook.Available ? workbook.RowsInOrder : null);
+                // D-057：统计窗“定位图框”用的最终位置（排版原点 + 平移量，含原位
+                // 跳过的图框）。只平移视图，不改图形。
+                var frameCenters = new Dictionary<string, Point3d>(
+                    StringComparer.OrdinalIgnoreCase);
+                foreach (XLayoutPlacement placement in placements)
+                {
+                    FrameRectangle boundary = placement.Item.Boundary;
+                    frameCenters[placement.Item.Handle ?? ""] = new Point3d(
+                        (boundary.MinX + boundary.MaxX) / 2d + placement.TranslationX
+                            + layoutOrigin.X,
+                        (boundary.MinY + boundary.MaxY) / 2d + placement.TranslationY
+                            + layoutOrigin.Y,
+                        layoutOrigin.Z);
+                }
+                var summaryWindow = new XLayoutSummaryWindow(
+                    arrangedSummaries.Values.ToList(), arrangedItems.Count,
+                    skippedInPlace, scopeNote);
+                summaryWindow.ExportRequested = () => ExportResultReport(ctx, resultReport);
+                summaryWindow.LocateRequested = handle =>
+                {
+                    try
+                    {
+                        return frameCenters.TryGetValue(handle ?? "", out Point3d center)
+                            && QuickLineCadService.TryCenterView(ctx, center);
+                    }
+                    catch (System.Exception ex)
+                    {
+                        Log.Error("[XLAYOUT] 定位图框失败（排版已提交，视图未移动）。", ex);
+                        return false;
+                    }
+                };
+                UNCAD.UI.ModalWindowHost.Show(summaryWindow);
             }
-            var summaryWindow = new XLayoutSummaryWindow(arrangedSummaries.Values.ToList(),
-                arrangedItems.Count, skippedInPlace);
-            summaryWindow.ExportRequested = () => ExportResultReport(ctx, resultReport);
-            summaryWindow.LocateRequested = handle => frameCenters.TryGetValue(
-                    handle ?? "", out Point3d center)
-                && QuickLineCadService.TryCenterView(ctx, center);
-            UNCAD.UI.ModalWindowHost.Show(summaryWindow);
+            catch (System.Exception ex)
+            {
+                // XL-013：写入/提交成功后的报表、定位、窗口失败属于“已提交，
+                // 后处理失败”，不能误报“执行失败”或诱导用户重试重复移动。
+                ReportPostCommitFailure(ctx, ex);
+            }
         }
 
         /// <summary>
@@ -490,6 +536,20 @@ namespace UNCAD.Features.XLayout
                 ex?.ToString() ?? "未提供异常详情。");
         }
 
+        /// <summary>
+        /// XL-013：事务提交后（报表构建/定位/统计窗/窗口收尾）的异常必须报成
+        /// “已提交，后处理失败”——图纸已经改了，不能误报“执行失败”，也要明确
+        /// 告诉用户重跑 XLAYOUT 不会重复移动（移动计划按绝对目标计算，幂等）。
+        /// </summary>
+        private static void ReportPostCommitFailure(CadContext ctx, System.Exception ex)
+        {
+            const string heading = XLayoutSafetyDiagnostics.PostCommitFailureHeading;
+            string detail = XLayoutSafetyDiagnostics.DescribePostCommitFailure(ex);
+            ctx.Operation?.Fail("排版已提交，后处理失败", ex);
+            Log.Error("[XLAYOUT] 排版已提交，后处理失败（图形已写入；重跑不会重复移动）。", ex);
+            ShowFailureWindow(heading, detail);
+        }
+
         private static void ShowFailureWindow(string heading, string details)
         {
             try
@@ -543,57 +603,105 @@ namespace UNCAD.Features.XLayout
                 group?.Boundary, index, total, group?.EntityIds?.Count ?? 0, reason);
         }
 
-        private static void RemoveDuplicateMarkers(CadContext ctx, Transaction transaction,
-            ISet<string> targetHandles)
+        /// <summary>
+        /// 静止图框（目标碰撞预检对象）：未选中图框 + 已选中但最终未参与排版的
+        /// 图框。参与移动的图框不在其中——合法目标交换因此不会被预检拦截。
+        /// </summary>
+        private static List<XLayoutStationaryFrame> BuildStationaryFrames(
+            FrameRegionCollection regions,
+            IReadOnlyList<XLayoutFrameItem> initialItems,
+            IReadOnlyList<XLayoutFrameItem> arrangedItems,
+            IDictionary<XLayoutFrameItem, FrameRegionGroup> groupsByItem)
         {
-            // XData filter selects only entities carrying the marker RegApp;
-            // a plain space sweep would open and inspect every entity.
-            var filter = new SelectionFilter(new TypedValue[]
+            var arrangedHandles = new HashSet<string>(
+                (arrangedItems ?? Array.Empty<XLayoutFrameItem>())
+                    .Select(item => item?.Handle ?? ""),
+                StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = new List<XLayoutStationaryFrame>();
+            foreach (FrameRegionGroup group in regions?.StationaryFrames
+                ?? new List<FrameRegionGroup>())
             {
-                new TypedValue((int)DxfCode.Start, "LINE"),
-                new TypedValue((int)DxfCode.ExtendedDataRegAppName,
-                    XLayoutDuplicateMarker.ApplicationName)
-            });
-            Editor editor = ctx.Ed;
-            PromptSelectionResult matches = editor.SelectAll(filter);
-            if (matches.Status != PromptStatus.OK) return;
-            foreach (SelectedObject selected in matches.Value)
-            {
-                if (selected == null || selected.ObjectId.IsNull) continue;
-                Entity entity = transaction.GetObject(selected.ObjectId,
-                    OpenMode.ForRead, true) as Entity;
-                if (entity == null
-                    || !XLayoutDuplicateMarker.TryGetSourceHandle(entity,
-                        out string sourceHandle)
-                    || targetHandles == null
-                    || !targetHandles.Contains(sourceHandle)) continue;
-                entity.UpgradeOpen();
-                entity.Erase();
+                if (group?.Boundary == null) continue;
+                string handle = group.Handle ?? "";
+                if (handle.Length == 0 || !seen.Add(handle)) continue;
+                result.Add(new XLayoutStationaryFrame(handle, group.Boundary));
             }
+            foreach (XLayoutFrameItem item in initialItems ?? Array.Empty<XLayoutFrameItem>())
+            {
+                if (item == null) continue;
+                string handle = item.Handle ?? "";
+                if (handle.Length == 0 || arrangedHandles.Contains(handle)) continue;
+                if (!seen.Add(handle)) continue;
+                if (groupsByItem == null
+                    || !groupsByItem.TryGetValue(item, out FrameRegionGroup group)
+                    || group?.Boundary == null) continue;
+                result.Add(new XLayoutStationaryFrame(handle, group.Boundary,
+                    excludedFromArrangement: true));
+            }
+            return result;
         }
 
-        private static void DrawDuplicateMarker(CadContext ctx, Transaction transaction,
-            XLayoutPlacement placement, Point3d origin)
+        private static Dictionary<string, FrameRegionGroup> EntityGroupsByHandle(
+            IDictionary<XLayoutFrameItem, FrameRegionGroup> groupsByItem)
         {
-            FrameRectangle boundary = placement.Item.Boundary;
-            double minX = boundary.MinX + placement.TranslationX + origin.X;
-            double minY = boundary.MinY + placement.TranslationY + origin.Y;
-            double maxX = boundary.MaxX + placement.TranslationX + origin.X;
-            double maxY = boundary.MaxY + placement.TranslationY + origin.Y;
-            double inset = Math.Max(1000d, Math.Min(boundary.Width, boundary.Height) * 0.01d);
-            Point3d lowerLeft = new Point3d(minX - inset, minY - inset, origin.Z);
-            Point3d lowerRight = new Point3d(maxX + inset, minY - inset, origin.Z);
-            Point3d upperRight = new Point3d(maxX + inset, maxY + inset, origin.Z);
-            Point3d upperLeft = new Point3d(minX - inset, maxY + inset, origin.Z);
-            Point3d[] points = { lowerLeft, lowerRight, upperRight, upperLeft };
-            for (int index = 0; index < points.Length; index++)
+            var result = new Dictionary<string, FrameRegionGroup>(
+                StringComparer.OrdinalIgnoreCase);
+            if (groupsByItem == null) return result;
+            foreach (KeyValuePair<XLayoutFrameItem, FrameRegionGroup> pair in groupsByItem)
             {
-                Line line = EntityFactory.Line(ctx, points[index],
-                    points[(index + 1) % points.Length], DuplicateMarkerColorIndex);
-                ctx.AddToCurrentSpace(transaction, line);
-                XLayoutDuplicateMarker.Set(line, placement.Item.Handle);
+                string handle = pair.Key?.Handle ?? "";
+                if (handle.Length == 0 || pair.Value == null || result.ContainsKey(handle))
+                    continue;
+                result[handle] = pair.Value;
             }
+            return result;
         }
+
+        /// <summary>
+        /// 归属诊断只保留与最终参与图框有关的条目：被取消勾选的图框不再参与
+        /// 移动，它相关的跨框/歧义提示不再展示；未参与图框自身的预检提醒保留。
+        /// </summary>
+        private static List<XLayoutOwnershipIssue> ActiveOwnershipIssues(
+            IEnumerable<XLayoutOwnershipIssue> issues, ISet<string> arrangedHandles)
+        {
+            var result = new List<XLayoutOwnershipIssue>();
+            foreach (XLayoutOwnershipIssue issue in issues
+                ?? Enumerable.Empty<XLayoutOwnershipIssue>())
+            {
+                if (issue == null) continue;
+                if (issue.IsStationaryFrameWarning
+                    || issue.FrameHandles.Any(handle => arrangedHandles.Contains(handle)))
+                    result.Add(issue);
+            }
+            return result;
+        }
+
+        private static bool PromptRetryAfterCollision(CadContext ctx, int collisionCount)
+        {
+            var options = new PromptKeywordOptions(
+                "\n目标位置与 " + collisionCount + " 个静止图框重叠，未写入图形。"
+                + "[重新选点(R)/取消(C)] <取消>: ")
+            {
+                AllowNone = true
+            };
+            options.Keywords.Add("R", "R", "重新选点");
+            options.Keywords.Add("C", "C", "取消");
+            PromptResult result = ctx.Ed.GetKeywords(options);
+            return result.Status == PromptStatus.Keyword
+                && string.Equals(result.StringResult, "R",
+                    StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// XL-011 坐标契约：Editor.GetPoint 的返回值是当前 UCS 坐标，图框边界/
+        /// 实体坐标/位移矩阵都是 WCS。拾取点先 UCS→WCS 再作为排版原点；
+        /// 直接回车仍使用 WCS 原点 (0,0,0)。XY 为 WCS 平面平移，Z 为绝对目标
+        /// 标高（原点 WCS Z）。旋转 UCS 下点击同一视觉位置得到同一 WCS 原点。
+        /// </summary>
+        internal static Point3d ResolveLayoutOrigin(Point3d promptPoint,
+            Matrix3d currentUserCoordinateSystem)
+            => promptPoint.TransformBy(currentUserCoordinateSystem);
 
         private static bool TryGetLayoutOrigin(CadContext ctx, out Point3d origin)
         {
@@ -604,7 +712,9 @@ namespace UNCAD.Features.XLayout
             PromptPointResult result = ctx.Ed.GetPoint(options);
             if (result.Status == PromptStatus.OK)
             {
-                origin = result.Value;
+                // GetPoint 返回当前 UCS 坐标；图框边界与 TransformBy 都是 WCS。
+                origin = ResolveLayoutOrigin(result.Value,
+                    ctx.Ed.CurrentUserCoordinateSystem);
                 return true;
             }
             if (result.Status == PromptStatus.None)
