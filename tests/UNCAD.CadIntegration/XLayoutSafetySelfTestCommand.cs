@@ -1,0 +1,703 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
+using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.Runtime;
+using UNCAD.Cad;
+using UNCAD.Core.Dwg;
+using UNCAD.Core.Geometry;
+using UNCAD.Features.XLayout;
+
+namespace UNCAD.CadIntegration
+{
+    /// <summary>
+    /// UNCAD_XLAYOUT_SELFTEST（#41/#42/#44）：在真实 AutoCAD 数据库上跑 XLAYOUT 的
+    /// 归属/移动/托管标签/黄框/绝对 Z 链路（不弹选择窗，直接驱动采集器 + Core
+    /// 移动计划 + 写事务执行器）：
+    /// 1) 重叠图框只选 A，未选 B 及其内容不进入移动集；B 的锚点落在 A 内也不移动；
+    /// 2) 跨框线/歧义锚点报告句柄并保持原位；长文本锚点在 A 内随 A 移动；
+    /// 3) 目标位置与静止图框重叠在事务前报碰撞；合法原点无碰撞；
+    /// 4) 同原点连续执行 10 次：托管行标签/黄框数量与位置稳定、图框不重复移动；
+    ///    非零 Z 用绝对目标标高，不累加；
+    /// 5) 黄框开关关→开：旧托管黄框被清理，标签位置不跳；历史手工文字/黄线保留。
+    /// </summary>
+    public sealed class XLayoutSafetySelfTestCommand
+    {
+        private const string MachineId = "MACHINE-LONG";
+        private const double FrameWidth = 1000d;
+        private const double FrameHeight = 600d;
+        private const double LayoutSpacing = 5000d;
+        private const double LabelHeight = 100d;
+        private const double LabelDistance = 500d;
+        private const double LabelGap = 50d;
+        private const double TargetOriginX = 10000d;
+        private const double TargetOriginY = 5000d;
+        private const double TargetOriginZ = 1000d;
+        private const double CollisionOriginX = 20000d;
+        private const double CollisionOriginY = 5000d;
+
+        [CommandMethod("UNCAD_XLAYOUT_SELFTEST")]
+        public void Run()
+        {
+            string result = "PASS";
+            try { RunCore(); }
+            catch (System.Exception ex) { result = ex.ToString(); }
+            string path = Environment.GetEnvironmentVariable("UNCAD_CAD_INTEGRATION_RESULT");
+            if (!string.IsNullOrEmpty(path)) System.IO.File.WriteAllText(path, result);
+            Application.DocumentManager.MdiActiveDocument.Editor.WriteMessage("\n" + result + "\n");
+        }
+
+        private sealed class Fixture
+        {
+            public ObjectId FrameA, FrameB, FrameC;
+            public string HandleA, HandleB, HandleC;
+            public ObjectId LineA, LineB, LineCross, LegacyYellowLine, ManualLabel;
+            public string HandleLineA, HandleLineB, HandleLineCross, HandleLegacyYellow, HandleManualLabel;
+            public ObjectId TextOverlap, TextLong;
+            public string HandleTextOverlap, HandleTextLong;
+        }
+
+        private static void RunCore()
+        {
+            var ctx = new CadContext(Application.DocumentManager.MdiActiveDocument);
+            Database database = ctx.Db;
+            ClearCurrentSpace(database);
+            ObjectId definition = EnsureFrameDefinition(database);
+            Fixture fixture = CreateFixture(ctx, database, definition);
+
+            var options = XLayoutRuntimeOptions.Create(LayoutSpacing, LabelHeight,
+                LabelDistance, warningMarker: true, labelClearanceGap: LabelGap);
+
+            // ---- 1) 全空间归属：只选 A；B/C 未参与，B 的锚点落在 A 内。 ----
+            FrameRegionCollection single = FrameRegionCollector.CollectForLayoutSafe(
+                ctx, new[] { fixture.FrameA });
+            Require(single.Errors.Count == 0, "single collect errors: "
+                + string.Join(" | ", single.Errors));
+            Require(single.Groups.Count == 1, "single selection movable groups = "
+                + single.Groups.Count);
+            FrameRegionGroup groupA = single.Groups[0];
+            Require(HandleEq(groupA.Handle, fixture.HandleA), "group A handle");
+            Require(Math.Abs(groupA.Elevation - 5000d) < 1e-6, "frame A elevation = "
+                + groupA.Elevation);
+            Require(groupA.EntityIds.Contains(fixture.LineA), "A-only line movable");
+            Require(groupA.EntityIds.Contains(fixture.TextLong), "long text anchored in A movable");
+            Require(groupA.EntityIds.Contains(fixture.FrameA), "frame A movable");
+            Require(!groupA.EntityIds.Contains(fixture.LineB), "B-only line must not move with A");
+            Require(!groupA.EntityIds.Contains(fixture.TextOverlap),
+                "overlap text must not move with A");
+            Require(!groupA.EntityIds.Contains(fixture.LineCross),
+                "cross-frame line must not move with A");
+            Require(!groupA.EntityIds.Contains(fixture.FrameB), "unselected frame B not movable");
+            Require(!groupA.EntityIds.Contains(fixture.FrameC), "unselected frame C not movable");
+            Require(single.StationaryFrames.Count == 2, "stationary frame count = "
+                + single.StationaryFrames.Count);
+            Require(single.TotalFrameCount == 3, "total frame count = "
+                + single.TotalFrameCount);
+            Require(single.StationaryFrames.Any(frame => HandleEq(frame.Handle, fixture.HandleB))
+                && single.StationaryFrames.Any(frame => HandleEq(frame.Handle, fixture.HandleC)),
+                "stationary handles B/C");
+            XLayoutOwnershipIssue overlapIssue = single.OwnershipIssues.FirstOrDefault(issue =>
+                HandleEq(issue.Handle, fixture.HandleTextOverlap));
+            Require(overlapIssue != null
+                && overlapIssue.Outcome == XLayoutOwnershipOutcome.Ambiguous,
+                "overlap text reported as ambiguous");
+            XLayoutOwnershipIssue crossIssue = single.OwnershipIssues.FirstOrDefault(issue =>
+                HandleEq(issue.Handle, fixture.HandleLineCross));
+            Require(crossIssue != null
+                && crossIssue.Outcome == XLayoutOwnershipOutcome.CrossFrame,
+                "cross-frame line reported");
+            Require(crossIssue.FrameHandles.Count >= 2, "cross-frame names >= 2 frames");
+            Require(!single.OwnershipIssues.Any(issue =>
+                HandleEq(issue.Handle, fixture.HandleLineB)), "B-only line must not be reported");
+            Require(!single.OwnershipIssues.Any(issue =>
+                HandleEq(issue.Handle, fixture.HandleManualLabel)),
+                "manual legacy text must not be reported");
+            Require(!single.OwnershipIssues.Any(issue =>
+                HandleEq(issue.Handle, fixture.HandleLegacyYellow)),
+                "legacy unmarked yellow line must not be reported");
+
+            // ---- 2) 全选：B 也进移动集，B-only 内容随 B；重叠区仍歧义。 ----
+            FrameRegionCollection all = FrameRegionCollector.CollectForLayoutSafe(
+                ctx, new[] { fixture.FrameA, fixture.FrameB });
+            Require(all.Groups.Count == 2, "select-all groups = " + all.Groups.Count);
+            FrameRegionGroup allA = all.Groups.First(group => HandleEq(group.Handle, fixture.HandleA));
+            FrameRegionGroup allB = all.Groups.First(group => HandleEq(group.Handle, fixture.HandleB));
+            Require(allB.EntityIds.Contains(fixture.LineB), "B-only line movable when B selected");
+            Require(!allB.EntityIds.Contains(fixture.TextOverlap),
+                "overlap text still ambiguous when both selected");
+            Require(!allB.EntityIds.Contains(fixture.TextLong), "long text anchored in A stays with A");
+            Require(all.StationaryFrames.Count == 1
+                && HandleEq(all.StationaryFrames[0].Handle, fixture.HandleC),
+                "select-all stationary = C only");
+            Require(all.OwnershipIssues.Any(issue =>
+                HandleEq(issue.Handle, fixture.HandleTextOverlap)), "overlap issue remains");
+
+            // ---- 3) 事务前碰撞预检：原点 20000,5000 与静止框 C 重叠。 ----
+            XLayoutFrameItem itemA = Item(groupA, "A");
+            IReadOnlyList<XLayoutPlacement> collisionPlacements = XLayoutLayout.Arrange(
+                new[] { itemA }, XLayoutArrangeContext.Empty,
+                XLayoutArrangeMode.MachineReadiness, options.Spacing);
+            List<XLayoutStationaryFrame> stationaries = single.StationaryFrames
+                .Select(frame => new XLayoutStationaryFrame(frame.Handle, frame.Boundary))
+                .ToList();
+            XLayoutMovePlan collisionPlan = XLayoutMovePlan.Build(collisionPlacements,
+                CollisionOriginX, CollisionOriginY, TargetOriginZ, stationaries,
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [groupA.Handle] = groupA.Elevation
+                });
+            Require(collisionPlan.HasCollisions, "target collision with stationary C detected");
+            Require(collisionPlan.Collisions.Any(collision =>
+                    HandleEq(collision.MovingHandle, fixture.HandleA)
+                    && HandleEq(collision.StationaryHandle, fixture.HandleC)),
+                "collision names moving A and stationary C");
+
+            // ---- 4) 正常原点：计划 + 写事务。 ----
+            IReadOnlyList<XLayoutPlacement> placements = XLayoutLayout.Arrange(
+                new[] { itemA }, XLayoutArrangeContext.Empty,
+                XLayoutArrangeMode.MachineReadiness, options.Spacing);
+            XLayoutMovePlan plan = XLayoutMovePlan.Build(placements,
+                TargetOriginX, TargetOriginY, TargetOriginZ, stationaries,
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [groupA.Handle] = groupA.Elevation
+                });
+            Require(!plan.HasCollisions, "normal origin has no collision");
+            XLayoutMoveOperation operation = plan.Operations.Single();
+            AssertRect(operation.Target, TargetOriginX, TargetOriginY - FrameHeight,
+                TargetOriginX + FrameWidth, TargetOriginY, "plan target");
+            Require(Math.Abs(operation.DisplacementX - TargetOriginX) < 1e-6
+                && Math.Abs(operation.DisplacementY - (TargetOriginY - FrameHeight)) < 1e-6
+                && Math.Abs(operation.DisplacementZ - (TargetOriginZ - 5000d)) < 1e-6,
+                "plan displacements dx=" + operation.DisplacementX + " dy="
+                + operation.DisplacementY + " dz=" + operation.DisplacementZ);
+
+            var warningHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                groupA.Handle
+            };
+            var groupsByHandle = new Dictionary<string, FrameRegionGroup>(
+                StringComparer.OrdinalIgnoreCase) { [groupA.Handle] = groupA };
+            XLayoutManagedWriter.WriteResult firstWrite = Apply(ctx, database, plan,
+                groupsByHandle, options, warningHandles);
+            Require(firstWrite.MovedFrames == 1, "first write moved frames = "
+                + firstWrite.MovedFrames);
+            Require(firstWrite.RowLabelsCreated == 1 && firstWrite.RowLabelsErased == 0,
+                "first write label counts created=" + firstWrite.RowLabelsCreated
+                + " erased=" + firstWrite.RowLabelsErased);
+            Require(firstWrite.MarkersDrawn == 1 && firstWrite.MarkersErased == 0,
+                "first write marker counts drawn=" + firstWrite.MarkersDrawn
+                + " erased=" + firstWrite.MarkersErased);
+            AssertMovedState(database, fixture, operation.Target, options, expectMarkers: true);
+
+            // ---- 5) 同原点连续 10 次：托管标签/黄框数量+位置稳定，图框不再移动。 ----
+            string firstLabelHandle = "";
+            Point3d firstLabelPosition = Point3d.Origin;
+            FrameRectangle firstMarkerBounds = null;
+            SnapshotManaged(database, out int labelCount, out Point3d labelPosition,
+                out string labelHandle, out int markerCount, out FrameRectangle markerBounds);
+            Require(labelCount == 1 && markerCount == 4, "managed helpers after run 1: labels="
+                + labelCount + " markers=" + markerCount);
+            firstLabelHandle = labelHandle;
+            firstLabelPosition = labelPosition;
+            firstMarkerBounds = markerBounds;
+            for (int run = 2; run <= 10; run++)
+            {
+                FrameRegionCollection repeatRegions = FrameRegionCollector.CollectForLayoutSafe(
+                    ctx, new[] { fixture.FrameA });
+                Require(repeatRegions.Groups.Count == 1, "run " + run + " groups");
+                FrameRegionGroup repeatGroup = repeatRegions.Groups[0];
+                XLayoutFrameItem repeatItem = Item(repeatGroup, "A");
+                IReadOnlyList<XLayoutPlacement> repeatPlacements = XLayoutLayout.Arrange(
+                    new[] { repeatItem }, XLayoutArrangeContext.Empty,
+                    XLayoutArrangeMode.MachineReadiness, options.Spacing);
+                XLayoutMovePlan repeatPlan = XLayoutMovePlan.Build(repeatPlacements,
+                    TargetOriginX, TargetOriginY, TargetOriginZ,
+                    repeatRegions.StationaryFrames.Select(frame =>
+                        new XLayoutStationaryFrame(frame.Handle, frame.Boundary)).ToList(),
+                    new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        [repeatGroup.Handle] = repeatGroup.Elevation
+                    });
+                Require(!repeatPlan.HasCollisions, "run " + run + " collision");
+                Require(repeatPlan.InPlaceCount == 1 && repeatPlan.MovingCount == 0,
+                    "run " + run + " should be in place: inPlace="
+                    + repeatPlan.InPlaceCount + " moving=" + repeatPlan.MovingCount);
+                XLayoutManagedWriter.WriteResult repeatWrite = Apply(ctx, database,
+                    repeatPlan, new Dictionary<string, FrameRegionGroup>(
+                        StringComparer.OrdinalIgnoreCase) { [repeatGroup.Handle] = repeatGroup },
+                    options, new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        repeatGroup.Handle
+                    });
+                Require(repeatWrite.MovedFrames == 0 && repeatWrite.SkippedInPlace == 1,
+                    "run " + run + " moved=" + repeatWrite.MovedFrames
+                    + " skipped=" + repeatWrite.SkippedInPlace);
+                Require(repeatWrite.RowLabelsCreated == 0 && repeatWrite.RowLabelsErased == 0
+                    && repeatWrite.RowLabelsReused == 1,
+                    "run " + run + " labels created=" + repeatWrite.RowLabelsCreated
+                    + " erased=" + repeatWrite.RowLabelsErased
+                    + " updated=" + repeatWrite.RowLabelsUpdated
+                    + " reused=" + repeatWrite.RowLabelsReused);
+                Require(repeatWrite.MarkersDrawn == 1 && repeatWrite.MarkersErased == 4,
+                    "run " + run + " markers drawn=" + repeatWrite.MarkersDrawn
+                    + " erased=" + repeatWrite.MarkersErased);
+
+                SnapshotManaged(database, out int repeatLabels, out Point3d repeatLabelPosition,
+                    out string repeatLabelHandle, out int repeatMarkers,
+                    out FrameRectangle repeatMarkerBounds);
+                Require(repeatLabels == 1 && repeatMarkers == 4,
+                    "run " + run + " managed counts labels=" + repeatLabels
+                    + " markers=" + repeatMarkers);
+                Require(HandleEq(repeatLabelHandle, firstLabelHandle),
+                    "run " + run + " row label handle changed");
+                Require(repeatLabelPosition.DistanceTo(firstLabelPosition) < 1e-6,
+                    "run " + run + " row label position drifted to "
+                    + repeatLabelPosition + " from " + firstLabelPosition);
+                RequireRect(repeatMarkerBounds, firstMarkerBounds, "run " + run + " marker bounds");
+                AssertMovedState(database, fixture, operation.Target, options,
+                    expectMarkers: true, skipManagedSnapshot: true);
+            }
+
+            // ---- 6) 黄框开→关：旧托管黄框清理、标签位置不跳、历史手工实体不删。 ----
+            XLayoutRuntimeOptions markersOff = XLayoutRuntimeOptions.Create(LayoutSpacing,
+                LabelHeight, LabelDistance, warningMarker: false,
+                labelClearanceGap: LabelGap);
+            FrameRegionCollection offRegions = FrameRegionCollector.CollectForLayoutSafe(
+                ctx, new[] { fixture.FrameA });
+            FrameRegionGroup offGroup = offRegions.Groups[0];
+            IReadOnlyList<XLayoutPlacement> offPlacements = XLayoutLayout.Arrange(
+                new[] { Item(offGroup, "A") }, XLayoutArrangeContext.Empty,
+                XLayoutArrangeMode.MachineReadiness, markersOff.Spacing);
+            XLayoutMovePlan offPlan = XLayoutMovePlan.Build(offPlacements,
+                TargetOriginX, TargetOriginY, TargetOriginZ,
+                offRegions.StationaryFrames.Select(frame =>
+                    new XLayoutStationaryFrame(frame.Handle, frame.Boundary)).ToList(),
+                new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [offGroup.Handle] = offGroup.Elevation
+                });
+            XLayoutManagedWriter.WriteResult offWrite = Apply(ctx, database, offPlan,
+                new Dictionary<string, FrameRegionGroup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [offGroup.Handle] = offGroup
+                }, markersOff, new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    offGroup.Handle
+                });
+            Require(offWrite.MarkersErased == 4 && offWrite.MarkersDrawn == 0,
+                "toggle off erased=" + offWrite.MarkersErased + " drawn="
+                + offWrite.MarkersDrawn);
+            Require(offWrite.RowLabelsReused == 1 && offWrite.RowLabelsUpdated == 0,
+                "toggle off label reused=" + offWrite.RowLabelsReused
+                + " updated=" + offWrite.RowLabelsUpdated);
+            SnapshotManaged(database, out int offLabels, out Point3d offLabelPosition,
+                out string offLabelHandle, out int offMarkers, out FrameRectangle offMarkerBounds);
+            Require(offLabels == 1 && offMarkers == 0, "toggle off labels=" + offLabels
+                + " markers=" + offMarkers);
+            Require(HandleEq(offLabelHandle, firstLabelHandle),
+                "toggle off row label handle changed");
+            Require(offLabelPosition.DistanceTo(firstLabelPosition) < 1e-6,
+                "toggle off row label position jumped to " + offLabelPosition);
+            AssertLegacyEntitiesPreserved(database, fixture);
+            AssertMovedState(database, fixture, operation.Target, options,
+                expectMarkers: false, skipManagedSnapshot: true);
+
+            // 再开：黄框恢复 4 条，标签仍复用且位置不变。
+            XLayoutManagedWriter.WriteResult onWrite = Apply(ctx, database, offPlan,
+                new Dictionary<string, FrameRegionGroup>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [offGroup.Handle] = offGroup
+                }, options, new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    offGroup.Handle
+                });
+            Require(onWrite.MarkersDrawn == 1 && onWrite.MarkersErased == 0,
+                "toggle back on drawn=" + onWrite.MarkersDrawn + " erased="
+                + onWrite.MarkersErased);
+            SnapshotManaged(database, out int onLabels, out Point3d onLabelPosition,
+                out _, out int onMarkers, out FrameRectangle onMarkerBounds);
+            Require(onLabels == 1 && onMarkers == 4, "toggle on labels=" + onLabels
+                + " markers=" + onMarkers);
+            Require(onLabelPosition.DistanceTo(firstLabelPosition) < 1e-6,
+                "toggle on row label position jumped to " + onLabelPosition);
+            RequireRect(onMarkerBounds, firstMarkerBounds, "toggle on marker bounds");
+            AssertLegacyEntitiesPreserved(database, fixture);
+
+            // ---- 7) XL-011 旋转 UCS：拾取点按 UCS→WCS 转换；边界/位移为 WCS。 ----
+            AssertUcsOriginContract();
+        }
+
+        private static void AssertUcsOriginContract()
+        {
+            Document document = Application.DocumentManager.MdiActiveDocument;
+            Editor editor = document.Editor;
+            Matrix3d original = editor.CurrentUserCoordinateSystem;
+            try
+            {
+                Matrix3d rotated = Matrix3d.Displacement(new Vector3d(1000, 2000, 0))
+                    * Matrix3d.Rotation(Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
+                editor.CurrentUserCoordinateSystem = rotated;
+                Matrix3d ucs = editor.CurrentUserCoordinateSystem;
+                CoordinateSystem3d axes = ucs.CoordinateSystem3d;
+                Require(Math.Abs(axes.Xaxis.X) < 1e-6
+                    && Math.Abs(axes.Xaxis.Y - 1d) < 1e-6,
+                    "rotated UCS not active: xaxis=" + axes.Xaxis);
+                var local = new Point3d(10, 20, 30);
+                Point3d expected = axes.Origin + axes.Xaxis * 10d + axes.Yaxis * 20d
+                    + axes.Zaxis * 30d;
+                Point3d actual = XLayoutFeature.ResolveLayoutOrigin(local, ucs);
+                Require(actual.DistanceTo(expected) < 1e-6,
+                    "UCS->WCS origin conversion actual=" + actual + " expected=" + expected
+                    + " axes origin=" + axes.Origin + " x=" + axes.Xaxis + " y=" + axes.Yaxis);
+                Require(actual.DistanceTo(local) > 1000,
+                    "UCS->WCS conversion was identity");
+            }
+            finally
+            {
+                editor.CurrentUserCoordinateSystem = original;
+            }
+        }
+
+        private static Fixture CreateFixture(CadContext ctx, Database database, ObjectId definition)
+        {
+            var fixture = new Fixture();
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                ObjectId style = StyleManager.GetDrawingStandardStyle(ctx, transaction);
+                // A（选中，Z=5000）与 B（未选中，与 A 重叠）以及 C（未选中，碰撞目标）。
+                fixture.FrameA = AddFrame(ctx, transaction, definition, 0, 0, 5000);
+                fixture.FrameB = AddFrame(ctx, transaction, definition, 500, 0, 0);
+                fixture.FrameC = AddFrame(ctx, transaction, definition, 20500, 4400, 0);
+                fixture.HandleA = Handle(transaction, fixture.FrameA);
+                fixture.HandleB = Handle(transaction, fixture.FrameB);
+                fixture.HandleC = Handle(transaction, fixture.FrameC);
+
+                fixture.LineA = AddLine(ctx, transaction,
+                    new Point3d(100, 100, 5000), new Point3d(400, 100, 5000));
+                fixture.HandleLineA = Handle(transaction, fixture.LineA);
+                fixture.LineB = AddLine(ctx, transaction,
+                    new Point3d(1200, 100, 0), new Point3d(1400, 100, 0));
+                fixture.HandleLineB = Handle(transaction, fixture.LineB);
+                fixture.TextOverlap = AddText(ctx, transaction, style, "OVERLAP",
+                    new Point3d(700, 300, 0), 50);
+                fixture.HandleTextOverlap = Handle(transaction, fixture.TextOverlap);
+                // 长文本：锚点在 A 内（x=200，B 从 500 开始），外包框伸进 B。
+                fixture.TextLong = AddText(ctx, transaction, style,
+                    "LONG-LABEL-0123456789-ABCDEFGHIJ", new Point3d(200, 500, 5000), 50);
+                fixture.HandleTextLong = Handle(transaction, fixture.TextLong);
+                // 跨框图元：从 A 附近横跨到 C。
+                fixture.LineCross = AddLine(ctx, transaction,
+                    new Point3d(100, 200, 5000), new Point3d(21000, 4700, 0));
+                fixture.HandleLineCross = Handle(transaction, fixture.LineCross);
+                // 历史手工黄线（无托管 XData）与手工文字：不得被清理/移动。
+                fixture.LegacyYellowLine = AddLine(ctx, transaction,
+                    new Point3d(0, -300, 5000), new Point3d(1000, -300, 5000));
+                fixture.HandleLegacyYellow = Handle(transaction, fixture.LegacyYellowLine);
+                fixture.ManualLabel = AddText(ctx, transaction, style, "MANUAL-LEGACY-LABEL",
+                    new Point3d(-2000, 300, 5000), 50);
+                fixture.HandleManualLabel = Handle(transaction, fixture.ManualLabel);
+                transaction.Commit();
+            }
+            return fixture;
+        }
+
+        private static XLayoutFrameItem Item(FrameRegionGroup group, string circuit)
+            => new XLayoutFrameItem(MachineId, circuit, group.Boundary, group.Handle);
+
+        private static XLayoutManagedWriter.WriteResult Apply(CadContext ctx, Database database,
+            XLayoutMovePlan plan, IReadOnlyDictionary<string, FrameRegionGroup> groups,
+            XLayoutRuntimeOptions options, ISet<string> warningHandles)
+        {
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                XLayoutManagedWriter.WriteResult result = XLayoutManagedWriter.Apply(ctx,
+                    transaction, plan, groups, row => (short)3, options, warningHandles);
+                transaction.Commit();
+                return result;
+            }
+        }
+
+        private static void AssertMovedState(Database database, Fixture fixture,
+            FrameRectangle target, XLayoutRuntimeOptions options, bool expectMarkers,
+            bool skipManagedSnapshot = false)
+        {
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                BlockReference frameA = Read<BlockReference>(transaction, fixture.FrameA);
+                Point3d expectedA = new Point3d(target.MinX, target.MinY, TargetOriginZ);
+                Require(frameA.Position.DistanceTo(expectedA) < 1e-6,
+                    "frame A at " + frameA.Position + " expected " + expectedA);
+                BlockReference frameB = Read<BlockReference>(transaction, fixture.FrameB);
+                Require(frameB.Position.DistanceTo(new Point3d(500, 0, 0)) < 1e-6,
+                    "unselected frame B moved to " + frameB.Position);
+                BlockReference frameC = Read<BlockReference>(transaction, fixture.FrameC);
+                Require(frameC.Position.DistanceTo(new Point3d(20500, 4400, 0)) < 1e-6,
+                    "unselected frame C moved to " + frameC.Position);
+
+                Line lineA = Read<Line>(transaction, fixture.LineA);
+                Require(lineA.StartPoint.DistanceTo(new Point3d(100 + target.MinX,
+                        100 + target.MinY, TargetOriginZ)) < 1e-6
+                    && lineA.EndPoint.DistanceTo(new Point3d(400 + target.MinX,
+                        100 + target.MinY, TargetOriginZ)) < 1e-6,
+                    "A-only line moved to " + lineA.StartPoint + ".." + lineA.EndPoint);
+
+                Line lineB = Read<Line>(transaction, fixture.LineB);
+                Require(lineB.StartPoint.DistanceTo(new Point3d(1200, 100, 0)) < 1e-6,
+                    "B-only line moved to " + lineB.StartPoint);
+                Line lineCross = Read<Line>(transaction, fixture.LineCross);
+                Require(lineCross.StartPoint.DistanceTo(new Point3d(100, 200, 5000)) < 1e-6
+                    && lineCross.EndPoint.DistanceTo(new Point3d(21000, 4700, 0)) < 1e-6,
+                    "cross-frame line moved to " + lineCross.StartPoint);
+                DBText overlap = Read<DBText>(transaction, fixture.TextOverlap);
+                Require(overlap.Position.DistanceTo(new Point3d(700, 300, 0)) < 1e-6,
+                    "overlap text moved to " + overlap.Position);
+                DBText longText = Read<DBText>(transaction, fixture.TextLong);
+                Require(longText.Position.DistanceTo(new Point3d(200 + target.MinX,
+                        500 + target.MinY, TargetOriginZ)) < 1e-6,
+                    "long label anchored in A moved to " + longText.Position);
+                AssertLegacyEntitiesPreserved(transaction, fixture);
+
+                if (skipManagedSnapshot) return;
+                DBText rowLabel = null;
+                var markerLines = new List<Line>();
+                BlockTableRecord space = (BlockTableRecord)transaction.GetObject(
+                    database.CurrentSpaceId, OpenMode.ForRead);
+                foreach (ObjectId id in space)
+                {
+                    Entity entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
+                    if (entity == null || entity.IsErased) continue;
+                    if (entity is DBText text
+                        && XLayoutRowLabel.TryGetHandles(text, out string[] handles))
+                    {
+                        if (handles.Any(handle => HandleEq(handle, fixture.HandleA)))
+                            rowLabel = text;
+                    }
+                    else if (entity is Line line
+                        && XLayoutDuplicateMarker.TryGetSourceHandle(line,
+                            out string sourceHandle)
+                        && HandleEq(sourceHandle, fixture.HandleA))
+                        markerLines.Add(line);
+                }
+                Require(rowLabel != null, "managed row label for A not found");
+                Require(string.Equals(rowLabel.TextString, MachineId, StringComparison.Ordinal),
+                    "row label text = " + rowLabel.TextString);
+                Require(Math.Abs(rowLabel.Height - LabelHeight) < 1e-6,
+                    "row label height = " + rowLabel.Height);
+                Require(Math.Abs(rowLabel.Position.Z - TargetOriginZ) < 1e-6,
+                    "row label Z = " + rowLabel.Position.Z);
+                double inset = XLayoutLabelGeometry.ResolveMarkerInset(FrameWidth,
+                    FrameHeight, options.Spacing);
+                double gap = XLayoutLabelGeometry.ResolveRowGap(LabelGap, inset, true);
+                Extents3d labelExtents = rowLabel.GeometricExtents;
+                Require(labelExtents.MaxPoint.X <= target.MinX - gap + 0.5,
+                    "row label right edge " + labelExtents.MaxPoint.X
+                    + " crosses clearance boundary " + (target.MinX - gap));
+                Require(labelExtents.MinPoint.X < target.MinX - gap,
+                    "row label not left of frame");
+                if (expectMarkers)
+                {
+                    Require(markerLines.Count == 4, "marker lines = " + markerLines.Count);
+                    double minX = markerLines.Min(line => Math.Min(line.StartPoint.X,
+                        line.EndPoint.X));
+                    double maxX = markerLines.Max(line => Math.Max(line.StartPoint.X,
+                        line.EndPoint.X));
+                    double minY = markerLines.Min(line => Math.Min(line.StartPoint.Y,
+                        line.EndPoint.Y));
+                    double maxY = markerLines.Max(line => Math.Max(line.StartPoint.Y,
+                        line.EndPoint.Y));
+                    AssertRect(new FrameRectangle("markers", minX, minY, maxX, maxY),
+                        target.MinX - inset, target.MinY - inset,
+                        target.MaxX + inset, target.MaxY + inset, "marker bounds");
+                    Require(markerLines.All(line => Math.Abs(line.StartPoint.Z - TargetOriginZ)
+                        < 1e-6 && Math.Abs(line.EndPoint.Z - TargetOriginZ) < 1e-6),
+                        "marker Z is not absolute target Z");
+                }
+                else
+                {
+                    Require(markerLines.Count == 0, "expected no markers, found "
+                        + markerLines.Count);
+                }
+            }
+        }
+
+        private static void AssertLegacyEntitiesPreserved(Database database, Fixture fixture)
+        {
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+                AssertLegacyEntitiesPreserved(transaction, fixture);
+        }
+
+        private static void AssertLegacyEntitiesPreserved(Transaction transaction, Fixture fixture)
+        {
+            Entity legacyLine = transaction.GetObject(fixture.LegacyYellowLine,
+                OpenMode.ForRead, true) as Entity;
+            Require(legacyLine != null && !legacyLine.IsErased, "legacy yellow line was deleted");
+            Line line = (Line)legacyLine;
+            Require(line.StartPoint.DistanceTo(new Point3d(0, -300, 5000)) < 1e-6
+                && line.EndPoint.DistanceTo(new Point3d(1000, -300, 5000)) < 1e-6,
+                "legacy yellow line was moved");
+            DBText manual = transaction.GetObject(fixture.ManualLabel,
+                OpenMode.ForRead, true) as DBText;
+            Require(manual != null && !manual.IsErased, "legacy manual text was deleted");
+            Require(manual.Position.DistanceTo(new Point3d(-2000, 300, 5000)) < 1e-6,
+                "legacy manual text was moved");
+        }
+
+        private static void SnapshotManaged(Database database, out int labelCount,
+            out Point3d labelPosition, out string labelHandle, out int markerCount,
+            out FrameRectangle markerBounds)
+        {
+            labelCount = 0;
+            labelPosition = Point3d.Origin;
+            labelHandle = "";
+            markerCount = 0;
+            markerBounds = null;
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                BlockTableRecord space = (BlockTableRecord)transaction.GetObject(
+                    database.CurrentSpaceId, OpenMode.ForRead);
+                double minX = double.MaxValue, minY = double.MaxValue;
+                double maxX = double.MinValue, maxY = double.MinValue;
+                foreach (ObjectId id in space)
+                {
+                    Entity entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
+                    if (entity == null || entity.IsErased) continue;
+                    if (entity is DBText text
+                        && XLayoutRowLabel.TryGetHandles(text, out _))
+                    {
+                        labelCount++;
+                        labelPosition = text.Position;
+                        labelHandle = entity.Handle.ToString();
+                    }
+                    else if (entity is Line line
+                        && XLayoutDuplicateMarker.TryGetSourceHandle(line, out _))
+                    {
+                        markerCount++;
+                        minX = Math.Min(minX, Math.Min(line.StartPoint.X, line.EndPoint.X));
+                        maxX = Math.Max(maxX, Math.Max(line.StartPoint.X, line.EndPoint.X));
+                        minY = Math.Min(minY, Math.Min(line.StartPoint.Y, line.EndPoint.Y));
+                        maxY = Math.Max(maxY, Math.Max(line.StartPoint.Y, line.EndPoint.Y));
+                    }
+                }
+                if (markerCount > 0)
+                    markerBounds = new FrameRectangle("markers", minX, minY, maxX, maxY);
+            }
+        }
+
+        private static void AssertRect(FrameRectangle actual, double minX, double minY,
+            double maxX, double maxY, string what)
+        {
+            Require(actual != null, what + " missing");
+            Require(Math.Abs(actual.MinX - minX) < 1e-6 && Math.Abs(actual.MinY - minY) < 1e-6
+                && Math.Abs(actual.MaxX - maxX) < 1e-6 && Math.Abs(actual.MaxY - maxY) < 1e-6,
+                what + " = X[" + actual.MinX + ".." + actual.MaxX + "] Y["
+                + actual.MinY + ".." + actual.MaxY + "], expected X[" + minX + ".." + maxX
+                + "] Y[" + minY + ".." + maxY + "]");
+        }
+
+        private static void RequireRect(FrameRectangle actual, FrameRectangle expected,
+            string what)
+        {
+            Require(actual != null && expected != null, what + " missing");
+            Require(Math.Abs(actual.MinX - expected.MinX) < 1e-6
+                && Math.Abs(actual.MinY - expected.MinY) < 1e-6
+                && Math.Abs(actual.MaxX - expected.MaxX) < 1e-6
+                && Math.Abs(actual.MaxY - expected.MaxY) < 1e-6,
+                what + " = X[" + actual.MinX + ".." + actual.MaxX + "] Y["
+                + actual.MinY + ".." + actual.MaxY + "], expected X[" + expected.MinX
+                + ".." + expected.MaxX + "] Y[" + expected.MinY + ".." + expected.MaxY + "]");
+        }
+
+        private static T Read<T>(Transaction transaction, ObjectId id) where T : Entity
+        {
+            T entity = transaction.GetObject(id, OpenMode.ForRead, true) as T;
+            Require(entity != null && !entity.IsErased, typeof(T).Name + " missing");
+            return entity;
+        }
+
+        private static string Handle(Transaction transaction, ObjectId id)
+            => transaction.GetObject(id, OpenMode.ForRead, true).Handle.ToString();
+
+        private static bool HandleEq(string left, string right)
+            => string.Equals((left ?? "").Trim(), (right ?? "").Trim(),
+                StringComparison.OrdinalIgnoreCase);
+
+        private static void ClearCurrentSpace(Database database)
+        {
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                BlockTableRecord space = (BlockTableRecord)transaction.GetObject(
+                    database.CurrentSpaceId, OpenMode.ForWrite);
+                foreach (ObjectId id in space.Cast<ObjectId>().ToArray())
+                {
+                    Entity entity = transaction.GetObject(id, OpenMode.ForWrite, true) as Entity;
+                    if (entity != null && !entity.IsErased) entity.Erase();
+                }
+                transaction.Commit();
+            }
+        }
+
+        private static ObjectId EnsureFrameDefinition(Database database)
+        {
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                var blocks = (BlockTable)transaction.GetObject(database.BlockTableId,
+                    OpenMode.ForWrite);
+                foreach (ObjectId id in blocks.Cast<ObjectId>().ToArray())
+                {
+                    var record = transaction.GetObject(id, OpenMode.ForRead, true)
+                        as BlockTableRecord;
+                    if (record == null || record.IsLayout) continue;
+                    if (!FrameRegionCollector.IsSupportedFrameName(record.Name)) continue;
+                    record.UpgradeOpen();
+                    record.Erase();
+                }
+                var frame = new BlockTableRecord { Name = "frame" };
+                ObjectId frameId = blocks.Add(frame);
+                transaction.AddNewlyCreatedDBObject(frame, true);
+                var border = new Polyline(4) { Closed = true };
+                border.AddVertexAt(0, new Point2d(0, 0), 0, 0, 0);
+                border.AddVertexAt(1, new Point2d(FrameWidth, 0), 0, 0, 0);
+                border.AddVertexAt(2, new Point2d(FrameWidth, FrameHeight), 0, 0, 0);
+                border.AddVertexAt(3, new Point2d(0, FrameHeight), 0, 0, 0);
+                frame.AppendEntity(border);
+                transaction.AddNewlyCreatedDBObject(border, true);
+                transaction.Commit();
+                return frameId;
+            }
+        }
+
+        private static ObjectId AddFrame(CadContext ctx, Transaction transaction,
+            ObjectId definition, double x, double y, double z)
+        {
+            var block = new BlockReference(new Point3d(x, y, z), definition)
+            {
+                LayerId = ctx.CurrentLayerId
+            };
+            return ctx.AddToCurrentSpace(transaction, block);
+        }
+
+        private static ObjectId AddLine(CadContext ctx, Transaction transaction,
+            Point3d start, Point3d end)
+        {
+            Line line = EntityFactory.Line(ctx, start, end);
+            return ctx.AddToCurrentSpace(transaction, line);
+        }
+
+        private static ObjectId AddText(CadContext ctx, Transaction transaction,
+            ObjectId style, string text, Point3d position, double height)
+        {
+            DBText label = EntityFactory.DBText(ctx, text, position, height, 0d,
+                AttachmentPoint.BaseLeft, colorIndex: 3, textStyleId: style);
+            return ctx.AddToCurrentSpace(transaction, label);
+        }
+
+        private static void Require(bool condition, string what)
+        {
+            if (!condition) throw new InvalidOperationException("FAILED: " + what);
+        }
+    }
+}
