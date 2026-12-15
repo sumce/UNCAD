@@ -51,9 +51,16 @@ synthetic `UA001` occurrence injected for `UI/Wpf/SomeNewWindow.cs`, the gate
 reported `Baseline: 72; added occurrence(s): 1`, printed `NEW
 src/UNCAD/UI/Wpf/SomeNewWindow.cs:1: ... [ui-no-autocad]` and exited **1**.
 `BaselineIgnoresLineMovesButRejectsExtraOccurrencesAndNewTargets` covers the
-count/line-move/new-path semantics. The CI job name is `semantic-guard`; it
-becomes a merge blocker only after #35 enables the ruleset (main was unprotected
-when this audit ran).
+count/line-move/new-path semantics.
+
+Merge gate (verified 2026-12-15 on PR #52): the `main-protection` repository
+ruleset (created 2026-12-15 by #35; `gh api repos/sumce/UNCAD/rulesets/29536371`)
+is active for `refs/heads/main` and requires the status checks **`build`** and
+**`semantic-guard`**, plus PR/linear-history/squash-only rules. The classic
+`branches/main/protection` endpoint returns 404 because protection is a ruleset.
+On PR #52 both required checks passed; the semantic gate printed
+`Semantic architecture: 72 occurrence(s).` and `Baseline: 72; added
+occurrence(s): 0.`
 
 `Cad -> Infra` is edge-only (no rule). Symbol inventory reviewed here:
 `Log`/`OperationLog` plus `Settings`/`ConfigKeys` in
@@ -66,11 +73,6 @@ reads move to Features/Core or the maintainer accepts an exception.
 cross-feature lines plus two D-063 size advisories (`XmergeService.cs` 1037
 lines, `QuickLine3dPreviewFeature.cs` 874 lines); it is advisory and
 non-blocking in `build-hosted`.
-
-Branch protection at audit time: `main` was **not protected** (GitHub API
-returned 404 "Branch not protected"), so `semantic-guard` was not yet a
-required check; #35 owns enabling the ruleset. Until that lands, do not treat
-this workflow as the only blocking dependency gate.
 
 ## Ownership: semantic guard vs LayerGuardTests vs check-architecture
 
@@ -87,18 +89,20 @@ this workflow as the only blocking dependency gate.
 | Frame block names | none | `FrameBlockNames_AreFrozenForLegacyDrawings` | none |
 | Source size (D-063) | none | none | non-blocking advisory |
 
-The semantic guard is the authoritative symbol-level dependency gate. The
-legacy checks currently duplicate its policy for plain `using` lines and add no
-semantic coverage, but they run in the required hosted `build` job while
-`semantic-guard` is not yet required. Removing them now would weaken blocking
-enforcement, so this change keeps them and records the overlap as transition
-debt. `LayerGuardTests.FrameBlockNames_AreFrozenForLegacyDrawings` is not a
-dependency rule and stays permanently.
+The semantic guard is the authoritative symbol-level dependency gate and is a
+required check. The legacy checks currently duplicate its policy for plain
+`using` lines and add no semantic coverage. They are kept in this PR as
+transition debt because the required-check ruleset was only enabled during this
+audit and has not yet had a full green cycle on `main`; deleting both gates in
+the same change that first relies on the new one would leave no fallback if the
+ruleset were adjusted. `LayerGuardTests.FrameBlockNames_AreFrozenForLegacyDrawings`
+is not a dependency rule and stays permanently.
 
-Retirement condition for the duplicate legacy dependency checks: after the
-`semantic-guard` check is enabled as required (#35) and has one green cycle on
-`main`, remove `CrossFeatureWhitelist`/`UiFeatureWhitelist`, the using-prefix
-dependency tests and the corresponding advisory dependency lines from
+Retirement condition for the duplicate legacy dependency checks: `semantic-guard`
+is now required by the `main-protection` ruleset; after one green cycle on
+`main` (and confirmation that the ruleset stays in place), remove
+`CrossFeatureWhitelist`/`UiFeatureWhitelist`, the using-prefix dependency tests
+and the corresponding advisory dependency lines from
 `scripts/check-architecture.ps1` (keep D-063 size advisories), then update this
 file and `docs/ARCHITECTURE.md`. The `CircuitKey`/compatibility tests and
 `FrameBlockNames` stay.

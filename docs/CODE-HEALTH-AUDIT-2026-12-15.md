@@ -211,7 +211,7 @@ format, only private dead members and unused directives. The normal
 | Hosted-style build | `dotnet build UNCAD.slnx -c Release -p:UseAutoCadNuGet=true` | 0 errors; 6 pre-existing xUnit analyzer warnings in tests |
 | Targeted historical fixtures | `dotnet test tests/UNCAD.Tests/UNCAD.Tests.csproj --no-restore --filter "FullyQualifiedName~LibraryReuseHistoricalFixturesTests"` | 5 passed |
 | Guard tool tests | `dotnet test tools/ArchitectureGuard.Tests/ArchitectureGuard.Tests.csproj -c Release` | 19 passed (see #19 audit record in `docs/ARCHITECTURE.md`) |
-| Hosted checks | `build`, `semantic-guard`, `code-health` on the PR | recorded on the PR before merge; see PR evidence comment |
+| Hosted checks | PR #52: `build`, `semantic-guard`, `code-health` | all pass: `build` 0 errors + 60/60 SourceContract + 117/117 PureBehavior; `semantic-guard` 19 tests + baseline 72/added 0; `code-health` 35 unique diagnostics |
 
 ## 6. Limitations
 

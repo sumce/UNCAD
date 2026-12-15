@@ -50,10 +50,11 @@
 不能直接按“仅日志”放行，仍为存量债。
 
 剩余债务与收口：① 70 条 cross-feature 与 ② 2 条 `ModalWindowHost` 由对应模块按计划
-消除，或由维护者明确决定是否把 `ModalWindowHost` 纳入例外；③ 在 `semantic-guard`
-成为必需检查（#35）并绿一轮后，删除 `LayerGuardTests` 与文本报告里重复的依赖规则，
-只保留 `FrameBlockNames_AreFrozenForLegacyDrawings` 与 D-063 体积提示。不得以行数、
-机械拆文件或全量迁移项目替代真实解耦（D-063）。
+消除，或由维护者明确决定是否把 `ModalWindowHost` 纳入例外；③ #35 已启用
+`main-protection` ruleset，必需检查为 `build` + `semantic-guard`；待 `main` 绿
+一轮后，删除 `LayerGuardTests` 与文本报告里重复的依赖规则，只保留
+`FrameBlockNames_AreFrozenForLegacyDrawings` 与 D-063 体积提示。不得以行数、机械
+拆文件或全量迁移项目替代真实解耦（D-063）。
 
 ## 模块
 
