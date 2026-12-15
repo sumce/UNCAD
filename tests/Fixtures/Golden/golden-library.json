@@ -1,0 +1,989 @@
+{
+  "schemaVersion": 1,
+  "description": "UNCAD synthetic golden fixture library (Issue #33). All machines, circuits, axes and measurements are invented; no customer data. Expected BOQ/DATA/output values are derived from the accepted rules in AGENTS.md / docs/PROJECT_CONTEXT.md and reviewed by hand; docs/GOLDEN-FIXTURES.md explains each scenario.",
+  "workbook": "workbooks/machine-ledger.xlsx",
+  "workbookExpectation": {
+    "parsedRowCount": 10,
+    "excludedStrikethroughCircuits": ["C-STRUCK 已删除"],
+    "machineRowCounts": { "G-STD": 4, "G-MULTI": 3, "G-SAME": 3 },
+    "rows": [
+      { "machineId": "G-STD", "circuitName": "C-01 主电源", "upstreamNumber": "3N-11B1A-PP-02" },
+      { "machineId": "G-STD", "circuitName": "C-02 插座箱", "upstreamNumber": "3N-11B1A-PP-02" },
+      { "machineId": "G-STD", "circuitName": "C-03 母线回路", "upstreamNumber": "3N-21C3A-PP-05" },
+      { "machineId": "G-STD", "circuitName": "C-04 接地", "upstreamNumber": "3N-11B1A-PP-02" },
+      { "machineId": "G-MULTI", "circuitName": "M-01 一层设备", "upstreamNumber": "3N-31D2A-PP-03" },
+      { "machineId": "G-MULTI", "circuitName": "M-02 二层设备", "upstreamNumber": "3N-31D2A-PP-03" },
+      { "machineId": "G-MULTI", "circuitName": "M-03 三层设备", "upstreamNumber": "3N-41E4A-PP-07" },
+      { "machineId": "G-SAME", "circuitName": "AC Rack", "upstreamNumber": "3N-11B1A-PP-02" },
+      { "machineId": "G-SAME", "circuitName": "AC Rack", "upstreamNumber": "3N-31D2A-PP-03" },
+      { "machineId": "G-SAME", "circuitName": "LP", "upstreamNumber": "3N-LP-01" }
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "standard-machine",
+      "title": "标准机台：实测+盘内/设备/业主预留、桥架/线管/软管、I-Line 电盘+断路器、插座、母线插接箱、接地线",
+      "machineIds": ["G-STD"],
+      "writeOutputs": true,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-01 主电源",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": {
+            "measuredCableMeters": 12.5,
+            "deviceReserveMillimeters": 2000,
+            "bridges": [{ "spec": "200*100", "totalMeters": 4.2 }],
+            "conduits": [{ "spec": "38mm", "totalMeters": 12.0 }]
+          },
+          "expected": {
+            "deviceLabel": "C-01 主电源",
+            "cable": { "measuredMeters": 12.5, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2000, "ownerReserveMillimeters": 3000, "totalMeters": "20.9" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "20.9", "descriptionContains": "2.5mm2*4C" },
+              { "category": "Bridge", "code": "2.6", "name": "桥架", "unit": "M", "quantity": "4.2", "descriptionContains": "200Wx100H" },
+              { "category": "RigidConduit", "code": "3.3", "name": "镀锌穿线管", "unit": "M", "quantity": "12", "descriptionContains": "38mm" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "20.9", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 6, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "32.5" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-02 插座箱",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 8.0, "deviceReserveMillimeters": 500 },
+          "expected": {
+            "deviceLabel": "C-02 插座箱",
+            "cable": { "measuredMeters": 8.0, "panelReserveMillimeters": 1000, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 500, "ownerReserveMillimeters": 3000, "totalMeters": "12.5" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.4", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "12.5", "descriptionContains": "4mm2*3C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Outlet", "code": "8.3", "name": "插座", "unit": "个", "quantity": "1", "descriptionContains": "20A~30A" }
+            ],
+            "data": { "cable": "ZB-YJV-3*4", "cableMeters": "12.5", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 3, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-03 母线回路",
+          "upstreamNumber": "3N-21C3A-PP-05",
+          "facts": { "measuredCableMeters": 3.0, "deviceReserveMillimeters": 0 },
+          "expected": {
+            "deviceLabel": "C-03 母线回路",
+            "cable": { "measuredMeters": 3.0, "panelReserveMillimeters": 500, "panelReserveLabel": "箱内", "deviceReserveMillimeters": 0, "ownerReserveMillimeters": 3000, "totalMeters": "6.5" },
+            "deviceReserveReminder": true,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.14", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "6.5", "descriptionContains": "16mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.6", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "25mm" },
+              { "category": "BusPlugBox", "code": "5.14", "name": "母线插接箱", "unit": "个", "quantity": "1", "descriptionContains": "100A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*16", "cableMeters": "6.5", "diameter": "25", "flexibleMeters": "1.5", "materialCount": 3, "upstreamAxis": "2/B", "downstreamAxis": "3/B", "upstreamId": "3N-21C3A-PP-05", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-04 接地",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 5.0, "deviceReserveMillimeters": 100 },
+          "expected": {
+            "deviceLabel": "C-04 接地",
+            "cable": { "measuredMeters": 5.0, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 100, "ownerReserveMillimeters": 3000, "totalMeters": "8.1" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Manual", "code": "8.5", "name": "设备接地独立连接", "unit": "M", "quantity": "8.1", "descriptionContains": "设备独立接地连接" }
+            ],
+            "data": { "cable": "BVR-1*16", "cableMeters": "8.1", "diameter": "", "flexibleMeters": "", "materialCount": 1, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "A1", "machineId": "G-STD", "circuitName": "C-01 主电源", "upstreamNumber": "3N-11B1A-PP-02" },
+        { "handle": "A2", "machineId": "G-STD", "circuitName": "C-02 插座箱", "upstreamNumber": "3N-11B1A-PP-02" },
+        { "handle": "A3", "machineId": "G-STD", "circuitName": "C-03 母线回路", "upstreamNumber": "3N-21C3A-PP-05" },
+        { "handle": "A4", "machineId": "G-STD", "circuitName": "C-04 接地", "upstreamNumber": "3N-11B1A-PP-02" }
+      ],
+      "status": {
+        "G-STD": { "complete": true, "pairsByKey": 4, "pairsByName": 0, "missingCount": 0, "unresolvedCount": 0, "provisional": 0, "duplicateCount": 0, "extraCount": 0, "certainMissing": [] }
+      },
+      "expectedOutputs": [
+        "G-STD/G-STD.dwg",
+        "G-STD/[BOQ]G-STD.xlsx",
+        "G-STD/G-STD_C-01 主电源.pdf",
+        "G-STD/G-STD_C-02 插座箱.pdf",
+        "G-STD/G-STD_C-03 母线回路.pdf",
+        "G-STD/G-STD_C-04 接地.pdf"
+      ]
+    },
+    {
+      "id": "multi-floor",
+      "title": "多楼层：2F/1F、3F/2F、4F/3F；绘制信息表楼层拼接与跨层轴位/设备字段",
+      "machineIds": ["G-MULTI"],
+      "writeOutputs": true,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-MULTI",
+          "circuitName": "M-01 一层设备",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 6.25, "deviceReserveMillimeters": 300 },
+          "expected": {
+            "deviceLabel": "M-01 一层设备",
+            "cable": { "measuredMeters": 6.25, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 300, "ownerReserveMillimeters": 3000, "totalMeters": "9.55" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.5", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "9.55", "descriptionContains": "4mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" }
+            ],
+            "data": { "cable": "ZB-YJV-4*4", "cableMeters": "9.55", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 2, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-MULTI",
+          "circuitName": "M-02 二层设备",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 14.0, "deviceReserveMillimeters": 1000 },
+          "expected": {
+            "deviceLabel": "M-02 二层设备",
+            "cable": { "measuredMeters": 14.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 1000, "ownerReserveMillimeters": 3000, "totalMeters": "21.4" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.14", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "21.4", "descriptionContains": "16mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.6", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "25mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*16", "cableMeters": "21.4", "diameter": "25", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/B", "downstreamAxis": "3/B", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-MULTI",
+          "circuitName": "M-03 三层设备",
+          "upstreamNumber": "3N-41E4A-PP-07",
+          "facts": { "measuredCableMeters": 22.5, "deviceReserveMillimeters": 1500 },
+          "expected": {
+            "deviceLabel": "M-03 三层设备",
+            "cable": { "measuredMeters": 22.5, "panelReserveMillimeters": 1000, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 1500, "ownerReserveMillimeters": 3000, "totalMeters": "28" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "4F/3F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.7", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "28", "descriptionContains": "6mm2*3C" },
+              { "category": "Outlet", "code": "8.3", "name": "插座", "unit": "个", "quantity": "1", "descriptionContains": "20A~30A" }
+            ],
+            "data": { "cable": "ZB-YJV-3*6", "cableMeters": "28", "diameter": "", "flexibleMeters": "", "materialCount": 2, "upstreamAxis": "3/C", "downstreamAxis": "4/C", "upstreamId": "3N-41E4A-PP-07", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "B1", "machineId": "G-MULTI", "circuitName": "M-01 一层设备", "upstreamNumber": "3N-31D2A-PP-03" },
+        { "handle": "B2", "machineId": "G-MULTI", "circuitName": "M-02 二层设备", "upstreamNumber": "3N-31D2A-PP-03" },
+        { "handle": "B3", "machineId": "G-MULTI", "circuitName": "M-03 三层设备", "upstreamNumber": "3N-41E4A-PP-07" }
+      ],
+      "status": {
+        "G-MULTI": { "complete": true, "pairsByKey": 3, "pairsByName": 0, "missingCount": 0, "unresolvedCount": 0, "provisional": 0, "duplicateCount": 0, "extraCount": 0, "certainMissing": [] }
+      },
+      "expectedOutputs": [
+        "G-MULTI/G-MULTI.dwg",
+        "G-MULTI/[BOQ]G-MULTI.xlsx",
+        "G-MULTI/G-MULTI_M-01 一层设备.pdf",
+        "G-MULTI/G-MULTI_M-02 二层设备.pdf",
+        "G-MULTI/G-MULTI_M-03 三层设备.pdf"
+      ]
+    },
+    {
+      "id": "same-name-circuits",
+      "title": "同名回路/不同上游：BOQ 列名带上游后缀、DATA 分行、PDF 文件名带上游",
+      "machineIds": ["G-SAME"],
+      "writeOutputs": true,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-SAME",
+          "circuitName": "AC Rack",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 12.0, "deviceReserveMillimeters": 2000 },
+          "expected": {
+            "deviceLabel": "AC Rack（上游 3N-11B1A-PP-02）",
+            "cable": { "measuredMeters": 12.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2000, "ownerReserveMillimeters": 3000, "totalMeters": "20.4" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "20.4", "descriptionContains": "2.5mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "20.4", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-SAME",
+          "circuitName": "AC Rack",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 7.0, "deviceReserveMillimeters": 500 },
+          "expected": {
+            "deviceLabel": "AC Rack（上游 3N-31D2A-PP-03）",
+            "cable": { "measuredMeters": 7.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 500, "ownerReserveMillimeters": 3000, "totalMeters": "13.9" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "13.9", "descriptionContains": "2.5mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "13.9", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-SAME",
+          "circuitName": "LP",
+          "upstreamNumber": "3N-LP-01",
+          "facts": { "measuredCableMeters": 3.5, "deviceReserveMillimeters": 100 },
+          "expected": {
+            "deviceLabel": "LP",
+            "cable": { "measuredMeters": 3.5, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 100, "ownerReserveMillimeters": 3000, "totalMeters": "6.6" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.4", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "6.6", "descriptionContains": "4mm2*3C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" }
+            ],
+            "data": { "cable": "ZB-YJV-3*4", "cableMeters": "6.6", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 2, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-LP-01", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "C1", "machineId": "G-SAME", "circuitName": "AC Rack", "upstreamNumber": "3N-11B1A-PP-02" },
+        { "handle": "C2", "machineId": "G-SAME", "circuitName": "AC Rack", "upstreamNumber": "3N-31D2A-PP-03" },
+        { "handle": "C3", "machineId": "G-SAME", "circuitName": "LP", "upstreamNumber": "3N-LP-01" }
+      ],
+      "status": {
+        "G-SAME": { "complete": true, "pairsByKey": 3, "pairsByName": 0, "missingCount": 0, "unresolvedCount": 0, "provisional": 0, "duplicateCount": 0, "extraCount": 0, "certainMissing": [] }
+      },
+      "expectedOutputs": [
+        "G-SAME/G-SAME.dwg",
+        "G-SAME/[BOQ]G-SAME.xlsx",
+        "G-SAME/G-SAME_AC Rack_3N-11B1A-PP-02.pdf",
+        "G-SAME/G-SAME_AC Rack_3N-31D2A-PP-03.pdf",
+        "G-SAME/G-SAME_LP.pdf"
+      ]
+    },
+    {
+      "id": "copied-frame-rebound",
+      "title": "复制/搬场重绑：唯一回路名的旧框没有可用身份键，按名称配对而不是忽略",
+      "machineIds": ["G-STD"],
+      "writeOutputs": true,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-01 主电源",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 12.5, "deviceReserveMillimeters": 2000, "bridges": [{ "spec": "200*100", "totalMeters": 4.2 }], "conduits": [{ "spec": "38mm", "totalMeters": 12.0 }] },
+          "expected": {
+            "deviceLabel": "C-01 主电源",
+            "cable": { "measuredMeters": 12.5, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2000, "ownerReserveMillimeters": 3000, "totalMeters": "20.9" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "20.9", "descriptionContains": "2.5mm2*4C" },
+              { "category": "Bridge", "code": "2.6", "name": "桥架", "unit": "M", "quantity": "4.2", "descriptionContains": "200Wx100H" },
+              { "category": "RigidConduit", "code": "3.3", "name": "镀锌穿线管", "unit": "M", "quantity": "12", "descriptionContains": "38mm" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "20.9", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 6, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "32.5" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-02 插座箱",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 8.0, "deviceReserveMillimeters": 500 },
+          "expected": {
+            "deviceLabel": "C-02 插座箱",
+            "cable": { "measuredMeters": 8.0, "panelReserveMillimeters": 1000, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 500, "ownerReserveMillimeters": 3000, "totalMeters": "12.5" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.4", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "12.5", "descriptionContains": "4mm2*3C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Outlet", "code": "8.3", "name": "插座", "unit": "个", "quantity": "1", "descriptionContains": "20A~30A" }
+            ],
+            "data": { "cable": "ZB-YJV-3*4", "cableMeters": "12.5", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 3, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-03 母线回路",
+          "upstreamNumber": "3N-21C3A-PP-05",
+          "facts": { "measuredCableMeters": 3.0, "deviceReserveMillimeters": 0 },
+          "expected": {
+            "deviceLabel": "C-03 母线回路",
+            "cable": { "measuredMeters": 3.0, "panelReserveMillimeters": 500, "panelReserveLabel": "箱内", "deviceReserveMillimeters": 0, "ownerReserveMillimeters": 3000, "totalMeters": "6.5" },
+            "deviceReserveReminder": true,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.14", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "6.5", "descriptionContains": "16mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.6", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "25mm" },
+              { "category": "BusPlugBox", "code": "5.14", "name": "母线插接箱", "unit": "个", "quantity": "1", "descriptionContains": "100A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*16", "cableMeters": "6.5", "diameter": "25", "flexibleMeters": "1.5", "materialCount": 3, "upstreamAxis": "2/B", "downstreamAxis": "3/B", "upstreamId": "3N-21C3A-PP-05", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-04 接地",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 5.0, "deviceReserveMillimeters": 100 },
+          "expected": {
+            "deviceLabel": "C-04 接地",
+            "cable": { "measuredMeters": 5.0, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 100, "ownerReserveMillimeters": 3000, "totalMeters": "8.1" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Manual", "code": "8.5", "name": "设备接地独立连接", "unit": "M", "quantity": "8.1", "descriptionContains": "设备独立接地连接" }
+            ],
+            "data": { "cable": "BVR-1*16", "cableMeters": "8.1", "diameter": "", "flexibleMeters": "", "materialCount": 1, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "D1", "machineId": "G-STD", "circuitName": "C-01 主电源", "upstreamNumber": "3N-11B1A-PP-02" },
+        { "handle": "D2", "machineId": "G-STD", "circuitName": "C-02 插座箱", "upstreamNumber": "3N-11B1A-PP-02", "noKey": true },
+        { "handle": "D3", "machineId": "G-STD", "circuitName": "C-03 母线回路", "upstreamNumber": "3N-21C3A-PP-05" },
+        { "handle": "D4", "machineId": "G-STD", "circuitName": "C-04 接地", "upstreamNumber": "3N-11B1A-PP-02" }
+      ],
+      "status": {
+        "G-STD": { "complete": true, "pairsByKey": 3, "pairsByName": 1, "missingCount": 0, "unresolvedCount": 0, "provisional": 0, "duplicateCount": 0, "extraCount": 0, "certainMissing": [] }
+      },
+      "expectedOutputs": [
+        "G-STD/G-STD.dwg",
+        "G-STD/[BOQ]G-STD.xlsx",
+        "G-STD/G-STD_C-01 主电源.pdf",
+        "G-STD/G-STD_C-02 插座箱.pdf",
+        "G-STD/G-STD_C-03 母线回路.pdf",
+        "G-STD/G-STD_C-04 接地.pdf"
+      ]
+    },
+    {
+      "id": "copied-stale-identity",
+      "title": "同名回路复制框携带过期身份键：不按名称猜测、不凑数判完整，列为待确认（非缺失）",
+      "machineIds": ["G-SAME"],
+      "writeOutputs": false,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-SAME",
+          "circuitName": "AC Rack",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 12.0, "deviceReserveMillimeters": 2000 },
+          "expected": {
+            "deviceLabel": "AC Rack（上游 3N-11B1A-PP-02）",
+            "cable": { "measuredMeters": 12.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2000, "ownerReserveMillimeters": 3000, "totalMeters": "20.4" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "20.4", "descriptionContains": "2.5mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "20.4", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-SAME",
+          "circuitName": "AC Rack",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 7.0, "deviceReserveMillimeters": 500 },
+          "expected": {
+            "deviceLabel": "AC Rack（上游 3N-31D2A-PP-03）",
+            "cable": { "measuredMeters": 7.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 500, "ownerReserveMillimeters": 3000, "totalMeters": "13.9" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "13.9", "descriptionContains": "2.5mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "13.9", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-SAME",
+          "circuitName": "LP",
+          "upstreamNumber": "3N-LP-01",
+          "facts": { "measuredCableMeters": 3.5, "deviceReserveMillimeters": 100 },
+          "expected": {
+            "deviceLabel": "LP",
+            "cable": { "measuredMeters": 3.5, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 100, "ownerReserveMillimeters": 3000, "totalMeters": "6.6" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.4", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "6.6", "descriptionContains": "4mm2*3C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" }
+            ],
+            "data": { "cable": "ZB-YJV-3*4", "cableMeters": "6.6", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 2, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-LP-01", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "E1", "machineId": "G-SAME", "circuitName": "AC Rack", "upstreamNumber": "3N-11B1A-PP-02" },
+        { "handle": "E2", "machineId": "G-SAME", "circuitName": "AC Rack", "upstreamNumber": "3N-31D2A-PP-03", "keyUpstream": "3N-OLD-99" },
+        { "handle": "E3", "machineId": "G-SAME", "circuitName": "LP", "upstreamNumber": "3N-LP-01" }
+      ],
+      "status": {
+        "G-SAME": { "complete": false, "pairsByKey": 2, "pairsByName": 0, "missingCount": 0, "unresolvedCount": 1, "provisional": 1, "duplicateCount": 0, "extraCount": 0, "certainMissing": [] }
+      },
+      "expectedOutputs": [
+        "G-SAME/G-SAME_AC Rack_3N-11B1A-PP-02.pdf",
+        "G-SAME/G-SAME_LP.pdf"
+      ]
+    },
+    {
+      "id": "ambiguous-label",
+      "title": "同名回路旧框缺少上游编号：待确认（不计入缺失、不猜测）；单条唯一回路仍可正常配对",
+      "machineIds": ["G-SAME"],
+      "writeOutputs": false,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-SAME",
+          "circuitName": "AC Rack",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 12.0, "deviceReserveMillimeters": 2000 },
+          "expected": {
+            "deviceLabel": "AC Rack（上游 3N-11B1A-PP-02）",
+            "cable": { "measuredMeters": 12.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2000, "ownerReserveMillimeters": 3000, "totalMeters": "20.4" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "20.4", "descriptionContains": "2.5mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "20.4", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-SAME",
+          "circuitName": "AC Rack",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 7.0, "deviceReserveMillimeters": 500 },
+          "expected": {
+            "deviceLabel": "AC Rack（上游 3N-31D2A-PP-03）",
+            "cable": { "measuredMeters": 7.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 500, "ownerReserveMillimeters": 3000, "totalMeters": "13.9" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "13.9", "descriptionContains": "2.5mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "13.9", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-SAME",
+          "circuitName": "LP",
+          "upstreamNumber": "3N-LP-01",
+          "facts": { "measuredCableMeters": 3.5, "deviceReserveMillimeters": 100 },
+          "expected": {
+            "deviceLabel": "LP",
+            "cable": { "measuredMeters": 3.5, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 100, "ownerReserveMillimeters": 3000, "totalMeters": "6.6" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.4", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "6.6", "descriptionContains": "4mm2*3C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" }
+            ],
+            "data": { "cable": "ZB-YJV-3*4", "cableMeters": "6.6", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 2, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-LP-01", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "F1", "machineId": "G-SAME", "circuitName": "AC Rack", "upstreamNumber": "3N-11B1A-PP-02", "noKey": true },
+        { "handle": "F2", "machineId": "G-SAME", "circuitName": "LP", "upstreamNumber": "3N-LP-01" }
+      ],
+      "status": {
+        "G-SAME": { "complete": false, "pairsByKey": 1, "pairsByName": 0, "missingCount": 1, "unresolvedCount": 1, "provisional": 1, "duplicateCount": 0, "extraCount": 0, "certainMissing": [] }
+      },
+      "expectedOutputs": [
+        "G-SAME/G-SAME_LP.pdf"
+      ]
+    },
+    {
+      "id": "missing-circuit",
+      "title": "整机缺回路：M-03 未画；整机校验未完成、缺失回路逐条点名；U1PDF 仍按已画图框出图",
+      "machineIds": ["G-MULTI"],
+      "writeOutputs": false,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-MULTI",
+          "circuitName": "M-01 一层设备",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 6.25, "deviceReserveMillimeters": 300 },
+          "expected": {
+            "deviceLabel": "M-01 一层设备",
+            "cable": { "measuredMeters": 6.25, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 300, "ownerReserveMillimeters": 3000, "totalMeters": "9.55" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.5", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "9.55", "descriptionContains": "4mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" }
+            ],
+            "data": { "cable": "ZB-YJV-4*4", "cableMeters": "9.55", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 2, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-MULTI",
+          "circuitName": "M-02 二层设备",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 14.0, "deviceReserveMillimeters": 1000 },
+          "expected": {
+            "deviceLabel": "M-02 二层设备",
+            "cable": { "measuredMeters": 14.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 1000, "ownerReserveMillimeters": 3000, "totalMeters": "21.4" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.14", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "21.4", "descriptionContains": "16mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.6", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "25mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*16", "cableMeters": "21.4", "diameter": "25", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/B", "downstreamAxis": "3/B", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "G1", "machineId": "G-MULTI", "circuitName": "M-01 一层设备", "upstreamNumber": "3N-31D2A-PP-03" },
+        { "handle": "G2", "machineId": "G-MULTI", "circuitName": "M-02 二层设备", "upstreamNumber": "3N-31D2A-PP-03" }
+      ],
+      "status": {
+        "G-MULTI": { "complete": false, "pairsByKey": 2, "pairsByName": 0, "missingCount": 1, "unresolvedCount": 0, "provisional": 0, "duplicateCount": 0, "extraCount": 0, "certainMissing": ["M-03 三层设备"] }
+      },
+      "expectedOutputs": [
+        "G-MULTI/G-MULTI_M-01 一层设备.pdf",
+        "G-MULTI/G-MULTI_M-02 二层设备.pdf"
+      ]
+    },
+    {
+      "id": "reserve-and-minimum",
+      "title": "预留与设备内预留下限：母线插接箱箱内 500、业主 3000；设备内 0 触发下限提醒、100 不触发",
+      "machineIds": ["G-STD"],
+      "writeOutputs": false,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-03 母线回路",
+          "upstreamNumber": "3N-21C3A-PP-05",
+          "facts": { "measuredCableMeters": 3.0, "deviceReserveMillimeters": 0 },
+          "expected": {
+            "deviceLabel": "C-03 母线回路",
+            "cable": { "measuredMeters": 3.0, "panelReserveMillimeters": 500, "panelReserveLabel": "箱内", "deviceReserveMillimeters": 0, "ownerReserveMillimeters": 3000, "totalMeters": "6.5" },
+            "deviceReserveReminder": true,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.14", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "6.5", "descriptionContains": "16mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.6", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "25mm" },
+              { "category": "BusPlugBox", "code": "5.14", "name": "母线插接箱", "unit": "个", "quantity": "1", "descriptionContains": "100A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*16", "cableMeters": "6.5", "diameter": "25", "flexibleMeters": "1.5", "materialCount": 3, "upstreamAxis": "2/B", "downstreamAxis": "3/B", "upstreamId": "3N-21C3A-PP-05", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-04 接地",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 5.0, "deviceReserveMillimeters": 100 },
+          "expected": {
+            "deviceLabel": "C-04 接地",
+            "cable": { "measuredMeters": 5.0, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 100, "ownerReserveMillimeters": 3000, "totalMeters": "8.1" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Manual", "code": "8.5", "name": "设备接地独立连接", "unit": "M", "quantity": "8.1", "descriptionContains": "设备独立接地连接" }
+            ],
+            "data": { "cable": "BVR-1*16", "cableMeters": "8.1", "diameter": "", "flexibleMeters": "", "materialCount": 1, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "H1", "machineId": "G-STD", "circuitName": "C-03 母线回路", "upstreamNumber": "3N-21C3A-PP-05" },
+        { "handle": "H2", "machineId": "G-STD", "circuitName": "C-04 接地", "upstreamNumber": "3N-11B1A-PP-02" }
+      ],
+      "status": {
+        "G-STD": { "complete": false, "pairsByKey": 2, "pairsByName": 0, "missingCount": 2, "unresolvedCount": 0, "provisional": 0, "duplicateCount": 0, "extraCount": 0, "certainMissing": ["C-01 主电源", "C-02 插座箱"] }
+      },
+      "expectedOutputs": [
+        "G-STD/G-STD_C-03 母线回路.pdf",
+        "G-STD/G-STD_C-04 接地.pdf"
+      ]
+    },
+    {
+      "id": "old-frame-v1",
+      "title": "旧图框 v1 扁平记录：读取后身份不丢、迁移为 v2 结构，身份键与台账行一致",
+      "machineIds": ["G-STD"],
+      "writeOutputs": false,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-01 主电源",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 12.5, "deviceReserveMillimeters": 2000, "bridges": [{ "spec": "200*100", "totalMeters": 4.2 }], "conduits": [{ "spec": "38mm", "totalMeters": 12.0 }] },
+          "expected": {
+            "deviceLabel": "C-01 主电源",
+            "cable": { "measuredMeters": 12.5, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2000, "ownerReserveMillimeters": 3000, "totalMeters": "20.9" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "20.9", "descriptionContains": "2.5mm2*4C" },
+              { "category": "Bridge", "code": "2.6", "name": "桥架", "unit": "M", "quantity": "4.2", "descriptionContains": "200Wx100H" },
+              { "category": "RigidConduit", "code": "3.3", "name": "镀锌穿线管", "unit": "M", "quantity": "12", "descriptionContains": "38mm" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "20.9", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 6, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "32.5" }
+          }
+        }
+      ],
+      "frames": [],
+      "status": {},
+      "expectedOutputs": [],
+      "legacyFrame": {
+        "v1Json": "{\"machineId\":\"G-STD\",\"deviceName\":\"C-01 主电源\",\"region\":\"LAB\",\"originalCableModel\":\"ZB-YJV-4*2.5\",\"boqCableModel\":\"ZB-YJV-4*2.5\",\"fr\":\"3N-11B1A-PP-02\",\"detail\":\"N480 3P4W 3P200A\",\"seq\":\"01\",\"hoseDiameter\":\"20\",\"next\":\"I-Line盘\",\"upstreamAxis\":\"2/T\",\"downstreamAxis\":\"3/T\",\"deviceFloor\":\"3F\",\"panelFloor\":\"2F\",\"facilitySwitch\":\"QF-01\",\"lastModifiedUtc\":\"2026-06-20T07:00:00.000Z\",\"lastModifiedUser\":\"golden-legacy\",\"measuredCableM\":\"12.5\",\"panelReserveMm\":\"3400\",\"deviceReserveMm\":\"2000\",\"totalM\":\"20.9\",\"changes\":[]}",
+        "expected": {
+          "schemaVersion": "1",
+          "machineId": "G-STD",
+          "deviceName": "C-01 主电源",
+          "fr": "3N-11B1A-PP-02",
+          "region": "LAB",
+          "originalCableModel": "ZB-YJV-4*2.5",
+          "boqCableModel": "ZB-YJV-4*2.5",
+          "measuredCableM": "12.5",
+          "panelReserveMm": "3400",
+          "deviceReserveMm": "2000",
+          "totalCableM": "",
+          "hoseDiameter": "20"
+        }
+      }
+    },
+    {
+      "id": "repeated-u1u",
+      "title": "重复 U1U：记录复用；FilledUtc 保留、U1U 变更历史追加、设备内预留 2000→2500 重算总长",
+      "machineIds": ["G-STD"],
+      "writeOutputs": false,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-01 主电源",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 12.5, "deviceReserveMillimeters": 2500, "bridges": [{ "spec": "200*100", "totalMeters": 4.2 }], "conduits": [{ "spec": "38mm", "totalMeters": 12.0 }] },
+          "expected": {
+            "deviceLabel": "C-01 主电源",
+            "cable": { "measuredMeters": 12.5, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2500, "ownerReserveMillimeters": 3000, "totalMeters": "21.4" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "21.4", "descriptionContains": "2.5mm2*4C" },
+              { "category": "Bridge", "code": "2.6", "name": "桥架", "unit": "M", "quantity": "4.2", "descriptionContains": "200Wx100H" },
+              { "category": "RigidConduit", "code": "3.3", "name": "镀锌穿线管", "unit": "M", "quantity": "12", "descriptionContains": "38mm" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "21.4", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 6, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "32.5" }
+          }
+        }
+      ],
+      "frames": [],
+      "status": {},
+      "expectedOutputs": [],
+      "recordUpdate": {
+        "command": "U1U",
+        "utcNow": "2026-09-02T00:00:00Z",
+        "user": "golden-u1u",
+        "previous": {
+          "machineId": "G-STD",
+          "deviceName": "C-01 主电源",
+          "region": "LAB",
+          "originalCableModel": "ZB-YJV-4*2.5",
+          "boqCableModel": "ZB-YJV-4*2.5",
+          "fr": "3N-11B1A-PP-02",
+          "detail": "N480 3P4W 3P200A",
+          "seq": "01",
+          "hoseDiameter": "20",
+          "next": "I-Line盘",
+          "upstreamAxis": "2/T",
+          "downstreamAxis": "3/T",
+          "deviceFloor": "3F",
+          "panelFloor": "2F",
+          "facilitySwitch": "QF-01",
+          "lastModifiedUtc": "2026-09-01T00:00:00.000Z",
+          "lastModifiedUser": "golden-u1f",
+          "filledUtc": "2026-09-01T00:00:00.000Z",
+          "lastCommand": "U1F",
+          "frameHandle": "A1",
+          "measuredCableM": "12.5",
+          "panelReserveMm": "3400",
+          "deviceReserveMm": "2000",
+          "totalCableM": "20.9",
+          "substitutions": [{ "category": "电缆", "source": "ZB-YJV-4*2.5", "code": "1.16" }]
+        },
+        "expected": {
+          "schemaVersion": "2",
+          "machineId": "G-STD",
+          "deviceName": "C-01 主电源",
+          "fr": "3N-11B1A-PP-02",
+          "filledUtc": "2026-09-01T00:00:00.000Z",
+          "lastCommand": "U1U",
+          "lastModifiedUtc": "2026-09-02T00:00:00.0000000Z",
+          "lastModifiedUser": "golden-u1u",
+          "measuredCableM": "12.5",
+          "panelReserveMm": "3400",
+          "deviceReserveMm": "2500",
+          "totalCableM": "21.4",
+          "substitutionCount": 1,
+          "substitutionCode": "1.16"
+        },
+        "expectedChanges": [
+          { "field": "DeviceReserveMm", "before": "2000", "after": "2500", "command": "U1U" },
+          { "field": "TotalCableM", "before": "20.9", "after": "21.4", "command": "U1U" }
+        ]
+      }
+    },
+    {
+      "id": "manual-table",
+      "title": "手工表格：已有表的改量/保留/新增/移除差异；用户手工新增行不在本次计划中时标为移除而不是静默丢弃",
+      "machineIds": ["G-STD"],
+      "writeOutputs": false,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-01 主电源",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 12.5, "deviceReserveMillimeters": 2000, "bridges": [{ "spec": "200*100", "totalMeters": 4.2 }], "conduits": [{ "spec": "38mm", "totalMeters": 12.0 }] },
+          "expected": {
+            "deviceLabel": "C-01 主电源",
+            "cable": { "measuredMeters": 12.5, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2000, "ownerReserveMillimeters": 3000, "totalMeters": "20.9" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "20.9", "descriptionContains": "2.5mm2*4C" },
+              { "category": "Bridge", "code": "2.6", "name": "桥架", "unit": "M", "quantity": "4.2", "descriptionContains": "200Wx100H" },
+              { "category": "RigidConduit", "code": "3.3", "name": "镀锌穿线管", "unit": "M", "quantity": "12", "descriptionContains": "38mm" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "20.9", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 6, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "32.5" }
+          }
+        }
+      ],
+      "frames": [],
+      "status": {},
+      "expectedOutputs": [],
+      "tableDiff": {
+        "existing": [
+          { "name": "多芯电缆 XLPE", "unit": "M", "quantity": "19.9", "code": "1.2" },
+          { "name": "桥架", "unit": "M", "quantity": "4.2", "code": "2.6" },
+          { "name": "断路器", "unit": "个", "quantity": "1", "code": "6.6" },
+          { "name": "用户手加项", "unit": "套", "quantity": "2", "code": "CUSTOM-01" }
+        ],
+        "expected": [
+          { "status": "改量", "code": "1.2", "oldQuantity": "19.9", "newQuantity": "20.9" },
+          { "status": "保留", "code": "2.6", "oldQuantity": "4.2", "newQuantity": "4.2" },
+          { "status": "新增", "code": "3.3", "oldQuantity": "", "newQuantity": "12" },
+          { "status": "新增", "code": "3.5", "oldQuantity": "", "newQuantity": "1.5" },
+          { "status": "新增", "code": "4.8", "oldQuantity": "", "newQuantity": "1" },
+          { "status": "保留", "code": "6.6", "oldQuantity": "1", "newQuantity": "1" },
+          { "status": "移除", "code": "CUSTOM-01", "oldQuantity": "2", "newQuantity": "" }
+        ]
+      }
+    },
+    {
+      "id": "batch",
+      "title": "批量：两台机台一起规划/输出；每机台独立 BOQ 与 DATA 行；输出清单按机台文件夹落位",
+      "machineIds": ["G-STD", "G-MULTI"],
+      "writeOutputs": true,
+      "config": { "ownerReserveMillimeters": 3000, "flexibleConduitMeters": 1.5 },
+      "circuits": [
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-01 主电源",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 12.5, "deviceReserveMillimeters": 2000, "bridges": [{ "spec": "200*100", "totalMeters": 4.2 }], "conduits": [{ "spec": "38mm", "totalMeters": 12.0 }] },
+          "expected": {
+            "deviceLabel": "C-01 主电源",
+            "cable": { "measuredMeters": 12.5, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 2000, "ownerReserveMillimeters": 3000, "totalMeters": "20.9" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.2", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "20.9", "descriptionContains": "2.5mm2*4C" },
+              { "category": "Bridge", "code": "2.6", "name": "桥架", "unit": "M", "quantity": "4.2", "descriptionContains": "200Wx100H" },
+              { "category": "RigidConduit", "code": "3.3", "name": "镀锌穿线管", "unit": "M", "quantity": "12", "descriptionContains": "38mm" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*2.5", "cableMeters": "20.9", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 6, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "32.5" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-02 插座箱",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 8.0, "deviceReserveMillimeters": 500 },
+          "expected": {
+            "deviceLabel": "C-02 插座箱",
+            "cable": { "measuredMeters": 8.0, "panelReserveMillimeters": 1000, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 500, "ownerReserveMillimeters": 3000, "totalMeters": "12.5" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.4", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "12.5", "descriptionContains": "4mm2*3C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" },
+              { "category": "Outlet", "code": "8.3", "name": "插座", "unit": "个", "quantity": "1", "descriptionContains": "20A~30A" }
+            ],
+            "data": { "cable": "ZB-YJV-3*4", "cableMeters": "12.5", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 3, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-03 母线回路",
+          "upstreamNumber": "3N-21C3A-PP-05",
+          "facts": { "measuredCableMeters": 3.0, "deviceReserveMillimeters": 0 },
+          "expected": {
+            "deviceLabel": "C-03 母线回路",
+            "cable": { "measuredMeters": 3.0, "panelReserveMillimeters": 500, "panelReserveLabel": "箱内", "deviceReserveMillimeters": 0, "ownerReserveMillimeters": 3000, "totalMeters": "6.5" },
+            "deviceReserveReminder": true,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.14", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "6.5", "descriptionContains": "16mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.6", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "25mm" },
+              { "category": "BusPlugBox", "code": "5.14", "name": "母线插接箱", "unit": "个", "quantity": "1", "descriptionContains": "100A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*16", "cableMeters": "6.5", "diameter": "25", "flexibleMeters": "1.5", "materialCount": 3, "upstreamAxis": "2/B", "downstreamAxis": "3/B", "upstreamId": "3N-21C3A-PP-05", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-STD",
+          "circuitName": "C-04 接地",
+          "upstreamNumber": "3N-11B1A-PP-02",
+          "facts": { "measuredCableMeters": 5.0, "deviceReserveMillimeters": 100 },
+          "expected": {
+            "deviceLabel": "C-04 接地",
+            "cable": { "measuredMeters": 5.0, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 100, "ownerReserveMillimeters": 3000, "totalMeters": "8.1" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Manual", "code": "8.5", "name": "设备接地独立连接", "unit": "M", "quantity": "8.1", "descriptionContains": "设备独立接地连接" }
+            ],
+            "data": { "cable": "BVR-1*16", "cableMeters": "8.1", "diameter": "", "flexibleMeters": "", "materialCount": 1, "upstreamAxis": "2/T", "downstreamAxis": "3/T", "upstreamId": "3N-11B1A-PP-02", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-MULTI",
+          "circuitName": "M-01 一层设备",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 6.25, "deviceReserveMillimeters": 300 },
+          "expected": {
+            "deviceLabel": "M-01 一层设备",
+            "cable": { "measuredMeters": 6.25, "panelReserveMillimeters": 0, "panelReserveLabel": "", "deviceReserveMillimeters": 300, "ownerReserveMillimeters": 3000, "totalMeters": "9.55" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "2F/1F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.5", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "9.55", "descriptionContains": "4mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.5", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "20mm" }
+            ],
+            "data": { "cable": "ZB-YJV-4*4", "cableMeters": "9.55", "diameter": "20", "flexibleMeters": "1.5", "materialCount": 2, "upstreamAxis": "1/A", "downstreamAxis": "2/A", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-MULTI",
+          "circuitName": "M-02 二层设备",
+          "upstreamNumber": "3N-31D2A-PP-03",
+          "facts": { "measuredCableMeters": 14.0, "deviceReserveMillimeters": 1000 },
+          "expected": {
+            "deviceLabel": "M-02 二层设备",
+            "cable": { "measuredMeters": 14.0, "panelReserveMillimeters": 3400, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 1000, "ownerReserveMillimeters": 3000, "totalMeters": "21.4" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "3F/2F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.14", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "21.4", "descriptionContains": "16mm2*4C" },
+              { "category": "FlexibleConduit", "code": "3.6", "name": "包塑金属软管(波纹管)", "unit": "M", "quantity": "1.5", "descriptionContains": "25mm" },
+              { "category": "Panel", "code": "4.8", "name": "电盘", "unit": "个", "quantity": "1", "descriptionContains": "PANEL-200A" },
+              { "category": "Breaker", "code": "6.6", "name": "断路器", "unit": "个", "quantity": "1", "descriptionContains": "125A~200A" }
+            ],
+            "data": { "cable": "ZB-YJV-4*16", "cableMeters": "21.4", "diameter": "25", "flexibleMeters": "1.5", "materialCount": 4, "upstreamAxis": "2/B", "downstreamAxis": "3/B", "upstreamId": "3N-31D2A-PP-03", "referenceCableMeters": "" }
+          }
+        },
+        {
+          "machineId": "G-MULTI",
+          "circuitName": "M-03 三层设备",
+          "upstreamNumber": "3N-41E4A-PP-07",
+          "facts": { "measuredCableMeters": 22.5, "deviceReserveMillimeters": 1500 },
+          "expected": {
+            "deviceLabel": "M-03 三层设备",
+            "cable": { "measuredMeters": 22.5, "panelReserveMillimeters": 1000, "panelReserveLabel": "盘内", "deviceReserveMillimeters": 1500, "ownerReserveMillimeters": 3000, "totalMeters": "28" },
+            "deviceReserveReminder": false,
+            "drawingInfo": { "floor": "4F/3F", "date": "2026-09-03" },
+            "boq": [
+              { "category": "Cable", "code": "1.7", "name": "多芯电缆 XLPE", "unit": "M", "quantity": "28", "descriptionContains": "6mm2*3C" },
+              { "category": "Outlet", "code": "8.3", "name": "插座", "unit": "个", "quantity": "1", "descriptionContains": "20A~30A" }
+            ],
+            "data": { "cable": "ZB-YJV-3*6", "cableMeters": "28", "diameter": "", "flexibleMeters": "", "materialCount": 2, "upstreamAxis": "3/C", "downstreamAxis": "4/C", "upstreamId": "3N-41E4A-PP-07", "referenceCableMeters": "" }
+          }
+        }
+      ],
+      "frames": [
+        { "handle": "I1", "machineId": "G-STD", "circuitName": "C-01 主电源", "upstreamNumber": "3N-11B1A-PP-02" },
+        { "handle": "I2", "machineId": "G-STD", "circuitName": "C-02 插座箱", "upstreamNumber": "3N-11B1A-PP-02" },
+        { "handle": "I3", "machineId": "G-STD", "circuitName": "C-03 母线回路", "upstreamNumber": "3N-21C3A-PP-05" },
+        { "handle": "I4", "machineId": "G-STD", "circuitName": "C-04 接地", "upstreamNumber": "3N-11B1A-PP-02" },
+        { "handle": "I5", "machineId": "G-MULTI", "circuitName": "M-01 一层设备", "upstreamNumber": "3N-31D2A-PP-03" },
+        { "handle": "I6", "machineId": "G-MULTI", "circuitName": "M-02 二层设备", "upstreamNumber": "3N-31D2A-PP-03" },
+        { "handle": "I7", "machineId": "G-MULTI", "circuitName": "M-03 三层设备", "upstreamNumber": "3N-41E4A-PP-07" }
+      ],
+      "status": {
+        "G-STD": { "complete": true, "pairsByKey": 4, "pairsByName": 0, "missingCount": 0, "unresolvedCount": 0, "provisional": 0, "duplicateCount": 0, "extraCount": 0, "certainMissing": [] },
+        "G-MULTI": { "complete": true, "pairsByKey": 3, "pairsByName": 0, "missingCount": 0, "unresolvedCount": 0, "provisional": 0, "duplicateCount": 0, "extraCount": 0, "certainMissing": [] }
+      },
+      "expectedOutputs": [
+        "G-STD/G-STD.dwg",
+        "G-STD/[BOQ]G-STD.xlsx",
+        "G-STD/G-STD_C-01 主电源.pdf",
+        "G-STD/G-STD_C-02 插座箱.pdf",
+        "G-STD/G-STD_C-03 母线回路.pdf",
+        "G-STD/G-STD_C-04 接地.pdf",
+        "G-MULTI/G-MULTI.dwg",
+        "G-MULTI/[BOQ]G-MULTI.xlsx",
+        "G-MULTI/G-MULTI_M-01 一层设备.pdf",
+        "G-MULTI/G-MULTI_M-02 二层设备.pdf",
+        "G-MULTI/G-MULTI_M-03 三层设备.pdf"
+      ]
+    }
+  ]
+}
