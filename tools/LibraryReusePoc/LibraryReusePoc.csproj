@@ -16,5 +16,6 @@
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <Compile Include="..\..\src\UNCAD\Core\Excel\WindowsSqlite.cs" Link="Baseline\WindowsSqlite.cs" />
     <Compile Include="..\..\src\UNCAD\Core\ConfigShare\ConfigShareCodec.cs" Link="Baseline\ConfigShareCodec.cs" />
+    <None Include="fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
