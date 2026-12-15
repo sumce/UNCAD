@@ -100,14 +100,16 @@ namespace UNCAD.UI
     /// 左侧是"机台 → 回路"两级树，都带复选框；顶部筛选框支持空格/逗号分隔
     /// 多个关键词（任一命中即可，机台ID 与回路名都参与匹配）；
     /// 排列方案下拉选择本次排版的行序策略（D-045），选择会记住下次默认。
-    /// **只有勾选且命中当前筛选的回路**才会参与排版。
+    /// #46：**搜索只过滤列表显示，不决定勾选/排版范围**——打开窗口时
+    /// 默认不勾选任何回路，由用户显式勾选；勾选状态跨关键词/搜索保留；点「确定」
+    /// 时以全部已勾选回路为准（不与被当前搜索隐藏的勾选取交集）。
     /// </summary>
     public sealed partial class XLayoutSelectionWindow : FluentWindow
     {
         /// <summary>用户点了"确定"为 true；关闭/取消/Esc 一律 false。</summary>
         public bool Confirmed { get; private set; }
 
-        /// <summary>确定后参与排版的回路（勾选且命中当前筛选）。</summary>
+        /// <summary>确定后参与排版的回路（全部已勾选，与当前搜索过滤无关）。</summary>
         public IReadOnlyList<XLayoutFrameItem> SelectedItems { get; private set; }
             = Array.Empty<XLayoutFrameItem>();
 
@@ -147,6 +149,8 @@ namespace UNCAD.UI
         private readonly IReadOnlyList<string> _knownMachineIds;
         private bool _suppressCascade;
         private readonly IReadOnlyDictionary<string, string> _regionByMachine;
+        /// <summary>XL-007：台账对照（上游解析/清单预勾选与排列、报表同口径）；可为空。</summary>
+        private readonly XLayoutArrangeContext _upstreamContext;
         private string _selectedRegion = "";
         private XLayoutFilterMode _filterMode = XLayoutFilterMode.Smart;
         // 0 = 全部，1 = 仅已选，2 = 仅未选
@@ -156,18 +160,21 @@ namespace UNCAD.UI
         public XLayoutSelectionWindow(IReadOnlyList<XLayoutFrameItem> items,
             Core.Dwg.XLayoutArrangeMode arrangeMode
                 = Core.Dwg.XLayoutArrangeMode.MachineReadiness,
-            IReadOnlyDictionary<string, string> regionByMachine = null)
+            IReadOnlyDictionary<string, string> regionByMachine = null,
+            XLayoutArrangeContext arrangeContext = null)
         {
             _items = (items ?? Array.Empty<XLayoutFrameItem>())
                 .Where(item => item != null).ToList();
             // 3.2.0.10：按台账 U_区域 筛选（key=归一化机台号）。无区域数据时
             // 区域下拉整体隐藏，窗口行为与旧版完全一致。
             _regionByMachine = regionByMachine;
+            _upstreamContext = arrangeContext ?? XLayoutArrangeContext.Empty;
             _knownMachineIds = _items
                 .Select(item => (item.MachineId ?? "").Trim())
                 .Where(id => id.Length > 0).Distinct()
                 .ToList();
-            foreach (XLayoutFrameItem item in _items) _checked.Add(item);
+            // #46：打开窗口默认不勾选任何回路——搜索只是查看，勾选必须由用户操作
+            // 复选框完成（旧实现预勾选全部回路，搜索后看起来像“搜索即选中”）。
             _filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             _filterTimer.Tick += (sender, args) =>
             {
@@ -188,19 +195,26 @@ namespace UNCAD.UI
         }
 
         /// <summary>
-        /// 勾选且命中当前筛选的回路（树的权威输出：XLAYOUT 只重排这些）。
+        /// 全部已勾选的回路（树的权威输出：XLAYOUT 只重排这些）。
+        /// #46：搜索/区域/仅已选等只是列表显示过滤，不参与这里的取舍——被当前
+        /// 搜索隐藏的已勾选回路同样参与排版；勾选状态只能由用户操作复选框改变。
         /// </summary>
         public IReadOnlyList<XLayoutFrameItem> ComputeSelectedItems()
         {
-            return _items.Where(item => _checked.Contains(item)
-                && MatchesKeywordAndRegion(item)).ToList();
+            return _items.Where(item => _checked.Contains(item)).ToList();
         }
+
+        /// <summary>XL-007：按排列/报表同一口径解析该图框的上游（图框记录/台账/冲突/待确认）。</summary>
+        private XLayoutUpstreamResolution ResolveUpstream(XLayoutFrameItem item)
+            => XLayoutUpstreamResolver.Resolve(_upstreamContext, item);
 
         private bool MatchesKeywordAndRegion(XLayoutFrameItem item)
         {
+            XLayoutUpstreamResolution resolution = ResolveUpstream(item);
             return RegionAllows(item.MachineId)
                 && XLayoutSelectionFilter.MatchesCircuit(item.MachineId,
-                    item.DeviceName, item.UpstreamId, _terms, _knownMachineIds, _filterMode);
+                    item.DeviceName, resolution.DisplayUpstream, _terms, _knownMachineIds,
+                    _filterMode);
         }
 
         private bool CheckStateAllows(XLayoutFrameItem item)
@@ -379,17 +393,26 @@ namespace UNCAD.UI
                 {
                     string name = (item.DeviceName ?? "").Length == 0
                         ? "(未识别回路)" : item.DeviceName;
+                    XLayoutUpstreamResolution resolution = ResolveUpstream(item);
                     if (nameCounts.TryGetValue(IdentityTextNormalizer.Key(item.DeviceName ?? ""),
                             out int sameName) && sameName > 1)
-                        name += item.UpstreamId.Length > 0
-                            ? "（上游 " + item.UpstreamId + "）"
-                            : "（上游未记录）";
+                    {
+                        if (resolution.DisplayUpstream.Length > 0)
+                            name += "（上游 " + resolution.DisplayUpstream
+                                + (resolution.IsPending ? "，待确认" : "") + "）";
+                        else
+                            name += resolution.IsPending
+                                ? "（上游未记录，待确认）" : "（上游未记录）";
+                    }
                     string upstream = Core.Fill.CircuitIdentityKey.UpstreamDisplay(
-                        item.UpstreamId);
+                        resolution.DisplayUpstream);
+                    string conflictHint = resolution.IsConflict
+                        ? "（台账要求 " + resolution.LedgerUpstream + "）" : "";
                     var circuitNode = new XLayoutSelectionNode(
                         name,
                         item.MachineId, item.DeviceName, false, item,
-                        (upstream.Length > 0 ? "上游 " + upstream + "   ·   " : "")
+                        (upstream.Length > 0
+                            ? "上游 " + upstream + conflictHint + "   ·   " : "")
                             + "图框 " + (item.Handle ?? ""))
                     {
                         IsChecked = _checked.Contains(item),
@@ -531,14 +554,14 @@ namespace UNCAD.UI
 
         /// <summary>
         /// 应用导入清单：命中=勾选、未命中=取消（D-055 预勾选语义——清单不是
-        /// 硬过滤，用户可继续手动增删），并显示命中摘要（找不到的条目点名）。
+        /// 硬过滤，用户可继续手动增删），并显示命中摘要（本次选择范围未命中的条目点名）。
         /// </summary>
         internal void ApplyImportedList(XLayoutFilterList list)
         {
             ImportedFilter = list ?? throw new ArgumentNullException(nameof(list));
             var matched = new HashSet<XLayoutFrameItem>();
             foreach (XLayoutFrameItem item in _items)
-                if (ImportedFilter.IsMatched(item)) matched.Add(item);
+                if (ImportedFilter.IsMatched(item, _upstreamContext)) matched.Add(item);
             _suppressCascade = true;
             try
             {
@@ -559,10 +582,13 @@ namespace UNCAD.UI
 
         private void ShowImportSummary()
         {
-            IReadOnlyList<XLayoutFilterMatch> matches = ImportedFilter.MatchAll(_items);
+            IReadOnlyList<XLayoutFilterMatch> matches =
+                ImportedFilter.MatchAll(_items, _upstreamContext);
             var missing = matches.Where(match => !match.Found).ToList();
+            // XL-009：这里只核对了本次选择的图框，不能把“选中范围里没有”说成
+            // 全图找不到；全图是否存在由结果报表的全图核查范围另行确认。
             string detail = missing.Count == 0 ? "，全部命中"
-                : "，找不到 " + missing.Count + "（"
+                : "，本次选择范围未找到 " + missing.Count + "（"
                     + string.Join("、", missing.Take(3).Select(match =>
                         match.Entry.DisplayText))
                     + (missing.Count > 3 ? " 等 " + missing.Count + " 条" : "") + "）";
@@ -615,7 +641,7 @@ namespace UNCAD.UI
             IReadOnlyList<XLayoutFrameItem> selected = ComputeSelectedItems();
             if (selected.Count == 0)
             {
-                WarningBar.Message = "至少选择一个回路再开始排版。";
+                WarningBar.Message = "至少勾选一个回路再开始排版。";
                 WarningBar.IsOpen = true;
                 return;
             }
@@ -717,9 +743,13 @@ namespace UNCAD.UI
 
         private void UpdateSelectionCount()
         {
-            int selected = ComputeSelectedItems().Count;
-            int totalChecked = _checked.Count;
-            int hiddenChecked = Math.Max(0, totalChecked - selected);
+            // #46：勾选集合是排版范围的唯一依据；这里只统计当前列表里可见的
+            // 已勾选数量，用于提示“还有多少已勾选回路被当前搜索隐藏”。
+            int selected = _checked.Count;
+            int visibleChecked = _roots.Where(root => !root.IsPlaceholder)
+                .SelectMany(root => root.Children)
+                .Count(child => child.IsChecked);
+            int hiddenChecked = Math.Max(0, selected - visibleChecked);
             int visibleMachines = _roots.Count(r => !r.IsPlaceholder);
             int visibleCircuits = CountVisibleItems();
 
@@ -728,11 +758,15 @@ namespace UNCAD.UI
             if (ClearFilterButton != null)
                 ClearFilterButton.IsEnabled = HasActiveFilter();
 
-            SelectionCountText.Text = hiddenChecked > 0
-                ? "本次将排版 " + selected + " / 共 " + _items.Count
-                    + " 个回路（另有 " + hiddenChecked + " 个已勾选回路不在当前筛选中，点「重置」可全显）"
-                : "已选 " + selected + " / " + _items.Count + " 个回路";
+            if (selected == 0)
+                SelectionCountText.Text = "尚未勾选回路（共 " + _items.Count
+                    + " 个）；请勾选要排版的回路";
+            else if (hiddenChecked > 0)
+                SelectionCountText.Text = "已勾选 " + selected + " / 共 " + _items.Count
+                    + " 个回路（当前列表可见 " + visibleChecked + " 个已勾选；另有 "
+                    + hiddenChecked + " 个已勾选回路不在当前筛选中，仍会参与排版）";
+            else
+                SelectionCountText.Text = "已勾选 " + selected + " / " + _items.Count + " 个回路";
         }
     }
 }
-
