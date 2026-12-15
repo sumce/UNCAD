@@ -25,13 +25,19 @@ namespace UNCAD.Tests
                 CircuitName = "A",
                 Outcome = XLayoutFilterOutcome.Done,
                 FrameHandles = "h1",
-                Note = "2 个回路参与排版"
+                Note = "2 个回路参与排版",
+                ExecutionText = "已参与排版 1 框",
+                Completeness = XLayoutCompleteness.Complete,
+                UpstreamSource = "图框记录"
             });
             report.FilterRows.Add(new XLayoutResultListRow
             {
                 MachineId = "M9",
                 CircuitName = "Ghost",
-                Outcome = XLayoutFilterOutcome.NotFound
+                Outcome = XLayoutFilterOutcome.NotFound,
+                ExecutionText = "图纸中不存在",
+                Completeness = XLayoutCompleteness.NotEvaluated,
+                UpstreamSource = "—"
             });
             report.FrameRows.Add(new XLayoutResultFrameRow
             {
@@ -39,7 +45,9 @@ namespace UNCAD.Tests
                 CircuitName = "A",
                 UpstreamId = "3N-11B1A-PP-02",
                 FrameHandle = "001234",
-                Note = ""
+                Note = "",
+                LedgerUpstreamId = "3N-11B1A-PP-02",
+                UpstreamSource = "图框记录+台账一致"
             });
 
             string path = Path.Combine(Path.GetTempPath(),
@@ -62,7 +70,25 @@ namespace UNCAD.Tests
                         // 状态/句柄/备注顺移一位。
                         Assert.Equal("上游编号", filter.GetRow(2).GetCell(2).StringCellValue);
                         Assert.Equal("Done", filter.GetRow(3).GetCell(3).StringCellValue);
-                        Assert.Equal("找不到", filter.GetRow(4).GetCell(3).StringCellValue);
+                        // XL-009：只有全图核查确证后才说“图纸中不存在”，不再笼统写“找不到”。
+                        Assert.Equal("图纸中不存在",
+                            filter.GetRow(4).GetCell(3).StringCellValue);
+                        // XL-007/XL-009：执行与业务完整性分列、上游来源显式。
+                        Assert.Equal("本次执行", filter.GetRow(2).GetCell(6).StringCellValue);
+                        Assert.Equal("业务完整性", filter.GetRow(2).GetCell(7).StringCellValue);
+                        Assert.Equal("上游来源", filter.GetRow(2).GetCell(8).StringCellValue);
+                        Assert.Equal("已参与排版 1 框",
+                            filter.GetRow(3).GetCell(6).StringCellValue);
+                        Assert.Equal("完整", filter.GetRow(3).GetCell(7).StringCellValue);
+                        Assert.Equal("图框记录", filter.GetRow(3).GetCell(8).StringCellValue);
+                        Assert.Equal("—", filter.GetRow(4).GetCell(7).StringCellValue);
+                        // 范围说明写在生成时间行：初选数量 vs 未核查全图。
+                        Assert.Contains("本次初选 0 个图框",
+                            filter.GetRow(1).GetCell(4).StringCellValue,
+                            StringComparison.Ordinal);
+                        Assert.Contains("不判定“图纸不存在”",
+                            filter.GetRow(1).GetCell(4).StringCellValue,
+                            StringComparison.Ordinal);
                         // 句柄按文本写（防 Excel 数值化丢前导零）。
                         ISheet frames = workbook.GetSheet("排版图框");
                         Assert.Equal("上游编号", frames.GetRow(2).GetCell(2).StringCellValue);
@@ -71,6 +97,10 @@ namespace UNCAD.Tests
                             frames.GetRow(3).GetCell(3).CellType);
                         Assert.Equal("001234",
                             frames.GetRow(3).GetCell(3).StringCellValue);
+                        Assert.Equal("上游来源",
+                            frames.GetRow(2).GetCell(5).StringCellValue);
+                        Assert.Equal("图框记录+台账一致",
+                            frames.GetRow(3).GetCell(5).StringCellValue);
                         var typed = (XSSFSheet)filter;
                         Assert.True(typed.PaneInformation.IsFreezePane());
                         // 行冻结在第 3 行（表头下方）：NPOI 里水平分割线的行位

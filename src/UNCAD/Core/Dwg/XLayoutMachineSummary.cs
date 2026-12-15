@@ -15,14 +15,27 @@ namespace UNCAD.Core.Dwg
 
     /// <summary>
     /// 本次参与排版的一张图框（统计窗“图框明细”用，D-057）。State 取值：
-    /// 已核实 / 重复 / 待确认 / 多出 / 无基准。
+    /// 已核实 / 重复 / 待确认 / 多出 / 无基准；XL-007：图框记录与台账要求的上游
+    /// 不一致时为“上游冲突”（仍按图框实际分组，冲突显式列出）。
     /// </summary>
     public sealed class XLayoutFrameRow
     {
         public string Handle { get; set; } = "";
         public string CircuitName { get; set; } = "";
+        /// <summary>展示的上游编号：优先图框实际记录，其次台账要求（XL-007）。</summary>
         public string UpstreamId { get; set; } = "";
+        /// <summary>XL-007：台账要求的上游编号（未配置/无基准时为空）。</summary>
+        public string LedgerUpstreamId { get; set; } = "";
+        /// <summary>XL-007：上游编号来源（图框记录 / 台账 / 一致 / 冲突 / 待确认 / 未记录）。</summary>
+        public XLayoutUpstreamSource UpstreamSource { get; set; }
+        /// <summary>XL-007：图框记录与台账要求的上游不一致。</summary>
+        public bool UpstreamConflict { get; set; }
+        /// <summary>XL-007：冲突或待确认的说明（无异常时为空）。</summary>
+        public string UpstreamNote { get; set; } = "";
         public string State { get; set; } = "";
+
+        public string UpstreamSourceText => XLayoutUpstreamResolution.SourceTextOf(
+            UpstreamSource, UpstreamId, LedgerUpstreamId);
     }
 
     /// <summary>XLAYOUT 按机台汇总的排版结果（一行一个机台）。
@@ -48,11 +61,18 @@ namespace UNCAD.Core.Dwg
         /// 编号），无法判定对应哪一条。黄——先做 U1F/U1U 指认，不是补画。
         /// </summary>
         public int UnresolvedCircuitCount { get; set; }
+        /// <summary>
+        /// XL-007：图框记录的上游编号与台账要求不一致的图框数量。不静默覆盖
+        /// 图框实际：排列按图框记录分组，台账要求值在详情/报表里显式列出。
+        /// </summary>
+        public int UpstreamConflictCount { get; set; }
         public bool StatusKnown { get; set; }
         public bool IsComplete { get; set; }
         public List<string> MissingCircuitNames { get; } = new List<string>();
         public List<string> ExtraCircuitNames { get; } = new List<string>();
         public List<string> UnresolvedCircuitNames { get; } = new List<string>();
+        /// <summary>XL-007：上游冲突说明（图框句柄 + 图框记录值 + 台账要求值）。</summary>
+        public List<string> UpstreamConflictNames { get; } = new List<string>();
         /// <summary>重复图框说明（回路名 + 本框/被重复框的句柄）。</summary>
         public List<string> DuplicateCircuitNames { get; } = new List<string>();
         /// <summary>本次参与排版的图框明细。</summary>
@@ -68,6 +88,7 @@ namespace UNCAD.Core.Dwg
                 if (!StatusKnown) return "未判断";
                 var parts = new List<string>();
                 if (UnresolvedCircuitCount > 0) parts.Add("待确认 " + UnresolvedCircuitCount);
+                if (UpstreamConflictCount > 0) parts.Add("上游冲突 " + UpstreamConflictCount);
                 if (MissingCircuitCount > 0) parts.Add("缺少回路 " + MissingCircuitCount);
                 if (ExtraCircuitCount > 0) parts.Add("多出回路 " + ExtraCircuitCount);
                 if (DuplicateCircuitCount > 0) parts.Add("重复 " + DuplicateCircuitCount);
@@ -90,6 +111,8 @@ namespace UNCAD.Core.Dwg
                     parts.Add("多 " + Brief(ExtraCircuitNames, ExtraCircuitCount));
                 if (UnresolvedCircuitCount > 0)
                     parts.Add("待确认 " + Brief(UnresolvedCircuitNames, UnresolvedCircuitCount));
+                if (UpstreamConflictCount > 0)
+                    parts.Add("上游冲突 " + Brief(UpstreamConflictNames, UpstreamConflictCount));
                 if (DuplicateCircuitCount > 0)
                     // 重复图框说明可能没逐条给出（手工汇总）：那时只报处数。
                     parts.Add(DuplicateCircuitNames.Count == 0
@@ -117,7 +140,9 @@ namespace UNCAD.Core.Dwg
         {
             get
             {
-                if (!StatusKnown || UnresolvedCircuitCount > 0) return XLayoutLabelStatus.Warning;
+                if (!StatusKnown || UnresolvedCircuitCount > 0
+                    || UpstreamConflictCount > 0)
+                    return XLayoutLabelStatus.Warning;
                 if (IsComplete) return XLayoutLabelStatus.Complete;
                 return MissingCircuitCount > 0
                     || (ExtraCircuitCount == 0 && DuplicateCircuitCount == 0)
@@ -137,6 +162,7 @@ namespace UNCAD.Core.Dwg
             MissingCircuitNames.Clear();
             ExtraCircuitNames.Clear();
             UnresolvedCircuitNames.Clear();
+            UpstreamConflictNames.Clear();
             DuplicateCircuitNames.Clear();
             foreach (XLayoutFrameRow frame in frames ?? Enumerable.Empty<XLayoutFrameRow>())
                 Frames.Add(frame);
@@ -162,7 +188,18 @@ namespace UNCAD.Core.Dwg
                     && states.TryGetValue(drawn, out string state))
                     frame.State = state;
                 else frame.State = match.HasBaseline ? "已核实" : "无基准";
+                if (frame.UpstreamConflict)
+                {
+                    // XL-007：冲突不改变配对结论，但状态必须点明，不能伪装成“已核实”。
+                    frame.State = "上游冲突";
+                    UpstreamConflictNames.Add("图框 " + (frame.Handle ?? "") + " 上游冲突（图框记录 "
+                        + (string.IsNullOrEmpty(frame.UpstreamId) ? "—" : frame.UpstreamId)
+                        + "，台账要求 "
+                        + (string.IsNullOrEmpty(frame.LedgerUpstreamId) ? "—" : frame.LedgerUpstreamId)
+                        + "）");
+                }
             }
+            UpstreamConflictCount = UpstreamConflictNames.Count;
 
             DuplicateCircuitCount = match.Duplicates.Count;
             foreach (CircuitDuplicate duplicate in match.Duplicates)
@@ -199,7 +236,8 @@ namespace UNCAD.Core.Dwg
             UnresolvedCircuitNames.AddRange(CircuitMatchText.Unresolved(match));
             UnresolvedCircuitCount = match.Unresolved.Count;
             IsComplete = MissingCircuitCount == 0 && ExtraCircuitCount == 0
-                && DuplicateCircuitCount == 0 && UnresolvedCircuitCount == 0;
+                && DuplicateCircuitCount == 0 && UnresolvedCircuitCount == 0
+                && UpstreamConflictCount == 0;
         }
 
         /// <summary>

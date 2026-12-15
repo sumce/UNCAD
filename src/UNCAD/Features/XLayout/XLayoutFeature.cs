@@ -205,7 +205,7 @@ namespace UNCAD.Features.XLayout
             long prepareMilliseconds = phaseWatch.ElapsedMilliseconds;
 
             // 排版前让用户挑选机台/回路：树形勾选 + 关键词筛选（空格/逗号分隔，AND）。
-            // 只有"勾选且命中当前筛选"的回路参与重排，其余图框保持原位。
+            // #46：搜索只过滤列表显示，用户显式勾选的回路参与重排（与当前搜索无关）。
             IReadOnlyList<XLayoutFrameItem> arrangedItems = items;
             // D-055：导入的机台/回路清单（选择窗「导入清单…」按钮；单框路径
             // 不开选择窗，清单为 null，结果导出退化为全部参与图框为纲）。
@@ -215,9 +215,10 @@ namespace UNCAD.Features.XLayout
                 // 3.0 WPF 窗体（D-038）：确认与否用 Confirmed 表达，取消/关闭/Esc 一律 false。
                 // 3.2.0.10：带上台账区域（U_区域）→ 选择窗可按区域筛选（现场：
                 // 手拼 AMHS 机台清单防不住同号/近名混入，区域才是可靠口径）。
+                // XL-007：带上台账对照（上游解析/清单预勾选与排列、报表同口径）。
                 var selector = new XLayoutSelectionWindow(items, _arrangeMode,
                     workbook.Available && workbook.RegionByMachine.Count > 0
-                        ? workbook.RegionByMachine : null);
+                        ? workbook.RegionByMachine : null, arrangeContext);
                 selector.ImportListRequested = ImportFilterList;
                 UNCAD.UI.ModalWindowHost.Show(selector);
                 if (!selector.Confirmed)
@@ -397,10 +398,13 @@ namespace UNCAD.Features.XLayout
             }
 
             // 3.0 WPF 窗体（D-038）：统计窗 + 结果导出（D-055：导入清单时以清单
-            // 为纲逐条 Done/找不到；未导入时导出全部参与图框）。
+            // 为纲逐条给出执行/业务完整性；未导入时导出全部参与图框）。
+            // XL-007/XL-008/XL-009：带上与排列/筛选共用的台账对照；范围默认=
+            // 本次初选图框（allItems 不是全图）。全图身份核查通过 scope 显式传入。
             XLayoutResultReport resultReport = XLayoutResultReport.Build(
                 importedFilter, items, arrangedItems, arrangedSummaries,
-                workbook.Available ? workbook.RowsInOrder : null);
+                workbook.Available ? workbook.RowsInOrder : null,
+                arrangeContext: arrangeContext);
             // D-057：统计窗“定位图框”用的最终位置（排版原点 + 平移量，含原位
             // 跳过的图框）。只平移视图，不改图形。
             var frameCenters = new Dictionary<string, Point3d>(StringComparer.OrdinalIgnoreCase);

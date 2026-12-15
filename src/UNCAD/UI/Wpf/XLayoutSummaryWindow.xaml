@@ -142,7 +142,7 @@
                 <Border Grid.Column="2" Style="{DynamicResource UncadSurfacePanel}" Padding="12,10">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Style="{DynamicResource UncadCaption}" Margin="0,0,0,6"
-                                   Text="本次参与排版的图框（双击行 = 在图上定位到该图框；状态：已核实 / 重复 / 待确认 / 多出 / 无基准）" />
+                                   Text="本次参与排版的图框（双击行 = 在图上定位到该图框；状态：已核实 / 重复 / 待确认 / 多出 / 上游冲突 / 无基准）" />
                         <DataGrid x:Name="FrameGrid" x:FieldModifier="internal"
                                   Style="{DynamicResource UncadDenseDataGrid}"
                                   IsReadOnly="True" RowHeight="26"
