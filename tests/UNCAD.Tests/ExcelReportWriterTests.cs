@@ -48,7 +48,8 @@ namespace UNCAD.Tests
                         Assert.Equal(header + 512, sheet.LastRowNum);
                         Assert.Equal(header + 1, sheet.PaneInformation.HorizontalSplitPosition);
                         Assert.Equal(xsts ? 4 : 0, sheet.PaneInformation.VerticalSplitPosition);
-                        Assert.Equal(xsts ? "A1:D513" : "A3:E515", sheet.GetCTWorksheet().autoFilter.@ref);
+                        // XLAYOUT 排版图框 sheet 在 XL-007 追加“上游来源”列（5→6 列）。
+                        Assert.Equal(xsts ? "A1:D513" : "A3:F515", sheet.GetCTWorksheet().autoFilter.@ref);
                         var title = sheet.GetRow(header).GetCell(0);
                         Assert.True(title.CellStyle.GetFont(workbook).IsBold);
                         Assert.Equal(xsts, title.CellStyle.WrapText);

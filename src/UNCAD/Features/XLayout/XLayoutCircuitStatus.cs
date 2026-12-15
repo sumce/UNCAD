@@ -105,6 +105,9 @@ namespace UNCAD.Features.XLayout
             var result = new Dictionary<string, XLayoutMachineSummary>(
                 IdentityTextNormalizer.Comparer);
             if (items == null) return result;
+            // XL-007：上游解析与排列/报表共用同一份台账对照（含图框明文兜底、
+            // 冲突识别）；按机台配对仍走统一 CircuitMatcher。
+            XLayoutArrangeContext upstreamContext = BuildArrangeContext(workbook, null);
             foreach (IGrouping<string, XLayoutFrameItem> machine in items
                 .Where(item => item != null)
                 .GroupBy(item => (item.MachineId ?? "").Trim(),
@@ -116,16 +119,27 @@ namespace UNCAD.Features.XLayout
                     machineItems.Select(item => item.ToSelection()),
                     workbook != null && workbook.HasBaseline(machine.Key));
                 var summary = new XLayoutMachineSummary(machine.Key);
-                summary.Apply(match, machineItems.Select(item => new XLayoutFrameRow
+                var frames = new List<XLayoutFrameRow>();
+                foreach (XLayoutFrameItem item in machineItems)
                 {
-                    Handle = item.Handle ?? "",
-                    CircuitName = item.DeviceName ?? "",
-                    // 图框自己没记上游时，用配对上的台账行的上游（唯一回路名配对）。
-                    UpstreamId = (item.UpstreamId ?? "").Length > 0 ? item.UpstreamId
-                        : match.Pairs.Where(pair => pair.Drawn.Handle == item.Handle)
-                            .Select(pair => pair.Expected.UpstreamId ?? "")
-                            .FirstOrDefault() ?? ""
-                }));
+                    XLayoutUpstreamResolution resolution =
+                        XLayoutUpstreamResolver.Resolve(upstreamContext, item);
+                    if (resolution.IsConflict && warningHandles != null)
+                        warningHandles.Add(item.Handle ?? "");
+                    frames.Add(new XLayoutFrameRow
+                    {
+                        Handle = item.Handle ?? "",
+                        CircuitName = item.DeviceName ?? "",
+                        // 图框自己没记上游时，用台账唯一回路名的上游；台账不可用
+                        // 或未登记时保留图框明文；冲突时保留图框实际并标明来源。
+                        UpstreamId = resolution.DisplayUpstream,
+                        LedgerUpstreamId = resolution.LedgerUpstream,
+                        UpstreamSource = resolution.Source,
+                        UpstreamConflict = resolution.IsConflict,
+                        UpstreamNote = resolution.Note
+                    });
+                }
+                summary.Apply(match, frames);
                 result[machine.Key] = summary;
                 if (warningHandles == null) continue;
                 foreach (CircuitSelection item in match.Unresolved)
