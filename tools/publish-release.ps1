@@ -292,9 +292,14 @@ function Invoke-SimApi {
                 }
             }
             $row['isLatest'] = $true
-            $state['simulate']['staleLatestVersion'] = if ($null -ne $previousLatest -and [int]$previousLatest['id'] -ne $id) { [string]$previousLatest['version'] } else { $null }
-            $state['simulate']['staleLatestSha256'] = if ($null -ne $previousLatest -and [int]$previousLatest['id'] -ne $id) { [string]$previousLatest['sha256'] } else { $null }
-            $state['simulate']['latestVerifyInjected'] = $false
+            # Arm the one-shot stale read only once per publish run; a rollback
+            # promotion must not re-arm it or the rollback verification could
+            # never observe the restored latest.
+            if (-not [bool]$state['simulate']['latestVerifyInjected']) {
+                $state['simulate']['staleLatestVersion'] = if ($null -ne $previousLatest -and [int]$previousLatest['id'] -ne $id) { [string]$previousLatest['version'] } else { $null }
+                $state['simulate']['staleLatestSha256'] = if ($null -ne $previousLatest -and [int]$previousLatest['id'] -ne $id) { [string]$previousLatest['sha256'] } else { $null }
+                $state['simulate']['latestVerifyInjected'] = $false
+            }
         }
         if ($isDictionary) {
             if ($Json.Contains('isEnabled')) { $row['isEnabled'] = [bool]$Json['isEnabled'] }
@@ -791,6 +796,7 @@ try {
                 $rollbackSucceeded = $true
                 $record['latestAfter'] = $previousLatestVersion
                 $record['latestChanged'] = $false
+                Write-Host ("ROLLBACK_OK: public latest restored to '{0}'." -f $record['latestAfter'])
             } elseif ($null -ne $previousLatestVersion -and $previousLatestVersion -eq $Version) {
                 # This version was already latest before the republish; nothing to demote.
                 $rollbackSucceeded = $false
@@ -807,6 +813,7 @@ try {
                 $rollbackSucceeded = $true
                 $record['latestAfter'] = if ($null -ne $afterUndo) { [string]$afterUndo.version } else { $null }
                 $record['latestChanged'] = $false
+                Write-Host ("ROLLBACK_OK: public latest restored to '{0}'." -f $record['latestAfter'])
             }
             Write-Warning ("回滚成功：公开 latest 已恢复为 '{0}'。" -f $record['latestAfter'])
         } catch {

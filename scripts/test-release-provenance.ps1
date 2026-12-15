@@ -444,7 +444,10 @@ try {
     $result = Invoke-PublishScenario -StateRoot $case.StateRoot -Fixture $fix -AdditionalArgs @('-SimulateFailureAt', 'LatestVerify')
     Assert-True ($result.ExitCode -ne 0) 'latest-verify failure exits non-zero'
     Assert-Contains $result.Output 'LATEST_VERIFY_FAILED' 'latest-verify failure is reported'
+    Assert-Contains $result.Output 'ROLLBACK_OK' 'rollback completion is reported after latest-verify failure'
     Assert-Equal '3.9.0.1' (Get-SimLatestVersion $case.StateRoot) 'latest-verify failure rolls latest back to the previous version'
+    $rolledBackRow = Get-SimRow $case.StateRoot '3.9.0.2'
+    Assert-Equal $false $rolledBackRow.isLatest 'rolled-back version is no longer latest'
     $ledger = Get-Ledger $case.StateRoot
     Assert-Equal 'failed' $ledger[$ledger.Count - 1].result 'latest-verify failure is recorded as failed'
     Assert-Equal 'latest-verify' $ledger[$ledger.Count - 1].phase 'latest-verify failure records the failing phase'
