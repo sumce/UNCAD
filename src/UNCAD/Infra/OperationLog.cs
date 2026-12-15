@@ -9,18 +9,59 @@ using System.Web.Script.Serialization;
 
 namespace UNCAD.Infra
 {
+    /// <summary>任务阶段结果常量（UX-005）。</summary>
+    public static class OperationStageResult
+    {
+        public const string Success = "SUCCESS";
+        public const string Failed = "FAILED";
+        public const string Cancelled = "CANCELLED";
+    }
+
+    /// <summary>事务结果常量（UX-005）：只记录业务层真实报告的结果，不猜测。</summary>
+    public static class OperationTransactionResult
+    {
+        public const string Committed = "COMMITTED";
+        public const string RolledBack = "ROLLED_BACK";
+        public const string Failed = "FAILED";
+        public const string NotApplicable = "NOT_APPLICABLE";
+    }
+
+    /// <summary>一次操作内的一个阶段记录（UX-005）。只读展示，不参与业务判断。</summary>
+    public sealed class OperationStageRecord
+    {
+        internal OperationStageRecord()
+        {
+            Name = "";
+            Result = "";
+        }
+
+        /// <summary>阶段名，例如“读取图框身份”“预检”“写入图纸”“提交变更”。</summary>
+        public string Name { get; internal set; }
+        /// <summary>阶段开始时间（本地时间并带 UTC 偏移）。</summary>
+        public DateTimeOffset Started { get; internal set; }
+        /// <summary>阶段耗时（毫秒）；操作结束时未闭合的阶段按收尾时间计。</summary>
+        public long DurationMs { get; internal set; }
+        /// <summary>阶段结果：SUCCESS / FAILED / CANCELLED。</summary>
+        public string Result { get; internal set; }
+    }
+
     /// <summary>一次用户操作的操作记录（JSONL 一行）。只读模型，供“最近操作记录”界面显示。</summary>
     public sealed class OperationLogEntry
     {
         internal OperationLogEntry()
         {
+            OperationId = "";
             Command = "";
             Summary = "";
             Result = "";
             Detail = "";
             OutputPaths = Array.Empty<string>();
+            Stages = Array.Empty<OperationStageRecord>();
+            TransactionResult = "";
         }
 
+        /// <summary>本次操作的唯一 ID（GUID N 格式）；旧记录可能为空。</summary>
+        public string OperationId { get; internal set; }
         /// <summary>操作开始时间（本地时间并带 UTC 偏移）。</summary>
         public DateTimeOffset Timestamp { get; internal set; }
         /// <summary>命令标识（优先取 Log.Command 作用域标签）。</summary>
@@ -39,6 +80,10 @@ namespace UNCAD.Infra
         public long DurationMs { get; internal set; }
         /// <summary>执行线程号，便于和文件日志对照。</summary>
         public int ThreadId { get; internal set; }
+        /// <summary>任务阶段（按开始顺序，含命令执行全程）；旧记录为空列表。</summary>
+        public IReadOnlyList<OperationStageRecord> Stages { get; internal set; }
+        /// <summary>事务结果：COMMITTED / ROLLED_BACK / FAILED / NOT_APPLICABLE；未上报为空。</summary>
+        public string TransactionResult { get; internal set; }
     }
 
     /// <summary>
@@ -284,9 +329,35 @@ namespace UNCAD.Infra
                 ["machineCount"] = entry.MachineCount,
                 ["outputPaths"] = entry.OutputPaths?.ToArray() ?? Array.Empty<string>(),
                 ["durationMs"] = entry.DurationMs,
-                ["threadId"] = entry.ThreadId
+                ["threadId"] = entry.ThreadId,
+                ["operationId"] = entry.OperationId ?? "",
+                ["transactionResult"] = entry.TransactionResult ?? "",
+                ["stages"] = SerializeStages(entry.Stages)
             };
             return Json.Serialize(payload);
+        }
+
+        private static object[] SerializeStages(IReadOnlyList<OperationStageRecord> stages)
+        {
+            if (stages == null || stages.Count == 0) return Array.Empty<object>();
+            var items = new object[stages.Count];
+            for (int index = 0; index < stages.Count; index++)
+            {
+                OperationStageRecord stage = stages[index];
+                if (stage == null)
+                {
+                    items[index] = new Dictionary<string, object>(StringComparer.Ordinal);
+                    continue;
+                }
+                items[index] = new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["name"] = stage.Name ?? "",
+                    ["started"] = stage.Started.ToString("o", CultureInfo.InvariantCulture),
+                    ["durationMs"] = stage.DurationMs,
+                    ["result"] = stage.Result ?? ""
+                };
+            }
+            return items;
         }
 
         private static OperationLogEntry TryParse(string line)
@@ -313,7 +384,10 @@ namespace UNCAD.Infra
                     MachineCount = ReadInt(payload, "machineCount"),
                     OutputPaths = ReadStrings(payload, "outputPaths"),
                     DurationMs = ReadLong(payload, "durationMs"),
-                    ThreadId = ReadInt(payload, "threadId")
+                    ThreadId = ReadInt(payload, "threadId"),
+                    OperationId = ReadString(payload, "operationId"),
+                    TransactionResult = ReadString(payload, "transactionResult"),
+                    Stages = ReadStages(payload, "stages")
                 };
                 return entry;
             }
@@ -325,6 +399,37 @@ namespace UNCAD.Infra
             if (!payload.TryGetValue(key, out object raw) || raw == null) return 0;
             try { return Convert.ToInt32(raw, CultureInfo.InvariantCulture); }
             catch { return 0; }
+        }
+
+        private static string ReadString(IDictionary<string, object> payload, string key)
+        {
+            if (!payload.TryGetValue(key, out object raw) || raw == null) return "";
+            return Convert.ToString(raw, CultureInfo.InvariantCulture) ?? "";
+        }
+
+        private static IReadOnlyList<OperationStageRecord> ReadStages(
+            IDictionary<string, object> payload, string key)
+        {
+            if (!payload.TryGetValue(key, out object raw) || raw == null)
+                return Array.Empty<OperationStageRecord>();
+            object[] items = raw as object[];
+            if (items == null) return Array.Empty<OperationStageRecord>();
+            var stages = new List<OperationStageRecord>();
+            foreach (object item in items)
+            {
+                if (!(item is Dictionary<string, object> stage)) continue;
+                DateTimeOffset started = DateTimeOffset.MinValue;
+                DateTimeOffset.TryParse(ReadString(stage, "started"),
+                    CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out started);
+                stages.Add(new OperationStageRecord
+                {
+                    Name = ReadString(stage, "name"),
+                    Started = started,
+                    DurationMs = Math.Max(0, ReadLong(stage, "durationMs")),
+                    Result = ReadString(stage, "result")
+                });
+            }
+            return stages;
         }
 
         private static long ReadLong(IDictionary<string, object> payload, string key)
@@ -378,6 +483,9 @@ namespace UNCAD.Infra
     {
         private readonly object _lock = new object();
         private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+        private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
+        private readonly string _operationId = Guid.NewGuid().ToString("N");
+        private readonly List<StageState> _stages = new List<StageState>();
         private readonly HashSet<string> _machines =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _outputPaths = new List<string>();
@@ -386,6 +494,7 @@ namespace UNCAD.Infra
         private readonly int _threadId;
         private string _result;
         private string _detail;
+        private string _transactionResult = "";
         private bool _written;
 
         internal OperationLogScope(string command, string summary)
@@ -395,6 +504,47 @@ namespace UNCAD.Infra
             if (_command.Length == 0) _command = tag;
             _summary = (summary ?? "").Trim();
             _threadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            // 每个操作至少有一个覆盖全程的“命令执行”阶段；业务层可继续 BeginStage 细分。
+            _stages.Add(new StageState { Name = "命令执行", Started = _startedAt });
+        }
+
+        /// <summary>本次操作的唯一 ID（写入 JSONL，用于任务记录与文件日志关联）。</summary>
+        public string OperationId => _operationId;
+
+        /// <summary>
+        /// 开始一个具名阶段（using 结束即闭合；异常/取消时由收尾统一闭合为整体结果）。
+        /// 阶段只做可观测性登记，不改变命令正常流程；可嵌套/多线程调用。
+        /// </summary>
+        public IDisposable BeginStage(string name)
+        {
+            string stageName = (name ?? "").Trim();
+            if (stageName.Length == 0) stageName = "阶段";
+            var state = new StageState { Name = stageName, Started = DateTimeOffset.Now };
+            lock (_lock) _stages.Add(state);
+            return new StageHandle(this, state);
+        }
+
+        /// <summary>记录业务层真实报告的事务结果（COMMITTED/ROLLED_BACK/FAILED/NOT_APPLICABLE）。</summary>
+        public void Transaction(string result)
+        {
+            string value = (result ?? "").Trim();
+            if (value.Length == 0) return;
+            lock (_lock) _transactionResult = value;
+        }
+
+        internal void EndStage(StageState state, string result)
+        {
+            if (state == null) return;
+            lock (_lock)
+            {
+                if (state.Ended.HasValue) return;
+                DateTimeOffset endedAt = DateTimeOffset.Now;
+                state.Ended = endedAt;
+                state.DurationMs = Math.Max(0,
+                    (long)(endedAt - state.Started).TotalMilliseconds);
+                state.Result = string.IsNullOrWhiteSpace(result)
+                    ? OperationStageResult.Success : result;
+            }
         }
 
         /// <summary>登记本次操作涉及的机台/回路（去重）。</summary>
@@ -450,9 +600,31 @@ namespace UNCAD.Infra
                 _result = result;
                 _detail = detail ?? "";
                 _stopwatch.Stop();
+                DateTimeOffset endedAt = DateTimeOffset.Now;
+                var stages = new List<OperationStageRecord>(_stages.Count);
+                foreach (StageState stage in _stages)
+                {
+                    // 操作收尾时仍未闭合的阶段（例如异常跳出的写入阶段）按整体结果闭合，
+                    // 不能留下永远“进行中”的假象。
+                    if (!stage.Ended.HasValue)
+                    {
+                        stage.Ended = endedAt;
+                        stage.DurationMs = Math.Max(0,
+                            (long)(endedAt - stage.Started).TotalMilliseconds);
+                        stage.Result = result;
+                    }
+                    stages.Add(new OperationStageRecord
+                    {
+                        Name = stage.Name,
+                        Started = stage.Started,
+                        DurationMs = stage.DurationMs,
+                        Result = stage.Result
+                    });
+                }
                 entry = new OperationLogEntry
                 {
-                    Timestamp = DateTimeOffset.Now,
+                    OperationId = _operationId,
+                    Timestamp = endedAt,
                     Command = _command,
                     Summary = _summary,
                     Result = _result,
@@ -460,7 +632,9 @@ namespace UNCAD.Infra
                     MachineCount = _machines.Count,
                     OutputPaths = _outputPaths.ToArray(),
                     DurationMs = _stopwatch.ElapsedMilliseconds,
-                    ThreadId = _threadId
+                    ThreadId = _threadId,
+                    Stages = stages,
+                    TransactionResult = _transactionResult
                 };
             }
             OperationLog.Append(entry);
@@ -477,6 +651,35 @@ namespace UNCAD.Infra
                 if (_written) return;
             }
             Finish("SUCCESS", null);
+        }
+
+        internal sealed class StageState
+        {
+            public string Name { get; set; } = "";
+            public DateTimeOffset Started { get; set; }
+            public DateTimeOffset? Ended { get; set; }
+            public long DurationMs { get; set; }
+            public string Result { get; set; } = "";
+        }
+
+        private sealed class StageHandle : IDisposable
+        {
+            private readonly OperationLogScope _scope;
+            private readonly StageState _state;
+            private bool _disposed;
+
+            internal StageHandle(OperationLogScope scope, StageState state)
+            {
+                _scope = scope;
+                _state = state;
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _scope.EndStage(_state, OperationStageResult.Success);
+            }
         }
     }
 }

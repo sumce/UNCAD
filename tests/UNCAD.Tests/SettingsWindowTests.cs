@@ -531,6 +531,8 @@ namespace UNCAD.Tests
                 "UnaddMTextEnabled", "UnaddDimensionEnabled", "UnaddCableEnabled",
                 "UnaddBridgeEnabled", "UnaddConduitEnabled",
                 "StartupSplashEnabled",
+                // UX-001：插件窗体主题偏好（界面与启动页），只影响窗体级资源。
+                "UiTheme",
                 "StyleName", "StyleFont", "StyleBigFont", "StyleWidth",
                 "FillExcelPath", "FillTableRow", "FillClearRows", "FillTextHeight",
                 "FillFlexibleConduitMeters", "FillCableOwnerReserve",
@@ -568,6 +570,8 @@ namespace UNCAD.Tests
                 @"ConfigKeys\.FillLayerGovernor\b").Count);
             Assert.Equal(2, Regex.Matches(source,
                 @"ConfigKeys\.FillCorrectCableLabelPlacement\b").Count);
+            // UX-001：主题偏好必须既有读取（LoadValues）又有写回（Save）。
+            Assert.Equal(2, Regex.Matches(source, @"ConfigKeys\.UiTheme\b").Count);
         }
 
         [Fact]

@@ -17,7 +17,7 @@
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="界面与启动" />
             <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
-                       Text="控制插件加载时的启动体验，并查看当前安装的运行版本" />
+                       Text="控制插件加载时的启动体验、界面主题，并查看当前安装的运行版本" />
 
             <controls:SettingGroup Title="启动表现"
                                    Subtitle="打开 AutoCAD 2022 自动加载插件时的界面行为"
@@ -29,6 +29,23 @@
                     <ui:ToggleSwitch x:Name="SplashEnabled" x:FieldModifier="internal"
                                      Style="{DynamicResource UncadRowToggleSwitch}"
                                      Content="启动时显示全屏品牌动画" />
+                </controls:SettingRow>
+            </controls:SettingGroup>
+
+            <controls:SettingGroup Title="界面外观"
+                                   Subtitle="只影响插件窗体；不修改 AutoCAD 自身界面与全局资源（保存后生效）"
+                                   Symbol="Color24"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <controls:SettingRow Title="窗体主题"
+                                     Description="浅色 / 深色 / 跟随 Windows 应用模式；保存后新开的窗体立即使用该主题"
+                                     Keywords="主题 深色 浅色 跟随系统 外观 theme dark light"
+                                     ShowDivider="False">
+                    <ComboBox x:Name="ThemeBox" x:FieldModifier="internal" Width="180"
+                              SelectedValuePath="Tag">
+                        <ComboBoxItem Content="浅色（默认）" Tag="light" />
+                        <ComboBoxItem Content="深色" Tag="dark" />
+                        <ComboBoxItem Content="跟随 Windows 应用模式" Tag="system" />
+                    </ComboBox>
                 </controls:SettingRow>
             </controls:SettingGroup>
 

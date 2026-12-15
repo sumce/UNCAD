@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Windows;
+using System.Windows.Input;
 using UNCAD.Core.Dwg;
 using Wpf.Ui.Controls;
 
@@ -33,6 +36,7 @@ namespace UNCAD.UI
     public sealed partial class DwgExportResultWindow : FluentWindow
     {
         private readonly string _outputRoot;
+        private readonly IReadOnlyList<DwgExportMachineRow> _allRows;
 
         public string Heading => "导出完成 · " + _frameCount + " 个图框 / "
             + _machineCount + " 个机台文件";
@@ -40,6 +44,9 @@ namespace UNCAD.UI
 
         private readonly int _frameCount;
         private readonly int _machineCount;
+
+        /// <summary>复制文本入口（默认写系统剪贴板；测试注入替身）。</summary>
+        internal Action<string> CopyText { get; set; }
 
         public DwgExportResultWindow(IReadOnlyList<DwgExportMachine> machines,
             int frameCount, string outputRoot)
@@ -52,13 +59,71 @@ namespace UNCAD.UI
             DataContext = this;
             List<DwgExportMachineRow> rows = (machines ?? new List<DwgExportMachine>())
                 .Select(machine => new DwgExportMachineRow(machine)).ToList();
-            RowsGrid.ItemsSource = rows;
+            _allRows = rows;
+            PreviewKeyDown += OnPreviewKeyDown;
+            ApplyFilter();
             StatusBadgeBar.Build(BadgeBar, new[]
             {
                 new StatusBadge("机台 " + _machineCount + " 台", "success"),
                 new StatusBadge("图框 " + _frameCount + " 个", "neutral"),
                 new StatusBadge("DWG " + _machineCount + " 份", "neutral")
             });
+        }
+
+        internal void ApplyFilter()
+        {
+            if (RowsGrid == null || SearchBox == null) return;
+            string query = (SearchBox.Text ?? "").Trim();
+            List<DwgExportMachineRow> visible = _allRows
+                .Where(row => TableInteraction.RowMatches(RowsGrid, row, query))
+                .ToList();
+            RowsGrid.ItemsSource = visible;
+            FilterCountText.Text = "显示 " + visible.Count + " / " + _allRows.Count + " 台"
+                + (query.Length > 0 ? "（已筛选）" : "");
+            CopyButton.IsEnabled = visible.Count > 0;
+        }
+
+        private void OnSearchChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+            => ApplyFilter();
+
+        private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (TableInteraction.TryHandleShortcut(e, SearchBox, CopyCurrentPage))
+                e.Handled = true;
+        }
+
+        internal void CopyCurrentPage()
+        {
+            string tsv = TableInteraction.BuildTsv(RowsGrid, RowsGrid.Items.Cast<object>());
+            if (string.IsNullOrEmpty(tsv))
+            {
+                ShowFeedback("当前没有可复制的表格内容。");
+                return;
+            }
+            int rows = RowsGrid.Items.Count;
+            if (CopyText != null)
+            {
+                try
+                {
+                    CopyText(tsv);
+                    ShowFeedback("已复制当前页 " + rows + " 行（含表头，TSV），可直接粘贴到 Excel。");
+                }
+                catch (Exception ex) { ShowFeedback("复制失败：" + ex.Message); }
+                return;
+            }
+            ShowFeedback(TableInteraction.TryCopyToClipboard(tsv, out string error)
+                ? "已复制当前页 " + rows + " 行（含表头，TSV），可直接粘贴到 Excel。"
+                : error);
+        }
+
+        private void OnCopy(object sender, RoutedEventArgs e) => CopyCurrentPage();
+
+        private void ShowFeedback(string message)
+        {
+            if (OutputFeedback == null) return;
+            OutputFeedback.Text = message ?? "";
+            OutputFeedback.Visibility = string.IsNullOrWhiteSpace(message)
+                ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private string SelectedOutputPath => RowsGrid.SelectedItems.Count == 1

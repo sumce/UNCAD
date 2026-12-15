@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -85,6 +86,10 @@ namespace UNCAD.UI
         private bool _machineRefreshInProgress;
         private bool _loading;
         private SettingsSearchIndex _searchIndex;
+        private IReadOnlyList<OperationLogEntry> _operationEntries =
+            Array.Empty<OperationLogEntry>();
+        private List<OperationLogEntry> _visibleOperationEntries =
+            new List<OperationLogEntry>();
 
         public SettingsWindow() : this(0) { }
 
@@ -297,6 +302,10 @@ namespace UNCAD.UI
             LogsPage.OpenLogsButton.Click += (sender, args) => OpenFolder(LogDirectory());
             LogsPage.OpenHistoryButton.Click += (sender, args) => OperationLog.OpenFolder();
             LogsPage.RefreshButton.Click += (sender, args) => RefreshOperationLog();
+            LogsPage.ExportDiagnosticsButton.Click += (sender, args) => OnExportOperationDiagnostics();
+            LogsPage.OperationSearchBox.TextChanged += (sender, args) => ApplyOperationLogFilter();
+            LogsPage.OperationResultFilter.SelectionChanged += (sender, args) => ApplyOperationLogFilter();
+            LogsPage.OperationLogGrid.SelectionChanged += (sender, args) => UpdateOperationDetail();
             // D-057：图框与排版页——占位符插入条、预览、恢复默认。
             _frameInteraction = new SettingsFramePageInteraction(FramePage);
             FramePage.ResetTemplatesButton.Click += (sender, args) =>
@@ -449,6 +458,7 @@ namespace UNCAD.UI
                 Settings.GetBool(ConfigKeys.UnaddConduitEnabled, true);
             StartupPage.SplashEnabled.IsChecked =
                 Settings.GetBool(ConfigKeys.StartupSplashEnabled, true);
+            SelectTheme(Settings.Get(ConfigKeys.UiTheme, UiThemePreference.Light));
 
             // 文字样式
             StylePage.StyleName.Text = Settings.Get(ConfigKeys.StyleName, "UNC-标注");
@@ -525,6 +535,7 @@ namespace UNCAD.UI
                 ConfigKeys.LogRetentionDays, FileLogger.DefaultRetentionDays));
             SetNumber(LogsPage.HistoryRetentionMonths, Settings.GetDouble(
                 ConfigKeys.HistoryRetentionMonths, OperationLog.DefaultRetentionMonths));
+            SelectOperationResultFilter("");
             // D-057：图框与排版（制图信息表模板 / 清单标题 / XLAYOUT 参数）
             FramePage.InfoProfession.Text = Settings.Get(ConfigKeys.FillInfoProfession,
                 DrawingInfoTemplates.DefaultProfession);
@@ -643,6 +654,28 @@ namespace UNCAD.UI
             LogsPage.LogLevel.SelectedIndex = 0;
         }
 
+        /// <summary>U1SET 主题下拉：未知/空值回落浅色（与 UiThemePreference 同口径）。</summary>
+        private void SelectTheme(string value)
+        {
+            string wanted = UiThemePreference.Normalize(value);
+            foreach (object item in StartupPage.ThemeBox.Items)
+            {
+                if (item is ComboBoxItem entry
+                    && string.Equals(Convert.ToString(entry.Tag), wanted,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    StartupPage.ThemeBox.SelectedItem = entry;
+                    return;
+                }
+            }
+            StartupPage.ThemeBox.SelectedIndex = 0;
+        }
+
+        /// <summary>当前选择的主题值（测试与 Save 共用，保证写回值与校验同源）。</summary>
+        internal string SelectedTheme()
+            => UiThemePreference.Normalize(Convert.ToString(
+                (StartupPage.ThemeBox.SelectedItem as ComboBoxItem)?.Tag));
+
         // ---------- 保存（含数据校验后的写回） ----------
 
         public void Save()
@@ -693,6 +726,7 @@ namespace UNCAD.UI
             Settings.SetBool(ConfigKeys.UnaddBridgeEnabled, IsOn(StatPage.StatBridgeEnabled));
             Settings.SetBool(ConfigKeys.UnaddConduitEnabled, IsOn(StatPage.StatConduitEnabled));
             Settings.SetBool(ConfigKeys.StartupSplashEnabled, IsOn(StartupPage.SplashEnabled));
+            Settings.Set(ConfigKeys.UiTheme, SelectedTheme());
 
             // 文字样式
             Settings.Set(ConfigKeys.StyleName, StylePage.StyleName.Text.Trim());
@@ -1092,36 +1126,254 @@ namespace UNCAD.UI
                 : directory;
         }
 
-        /// <summary>读取最近操作记录（本地 JSONL，最多 200 条）。</summary>
+        /// <summary>读取最近操作记录（本地 JSONL，最多 200 条），再套用当前搜索/结果筛选。</summary>
         private void RefreshOperationLog()
         {
             try
             {
-                IReadOnlyList<OperationLogEntry> entries = OperationLog.ReadRecent(200);
-                var rows = new List<OperationLogRow>(entries.Count);
-                foreach (OperationLogEntry entry in entries)
-                {
-                    rows.Add(new OperationLogRow(
-                        entry.Timestamp.LocalDateTime.ToString(
-                            "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-                        entry.Command, entry.Result, entry.Summary,
-                        entry.DurationMs.ToString(CultureInfo.InvariantCulture)));
-                }
-                LogsPage.OperationLogGrid.ItemsSource = rows;
-                bool hasEntries = rows.Count > 0;
-                LogsPage.OperationLogGrid.Visibility = hasEntries
-                    ? Visibility.Visible : Visibility.Collapsed;
-                LogsPage.OperationEmpty.Visibility = hasEntries
-                    ? Visibility.Collapsed : Visibility.Visible;
-                LogsPage.OperationStatus.Text = hasEntries
-                    ? "最近 " + rows.Count + " 条 · 目录 " + OperationLog.Directory
-                    : "暂无操作记录。";
+                _operationEntries = OperationLog.ReadRecent(200);
+                ApplyOperationLogFilter();
             }
             catch (Exception ex)
             {
                 Log.Warn("读取操作记录失败: " + ex.Message);
+                _operationEntries = Array.Empty<OperationLogEntry>();
                 LogsPage.OperationStatus.Text = "读取操作记录失败：" + ex.Message;
             }
+        }
+
+        /// <summary>当前可见（筛选后）的操作记录；诊断导出也以此为范围。</summary>
+        internal IReadOnlyList<OperationLogEntry> VisibleOperationEntries
+            => _visibleOperationEntries;
+
+        /// <summary>
+        /// 只重排界面列表，不改 JSONL、不改事务写入范围；搜索词按空白拆成多个词，
+        /// 全部命中（命令/摘要/明细/操作ID/阶段/结果/事务/输出）才显示。
+        /// </summary>
+        internal void ApplyOperationLogFilter()
+        {
+            if (LogsPage == null || LogsPage.OperationLogGrid == null) return;
+            string query = (LogsPage.OperationSearchBox.Text ?? "").Trim();
+            string result = SelectedOperationResult();
+            var rows = new List<OperationLogRow>();
+            var visible = new List<OperationLogEntry>();
+            foreach (OperationLogEntry entry in _operationEntries)
+            {
+                if (entry == null) continue;
+                if (result.Length > 0
+                    && !string.Equals(entry.Result, result, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!MatchesOperationQuery(entry, query)) continue;
+                visible.Add(entry);
+                rows.Add(new OperationLogRow(entry));
+            }
+            _visibleOperationEntries = visible;
+            LogsPage.OperationLogGrid.ItemsSource = rows;
+            bool hasEntries = _operationEntries.Count > 0;
+            bool hasVisible = rows.Count > 0;
+            LogsPage.OperationLogGrid.Visibility = hasVisible
+                ? Visibility.Visible : Visibility.Collapsed;
+            LogsPage.OperationEmpty.Visibility = hasVisible
+                ? Visibility.Collapsed : Visibility.Visible;
+            if (!hasEntries)
+            {
+                LogsPage.OperationEmpty.Title = "还没有操作记录";
+                LogsPage.OperationEmpty.Description =
+                    "执行 U1F / U1U / U1S / U1DWG 等命令后，这里会按时间倒序列出最近操作。";
+            }
+            else
+            {
+                LogsPage.OperationEmpty.Title = "没有匹配的操作记录";
+                LogsPage.OperationEmpty.Description =
+                    "当前搜索或结果筛选没有命中；清空搜索、切换结果筛选，或点“刷新记录”重新读取。";
+            }
+            bool filtered = query.Length > 0 || result.Length > 0;
+            string range = "显示 " + rows.Count + " / 共 " + _operationEntries.Count + " 条"
+                + (filtered ? "（已筛选）" : "");
+            LogsPage.OperationStatus.Text = hasEntries
+                ? range + " · 目录 " + OperationLog.Directory
+                : "暂无操作记录。";
+            LogsPage.ExportDiagnosticsButton.IsEnabled = hasVisible;
+            // 自动选中首条可见记录，详情条不用再点一下才出现；无可见记录时收起详情。
+            if (hasVisible)
+            {
+                if (LogsPage.OperationLogGrid.SelectedIndex < 0)
+                    LogsPage.OperationLogGrid.SelectedIndex = 0;
+                UpdateOperationDetail();
+            }
+            else
+            {
+                UpdateOperationDetail();
+            }
+        }
+
+        private static bool MatchesOperationQuery(OperationLogEntry entry, string query)
+        {
+            if (query.Length == 0) return true;
+            var haystack = new StringBuilder();
+            haystack.Append(entry.Command).Append(' ')
+                .Append(entry.Result).Append(' ')
+                .Append(entry.Summary).Append(' ')
+                .Append(entry.Detail).Append(' ')
+                .Append(entry.OperationId).Append(' ')
+                .Append(entry.TransactionResult);
+            foreach (OperationStageRecord stage in entry.Stages)
+                haystack.Append(' ').Append(stage.Name).Append(' ').Append(stage.Result);
+            foreach (string output in entry.OutputPaths)
+                haystack.Append(' ').Append(output);
+            string text = haystack.ToString();
+            string[] terms = query.Split(new[] { ' ', '\t', '，', ',' },
+                StringSplitOptions.RemoveEmptyEntries);
+            foreach (string term in terms)
+                if (text.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0) return false;
+            return true;
+        }
+
+        private string SelectedOperationResult()
+            => Convert.ToString((LogsPage.OperationResultFilter.SelectedItem
+                as ComboBoxItem)?.Tag) ?? "";
+
+        private void SelectOperationResultFilter(string value)
+        {
+            string wanted = value ?? "";
+            foreach (object item in LogsPage.OperationResultFilter.Items)
+            {
+                if (item is ComboBoxItem entry
+                    && string.Equals(Convert.ToString(entry.Tag), wanted,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    LogsPage.OperationResultFilter.SelectedItem = entry;
+                    return;
+                }
+            }
+            LogsPage.OperationResultFilter.SelectedIndex = 0;
+        }
+
+        /// <summary>选中行详情：操作ID / 阶段 / 事务 / 输出 / 完整明细（本地原文，便于排障）。</summary>
+        private void UpdateOperationDetail()
+        {
+            if (LogsPage == null || LogsPage.OperationDetailPanel == null
+                || LogsPage.OperationDetailText == null) return;
+            if (!(LogsPage.OperationLogGrid.SelectedItem is OperationLogRow row)
+                || row.Entry == null)
+            {
+                LogsPage.OperationDetailText.Text = "";
+                LogsPage.OperationDetailPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+            LogsPage.OperationDetailText.Text = FormatOperationDetail(row.Entry);
+            LogsPage.OperationDetailPanel.Visibility = Visibility.Visible;
+        }
+
+        internal static string FormatOperationDetail(OperationLogEntry entry)
+        {
+            if (entry == null) return "";
+            var text = new StringBuilder();
+            text.AppendLine("操作ID：" + (string.IsNullOrWhiteSpace(entry.OperationId)
+                ? "（旧记录无操作ID）" : entry.OperationId));
+            text.AppendLine("时间：" + entry.Timestamp.LocalDateTime.ToString(
+                "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+                + " · 线程：" + entry.ThreadId.ToString(CultureInfo.InvariantCulture));
+            text.AppendLine("命令：" + entry.Command + " · 摘要：" + entry.Summary);
+            text.AppendLine("结果：" + OperationDiagnosticExport.DescribeResult(entry.Result)
+                + " · 耗时：" + entry.DurationMs.ToString(CultureInfo.InvariantCulture) + " ms");
+            text.AppendLine("事务：" + OperationDiagnosticExport.DescribeTransaction(
+                entry.TransactionResult));
+            if (entry.Stages.Count == 0)
+            {
+                text.AppendLine("阶段：（旧记录无阶段）");
+            }
+            else
+            {
+                text.AppendLine("阶段：");
+                foreach (OperationStageRecord stage in entry.Stages)
+                {
+                    text.AppendLine("  - " + stage.Name + " "
+                        + stage.DurationMs.ToString(CultureInfo.InvariantCulture) + " ms ["
+                        + OperationDiagnosticExport.DescribeStageResult(stage.Result) + "]");
+                }
+            }
+            text.AppendLine("机台/回路数：" + entry.MachineCount.ToString(CultureInfo.InvariantCulture));
+            if (entry.OutputPaths.Count == 0)
+            {
+                text.AppendLine("输出：无");
+            }
+            else
+            {
+                text.AppendLine("输出（界面显示本机原文，导出诊断时脱敏）：");
+                foreach (string output in entry.OutputPaths)
+                    text.AppendLine("  - " + output);
+            }
+            text.Append("明细：");
+            text.AppendLine(string.IsNullOrWhiteSpace(entry.Detail) ? "（无）" : entry.Detail);
+            return text.ToString();
+        }
+
+        /// <summary>生成当前筛选结果的脱敏诊断文本（测试与导出按钮共用）。</summary>
+        internal string BuildOperationDiagnostics()
+            => OperationDiagnosticExport.Build(_visibleOperationEntries, DateTimeOffset.Now,
+                CurrentOperationAccount(), BuildOperationExportScope());
+
+        /// <summary>导出当前筛选结果到指定路径；失败抛出，由按钮处理显示原因。</summary>
+        internal void ExportOperationDiagnostics(string path)
+        {
+            OperationDiagnosticExport.WriteToFile(path, _visibleOperationEntries,
+                DateTimeOffset.Now, CurrentOperationAccount(), BuildOperationExportScope());
+            LogsPage.OperationStatus.Text = "已导出脱敏诊断：" + Path.GetFileName(path)
+                + "（" + _visibleOperationEntries.Count + " 条，路径/账号/输出文件名已脱敏）";
+        }
+
+        private void OnExportOperationDiagnostics()
+        {
+            if (_visibleOperationEntries.Count == 0)
+            {
+                LogsPage.OperationStatus.Text = "没有可导出的操作记录。";
+                return;
+            }
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出脱敏操作诊断",
+                Filter = "文本文件 (*.txt)|*.txt",
+                DefaultExt = ".txt",
+                AddExtension = true,
+                FileName = "UNCAD_操作诊断_" + DateTime.Now.ToString(
+                    "yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".txt"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            try
+            {
+                ExportOperationDiagnostics(dialog.FileName);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("导出操作诊断失败: " + ex.Message);
+                LogsPage.OperationStatus.Text = "导出失败：" + ex.Message;
+            }
+        }
+
+        private static string CurrentOperationAccount()
+        {
+            try { return OnlineLicenseMonitor.StoredAccount ?? ""; }
+            catch { return ""; }
+        }
+
+        private string BuildOperationExportScope()
+        {
+            string query = (LogsPage.OperationSearchBox.Text ?? "").Trim();
+            string result = SelectedOperationResult();
+            string resultLabel = (LogsPage.OperationResultFilter.SelectedItem
+                as ComboBoxItem)?.Content as string ?? "全部结果";
+            string scope = "当前筛选：结果=" + resultLabel;
+            if (query.Length > 0)
+            {
+                // 搜索词可能直接是机台/回路/业务名称，导出时只保留词数，不把原文写进文件。
+                int termCount = query.Split(new[] { ' ', '\t', '，', ',' },
+                    StringSplitOptions.RemoveEmptyEntries).Length;
+                scope += "，关键词=" + termCount + " 个（已隐藏）";
+            }
+            scope += "；显示 " + _visibleOperationEntries.Count + " / 共 "
+                + _operationEntries.Count + " 条";
+            return scope;
         }
 
         // ---------- 辅助 ----------
@@ -1152,23 +1404,32 @@ namespace UNCAD.UI
         }
     }
 
-    /// <summary>操作记录表格行（只读字符串，格式化在装载时完成）。</summary>
+    /// <summary>操作记录表格行（只读字符串，格式化在装载时完成；详情条读取 Entry 原文）。</summary>
     internal sealed class OperationLogRow
     {
-        public OperationLogRow(string time, string command, string result,
-            string summary, string duration)
+        public OperationLogRow(OperationLogEntry entry)
         {
-            Time = time;
-            Command = command;
-            Result = result;
-            Summary = summary;
-            Duration = duration;
+            Entry = entry;
+            Time = entry?.Timestamp.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss",
+                CultureInfo.InvariantCulture) ?? "";
+            Command = entry?.Command ?? "";
+            Result = entry?.Result ?? "";
+            ResultText = OperationDiagnosticExport.DescribeResult(Result);
+            Summary = entry?.Summary ?? "";
+            Duration = (entry?.DurationMs ?? 0).ToString(CultureInfo.InvariantCulture);
+            StageSummary = entry == null || entry.Stages.Count == 0
+                ? "—" : entry.Stages.Count + " 阶段";
         }
 
+        public OperationLogEntry Entry { get; }
         public string Time { get; }
         public string Command { get; }
+        /// <summary>原始结果码（SUCCESS/FAILED/CANCELLED）。</summary>
         public string Result { get; }
+        /// <summary>界面显示用的中文结果。</summary>
+        public string ResultText { get; }
         public string Summary { get; }
         public string Duration { get; }
+        public string StageSummary { get; }
     }
 }
