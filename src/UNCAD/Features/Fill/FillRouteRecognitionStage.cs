@@ -12,7 +12,6 @@ using UNCAD.Core.Fill;
 using UNCAD.Core.Geometry;
 using UNCAD.Core.QuickLine;
 using UNCAD.Core.Text;
-using UNCAD.Infra;
 
 namespace UNCAD.Features.Fill
 {

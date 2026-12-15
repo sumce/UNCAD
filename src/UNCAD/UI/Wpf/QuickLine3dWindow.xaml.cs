@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -21,7 +20,6 @@ namespace UNCAD.UI
     /// </summary>
     public sealed partial class QuickLine3dWindow : FluentWindow
     {
-        private QuickLine3dBatchScene _scene;
 
         public QuickLine3dWindow(IDictionary<string, object> scene)
         {
@@ -44,7 +42,6 @@ namespace UNCAD.UI
                     ShowFatalError("没有可预览的路由场景（图框内未识别到带毫米标注的 U1L 路由）。");
                     return;
                 }
-                _scene = batch;
                 var hiddenLabelKinds = new List<string>();
                 if (!batch.ShowRouteLabels) hiddenLabelKinds.Add("route");
                 if (!batch.ShowDirectionLabels)

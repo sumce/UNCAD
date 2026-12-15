@@ -51,8 +51,6 @@ namespace UNCAD.Cad.QuickLine
     {
         /// <summary>只靠位置匹配时允许的角度差（用户口径：差 5° 是正常的）。</summary>
         internal const double PositionMatchAngleToleranceRadians = 10.0 * Math.PI / 180.0;
-        private const double PositionMatchHeightFactor = 4.0;
-        private const double PositionMatchMinimumDistance = 300.0;
 
         /// <summary>返回 null＝有目标算不出位置，图纸未改动。</summary>
         internal static QuickLineLabelAlignResult Apply(CadContext ctx,
