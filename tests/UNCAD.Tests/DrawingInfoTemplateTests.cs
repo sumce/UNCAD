@@ -286,19 +286,29 @@ namespace UNCAD.Tests
             Assert.Equal(10000d, defaults.Spacing);
             Assert.Equal(25000d, defaults.LabelTextHeight);
             Assert.Equal(300000d, defaults.LabelLeftDistance);
+            Assert.Equal(5000d, defaults.LabelClearanceGap);
             Assert.True(defaults.WarningMarker);
 
             XLayoutRuntimeOptions options = XLayoutRuntimeOptions.Create(20000d, 30000d, 0d, false);
             Assert.Equal(20000d, options.Spacing);
             Assert.Equal(30000d, options.LabelTextHeight);
             Assert.Equal(0d, options.LabelLeftDistance);   // 0 合法：标签贴着图框
+            Assert.Equal(5000d, options.LabelClearanceGap);
             Assert.False(options.WarningMarker);
+
+            // XL-012：标签净距可配置，0 合法（不留净距）。
+            XLayoutRuntimeOptions tight = XLayoutRuntimeOptions.Create(20000d, 30000d,
+                300000d, true, 0d);
+            Assert.Equal(0d, tight.LabelClearanceGap);
+            Assert.Equal(0d, XLayoutRuntimeOptions.Create(20000d, 30000d, 300000d,
+                true, 0d).LabelClearanceGap);
 
             // 手误/越界回落默认，不让图框叠在一起。
             XLayoutRuntimeOptions bad = XLayoutRuntimeOptions.Create(-5d, 0d, double.NaN, true);
             Assert.Equal(10000d, bad.Spacing);
             Assert.Equal(25000d, bad.LabelTextHeight);
             Assert.Equal(300000d, bad.LabelLeftDistance);
+            Assert.Equal(5000d, bad.LabelClearanceGap);
         }
 
         [Fact]
@@ -316,6 +326,7 @@ namespace UNCAD.Tests
             Assert.Equal("UNC_XLAYOUT_SPACING", ConfigKeys.XLayoutSpacing);
             Assert.Equal("UNC_XLAYOUT_LABEL_HEIGHT", ConfigKeys.XLayoutLabelTextHeight);
             Assert.Equal("UNC_XLAYOUT_LABEL_DISTANCE", ConfigKeys.XLayoutLabelDistance);
+            Assert.Equal("UNC_XLAYOUT_LABEL_GAP", ConfigKeys.XLayoutLabelGap);
             Assert.Equal("UNC_XLAYOUT_WARNING_MARKER", ConfigKeys.XLayoutWarningMarker);
         }
     }

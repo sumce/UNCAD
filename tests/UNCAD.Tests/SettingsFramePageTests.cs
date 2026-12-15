@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using UNCAD.Core.Fill;
+using UNCAD.Core.Dwg;
 using UNCAD.UI;
 using Wpf.Ui.Controls;
 using Xunit;
@@ -77,7 +78,10 @@ namespace UNCAD.Tests
                 // 清单标题留空 = 用清单模板里的文字；XLAYOUT 三个数值框 + 黄框开关。
                 Assert.Contains("用清单模板里的文字", page.BoqTitlePreview.Text,
                     StringComparison.Ordinal);
-                Assert.Equal(4, FindAll<NumberBox>(page).Count);
+                // 4 个旧数值框 + XL-012 标签净距 = 5。
+                Assert.Equal(5, FindAll<NumberBox>(page).Count);
+                Assert.Equal(XLayoutRuntimeOptions.DefaultLabelClearanceGap,
+                    page.XLayoutLabelGap.Value);
                 Assert.Single(FindAll<ToggleSwitch>(page));
                 // 四张卡片：制图信息表 / 清单标题 / 图框排版 / 线路识别。
                 Assert.Equal(4, FindAll<Card>(page).Count);
