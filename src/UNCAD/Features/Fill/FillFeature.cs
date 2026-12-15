@@ -175,14 +175,30 @@ namespace UNCAD.Features.Fill
             // 回路的工程量，宁可少生成也不能写错数。D-044（2026-11-03）：U1F 与
             // U1U 同口径——缺回路时图纸照常填写（每框只依赖自己的统计与机台行），
             // 只跳过 BOQ；补全后执行 U1S 补清单。
-            List<CircuitCoverageResult> coverageFailures = FillCoverageGate.EvaluateCircuitCoverage(
-                ctx, workbook, updateMode ? CommandIds.FillUpdate : CommandIds.Fill,
+            // #32：结果显式区分通过/缺回路/未知机台/读取失败/快照竞态/关闭设置；
+            // 读取失败或未知机台同样不自动写 BOQ（不再静默放行），但图纸照常填写。
+            string command = updateMode ? CommandIds.FillUpdate : CommandIds.Fill;
+            CircuitCoverageReport coverage = FillCoverageGate.EvaluateAndReport(
+                ctx, workbook, command,
                 new[]
                 {
                     // D-056：选中的行带回路身份键参与整机校验。
                     UNCAD.Core.Fill.CircuitSelection.Of(picked)
                 });
-            bool boqBlockedByCoverage = coverageFailures.Count > 0;
+            if (coverage.AbortsBeforeWrite)
+            {
+                // 快照刷新竞态：在任何 CAD/BOQ 写入之前中止，不写半成品。
+                ctx.Write("\n[" + command + "] 整机回路校验因机台数据刷新中止，"
+                    + "本次未修改图纸与 BOQ；请重跑命令。");
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                    CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail));
+                return;
+            }
+            List<CircuitCoverageResult> coverageFailures = coverage.IncompleteMachines.ToList();
+            bool coverageUnverified = coverage.Machines.Any(result =>
+                result.State == CircuitCoverageState.UnknownMachine
+                || result.State == CircuitCoverageState.ReadFailure);
+            bool boqBlockedByCoverage = coverageFailures.Count > 0 || coverageUnverified;
             bool boqForcedByUser = false;
             if (boqBlockedByCoverage && updateMode
                 && FillCoverageGate.OfferForceBoq(ctx, CommandIds.FillUpdate,
@@ -196,9 +212,13 @@ namespace UNCAD.Features.Fill
                     + "（仅含已画回路）；补画后执行 " + CommandIds.Submit
                     + " 重新生成完整清单。");
             }
-            if (boqBlockedByCoverage)
-                ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
-                    + "] 机台 " + picked.MachineId + " 回路不全：本次照常填写图框数据、"
+            if (boqBlockedByCoverage && coverageUnverified)
+                ctx.Write("\n[" + command + "] 机台 " + picked.MachineId
+                    + " 整机回路校验未完成（" + coverage.StateLabel
+                    + "）：本次照常填写图框数据、不生成 BOQ；请检查/刷新机台数据后重跑 "
+                    + command + " 或执行 " + CommandIds.Submit + "。");
+            else if (boqBlockedByCoverage)
+                ctx.Write("\n[" + command + "] 机台 " + picked.MachineId + " 回路不全：本次照常填写图框数据、"
                     + "不生成 BOQ；全部回路画完后执行 " + CommandIds.Submit + " 生成清单。"
                     + "若该机台不需要绘制全部回路，可在 U1SET 关闭「整机回路校验」。");
             ctx.Operation?.Machine(picked.MachineId, picked.CircuitName);
@@ -231,6 +251,9 @@ namespace UNCAD.Features.Fill
                 {
                     ctx.Write("\n[" + CommandIds.FillUpdate
                         + "] BOQ 输出路径不可用，图纸未修改: " + ex.Message);
+                    ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                        CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
+                        null, "原因=BOQ 输出路径不可用：" + ex.Message), ex);
                     return;
                 }
             }
@@ -258,7 +281,11 @@ namespace UNCAD.Features.Fill
             string updateDeviceName = picked.CircuitName;
             Log.Info("U1F 审阅窗前清单: " + Describe(plan.Review));
             if (!FillReviewStage.ShowReview(plan.Review, catalog, options.Planning,
-                    updateMode, out FillReviewData review, routeInspection)) return;
+                    updateMode, out FillReviewData review, routeInspection))
+            {
+                ctx.Operation?.Cancel("用户取消清单确认，图纸与 BOQ 均未修改");
+                return;
+            }
             if (cableReserve != null)
                 CableReserveReview.ApplyReviewReserve(statistics, cableReserve, review);
             // 2026-12-08 用户口径：设备内预留最少 100mm。确认窗里已有即时提醒；
@@ -335,6 +362,9 @@ namespace UNCAD.Features.Fill
             {
                 ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                     + "] BOQ 文件已变化，图纸未修改: " + ex.Message);
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                    CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
+                    null, "原因=BOQ 文件在确认期间发生变化：" + ex.Message), ex);
                 return;
             }
 
@@ -350,7 +380,6 @@ namespace UNCAD.Features.Fill
             int deviceColorBlocks, upstreamColorBlocks;
             short deviceColorIndex = FillColorSettings.DeviceColorIndex();
             short upstreamColorIndex = FillColorSettings.UpstreamColorIndex();
-            string command = updateMode ? CommandIds.FillUpdate : CommandIds.Fill;
             AutomaticSubmissionWriteResult automaticExcel = null;
             // 阶段6：CAD 提交点——先清除模板数据区，再按连续顺序写入清单和块属性。
             // BOQ xlsx 不在这里写：按 docs/DEVELOPMENT.md，Excel 输出在 CAD 提交之后、
@@ -475,15 +504,22 @@ namespace UNCAD.Features.Fill
             {
                 // 事务没有提交 → CAD 全部自动回滚；BOQ 文件此时还没有 BeginWrite。
                 string status = "图纸和 BOQ 修改均已回滚。";
+                string rollbackDetail = null;
                 try { outputBatch.Rollback(); }
                 catch (System.Exception rollbackError)
                 {
+                    rollbackDetail = "回滚异常=" + rollbackError.Message;
                     Log.Error(command + " batch rollback failed (CAD already rolled back)",
                         rollbackError);
                 }
                 Log.Error(command + " write failed", writeError);
                 ctx.Write("\n[" + command + "] 写入失败；" + status + " "
                     + writeError.Message);
+                // #34：CAD 回滚 + BOQ 未写不是成功——先落 FAILED，防止 CommandBase 补记 SUCCESS。
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                    CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
+                    BoqTargets(automaticExcelPath, picked.MachineId), rollbackDetail),
+                    writeError);
                 return;
             }
 
@@ -521,17 +557,26 @@ namespace UNCAD.Features.Fill
             }
             catch (System.Exception boqError)
             {
+                CadBoqOutcome outcome = CadBoqOutcome.CadCommittedBoqRestored;
                 string status = "本批 BOQ 文件已恢复为修改前的版本。";
+                string rollbackDetail = null;
                 try { outputBatch.Rollback(); }
                 catch (System.Exception rollbackError)
                 {
+                    outcome = CadBoqOutcome.CadCommittedBoqUnsafe;
                     status = "部分 BOQ 文件无法安全恢复，已保留当前文件。";
+                    rollbackDetail = "回滚异常=" + rollbackError.Message;
                     Log.Error("图纸已提交，但 BOQ 文件回滚不完整。", new AggregateException(
                         "图纸已提交，但 BOQ 文件回滚不完整。", boqError, rollbackError));
                 }
                 Log.Error(command + " BOQ 输出失败（CAD 已提交）", boqError);
                 ctx.Write("\n[" + command + "] 图纸已更新，但 BOQ 输出失败；" + status
-                    + " 请重跑 " + CommandIds.Submit + " 重新导出清单：" + boqError.Message);
+                    + " 请重跑 " + CommandIds.Submit + " 重新导出清单：" + boqError.Message
+                    + (rollbackDetail != null ? "；" + rollbackDetail : ""));
+                // #34：CAD 已提交但 BOQ 失败，绝不记成功；受影响文件/保留备份/人工路径入操作记录。
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(outcome,
+                    coverage.LogDetail, BoqTargets(automaticExcelPath, picked.MachineId),
+                    rollbackDetail), boqError);
                 return;
             }
             }
@@ -566,9 +611,14 @@ namespace UNCAD.Features.Fill
                 ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                     + "] 颜色已校正：设备端 " + deviceColorBlocks
                     + " 个块，上游端 " + upstreamColorBlocks + " 个块。");
-            if (boqBlockedByCoverage)
-                ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
-                    + "] 机台 " + picked.MachineId + " 回路不全，本次未生成 BOQ；"
+            if (boqBlockedByCoverage && coverageUnverified)
+                ctx.Write("\n[" + command + "] 机台 " + picked.MachineId
+                    + " 整机回路校验未完成（" + coverage.StateLabel + "），本次未生成 BOQ；"
+                    + "请检查/刷新机台数据后重跑 " + command + " 或执行 "
+                    + CommandIds.Submit + "。");
+            else if (boqBlockedByCoverage)
+                ctx.Write("\n[" + command + "] 机台 " + picked.MachineId
+                    + " 回路不全，本次未生成 BOQ；"
                     + "全部回路画完后执行 " + CommandIds.Submit + " 生成清单。");
             else
             {
@@ -590,7 +640,35 @@ namespace UNCAD.Features.Fill
                     + " m + 盘内 " + TextFormatter.FormatNum(cableReserve.PanelReserveMillimeters)
                     + " mm + 设备 " + TextFormatter.FormatNum(cableReserve.DeviceReserveMillimeters)
                     + " mm = 总长 " + TextFormatter.FormatNum(cableReserve.TotalMeters) + " m。");
+            // #34：只有走到这里才是"CAD 已提交且 BOQ 已写入（或按规则跳过）"；
+            // 缺回路跳过属于 D-044 正常业务结果；读取失败/未知机台导致的跳过是
+            // 未校验失败（不得记成功）；强制输出记录来源，避免把未校验记成已通过。
+            CadBoqOutcome finalOutcome;
+            if (boqBlockedByCoverage && coverageUnverified)
+                finalOutcome = CadBoqOutcome.CadCommittedBoqUnverified;
+            else if (boqBlockedByCoverage)
+                finalOutcome = CadBoqOutcome.CadCommittedBoqSkipped;
+            else
+                finalOutcome = CadBoqOutcome.CadCommittedBoqWritten;
+            string forceNote = boqForcedByUser
+                ? "强制输出=BOQ 按用户确认强制生成（仅含已画回路，未通过整机校验）" : null;
+            string finalDetail = CrossResourceOutcomeText.Detail(finalOutcome,
+                coverage.LogDetail,
+                boqBlockedByCoverage
+                    ? null
+                    : BoqTargets(automaticExcelPath, picked.MachineId),
+                forceNote);
+            if (finalOutcome == CadBoqOutcome.CadCommittedBoqUnverified)
+                ctx.Operation?.Fail(finalDetail);
+            else
+                ctx.Operation?.Complete(finalDetail);
         }
+
+        /// <summary>BOQ 目标文件（仅拼路径、不建目录）：失败/成功操作记录点名受影响文件用。</summary>
+        private static IReadOnlyList<string> BoqTargets(string outputRoot, string machineId)
+            => string.IsNullOrWhiteSpace(outputRoot)
+                ? (IReadOnlyList<string>)Array.Empty<string>()
+                : BoqWorkbookWriter.ComposeTargetPaths(outputRoot, new[] { machineId });
 
         /// <summary>读 frameinfo_json 里已记录的设备内预留（无记录返回 null）。</summary>
         internal static double? ParseJsonReserve(FrameInfoJsonRecord previous)

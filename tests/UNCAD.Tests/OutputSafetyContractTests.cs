@@ -80,7 +80,8 @@ namespace UNCAD.Tests
 
             string guard = File.ReadAllText(Repo("src", "UNCAD", "Features", "Shared",
                 "CircuitCoverageGuard.cs"));
-            Assert.Contains("FillCoverageGate.EnsureCircuitCoverage(", guard);
+            Assert.Contains("FillCoverageGate.EvaluateCoverage(", guard);
+            Assert.Contains("FillCoverageGate.WriteSubmitBlocked(", guard);
             Assert.Contains("MachineWorkbookSource.TryGetSnapshot(", guard);
             Assert.Contains("FillWorkbookSnapshot.Load(source)", guard);
             // 只读快照，绝不刷新/下载源 Excel。
@@ -95,7 +96,7 @@ namespace UNCAD.Tests
             // 照常导出，选择窗可勾选强制导出；取消不出任何文件。U1S 仍是硬拦截。
             string dwg = File.ReadAllText(Repo("src", "UNCAD", "Features", "DwgExport",
                 "DwgExportFeature.cs"));
-            int coverage = dwg.IndexOf("CircuitCoverageGuard.Evaluate(",
+            int coverage = dwg.IndexOf("CircuitCoverageGuard.EvaluateCoverage(",
                 StringComparison.Ordinal);
             int export = dwg.IndexOf("DwgFrameExportService.Export(",
                 StringComparison.Ordinal);
@@ -173,8 +174,8 @@ namespace UNCAD.Tests
             string batch = File.ReadAllText(Repo("src", "UNCAD", "Features", "Fill",
                 "BatchFillUpdateCoordinator.cs"));
             // D-048：批量改用带明细的评估版（缺回路明细进强制选择窗）。
-            Assert.Contains("EvaluateCircuitCoverage(ctx, workbook, CommandIds.FillUpdate",
-                batch);
+            Assert.Contains("EvaluateAndReport(", batch);
+            Assert.Contains("ctx, workbook, CommandIds.FillUpdate", batch);
             Assert.Contains("boqPlans", batch);
             Assert.Contains("不生成该机 BOQ", batch);
             // 旧的"整批取消"路径不得回流。
@@ -217,6 +218,81 @@ namespace UNCAD.Tests
             Assert.Contains("已强制生成（回路不全，仅含已画回路）", batch);
             // 结果窗必须区分"已强制生成"与"跳过"。
             Assert.Contains("已强制生成（缺回路）", batch);
+        }
+
+        [Fact]
+        public void CoverageStates_AreExplicitAndUnverifiedNeverRecordedAsSuccess()
+        {
+            // #32：显式状态集齐、空期望不算通过、读取失败/未知机台默认阻止、
+            // 无快照/关闭设置按历史约定放行但标记"未校验"；命令行/操作记录区分。
+            string gate = File.ReadAllText(Repo("src", "UNCAD", "Features", "Shared",
+                "FillCoverageGate.cs"));
+            Assert.Contains("CircuitCoverageState.VerifiedPass", gate);
+            Assert.Contains("CircuitCoverageState.IncompleteCircuits", gate);
+            Assert.Contains("CircuitCoverageState.UnknownMachine", gate);
+            Assert.Contains("CircuitCoverageState.NoSnapshot", gate);
+            Assert.Contains("CircuitCoverageState.ReadFailure", gate);
+            Assert.Contains("CircuitCoverageState.SnapshotStale", gate);
+            Assert.Contains("CircuitCoverageState.DisabledBySetting", gate);
+            Assert.Contains("ConfigKeys.FillRequireAllCircuits", gate);
+            Assert.Contains("未校验", gate);
+            Assert.Contains("整机回路校验通过", gate);
+            // 空期望绝不算通过：UnknownMachine 分支不能回退成"完整"。
+            Assert.Contains("expected.Count == 0", gate);
+            Assert.Contains("CircuitCoverageResult.UnknownMachine(", gate);
+
+            string guard = File.ReadAllText(Repo("src", "UNCAD", "Features", "Shared",
+                "CircuitCoverageGuard.cs"));
+            Assert.Contains("CircuitCoverageState.NoSnapshot", guard);
+            Assert.Contains("CircuitCoverageReport.ReadFailure", guard);
+            Assert.Contains("LoadSource(", guard);
+            Assert.Contains("AllowsFormalSubmit", guard);
+            Assert.Contains("WriteSubmitBlocked(", guard);
+
+            // U1S：阻止/异常不得落成成功；成功带覆盖状态与提交边界。
+            string submit = File.ReadAllText(Repo("src", "UNCAD", "Features", "Submit",
+                "SubmitFeature.cs"));
+            Assert.Contains("CircuitCoverageReport coverage", submit);
+            Assert.Contains("out coverage", submit);
+            Assert.Contains("ctx.Operation?.Fail(coverage.LogDetail", submit);
+            Assert.Contains("ctx.Operation?.Complete(coverage.LogDetail", submit);
+            Assert.Contains("提交边界=", submit);
+
+            // U1F/U1U 单框：显式报告 + 跨资源结果映射；失败分支不得只 return。
+            string fill = File.ReadAllText(Repo("src", "UNCAD", "Features", "Fill",
+                "FillFeature.cs"));
+            Assert.Contains("FillCoverageGate.EvaluateAndReport(", fill);
+            Assert.Contains("coverage.AbortsBeforeWrite", fill);
+            Assert.Contains("CadBoqOutcome.CadCommittedBoqRestored", fill);
+            Assert.Contains("CadBoqOutcome.CadCommittedBoqUnsafe", fill);
+            Assert.Contains("CadBoqOutcome.CadCommittedBoqSkipped", fill);
+            Assert.Contains("CadBoqOutcome.CadCommittedBoqWritten", fill);
+            Assert.Contains("CadBoqOutcome.CadCommittedBoqUnverified", fill);
+            Assert.Contains("ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(", fill);
+            Assert.Contains("ctx.Operation?.Fail(finalDetail)", fill);
+            Assert.Contains("ctx.Operation?.Complete(finalDetail)", fill);
+
+            // 批量 U1U：未校验/读取失败与缺回路分开，结果窗备注可见。
+            string batch = File.ReadAllText(Repo("src", "UNCAD", "Features", "Fill",
+                "BatchFillUpdateCoordinator.cs"));
+            Assert.Contains("coverage.AbortsBeforeWrite", batch);
+            Assert.Contains("unverifiedSet", batch);
+            Assert.Contains("跳过（未校验）", batch);
+            Assert.Contains("CadBoqOutcome.CadCommittedBoqRestored", batch);
+            Assert.Contains("CadBoqOutcome.CadCommittedBoqUnsafe", batch);
+            Assert.Contains("CadBoqOutcome.CadCommittedBoqUnverified", batch);
+            Assert.Contains("ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(", batch);
+            Assert.Contains("ctx.Operation?.Fail(finalDetail)", batch);
+            Assert.Contains("ctx.Operation?.Complete(finalDetail)", batch);
+
+            // U1DWG：未校验/读取失败/未知机台进选择窗，失败/取消不再记成功。
+            string dwg = File.ReadAllText(Repo("src", "UNCAD", "Features", "DwgExport",
+                "DwgExportFeature.cs"));
+            Assert.Contains("coverage.AbortsBeforeWrite", dwg);
+            Assert.Contains("BuildDwgExportChoice(", dwg);
+            Assert.Contains("ctx.Operation?.Fail(coverage.LogDetail", dwg);
+            Assert.Contains("ctx.Operation?.Complete(coverage.LogDetail", dwg);
+            Assert.Contains("ctx.Operation?.Cancel(", dwg);
         }
 
         private static string Repo(params string[] parts)

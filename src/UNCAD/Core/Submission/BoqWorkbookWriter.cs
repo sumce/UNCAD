@@ -122,6 +122,18 @@ namespace UNCAD.Core.Submission
             return Path.Combine(machineFolder, fileName);
         }
 
+        /// <summary>
+        /// 只拼路径、不建目录的批量版本（#34 失败点名/批次保护共用的预期文件集）：
+        /// 机台 ID 去空白、按规范化键去重后逐个生成目标路径。
+        /// </summary>
+        public static IReadOnlyList<string> ComposeTargetPaths(string outputRoot,
+            IEnumerable<string> machineIds)
+            => (machineIds ?? Enumerable.Empty<string>())
+                .GroupBy(machineId => (machineId ?? "").Trim(),
+                    IdentityTextNormalizer.Comparer)
+                .Select(group => ComposeTargetPath(outputRoot, group.First()))
+                .ToList();
+
         public static void ValidateTargetForUpdate(string targetPath, string templatePath)
         {
             if (string.IsNullOrWhiteSpace(targetPath))

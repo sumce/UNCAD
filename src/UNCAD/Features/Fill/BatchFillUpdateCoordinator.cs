@@ -70,11 +70,13 @@ namespace UNCAD.Features.Fill
             {
                 ctx.Write("\n[U1U] 读取机台 SQLite 快照失败: " + ex.Message);
                 Log.Error("U1U batch read machine SQLite snapshot failed", ex);
+                ctx.Operation?.Fail("U1U 批量读取机台 SQLite 快照失败，图纸未修改", ex);
                 return;
             }
             if (workbook.MachineIds.Count == 0 || workbook.ListItems.Count == 0)
             {
                 ctx.Write("\n[U1U] 机台 Excel 或内嵌固定清单没有可用数据。");
+                ctx.Operation?.Fail("U1U 批量机台数据或内嵌固定清单为空，图纸未修改");
                 return;
             }
 
@@ -189,6 +191,8 @@ namespace UNCAD.Features.Fill
                 MessageBox.Show(Owner(), message, "U1U 批量预检",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 foreach (string error in errors) ctx.Write("\n[U1U] " + error);
+                ctx.Operation?.Fail("U1U 批量预检失败，图纸未修改："
+                    + string.Join("；", errors.Take(5)));
                 return;
             }
 
@@ -217,6 +221,7 @@ namespace UNCAD.Features.Fill
                 if (!reserveWindow.Confirmed)
                 {
                     ctx.Write("\n[U1U] 已取消批量更新，图纸未修改。");
+                    ctx.Operation?.Cancel("用户取消批量更新，图纸未修改");
                     return;
                 }
                 for (int i = 0; i < reserveMissing.Count; i++)
@@ -266,6 +271,7 @@ namespace UNCAD.Features.Fill
                         + "。批量更新已取消。请删除这些行，或在单图 U1U 中选择固定清单替代项后重试。",
                     "U1U 未匹配固定清单", MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
+                ctx.Operation?.Fail("批量更新已取消：存在未匹配固定清单的清单项目，图纸未修改");
                 return;
             }
 
@@ -310,17 +316,35 @@ namespace UNCAD.Features.Fill
             // D-048（2026-11-04）：缺回路机台先弹强制生成选择窗——默认全部不勾
             // 选 = 照旧跳过；用户勾选并确认的机台按已画回路强制生成 BOQ，
             // 结果窗备注列标注。勾选与否都不拦图纸更新。
-            List<CircuitCoverageResult> coverageFailed = FillCoverageGate
-                .EvaluateCircuitCoverage(ctx, workbook, CommandIds.FillUpdate,
-                    plans.Select(plan =>
-                        UNCAD.Core.Fill.CircuitSelection.Of(plan.Machine)));
+            // #32：显式状态——缺回路/未知机台/读取失败/快照竞态/关闭设置都区分；
+            // 未知机台与读取失败不进入 D-048 强制窗，默认跳过 BOQ 并写明未校验。
+            CircuitCoverageReport coverage = FillCoverageGate.EvaluateAndReport(
+                ctx, workbook, CommandIds.FillUpdate,
+                plans.Select(plan =>
+                    UNCAD.Core.Fill.CircuitSelection.Of(plan.Machine)));
+            if (coverage.AbortsBeforeWrite)
+            {
+                ctx.Write("\n[U1U] 整机回路校验因机台数据刷新中止，本次未修改任何图纸与 BOQ；"
+                    + "请重跑命令。");
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                    CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail));
+                return;
+            }
+            List<CircuitCoverageResult> coverageFailed = coverage.IncompleteMachines.ToList();
             var coverageSet = new HashSet<string>(
                 coverageFailed.Select(result => result.MachineId),
+                UNCAD.Core.Text.IdentityTextNormalizer.Comparer);
+            var unverifiedSet = new HashSet<string>(
+                coverage.Machines
+                    .Where(result => result.State == CircuitCoverageState.UnknownMachine
+                        || result.State == CircuitCoverageState.ReadFailure)
+                    .Select(result => result.MachineId),
                 UNCAD.Core.Text.IdentityTextNormalizer.Comparer);
             HashSet<string> forcedSet = FillCoverageGate.OfferForceBoq(
                 ctx, CommandIds.FillUpdate, coverageFailed);
             List<BatchFillUpdatePlan> boqPlans = plans.Where(plan => !coverageSet.Contains(
                 plan.Machine.MachineId)
+                && !unverifiedSet.Contains(plan.Machine.MachineId)
                 || forcedSet.Contains(plan.Machine.MachineId)).ToList();
             foreach (BatchFillUpdatePlan plan in plans)
             {
@@ -328,12 +352,22 @@ namespace UNCAD.Features.Fill
                     && forcedSet.Contains(plan.Machine.MachineId))
                     plan.Notes.Add("BOQ 已强制生成（回路不全，仅含已画回路）；"
                         + "补画后可执行 " + CommandIds.Submit + " 重出完整清单。");
+                else if (coverageSet.Contains(plan.Machine.MachineId))
+                    plan.Notes.Add("整机回路校验未通过（缺回路）：跳过该机 BOQ。");
+                else if (unverifiedSet.Contains(plan.Machine.MachineId))
+                    plan.Notes.Add("整机回路校验未完成（" + coverage.StateLabel
+                        + "）：跳过该机 BOQ；请检查/刷新机台数据后重跑。");
+                else if (coverage.State == CircuitCoverageState.DisabledBySetting)
+                    plan.Notes.Add("整机回路校验：未校验（已关闭整机回路校验）。");
+                else if (coverage.State == CircuitCoverageState.VerifiedPass)
+                    plan.Notes.Add("整机回路校验：已通过。");
             }
-            if (coverageFailed.Count > 0)
+            int unverifiedCount = unverifiedSet.Count;
+            if (coverageFailed.Count > 0 || unverifiedCount > 0)
             {
-                int skippedCount = coverageFailed.Count - forcedSet.Count;
-                ctx.Write("\n[U1U] 有 " + coverageFailed.Count
-                    + " 台机台回路不全：跳过 " + skippedCount + " 台 BOQ"
+                int skippedCount = coverageFailed.Count - forcedSet.Count + unverifiedCount;
+                ctx.Write("\n[U1U] 有 " + (coverageFailed.Count + unverifiedCount)
+                    + " 台机台未通过或未完成整机回路校验：跳过 " + skippedCount + " 台 BOQ"
                     + (forcedSet.Count > 0
                         ? "，强制生成 " + forcedSet.Count + " 台（仅含已画回路，"
                             + "见结果窗备注）" : "")
@@ -357,6 +391,9 @@ namespace UNCAD.Features.Fill
             {
                 ctx.Write("\n[U1U] BOQ 输出路径不可用，图纸未修改: "
                     + ex.Message);
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                    CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
+                    null, "原因=BOQ 输出路径不可用：" + ex.Message), ex);
                 return;
             }
 
@@ -381,6 +418,7 @@ namespace UNCAD.Features.Fill
                 if (!compareWindow.Confirmed)
                 {
                     ctx.Write("\n[U1U] 已取消批量更新，图纸未修改。");
+                    ctx.Operation?.Cancel("用户取消批量更新，图纸未修改");
                     return;
                 }
             }
@@ -421,7 +459,11 @@ namespace UNCAD.Features.Fill
             var confirmationWindow = new BatchFillConfirmationWindow(confirmationRows,
                 previewsByFrame, layerCorrectionText);
             UNCAD.UI.ModalWindowHost.Show(confirmationWindow);
-            if (!confirmationWindow.Confirmed) return;
+            if (!confirmationWindow.Confirmed)
+            {
+                ctx.Operation?.Cancel("用户取消批量更新，图纸未修改");
+                return;
+            }
 
             try
             {
@@ -432,6 +474,10 @@ namespace UNCAD.Features.Fill
             {
                 ctx.Write("\n[U1U] BOQ 文件在确认期间发生变化，图纸未修改: "
                     + ex.Message);
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                    CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
+                    BatchBoqTargets(automaticExcelPath, boqPlans),
+                    "原因=BOQ 文件在确认期间发生变化：" + ex.Message), ex);
                 return;
             }
 
@@ -631,10 +677,12 @@ namespace UNCAD.Features.Fill
             {
                 // 事务没有提交 → 全部图框自动回滚；BOQ 文件此时还没有 BeginWrite。
                 string rollbackStatus = "所有图框和 BOQ 修改均已回滚。";
+                string rollbackDetail = null;
                 try { outputBatch.Rollback(); }
                 catch (System.Exception rollbackError)
                 {
                     rollbackStatus = "所有图框修改均已回滚；BOQ 文件未开始写入。";
+                    rollbackDetail = "回滚异常=" + rollbackError.Message;
                     Log.Error("U1U batch rollback failed (CAD already rolled back)",
                         rollbackError);
                 }
@@ -643,6 +691,10 @@ namespace UNCAD.Features.Fill
                 MessageBox.Show(Owner(), "批量写入失败；" + rollbackStatus
                     + "\r\n\r\n" + ex.Message,
                     "U1U", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                // #34：CAD 回滚 + BOQ 未写不是成功，先落 FAILED。
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                    CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
+                    BatchBoqTargets(automaticExcelPath, boqPlans), rollbackDetail), ex);
                 return;
             }
             perfWrite = perfPhase.ElapsedMilliseconds;
@@ -684,20 +736,30 @@ namespace UNCAD.Features.Fill
             }
             catch (System.Exception ex)
             {
+                CadBoqOutcome outcome = CadBoqOutcome.CadCommittedBoqRestored;
                 string rollbackStatus = "本批 BOQ 文件已恢复为修改前的版本。";
+                string rollbackDetail = null;
                 try { outputBatch.Rollback(); }
                 catch (System.Exception rollbackError)
                 {
+                    outcome = CadBoqOutcome.CadCommittedBoqUnsafe;
                     rollbackStatus = "部分 BOQ 文件无法安全恢复，已保留当前文件。";
+                    rollbackDetail = "回滚异常=" + rollbackError.Message;
                     Log.Error("图纸已提交，但部分 BOQ 文件回滚不完整。", new AggregateException(
                         "图纸已提交，但部分 BOQ 文件回滚不完整。", ex, rollbackError));
                 }
                 Log.Error("U1U BOQ 输出失败（CAD 已提交）", ex);
                 ctx.Write("\n[U1U] 图纸已更新，但 BOQ 输出失败；" + rollbackStatus
-                    + " 请重跑 " + CommandIds.Submit + " 重新导出清单：" + ex.Message);
+                    + " 请重跑 " + CommandIds.Submit + " 重新导出清单：" + ex.Message
+                    + (rollbackDetail != null ? "；" + rollbackDetail : ""));
                 MessageBox.Show(Owner(), "图纸已更新，但 BOQ 输出失败；" + rollbackStatus
                     + "\r\n\r\n请重跑 " + CommandIds.Submit + " 重新导出清单。\r\n\r\n"
-                    + ex.Message, "U1U", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    + ex.Message + (rollbackDetail != null ? "\r\n\r\n" + rollbackDetail : ""),
+                    "U1U", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // #34：CAD 已提交但 BOQ 失败绝不记成功；受影响文件/保留备份/人工路径入操作记录。
+                ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(outcome,
+                    coverage.LogDetail, BatchBoqTargets(automaticExcelPath, boqPlans),
+                    rollbackDetail), ex);
                 return;
             }
             }
@@ -754,7 +816,18 @@ namespace UNCAD.Features.Fill
                         + CommandIds.Submit + " 生成清单。");
                     continue;
                 }
+                if (unverifiedSet.Contains(row.MachineId))
+                {
+                    row.BoqStatus = "跳过（未校验）";
+                    row.AddNote("整机回路校验未完成（" + coverage.StateLabel
+                        + "）：本次只更新图纸、不生成该机 BOQ；请检查/刷新机台数据后重跑 "
+                        + CommandIds.FillUpdate + " 或执行 " + CommandIds.Submit + "。");
+                    continue;
+                }
                 row.BoqStatus = "已生成";
+                row.AddNote(coverage.State == CircuitCoverageState.DisabledBySetting
+                    ? "整机回路校验：未校验（已关闭整机回路校验）。"
+                    : "整机回路校验：已通过。");
                 row.BoqPath = UNCAD.Core.Submission.BoqWorkbookWriter.ComposeTargetPath(
                     automaticExcelPath, row.MachineId);
             }
@@ -762,15 +835,45 @@ namespace UNCAD.Features.Fill
                 + resultRows.Count + " 台，表格 " + tableRows + " 行、块 " + frameBlocks
                 + " 个共更新 " + attributeValues + " 项属性"
                 + "；明细见结果窗。"
-                + (coverageFailed.Count > 0
-                    ? " 有 " + coverageFailed.Count + " 台回路不全（其中 "
+                + (coverageFailed.Count + unverifiedCount > 0
+                    ? " 有 " + (coverageFailed.Count + unverifiedCount)
+                        + " 台未通过或未完成整机回路校验（其中 "
                         + forcedSet.Count + " 台按确认强制生成了 BOQ）。" : ""));
+            // #34：只有走到这里才是"CAD 已提交且 BOQ 已写入（或按规则全部/部分跳过）"；
+            // 缺回路跳过是 D-044 正常业务结果；读取失败/未知机台导致的跳过是未校验
+            // 失败（不得记成功）；覆盖状态与提交边界随操作记录落盘。
+            CadBoqOutcome finalOutcome;
+            if (unverifiedCount > 0)
+                finalOutcome = CadBoqOutcome.CadCommittedBoqUnverified;
+            else if (boqPlans.Count == 0)
+                finalOutcome = CadBoqOutcome.CadCommittedBoqSkipped;
+            else
+                finalOutcome = CadBoqOutcome.CadCommittedBoqWritten;
+            int skippedBoq = coverageFailed.Count - forcedSet.Count + unverifiedCount;
+            string skipNote = skippedBoq > 0
+                ? "BOQ结果=已写入 " + boqPlans.Count + " 台，跳过 " + skippedBoq
+                    + " 台（缺回路/未校验，见结果窗）" : null;
+            string finalDetail = CrossResourceOutcomeText.Detail(finalOutcome,
+                coverage.LogDetail, BatchBoqTargets(automaticExcelPath, boqPlans), skipNote);
+            if (finalOutcome == CadBoqOutcome.CadCommittedBoqUnverified)
+                ctx.Operation?.Fail(finalDetail);
+            else
+                ctx.Operation?.Complete(finalDetail);
             var resultWindow = new BatchUpdateResultWindow(resultRows, plans.Count,
                 tableRows, frameBlocks, attributeValues,
                 automaticExcel?.AddedCount ?? 0, automaticExcel?.ReplacedCount ?? 0,
                 automaticExcelPath);
             UNCAD.UI.ModalWindowHost.Show(resultWindow);
         }
+
+        /// <summary>本批 BOQ 目标文件（仅拼路径）：失败/成功操作记录点名受影响文件用。</summary>
+        private static IReadOnlyList<string> BatchBoqTargets(string outputRoot,
+            IEnumerable<BatchFillUpdatePlan> plans)
+            => string.IsNullOrWhiteSpace(outputRoot)
+                ? (IReadOnlyList<string>)Array.Empty<string>()
+                : UNCAD.Core.Submission.BoqWorkbookWriter.ComposeTargetPaths(outputRoot,
+                    (plans ?? Enumerable.Empty<BatchFillUpdatePlan>())
+                        .Select(plan => plan.Machine.MachineId));
 
         /// <summary>批量写入时的界面刷新：事务内的改动必须先进图形队列再刷屏，
         /// 否则 UpdateScreen 看不到未提交的修改——大批量时表现为“屏幕死了、

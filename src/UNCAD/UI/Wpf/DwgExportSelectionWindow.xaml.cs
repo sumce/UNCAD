@@ -8,28 +8,47 @@ namespace UNCAD.UI
 {
     /// <summary>
     /// U1DWG 导出选择的一行机台（D-047，2026-11-04）：回路齐全默认勾选导出；
-    /// 缺回路默认不勾选，用户可勾选强制导出。Export 由 DataGrid 复选框双向
-    /// 绑定写回，窗口确认后由 Features 读取勾选结果。
+    /// 缺回路/未校验（未知机台、读取失败）默认不勾选，用户可勾选强制导出。
+    /// Export 由 DataGrid 复选框双向绑定写回，窗口确认后由 Features 读取勾选结果。
+    /// #32：<see cref="Complete"/> 只表示"已校验通过"；未校验状态写入
+    /// <see cref="StatusText"/> / <see cref="StatusReason"/>，不再伪装成"缺回路"。
     /// </summary>
     public sealed class DwgExportMachineChoice
     {
+        private string _statusText = "";
+
         public string MachineId { get; set; } = "";
-        /// <summary>整机回路校验是否通过（机台数据里所有回路都在本次选集中）。</summary>
+        /// <summary>整机回路校验是否已通过（机台数据里所有回路都在本次选集中）。</summary>
         public bool Complete { get; set; }
         /// <summary>本次选中的回路（去重后）数量。</summary>
         public int CircuitCount { get; set; }
         /// <summary>机台数据里有、本次没选中的回路名。</summary>
         public List<string> MissingNames { get; set; } = new List<string>();
+        /// <summary>未校验/读取失败等原因（不冒充缺失回路；显示在"缺失回路/原因"列）。</summary>
+        public string StatusReason { get; set; } = "";
         /// <summary>是否导出该机台（复选框）。</summary>
         public bool Export { get; set; }
 
-        public string StatusText => Complete ? "回路齐全" : "缺回路";
+        /// <summary>
+        /// 状态列。未显式设置时保持旧口径（齐全/缺回路）；#32 的未知机台、
+        /// 读取失败等写入"未校验（…）"。
+        /// </summary>
+        public string StatusText
+        {
+            get => _statusText.Length > 0
+                ? _statusText
+                : (Complete ? "回路齐全" : "缺回路");
+            set => _statusText = (value ?? "").Trim();
+        }
+
         public string CircuitCountText => CircuitCount + " 个";
         public string MissingText
         {
             get
             {
-                if (Complete || MissingNames.Count == 0) return "—";
+                if (Complete) return "—";
+                if (MissingNames.Count == 0)
+                    return StatusReason.Length > 0 ? StatusReason : "—";
                 const int shown = 6;
                 List<string> pick = MissingNames.Take(shown).ToList();
                 string text = string.Join("、", pick);
@@ -66,7 +85,7 @@ namespace UNCAD.UI
             UiShell.ApplyFluentTheme(this);
             MachineGrid.ItemsSource = _choices;
             HeaderText.Text = "有 " + _choices.Count(choice => !choice.Complete)
-                + " 台机台回路不全（共 " + _choices.Count + " 台）";
+                + " 台机台回路不全或未校验（共 " + _choices.Count + " 台）";
         }
 
         /// <summary>勾选导出的机台 ID（树的权威输出：确认校验也用它）。</summary>
