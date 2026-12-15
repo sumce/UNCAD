@@ -138,6 +138,8 @@ namespace UNCAD.Infra
         public const string XLayoutSpacing = "UNC_XLAYOUT_SPACING";
         public const string XLayoutLabelTextHeight = "UNC_XLAYOUT_LABEL_HEIGHT";
         public const string XLayoutLabelDistance = "UNC_XLAYOUT_LABEL_DISTANCE";
+        // XL-012：标签右边缘与图框左边界的最小水平净距（0 合法）。
+        public const string XLayoutLabelGap = "UNC_XLAYOUT_LABEL_GAP";
         public const string XLayoutWarningMarker = "UNC_XLAYOUT_WARNING_MARKER";
         // 3.7.0（D-058）：线路识别的断口容差（图形单位）。U1U 的 3D 预览和连通性
         // 报告里，两端都带毫米标、端点相距不超过该值的线段接成一条路线；

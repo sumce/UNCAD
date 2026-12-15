@@ -129,6 +129,13 @@
                                       SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
                                       Minimum="0" Maximum="100000000" />
                     </controls:SettingRow>
+                    <controls:SettingRow Title="标签净距"
+                                         Description="标签右边缘与图框左边界的最小水平净距；空间不足时标签自动左移，0=不留净距"
+                                         Keywords="XLAYOUT 标签 净距 间隙">
+                        <ui:NumberBox x:Name="XLayoutLabelGap" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="0" Maximum="10000000" />
+                    </controls:SettingRow>
                     <controls:SettingRow Title="重复/待确认图框画黄色提示框"
                                          Description="关闭后仅对机台标签上色，不在图框外围绘制黄色提示框"
                                          Keywords="XLAYOUT 黄色 提示框 重复" ShowDivider="False">

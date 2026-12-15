@@ -550,6 +550,8 @@ namespace UNCAD.UI
                 ConfigKeys.XLayoutLabelTextHeight, XLayoutRuntimeOptions.DefaultLabelTextHeight));
             SetNumber(FramePage.XLayoutLabelDistance, Settings.GetNonNegativeDouble(
                 ConfigKeys.XLayoutLabelDistance, XLayoutRuntimeOptions.DefaultLabelLeftDistance));
+            SetNumber(FramePage.XLayoutLabelGap, Settings.GetNonNegativeDouble(
+                ConfigKeys.XLayoutLabelGap, XLayoutRuntimeOptions.DefaultLabelClearanceGap));
             FramePage.XLayoutWarningMarker.IsChecked = Settings.GetBool(
                 ConfigKeys.XLayoutWarningMarker, XLayoutRuntimeOptions.DefaultWarningMarker);
             // D-058：线路识别断口容差（0 = 只用严格容差）。
@@ -733,6 +735,7 @@ namespace UNCAD.UI
                 NumberText(FramePage.XLayoutLabelTextHeight));
             Settings.Set(ConfigKeys.XLayoutLabelDistance,
                 NumberText(FramePage.XLayoutLabelDistance));
+            Settings.Set(ConfigKeys.XLayoutLabelGap, NumberText(FramePage.XLayoutLabelGap));
             Settings.SetBool(ConfigKeys.XLayoutWarningMarker,
                 IsOn(FramePage.XLayoutWarningMarker));
             Settings.Set(ConfigKeys.RouteGapTolerance, NumberText(FramePage.RouteGapTolerance));
