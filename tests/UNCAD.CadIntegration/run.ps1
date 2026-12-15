@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$AutoCADDir = 'D:\Program Files\Autodesk\AutoCAD 2022',
     [string]$InputDrawing,
     [string]$Command = 'UNCAD_COLOR_SELFTEST'
@@ -11,7 +11,11 @@ if ([string]::IsNullOrWhiteSpace($InputDrawing)) {
     # 它必须在出厂图框模板上跑。默认的 UNCAD.dwg 是真实客户图纸，里面也可能有
     # 13×6 的表，于是会走出误导性的"生成行高不对"报错（见 RELEASE-2.6.4）。
     # 注意：PowerShell 5.1 不支持 "$x = if (...) {...} else {...}" 表达式写法。
-    if ($Command -eq 'UNCAD_TABLE_FILL_SELFTEST') {
+    # 图框迁移/夹具自检（#38）自带合成旧图框与表格，只需要模板图纸作底图，
+    # 不依赖客户图纸 UNCAD.dwg。
+    if ($Command -eq 'UNCAD_TABLE_FILL_SELFTEST' -or
+        $Command -eq 'UNCAD_XFRAME_SELFTEST' -or
+        $Command -eq 'UNCAD_XFRAME_FIXTURE_SAVE') {
         $InputDrawing = Join-Path $repoRoot 'src\UNCAD\bin\Release\net48\Resources\XFrameTemplate.dwg'
     } else {
         $InputDrawing = Join-Path $repoRoot 'UNCAD.dwg'
