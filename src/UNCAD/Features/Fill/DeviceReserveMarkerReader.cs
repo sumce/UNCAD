@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
-using Autodesk.AutoCAD.EditorInput;
 using UNCAD.Cad;
 using UNCAD.Core.Fill;
 using UNCAD.Infra;

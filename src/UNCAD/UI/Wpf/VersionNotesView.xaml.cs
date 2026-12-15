@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Windows;
 using System.Windows.Controls;
 using UNCAD.Infra;
 
@@ -14,7 +13,6 @@ namespace UNCAD.UI
     /// </summary>
     public sealed partial class VersionNotesView : UserControl
     {
-        private IReadOnlyList<VersionChangeLogEntry> _entries;
 
         public VersionNotesView()
         {
@@ -31,7 +29,6 @@ namespace UNCAD.UI
         {
             if (entries == null || entries.Count == 0)
                 throw new ArgumentException("更新日志内容为空。", nameof(entries));
-            _entries = entries;
             VersionList.ItemsSource = entries;
             VersionList.SelectedIndex = 0;
             ShowVersion(entries[0]);

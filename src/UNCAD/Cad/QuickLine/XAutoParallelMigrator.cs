@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
-using UNCAD.Cad.Frame;
 using UNCAD.Core.Dwg;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Geometry;

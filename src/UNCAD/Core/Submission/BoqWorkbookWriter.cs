@@ -524,10 +524,6 @@ namespace UNCAD.Core.Submission
             return result;
         }
 
-        private static int GetOrCreateDeviceColumn(ISheet sheet,
-            Dictionary<string, int> deviceColumns, string deviceName)
-            => GetOrCreateDeviceColumn(sheet, deviceColumns, deviceName, "");
-
         /// <summary>
         /// legacyName（可空）：列名带上游后缀时传回路名——旧版把同名回路并进了
         /// 以回路名命名的列（数量相加）。第一条带上游的回路接管那一列：改列名，

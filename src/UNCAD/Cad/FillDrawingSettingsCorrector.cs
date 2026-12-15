@@ -5,8 +5,6 @@ using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using UNCAD.Cad.QuickLine;
 using UNCAD.Core.Dwg;
-using UNCAD.Core.Geometry;
-using UNCAD.Core.QuickLine;
 using UNCAD.Infra;
 
 namespace UNCAD.Cad

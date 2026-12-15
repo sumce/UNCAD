@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections;
 using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Text;

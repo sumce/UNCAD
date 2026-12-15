@@ -46,7 +46,6 @@ namespace UNCAD.Features.PdfExport
         private bool ShowPlotStyles { get; set; }
         private string StyleSheet { get; set; } = "";
         private Point2d Origin { get; set; }
-        private Point2d PaperSize { get; set; }
         private bool PrintLineweights { get; set; }
         private bool ScaleLineweights { get; set; }
         private bool DrawViewportsFirst { get; set; }
@@ -77,7 +76,6 @@ namespace UNCAD.Features.PdfExport
             snapshot.ShowPlotStyles = settings.ShowPlotStyles;
             snapshot.StyleSheet = settings.CurrentStyleSheet ?? "";
             snapshot.Origin = settings.PlotOrigin;
-            snapshot.PaperSize = settings.PlotPaperSize;
             snapshot.PrintLineweights = settings.PrintLineweights;
             snapshot.ScaleLineweights = settings.ScaleLineweights;
             snapshot.DrawViewportsFirst = settings.DrawViewportsFirst;

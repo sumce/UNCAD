@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
-using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
@@ -17,7 +16,6 @@ using UNCAD.Cad.Frame;
 using UNCAD.Core.Text;
 using UNCAD.Infra;
 using UNCAD.UI;
-using AcApplication = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace UNCAD.Features.Unl
 {
@@ -48,103 +46,6 @@ namespace UNCAD.Features.Unl
             // U1L3D 已于 3.3.8 摘除：无状态 Run() 入口不复存在，此重写只为
             // 满足抽象基类（不可达）。
             ctx.Write("\n[U13D] 请使用 U13D 框选图框批量预览。");
-        }
-
-        /// <summary>
-        /// 由**已解析的图框**构建等轴测 envelope。
-        ///
-        /// U13D 的本地预览与 U1F/U1U 的**自动上传**共用这一份逻辑，避免出现
-        /// "网页里看到的 3D 与客户端看到的不是同一份"。失败返回 null 并给出中文原因
-        /// （图框内没有带毫米标注的 U1L 线段属正常情况，不是错误）。
-        /// </summary>
-        private static Dictionary<string, object> BuildRegionEnvelope(CadContext ctx,
-            FrameRegionGroup region, out string issue)
-            => BuildRegionEnvelope(ctx, region,
-                QuickLineCadService.Scan(ctx, new QuickLineScanOptions
-                {
-                    IncludeUnlabelled = true
-                }), out issue);
-
-        /// <summary>
-        /// 用**已扫描的 U1L 线段**构建 envelope。
-        ///
-        /// 批量 U1F/U1U 每次上传都要为每个图框调一次场景构建；QuickLineCadService.Scan
-        /// 不带图框过滤、扫的是整个空间，逐框调用就是 O(N²)（现场 236 个图框 → 每帧
-        /// 5~7 秒、整批 20 分钟）。批量侧改为整批只扫一次，再按图框过滤。
-        /// </summary>
-        private static Dictionary<string, object> BuildRegionEnvelope(CadContext ctx,
-            FrameRegionGroup region, IReadOnlyList<QuickLineCadSegment> scanned,
-            out string issue)
-            => BuildRegionEnvelope(ctx, region, scanned, null, out issue);
-
-        /// <summary>
-        /// 同上的重载：<paramref name="knownMachine"/> 非空时直接复用调用方已解析好的
-        /// 机台行，避免每个图框都去查一次 SQLite 快照（批量 U1F/U1U 的每帧固定开销）。
-        /// </summary>
-        private static Dictionary<string, object> BuildRegionEnvelope(CadContext ctx,
-            FrameRegionGroup region, IReadOnlyList<QuickLineCadSegment> scanned,
-            MachineRow knownMachine, out string issue)
-        {
-            issue = "";
-            if (ctx == null || region == null)
-            {
-                issue = "缺少图框上下文。";
-                return null;
-            }
-
-            ExistingFillIdentity identity;
-            Point2d? downstreamAnchor;
-            Point2d? upstreamAnchor;
-            using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
-            {
-                var definitions = new CadBlockDefinitionReader(transaction);
-                identity = FrameIdentityReader.ReadIdentity(transaction, region,
-                    definitions);
-                FillSelection selection = FillSelectionCollector.Split(transaction,
-                    region.EntityIds.ToArray(), true, definitions);
-                downstreamAnchor = ReadAnchorPoint(transaction,
-                    selection.DeviceBlockIds, selection.DownstreamAxisBlockIds);
-                upstreamAnchor = ReadAnchorPoint(transaction,
-                    selection.UpstreamInfoBlockIds, selection.UpstreamAxisBlockIds);
-                transaction.Commit();
-            }
-
-            HashSet<ObjectId> frameEntityIds = new HashSet<ObjectId>(region.EntityIds);
-            List<QuickLineCadSegment> labelled = (scanned
-                    ?? (IReadOnlyList<QuickLineCadSegment>)Array.Empty<QuickLineCadSegment>())
-                .Where(item => frameEntityIds.Contains(item.LineId))
-                .Where(item => item.HasMillimetreLabel)
-                .ToList();
-            if (labelled.Count == 0)
-            {
-                issue = "当前图框内没有带毫米标注的 U1L 线段。";
-                return null;
-            }
-
-            QuickLineGraph routeGraph = BuildRouteGraph(labelled);
-            QuickLineIsometricScene scene;
-            try
-            {
-                scene = BuildScene(labelled, routeGraph);
-            }
-            catch (System.Exception ex)
-            {
-                // 3.3.4（审计 Q6）：方向全不可分类时 BuildAll 抛 ArgumentException
-                // ——批量链逐帧有同款保护（转诊断），单框链此前裸抛成原生
-                // "错误:"。对齐口径：转成礼貌退出文案。
-                issue = "场景构建失败（" + ex.Message + "）。";
-                return null;
-            }
-            var anchorDiagnostics = new List<string>();
-            IReadOnlyDictionary<string, QuickLineSpatialPoint> routeAnchors =
-                ResolveRouteAnchorPositions(labelled, scene, routeGraph, downstreamAnchor,
-                    upstreamAnchor, anchorDiagnostics);
-            List<string> diagnostics = new List<string>();
-            MachineRow machine = knownMachine ?? ReadMachine(identity, out diagnostics);
-            diagnostics.AddRange(anchorDiagnostics);
-            QuickLineAxisGrid axes = QuickLineAxisGridPlanner.Plan(
-                machine?.UpstreamAxis, machine?.DownstreamAxis);
-            return BuildEnvelope(scene, axes, identity, machine, diagnostics, routeAnchors);
         }
 
         protected override void Execute(CadContext ctx, object state)
@@ -385,67 +286,6 @@ namespace UNCAD.Features.Unl
                 }
             }
             return result;
-        }
-
-        private static Dictionary<string, string> BuildSceneRouteGroupIds(
-            QuickLineIsometricScene scene)
-        {
-            var result = new Dictionary<string, string>(
-                StringComparer.OrdinalIgnoreCase);
-            if (scene == null) return result;
-            var byNode = new Dictionary<string, List<string>>(
-                StringComparer.OrdinalIgnoreCase);
-            foreach (QuickLineIsometricSegment segment in scene.Segments)
-            {
-                AddSceneSegment(byNode, segment.StartNodeId, segment.Id);
-                AddSceneSegment(byNode, segment.EndNodeId, segment.Id);
-            }
-
-            // 场景线段按 id 建一次索引：原实现对每个出队线段都做一次
-            // scene.Segments.First(...)，一条长路线是 O(线段²)。
-            var segmentById = new Dictionary<string, QuickLineIsometricSegment>(
-                StringComparer.OrdinalIgnoreCase);
-            foreach (QuickLineIsometricSegment segment in scene.Segments)
-                if (!segmentById.ContainsKey(segment.Id)) segmentById[segment.Id] = segment;
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            int routeNumber = 0;
-            foreach (QuickLineIsometricSegment segment in scene.Segments)
-            {
-                if (!visited.Add(segment.Id)) continue;
-                string group = "R" + (++routeNumber).ToString();
-                var queue = new Queue<string>();
-                queue.Enqueue(segment.Id);
-                while (queue.Count > 0)
-                {
-                    string current = queue.Dequeue();
-                    result[current] = group;
-                    if (!segmentById.TryGetValue(current,
-                            out QuickLineIsometricSegment currentSegment)) continue;
-                    foreach (string nodeId in new[]
-                    {
-                        currentSegment.StartNodeId, currentSegment.EndNodeId
-                    })
-                    {
-                        if (!byNode.TryGetValue(nodeId,
-                                out List<string> neighbours)) continue;
-                        foreach (string neighbour in neighbours)
-                            if (visited.Add(neighbour)) queue.Enqueue(neighbour);
-                    }
-                }
-            }
-            return result;
-        }
-
-        private static void AddSceneSegment(
-            IDictionary<string, List<string>> byNode,
-            string nodeId, string segmentId)
-        {
-            if (!byNode.TryGetValue(nodeId, out List<string> values))
-            {
-                values = new List<string>();
-                byNode[nodeId] = values;
-            }
-            values.Add(segmentId);
         }
 
         private static MachineRow ReadMachine(ExistingFillIdentity identity,
@@ -822,94 +662,6 @@ namespace UNCAD.Features.Unl
             public double GeometryLengthMm { get; set; }
             public double LengthMm => LabelLengthMm > 0
                 ? LabelLengthMm : GeometryLengthMm;
-        }
-
-        private static Dictionary<string, object> BuildEnvelope(
-            QuickLineIsometricScene scene, QuickLineAxisGrid axes,
-            ExistingFillIdentity identity, MachineRow machine,
-            IEnumerable<string> diagnostics,
-            IReadOnlyDictionary<string, QuickLineSpatialPoint> routeAnchors = null)
-        {
-            var sceneDiagnostics = scene.Diagnostics.ToList();
-            sceneDiagnostics.AddRange(axes.Diagnostics);
-
-            var nodes = scene.Nodes.Select(item => (object)new Dictionary<string, object>
-            {
-                ["id"] = item.Id,
-                ["position"] = new Dictionary<string, object>
-                {
-                    ["x"] = item.Position.X,
-                    ["y"] = item.Position.Y,
-                    ["z"] = item.Position.Z
-                }
-            }).ToArray();
-            Dictionary<string, string> routeGroups =
-                BuildSceneRouteGroupIds(scene);
-            var segments = scene.Segments.Select(item => (object)new Dictionary<string, object>
-            {
-                ["id"] = item.Id,
-                ["circuitName"] = machine?.CircuitName
-                    ?? identity?.DeviceName ?? string.Empty,
-                ["startNodeId"] = item.StartNodeId,
-                ["endNodeId"] = item.EndNodeId,
-                ["routeGroupId"] = routeGroups.TryGetValue(item.Id,
-                    out string routeGroup) ? routeGroup : "R0",
-                ["axis"] = item.Axis.ToString(),
-                ["distanceMm"] = item.DistanceMillimetres,
-                ["displayDistanceMm"] = item.DisplayDistanceMillimetres
-            }).ToArray();
-            var sceneValue = new Dictionary<string, object>
-            {
-                ["rootNodeId"] = scene.RootNodeId,
-                ["projectionMode"] = scene.ProjectionMode.ToString(),
-                ["nodes"] = nodes,
-                ["segments"] = segments,
-                ["directionMarkers"] = BuildDirectionMarkers(
-                    "single",
-                    identity?.MachineId ?? string.Empty,
-                    machine?.CircuitName ?? identity?.DeviceName ?? string.Empty,
-                    axes,
-                    0.0,
-                    0.0,
-                    routeAnchors).ToArray(),
-                ["diagnostics"] = sceneDiagnostics
-            };
-            var axisValue = new Dictionary<string, object>
-            {
-                ["upstreamAxis"] = axes.UpstreamAxis,
-                ["downstreamAxis"] = axes.DownstreamAxis,
-                ["spacingMillimetres"] = axes.SpacingMillimetres,
-                ["numericMarks"] = axes.NumericMarks.Select(item => (object)
-                    new Dictionary<string, object>
-                    {
-                        ["label"] = item.Label,
-                        ["offsetMillimetres"] = item.OffsetMillimetres
-                    }).ToArray(),
-                ["alphabeticMarks"] = axes.AlphabeticMarks.Select(item => (object)
-                    new Dictionary<string, object>
-                    {
-                        ["label"] = item.Label,
-                        ["offsetMillimetres"] = item.OffsetMillimetres
-                    }).ToArray(),
-                ["diagnostics"] = axes.Diagnostics
-            };
-            var metadata = new Dictionary<string, object>
-            {
-                ["machineId"] = identity.MachineId,
-                ["deviceName"] = machine?.CircuitName
-                    ?? identity?.DeviceName ?? string.Empty,
-                ["deviceFloor"] = machine?.DeviceFloor ?? "",
-                ["panelFloor"] = machine?.PanelFloor ?? ""
-            };
-            return new Dictionary<string, object>
-            {
-                ["type"] = "initialize",
-                ["schemaVersion"] = 1,
-                ["scene"] = sceneValue,
-                ["axisGrid"] = axisValue,
-                ["metadata"] = metadata,
-                ["diagnostics"] = (diagnostics ?? Enumerable.Empty<string>()).ToArray()
-            };
         }
 
         private static IReadOnlyList<object> BuildDirectionMarkers(

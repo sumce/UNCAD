@@ -9,7 +9,6 @@ using UNCAD.Cad.QuickLine;
 using UNCAD.Core.Contracts;
 using UNCAD.Core.QuickLine;
 using UNCAD.Infra;
-using AcApplication = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace UNCAD.Features.Unl
 {
