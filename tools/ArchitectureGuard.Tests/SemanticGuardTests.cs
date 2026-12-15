@@ -14,7 +14,11 @@ public class SemanticGuardTests
         var trees = sources.Select(s => CSharpSyntaxTree.ParseText(s.Source,
             path: "/repo/src/UNCAD/" + s.Path));
         var compilation = CSharpCompilation.Create("UNCAD", trees,
-            new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) },
+            new[]
+            {
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                StubReference()
+            },
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         var diagnostics = await compilation.WithAnalyzers(
@@ -22,6 +26,30 @@ public class SemanticGuardTests
         Assert.Contains(diagnostics, d => d.Id == "UA000");
         Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("AD"));
         return diagnostics.ToArray();
+    }
+
+    // Metadata-only external assemblies let the symbol-based rules see real
+    // Autodesk/NPOI namespaces without adding reference assemblies to the tests.
+    private static MetadataReference StubReference()
+    {
+        var tree = CSharpSyntaxTree.ParseText("""
+            namespace Autodesk.AutoCAD.ApplicationServices
+            {
+                public class Application { }
+            }
+            namespace NPOI.SS.UserModel
+            {
+                public class Workbook { }
+            }
+            """);
+        var compilation = CSharpCompilation.Create("ExternalStubs",
+            new[] { tree },
+            new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) },
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics));
+        return MetadataReference.CreateFromImage(stream.ToArray());
     }
 
     [Theory]
@@ -70,6 +98,46 @@ public class SemanticGuardTests
             ("Features/B/Extensions.cs", "namespace Example { static class Extensions { public static int Foreign(this int x) => x; } }"));
         Assert.Contains(diagnostics, d => d.Id == "UA001" &&
             d.GetMessage().Contains("Features.A -> Features.B: Example.Extensions"));
+    }
+
+    [Fact]
+    public async Task UiAutoCadIsFlaggedExceptInRibbonBuilder()
+    {
+        var diagnostics = await Analyze(
+            ("UI/RibbonBuilder.cs", "class RibbonBuilder { Autodesk.AutoCAD.ApplicationServices.Application app; }"),
+            ("UI/Other.cs", "class Other { Autodesk.AutoCAD.ApplicationServices.Application app; }"));
+        Assert.DoesNotContain(diagnostics, d => d.Id == "UA001" &&
+            d.Location.GetLineSpan().Path.EndsWith("UI/RibbonBuilder.cs"));
+        Assert.Contains(diagnostics, d => d.Id == "UA001" &&
+            d.GetMessage().Contains("UI -> Autodesk") &&
+            d.GetMessage().Contains("[ui-no-autocad]") &&
+            d.Location.GetLineSpan().Path.EndsWith("UI/Other.cs"));
+    }
+
+    [Fact]
+    public async Task NpoiIsConfinedToCore()
+    {
+        var diagnostics = await Analyze(
+            ("Core/Excel.cs", "class Excel { NPOI.SS.UserModel.Workbook workbook; }"),
+            ("Cad/Adapter.cs", "class Adapter { NPOI.SS.UserModel.Workbook workbook; }"),
+            ("Features/Fill/Writer.cs", "class Writer { NPOI.SS.UserModel.Workbook workbook; }"));
+        Assert.DoesNotContain(diagnostics, d => d.Id == "UA001" &&
+            d.Location.GetLineSpan().Path.EndsWith("Core/Excel.cs"));
+        Assert.Contains(diagnostics, d => d.Id == "UA001" &&
+            d.GetMessage().Contains("Cad -> NPOI") &&
+            d.GetMessage().Contains("[excel-in-core]"));
+        Assert.Contains(diagnostics, d => d.Id == "UA001" &&
+            d.GetMessage().Contains("Features.Fill -> NPOI") &&
+            d.GetMessage().Contains("[excel-in-core]"));
+    }
+
+    [Fact]
+    public async Task NestedNamespacesWithinOneFeatureAreLegal()
+    {
+        var diagnostics = await Analyze(
+            ("Features/A/Deep/Consumer.cs", "namespace UNCAD.Features.A.Deep { class Consumer { UNCAD.Features.A.Helper helper; } }"),
+            ("Features/A/Helper.cs", "namespace UNCAD.Features.A { class Helper {} }"));
+        Assert.DoesNotContain(diagnostics, d => d.Id == "UA001");
     }
 
     [Fact]
@@ -123,6 +191,9 @@ public class SemanticGuardTests
         current.Violations.Add(old with { Line = 25 });
         current.Violations.Add(old with { Line = 30, Message = "Core -> UI: View [core-isolation]" });
         Assert.Equal(new[] { 25, 30 }, current.AdditionsOver(baseline).Select(f => f.Line));
+        current.Violations.Add(old with { Path = "src/UNCAD/Core/New.cs", Line = 1 });
+        Assert.Contains(current.AdditionsOver(baseline),
+            finding => finding.Path == "src/UNCAD/Core/New.cs");
     }
 
     [Fact]

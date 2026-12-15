@@ -28,6 +28,33 @@
   必须有可替换的接缝。
 - `Cad` 不允许 `using UNCAD.Core.Excel`；需要写表时拆成“Core 规划 + Cad 落笔”。
 
+## 语义依赖守卫与存量债务（#19）
+
+层与跨 Feature 依赖的可执行判定由 Roslyn 语义守卫负责（`tools/ArchitectureGuard`，
+工作流 `architecture-semantic` 的 job `semantic-guard`）：按真实符号、基类、参数、
+字段、调用点识别依赖，PR 与 base SHA 比较出现次数，新增违规失败。`LayerGuardTests`
+与 `scripts/check-architecture.ps1` 里的 using 文本规则是迁移期重复门禁；规则归属、
+覆盖差异与退役条件见 `tools/ArchitectureGuard/README.md`，这里只记当前债务。
+
+2026-12-15 在 `01f68dd` 的实测（72 条 UA001 / 110 条 UA002 边 / 无模块环）：
+
+| 规则 | 条数 | 位置 | 性质 |
+|---|---:|---|---|
+| `cross-feature` | 70 | `Features.Fill -> Features.Submit` 58（`FillFeature` 32、`BatchFillUpdateCoordinator` 26）；`Features.Conduit -> Features.Fill` 12（`ConduitFeature`） | 已知结构债（即 `LayerGuardTests.CrossFeatureWhitelist` 的三对文件/模块），非本轮引入 |
+| `ui-no-autocad` | 2 | `UI/Wpf/ModalWindowHost.cs` `Show(Window)`（全限定 `Autodesk.AutoCAD.ApplicationServices.Application.ShowModalWindow`） | 语义守卫新暴露的真实债务；旧 using 文本检查漏报；未列为豁免 |
+
+合法/例外：`UI/RibbonBuilder.cs` 的 Autodesk 用法是唯一 `ui-no-autocad` 豁免；
+`UI→Core`、`Cad→Core`、`UI→Infra`、`Features.*→UI` 等合法依赖不报违规。
+`Cad→Infra` 只有 UA002 边、未启用规则：符号清单含 `Log`/`OperationLog` 与
+`Settings`/`ConfigKeys`（`Cad/QuickLine/QuickLineCadService.cs`、`Cad/StyleManager.cs`），
+不能直接按“仅日志”放行，仍为存量债。
+
+剩余债务与收口：① 70 条 cross-feature 与 ② 2 条 `ModalWindowHost` 由对应模块按计划
+消除，或由维护者明确决定是否把 `ModalWindowHost` 纳入例外；③ 在 `semantic-guard`
+成为必需检查（#35）并绿一轮后，删除 `LayerGuardTests` 与文本报告里重复的依赖规则，
+只保留 `FrameBlockNames_AreFrozenForLegacyDrawings` 与 D-063 体积提示。不得以行数、
+机械拆文件或全量迁移项目替代真实解耦（D-063）。
+
 ## 模块
 
 | 模块 | 命令 | 入口 | 主要共享能力 |
