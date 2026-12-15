@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
+using UNCAD.Core.Dwg;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Geometry;
 
@@ -14,6 +16,8 @@ namespace UNCAD.Cad
         public ObjectId FrameId { get; set; }
         public string Handle { get; set; } = "";
         public FrameRectangle Boundary { get; set; }
+        /// <summary>图框当前 WCS 标高（块插入点 Z）；XLAYOUT 绝对目标 Z 位移的源值。</summary>
+        public double Elevation { get; set; }
         public List<ObjectId> EntityIds { get; } = new List<ObjectId>();
     }
 
@@ -25,6 +29,18 @@ namespace UNCAD.Cad
         public List<string> Errors { get; } = new List<string>();
         public Dictionary<string, string> RejectedFrames { get; }
             = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>
+        /// 全空间归属索引里未参与排版的静止图框（未选中图框；XLAYOUT 安全采集
+        /// 路径填充）。它们也是归属边界：其内实体不进入移动集，并用于目标
+        /// 位置碰撞预检。
+        /// </summary>
+        public List<FrameRegionGroup> StationaryFrames { get; }
+            = new List<FrameRegionGroup>();
+        /// <summary>跨框/歧义实体与不可用静止图框的归属诊断（XLAYOUT 安全采集）。</summary>
+        public List<XLayoutOwnershipIssue> OwnershipIssues { get; }
+            = new List<XLayoutOwnershipIssue>();
+        /// <summary>当前空间内受支持图框总数（参与 + 静止）。</summary>
+        public int TotalFrameCount => Groups.Count + StationaryFrames.Count;
 
         /// <summary>Keeps failed frame provenance without changing the batch error gate.</summary>
         internal void RejectFrame(string handle, string description)
@@ -290,6 +306,44 @@ namespace UNCAD.Cad
         public static FrameRegionCollection CollectForLayout(CadContext ctx, ObjectId[] selectedIds)
             => CollectCore(ctx, selectedIds, true, true);
 
+        /// <summary>
+        /// XL-001/XL-003：XLAYOUT 专用的安全采集。与 <see cref="CollectForLayout"/>
+        /// 的区别只在归属口径：全空间（参与 + 未参与）图框一起做归属索引，未选
+        /// 图框及其内容绝不进入移动集；跨框/歧义实体不移动并产出句柄/类型诊断；
+        /// 托管辅助实体（行标签/黄框）不当作普通图元收集。U1F/U1U/U1DWG/XAuto/
+        /// U13D/Xmerge 继续走原 <see cref="CollectForLayout"/>，语义不变。
+        /// </summary>
+        public static FrameRegionCollection CollectForLayoutSafe(CadContext ctx, ObjectId[] selectedIds)
+        {
+            if (ctx == null) return new FrameRegionCollection();
+            return CollectCore(ctx.Db, ctx.Db.CurrentSpaceId, selectedIds,
+                true, true, safeLayoutOwnership: true,
+                managedHelperIds: CollectManagedHelperIds(ctx));
+        }
+
+        private static HashSet<ObjectId> CollectManagedHelperIds(CadContext ctx)
+        {
+            var ids = new HashSet<ObjectId>();
+            try
+            {
+                var filter = new SelectionFilter(new[]
+                {
+                    new TypedValue((int)DxfCode.ExtendedDataRegAppName,
+                        XLayoutManagedEntity.ApplicationName)
+                });
+                PromptSelectionResult matches = ctx.Ed.SelectAll(filter);
+                if (matches.Status != PromptStatus.OK || matches.Value == null) return ids;
+                foreach (SelectedObject selected in matches.Value)
+                    if (selected != null && !selected.ObjectId.IsNull)
+                        ids.Add(selected.ObjectId);
+            }
+            catch
+            {
+                // 过滤器不可用时退化为按实体类型（LINE/DBText）逐个读 XData。
+            }
+            return ids;
+        }
+
         /// <summary>Runs XLAYOUT collection against a detached, in-memory DWG database.</summary>
         internal static FrameRegionCollection CollectForLayout(Database database,
             ObjectId spaceId, ObjectId[] selectedIds)
@@ -305,7 +359,8 @@ namespace UNCAD.Cad
 
         private static FrameRegionCollection CollectCore(Database database, ObjectId spaceId,
             ObjectId[] selectedIds, bool includeAllEntities, bool useAnchorOwnership,
-            bool selectedIdsAreFrames = false)
+            bool selectedIdsAreFrames = false, bool safeLayoutOwnership = false,
+            ISet<ObjectId> managedHelperIds = null)
         {
             var result = new FrameRegionCollection();
             if (database == null || spaceId.IsNull || selectedIds == null
@@ -346,6 +401,15 @@ namespace UNCAD.Cad
                 if (space == null)
                 {
                     result.Errors.Add("无法读取当前空间，未执行图框分区。");
+                    return result;
+                }
+
+                if (safeLayoutOwnership)
+                {
+                    CollectLayoutSafeOwnership(transaction, space, selectedFrames,
+                        boundaryCache, managedHelperIds, result);
+                    result.Groups.Sort((left, right) =>
+                        FrameRectangle.CompareReadingOrder(left.Boundary, right.Boundary));
                     return result;
                 }
 
@@ -453,6 +517,307 @@ namespace UNCAD.Cad
             return result;
         }
 
+        /// <summary>
+        /// XL-001/XL-003 全空间归属索引：参与图框（result.Groups）与未参与图框
+        /// （result.StationaryFrames）一起作为归属边界；只有唯一归属参与图框的
+        /// 实体进入可移动集（加入对应 group.EntityIds）。未参与图框及其内容绝不
+        /// 进入移动集；跨框/歧义实体保持原位并产出句柄/类型诊断。
+        /// </summary>
+        private static void CollectLayoutSafeOwnership(Transaction transaction,
+            BlockTableRecord space, HashSet<ObjectId> selectedFrames,
+            Dictionary<ObjectId, FrameBorderBounds> boundaryCache,
+            ISet<ObjectId> managedHelperIds, FrameRegionCollection result)
+        {
+            var allFrames = new List<XLayoutOwnershipFrame>();
+            var ownershipByHandle = new Dictionary<string, XLayoutOwnershipFrame>(
+                StringComparer.OrdinalIgnoreCase);
+            var groupByHandle = new Dictionary<string, FrameRegionGroup>(
+                StringComparer.OrdinalIgnoreCase);
+            var frameIds = new HashSet<ObjectId>(selectedFrames);
+
+            foreach (FrameRegionGroup group in result.Groups)
+            {
+                if (group?.Boundary == null || string.IsNullOrEmpty(group.Handle)) continue;
+                var frame = new XLayoutOwnershipFrame(group.Handle, group.Boundary, true);
+                allFrames.Add(frame);
+                ownershipByHandle[group.Handle] = frame;
+                groupByHandle[group.Handle] = group;
+            }
+
+            // 未选中的受支持图框：静止归属边界 + 目标碰撞预检对象。读不出边界/
+            // 旋转框只记提示，不写入 Errors——未选中框不应让整次排版失败。
+            foreach (ObjectId id in space)
+            {
+                if (selectedFrames.Contains(id)) continue;
+                BlockReference block;
+                try
+                {
+                    block = transaction.GetObject(id, OpenMode.ForRead, true) as BlockReference;
+                }
+                catch { continue; }
+                if (block == null || block is Table
+                    || !IsSupportedFrame(transaction, block)) continue;
+                frameIds.Add(id);
+                string handle = SafeHandle(block);
+                if (Math.Abs(block.Rotation) > 0.0000001)
+                {
+                    result.OwnershipIssues.Add(new XLayoutOwnershipIssue
+                    {
+                        Handle = handle,
+                        EntityType = "INSERT",
+                        Outcome = XLayoutOwnershipOutcome.Unassigned,
+                        FrameHandles = string.IsNullOrEmpty(handle)
+                            ? new string[0] : new[] { handle },
+                        IsStationaryFrameWarning = true,
+                        Message = XLayoutOwnershipDiagnostics.DescribeStationaryFrameWarning(
+                            handle, "图框已旋转，不能使用轴对齐边界")
+                    });
+                    continue;
+                }
+                try
+                {
+                    FrameRectangle boundary = ReadBorderBoundary(transaction, block, boundaryCache);
+                    var stationary = new FrameRegionGroup
+                    {
+                        FrameId = id,
+                        Handle = handle,
+                        Boundary = boundary,
+                        Elevation = ReadFrameElevation(block)
+                    };
+                    result.StationaryFrames.Add(stationary);
+                    var frame = new XLayoutOwnershipFrame(handle, boundary, false);
+                    allFrames.Add(frame);
+                    if (!string.IsNullOrEmpty(handle)) ownershipByHandle[handle] = frame;
+                }
+                catch (System.Exception ex)
+                {
+                    result.OwnershipIssues.Add(new XLayoutOwnershipIssue
+                    {
+                        Handle = handle,
+                        EntityType = "INSERT",
+                        Outcome = XLayoutOwnershipOutcome.Unassigned,
+                        FrameHandles = string.IsNullOrEmpty(handle)
+                            ? new string[0] : new[] { handle },
+                        IsStationaryFrameWarning = true,
+                        Message = XLayoutOwnershipDiagnostics.DescribeStationaryFrameWarning(
+                            handle, "无法读取边界：" + ex.Message)
+                    });
+                }
+            }
+
+            var allGroups = new List<FrameRegionGroup>(result.Groups);
+            allGroups.AddRange(result.StationaryFrames);
+            if (allFrames.Count == 0 || allGroups.Count == 0) return;
+            var boundaryIndex = new FrameBoundaryIndex(allGroups);
+
+            foreach (ObjectId id in space)
+            {
+                if (frameIds.Contains(id)) continue;
+                Entity entity;
+                try
+                {
+                    entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
+                }
+                catch { continue; }
+                if (entity == null || entity.IsErased) continue;
+                if (managedHelperIds != null && managedHelperIds.Contains(id)) continue;
+                // 托管辅助实体只有 LINE（黄框）与 DBText（行标签）；只对这两类
+                // 按 XData 复核，避免对图内全部实体逐条读 XData。
+                if ((entity is DBText || entity is Line) && IsManagedHelper(entity)) continue;
+
+                XLayoutOwnershipEntity candidate = DescribeOwnershipEntity(entity);
+                if (candidate == null) continue;
+                var candidates = new List<XLayoutOwnershipFrame>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (candidate.HasAnchor)
+                {
+                    foreach (FrameRegionGroup group in boundaryIndex.QueryPoint(
+                        candidate.AnchorX, candidate.AnchorY))
+                        if (ownershipByHandle.TryGetValue(group.Handle ?? "",
+                                out XLayoutOwnershipFrame frame) && seen.Add(frame.Handle))
+                            candidates.Add(frame);
+                }
+                if (candidate.HasBounds)
+                {
+                    foreach (FrameRegionGroup group in boundaryIndex.QueryBounds(
+                        candidate.MinX, candidate.MinY, candidate.MaxX, candidate.MaxY))
+                        if (ownershipByHandle.TryGetValue(group.Handle ?? "",
+                                out XLayoutOwnershipFrame frame) && seen.Add(frame.Handle))
+                            candidates.Add(frame);
+                }
+
+                XLayoutOwnershipDecision decision =
+                    XLayoutOwnershipResolver.Resolve(candidates, candidate);
+                if (decision.IsMovable)
+                {
+                    if (groupByHandle.TryGetValue(decision.OwnerHandle,
+                        out FrameRegionGroup owner))
+                        owner.EntityIds.Add(id);
+                    continue;
+                }
+                if (!decision.IsDiagnostic) continue;
+                result.OwnershipIssues.Add(new XLayoutOwnershipIssue
+                {
+                    Handle = candidate.Handle,
+                    EntityType = candidate.EntityType,
+                    Outcome = decision.Outcome,
+                    FrameHandles = decision.FrameHandles,
+                    Message = XLayoutOwnershipDiagnostics.Describe(candidate, decision)
+                });
+            }
+        }
+
+        private static XLayoutOwnershipEntity DescribeOwnershipEntity(Entity entity)
+        {
+            if (entity == null) return null;
+            var candidate = new XLayoutOwnershipEntity
+            {
+                Handle = SafeHandle(entity),
+                EntityType = DescribeEntityType(entity)
+            };
+
+            bool anchorSet = false;
+            if (entity is Table table)
+            {
+                if (TryExtentsCenter(table, out Point3d center))
+                {
+                    candidate.AnchorX = center.X;
+                    candidate.AnchorY = center.Y;
+                    candidate.AnchorIsAuthoritative = true;
+                    anchorSet = true;
+                }
+                else if (IsFinite(table.Position))
+                {
+                    candidate.AnchorX = table.Position.X;
+                    candidate.AnchorY = table.Position.Y;
+                    candidate.AnchorIsAuthoritative = true;
+                    anchorSet = true;
+                }
+            }
+            else if (entity is BlockReference block)
+            {
+                if (IsFinite(block.Position))
+                {
+                    candidate.AnchorX = block.Position.X;
+                    candidate.AnchorY = block.Position.Y;
+                    candidate.AnchorIsAuthoritative = true;
+                    anchorSet = true;
+                }
+                else if (TryExtentsCenter(entity, out Point3d center))
+                {
+                    candidate.AnchorX = center.X;
+                    candidate.AnchorY = center.Y;
+                    anchorSet = true;
+                }
+            }
+            else if (entity is DBText || entity is MText)
+            {
+                if (TryAnnotationAnchor(entity, out Point3d annotation))
+                {
+                    candidate.AnchorX = annotation.X;
+                    candidate.AnchorY = annotation.Y;
+                    candidate.AnchorIsAuthoritative = true;
+                    anchorSet = true;
+                }
+                else if (TryExtentsCenter(entity, out Point3d center))
+                {
+                    candidate.AnchorX = center.X;
+                    candidate.AnchorY = center.Y;
+                    anchorSet = true;
+                }
+            }
+            else if (entity is Dimension)
+            {
+                // 标注的文字位置只作锚点回退；归属按外包框判定——跨越两框的
+                // 标注（含引线/标注）无法安全随单框移动，必须报告。
+                if (TryAnnotationAnchor(entity, out Point3d annotation))
+                {
+                    candidate.AnchorX = annotation.X;
+                    candidate.AnchorY = annotation.Y;
+                    anchorSet = true;
+                }
+                else if (TryExtentsCenter(entity, out Point3d center))
+                {
+                    candidate.AnchorX = center.X;
+                    candidate.AnchorY = center.Y;
+                    anchorSet = true;
+                }
+            }
+            else if (TryExtentsCenter(entity, out Point3d center))
+            {
+                candidate.AnchorX = center.X;
+                candidate.AnchorY = center.Y;
+                anchorSet = true;
+            }
+            candidate.HasAnchor = anchorSet;
+
+            if (TryBounds(entity, out double minX, out double minY,
+                out double maxX, out double maxY, true))
+            {
+                candidate.HasBounds = true;
+                candidate.MinX = minX;
+                candidate.MinY = minY;
+                candidate.MaxX = maxX;
+                candidate.MaxY = maxY;
+            }
+            return candidate.HasAnchor || candidate.HasBounds ? candidate : null;
+        }
+
+        private static string DescribeEntityType(Entity entity)
+        {
+            switch (entity)
+            {
+                case DBText _: return "TEXT";
+                case MText _: return "MTEXT";
+                case Table _: return "TABLE";
+                case BlockReference _: return "INSERT";
+                case Dimension _: return "DIMENSION";
+                case Leader _: return "LEADER";
+                case MLeader _: return "MLEADER";
+                case Polyline _: return "LWPOLYLINE";
+                case Polyline2d _: return "POLYLINE";
+                case Polyline3d _: return "POLYLINE3D";
+                case Line _: return "LINE";
+                case Arc _: return "ARC";
+                case Circle _: return "CIRCLE";
+                case Ellipse _: return "ELLIPSE";
+                case Spline _: return "SPLINE";
+                case Hatch _: return "HATCH";
+                case Xline _: return "XLINE";
+                case Ray _: return "RAY";
+                case DBPoint _: return "POINT";
+                default: return entity.GetType().Name;
+            }
+        }
+
+        private static string SafeHandle(DBObject entity)
+        {
+            try { return entity?.Handle.ToString() ?? ""; }
+            catch { return ""; }
+        }
+
+        private static double ReadFrameElevation(BlockReference block)
+        {
+            try
+            {
+                Point3d position = block.Position;
+                if (IsFinite(position)) return position.Z;
+            }
+            catch { }
+            return 0d;
+        }
+
+        private static bool IsManagedHelper(Entity entity)
+        {
+            try
+            {
+                using (ResultBuffer data = entity.GetXDataForApplication(
+                    XLayoutManagedEntity.ApplicationName))
+                    return data != null;
+            }
+            catch { return false; }
+        }
+
         private static void AddFrame(FrameRegionCollection result, Transaction transaction,
             BlockReference block, Dictionary<ObjectId, FrameBorderBounds> boundaryCache)
         {
@@ -470,7 +835,8 @@ namespace UNCAD.Cad
                 {
                     FrameId = block.ObjectId,
                     Handle = block.Handle.ToString(),
-                    Boundary = boundary
+                    Boundary = boundary,
+                    Elevation = ReadFrameElevation(block)
                 };
                 // The owning frame must be visible to existing identity and submission readers.
                 group.EntityIds.Add(block.ObjectId);
