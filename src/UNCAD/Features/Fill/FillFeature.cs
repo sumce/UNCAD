@@ -305,7 +305,8 @@ namespace UNCAD.Features.Fill
                 }
                 Log.Info("U1F 审阅窗后清单: " + Describe(review));
                 if (!FillReviewStage.ValidateIdentityAfterReview(ctx, updateMode,
-                        updateMachineId, updateDeviceName, review, workbook)) return false;
+                        updateMachineId, updateDeviceName, initialCircuit.CircuitKey,
+                        review, workbook)) return false;
                 // If the user resolved an unknown cable inside the review dialog, the hose row
                 // did not exist when the first Ruanguan read ran. Apply the block length once
                 // after that replacement, while still honoring an explicit user deletion made
