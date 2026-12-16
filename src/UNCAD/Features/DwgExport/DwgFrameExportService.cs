@@ -7,7 +7,6 @@ using Autodesk.AutoCAD.Geometry;
 using UNCAD.Cad;
 using UNCAD.Cad.Frame;
 using UNCAD.Core.Dwg;
-using UNCAD.Core.IO;
 using UNCAD.Core.Submission;
 using UNCAD.Core.Text;
 using UNCAD.Infra;
@@ -90,7 +89,7 @@ namespace UNCAD.Features.DwgExport
             if (frames == null) throw new ArgumentNullException(nameof(frames));
 
             string outputRoot = ResolveOutputRoot();
-            // 统一走 OutputLayout：与 BOQ/PDF 相同的 <root>\<图纸>\<类别> 布局。
+            // 与 BOQ/PDF 共用机台目录（D-042）。
             var machineGroups = frames.GroupBy(frame => frame.MachineId,
                 IdentityTextNormalizer.Comparer).ToList();
             var paths = machineGroups.Select(machine => OutputLayout.ComposeDwgPath(
@@ -112,9 +111,7 @@ namespace UNCAD.Features.DwgExport
                         IGrouping<string, DwgExportFrame> machine = machineGroups[exportIndex];
                         string target = paths[exportIndex];
                         IReadOnlyList<DwgFramePlacement> layout = DwgExportLayout.Arrange(machine);
-                        batch.BeginWrite(target);
-                        WriteMachine(ctx.Db, target, layout, machine.Key);
-                        batch.MarkWritten(target);
+                        WriteMachine(ctx.Db, target, layout, machine.Key, batch);
                     }
                     batch.Complete();
                 }
@@ -139,7 +136,7 @@ namespace UNCAD.Features.DwgExport
                         .Where(frame => !string.IsNullOrWhiteSpace(frame.DeviceName))
                         .GroupBy(frame => frame.CircuitKey.Length > 0
                             ? "k:" + frame.CircuitKey
-                            : "n:" + (frame.DeviceName ?? "").Trim(),
+                            : "n:" + IdentityTextNormalizer.Key(frame.DeviceName),
                             StringComparer.OrdinalIgnoreCase)
                         .Select(group => group.First().DeviceName.Trim())
                         .ToList()
@@ -179,10 +176,9 @@ namespace UNCAD.Features.DwgExport
         }
 
         internal static void WriteMachine(Database sourceDatabase, string target,
-            IReadOnlyList<DwgFramePlacement> layout, string machineId)
+            IReadOnlyList<DwgFramePlacement> layout, string machineId, FileBatchRollback batch)
         {
-            string temporary = target + "." + Guid.NewGuid().ToString("N") + ".dwg";
-            try
+            batch.WriteStaged(target, temporary =>
             {
                 var sourceIds = new ObjectIdCollection();
                 var seen = new HashSet<ObjectId>();
@@ -236,14 +232,7 @@ namespace UNCAD.Features.DwgExport
                         throw new InvalidOperationException("U1DWG保存DWG失败：" + ex.Message, ex);
                     }
                 }
-                ReplaceFile(temporary, target);
-                temporary = null;
-            }
-            finally
-            {
-                try { if (!string.IsNullOrWhiteSpace(temporary) && File.Exists(temporary)) File.Delete(temporary); }
-                catch { }
-            }
+            });
         }
 
         private static void AddMachineMetadata(Database database,
@@ -359,7 +348,5 @@ namespace UNCAD.Features.DwgExport
             }
         }
 
-        private static void ReplaceFile(string temporary, string target)
-            => AtomicFileWriter.Replace(target, temporary);
     }
 }

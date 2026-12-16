@@ -73,6 +73,69 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void WriteStaged_SaveFailureRollsBackOnlyPreviouslyPublishedDrawings()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad_dwg_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string replaced = Path.Combine(folder, "replaced.dwg");
+            string created = Path.Combine(folder, "created.dwg");
+            string pending = Path.Combine(folder, "pending.dwg");
+            try
+            {
+                File.WriteAllText(replaced, "original");
+                using (var batch = new FileBatchRollback(new[] { replaced, created, pending }))
+                {
+                    batch.WriteStaged(replaced, staged => File.WriteAllText(staged, "changed"));
+                    batch.WriteStaged(created, staged => File.WriteAllText(staged, "new"));
+                    Assert.Equal("changed", File.ReadAllText(replaced));
+                    Assert.Equal("new", File.ReadAllText(created));
+                    Assert.Throws<IOException>(() => batch.WriteStaged(pending, staged =>
+                    {
+                        Assert.Equal(".dwg", Path.GetExtension(staged));
+                        File.WriteAllText(staged, "partial");
+                        File.WriteAllText(pending, "external");
+                        throw new IOException("SaveAs failed");
+                    }));
+                    batch.Rollback();
+                }
+                Assert.Equal("original", File.ReadAllText(replaced));
+                Assert.False(File.Exists(created));
+                Assert.Equal("external", File.ReadAllText(pending));
+                Assert.Equal(2, Directory.GetFiles(folder).Length);
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        [InlineData(false, false)]
+        public void WriteStaged_ExternalRevisionDuringSaveSurvivesFailureOrPublishConflict(
+            bool existed, bool saveFails)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad_dwg_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, "target.dwg");
+            try
+            {
+                if (existed) File.WriteAllText(target, "original");
+                using (var batch = new FileBatchRollback(new[] { target }))
+                {
+                    Assert.ThrowsAny<IOException>(() => batch.WriteStaged(target, staged =>
+                    {
+                        File.WriteAllText(staged, "uncad");
+                        File.WriteAllText(target, "external");
+                        if (saveFails) throw new IOException("SaveAs failed");
+                    }));
+                    batch.Rollback();
+                }
+                Assert.Equal("external", File.ReadAllText(target));
+                Assert.Equal(target, Assert.Single(Directory.GetFiles(folder)));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Fact]
         public void BeginWrite_RejectsChangeMadeAfterInitialSnapshot()
         {
             string folder = Path.Combine(Path.GetTempPath(),

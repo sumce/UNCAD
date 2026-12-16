@@ -46,12 +46,15 @@ namespace UNCAD.Tests
         }
 
         [Fact]
-        public void Evaluate_EmptyExpectedIsComplete()
+        public void Evaluate_EmptyExpectedIsUnknownMachine_NotVerifiedPass()
         {
+            // #32：空期望绝不能当成"已验证通过"——机台未知/台账为空时未校验。
             CircuitCoverageResult result = CircuitCoverage.Evaluate("M1",
                 new string[0], new[] { "1AA1" });
 
-            Assert.True(result.Complete);
+            Assert.False(result.Complete);
+            Assert.Equal(CircuitCoverageState.UnknownMachine, result.State);
+            Assert.Contains("未知机台", result.Reason);
         }
 
         [Fact]

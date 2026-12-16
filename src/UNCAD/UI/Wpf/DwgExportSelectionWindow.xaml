@@ -12,7 +12,7 @@
     <controls:DialogFrame TitleBarTitle="U1DWG · 导出机台选择"
                           CommandTag="U1DWG"
                           Heading="导出机台选择"
-                          Subtitle="默认只导出回路齐全的机台；勾选回路不全的机台表示强制导出（按图面现有回路出图，不强求补画）。取消则本次不生成任何文件。"
+                          Subtitle="默认只导出已校验通过的机台；勾选回路不全或未校验（未知机台/读取失败）的机台表示强制导出（按图面现有回路出图，未通过整机校验）。取消则本次不生成任何文件。"
                           BodyMargin="24,12,24,10">
         <controls:DialogFrame.HeaderSubContent>
             <StackPanel>

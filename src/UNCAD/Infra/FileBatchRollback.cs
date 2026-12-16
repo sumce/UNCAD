@@ -53,6 +53,53 @@ namespace UNCAD.Infra
             finally { ReleaseLocks(); }
         }
 
+        /// <summary>
+        /// 生成同目录临时文件并发布。临时文件创建或发布失败时，目标不属于本次写入，
+        /// 回滚不得触碰它。发布成功后以临时文件指纹登记，避免认领别人后写的版本。
+        /// </summary>
+        internal void WriteStaged(string path, Action<string> saveTemporary)
+        {
+            Entry entry = Find(path);
+            string temporary = entry.Target + "." + Guid.NewGuid().ToString("N")
+                + Path.GetExtension(entry.Target);
+            try
+            {
+                saveTemporary(temporary);
+                byte[] written = ComputeFingerprint(temporary);
+                if (!entry.Existed)
+                {
+                    // 批次准备后由外部创建的目标必须保留。PublishNew 不允许覆盖。
+                    AtomicFileWriter.PublishNew(entry.Target, temporary);
+                    MarkWritten(path, written);
+                    return;
+                }
+
+                // 原文件的最终指纹校验与替换期间拒绝原地写入。允许删除共享才能做
+                // 原子替换，因此还须核实真正被换出的版本，保留并发改名产生的备份。
+                string displaced = temporary + ".bak";
+                try
+                {
+                    using (var guard = new FileStream(entry.Target, FileMode.Open,
+                        FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    using (SHA256 sha = SHA256.Create())
+                    {
+                        if (!SameFingerprint(entry.InitialFingerprint, sha.ComputeHash(guard)))
+                            throw new IOException("输出文件已被外部修改，未覆盖：" + entry.Target);
+                        AtomicFileWriter.ReplaceExisting(entry.Target, temporary, displaced);
+                        MarkWritten(path, written);
+                    }
+                    if (!SameFingerprint(entry.InitialFingerprint, ComputeFingerprint(displaced)))
+                        throw new IOException("替换期间输出文件被外部修改：" + entry.Target);
+                }
+                catch (Exception ex) when (File.Exists(displaced))
+                {
+                    throw new IOException("发布未正常完成，请核对实际被替换的备份：" + displaced, ex);
+                }
+                FileCleanup.TryDelete(displaced);
+            }
+            finally { FileCleanup.TryDelete(temporary); }
+        }
+
         public void BeginWrite(string path)
         {
             // 待写路径可能来自与建批次时不同的来源：U1U 批量用计划侧机台号建集合，
