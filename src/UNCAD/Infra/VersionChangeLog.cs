@@ -31,6 +31,9 @@ namespace UNCAD.Infra
         public static readonly IReadOnlyList<VersionChangeLogEntry> Entries =
                 new List<VersionChangeLogEntry>
             {
+                new VersionChangeLogEntry("3.10.0", "2026-12-16",
+                    "在 U1SET 里选择浅色、深色或跟随系统的窗口主题。任务记录支持筛选、查看阶段耗时和导出脱敏诊断文件，分享前请核对其中的业务名称。",
+                    "在 XSTS 中查找异常并定位到图框。U1U、U1DWG 和 U1PDF 结果页支持搜索和复制，筛选只影响当前显示。U1PDF 进度窗显示所处阶段、耗时和异常数量。"),
                 new VersionChangeLogEntry("3.9.0", "2026-12-08",
                     "新增（D-062）：U1BP 批量打印——把 LA 批量打印（MIT，v1.15.14）内嵌进 UNCAD。清单面板新增「U1BP 批量打印」按钮：图框信息库（图名/图号/图幅/比例）、矩形框扫描、单张打印；输出 PDF/PNG/JPG/DWF 或按图框拆 DWG；支持跨文件批量扫描与批打、PDF 合并、图纸目录、图框库/签章/三点库，以及随包 PIA2/PIA3 绘图仪（首次加载自动安装到当前 CAD 的 Plotters 目录）。",
                     "集成口径：U1BP 是 UNCAD 唯一公开入口，统一走在线授权；LA 原有 ZBP_* 兼容命令保留但不在 UNCAD 帮助/审计内，且同样受在线授权约束。LA 的「安装自动加载 / 安装 Ribbon」在 UNCAD 内自动跳过（安装包与 Ribbon 由 UNCAD 统一管理），菜单与 PGP 快捷键写入不再执行；图框库、签章库、设置与日志仍保存在 %AppData%\\AcadBatchPlot，暂未并入 U1SET（后续任务）。",

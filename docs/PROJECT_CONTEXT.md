@@ -5,7 +5,10 @@ shorter than the historical release notes.
 
 ## Status
 
-- Current local source version: `3.9.0` (patch `3.9.0.2`, 2026-12-14; passed full
+- Workbench candidate on #54 is `3.10.0.0`. The integrated branch passed
+  2,231 solution tests. Interactive acceptance and package verification remain
+  pending. This is separate from the earlier modeless review build on #7.
+- Previously packaged local version: `3.9.0` (patch `3.9.0.2`, 2026-12-14; passed full
   `release.ps1 -NoRestore` gates — Release tests 2,121/2,121,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` (49 files,
   all SHA-256 matched) — packaged locally as
