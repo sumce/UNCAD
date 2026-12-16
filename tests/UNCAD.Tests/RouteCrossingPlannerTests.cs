@@ -12,6 +12,41 @@ namespace UNCAD.Tests
     public class RouteCrossingPlannerTests
     {
         [Fact]
+        public void CoplanarOffCentreCrossing_AfterRelayout_IsReportedWithoutAHop()
+        {
+            QuickLinePoint Project(double x, double y) => IsometricProjection
+                .ProjectIsometric(new QuickLineSpatialPoint(x, y, 0));
+            var points = new[] { Project(0, 0), Project(6000, 0), Project(6000, -1500),
+                Project(4500, -1500), Project(4500, 1500) };
+            var inputs = new[] { 6000, 1500, 1500, 3000 }.Select((length, i) =>
+                new SketchProportionInput("S" + i, points[i], points[i + 1],
+                    length, true, false, 1050)).ToList();
+            var layout = SketchProportionPlanner.Plan(inputs, 300, 1, null, 0.88, true);
+            var segments = layout.Moves.Select(move => new RouteCrossingSegment(
+                move.Id, move.NewStart, move.NewEnd, layout.Depths[move.Id])).ToList();
+            var result = RouteCrossingPlanner.Plan(segments, 200);
+            Assert.Empty(result.Hops);
+            Assert.Contains("三维同点", Assert.Single(result.Skipped));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OffCentreCrossing_UsesActualDepthRegardlessOfDrawDirection(bool reverse)
+        {
+            var a = new QuickLinePoint(0, 0);
+            var b = new QuickLinePoint(1000, 0);
+            var depth = new SketchSegmentDepth(reverse ? 0 : 1000, reverse ? 1000 : 0,
+                QuickLineProjectionMode.Isometric);
+            var result = RouteCrossingPlanner.Plan(new[]
+            {
+                new RouteCrossingSegment("A", reverse ? b : a, reverse ? a : b, depth),
+                Seg("B", 750, -500, 750, 500, closeness: 350)
+            }, 100);
+            Assert.Equal("B", Assert.Single(result.Hops).SegmentId);
+        }
+
+        [Fact]
         public void XCrossing_NearerSegmentHopsAtInterior()
         {
             var plan = RouteCrossingPlanner.Plan(new[]

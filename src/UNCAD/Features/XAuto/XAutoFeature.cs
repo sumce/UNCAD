@@ -496,23 +496,17 @@ namespace UNCAD.Features.XAuto
                 segment.StartPoint.Y);
             QuickLinePoint end = new QuickLinePoint(segment.EndPoint.X,
                 segment.EndPoint.Y);
-            double? closeness = null;
-            QuickLineProjectionMode mode = QuickLineProjectionMode.Isometric;
+            SketchSegmentDepth depth = null;
             if (frame.MovesById.TryGetValue(segment.LineId.Handle.ToString(),
                     out SketchSegmentMove move))
             {
                 start = move.NewStart;
                 end = move.NewEnd;
             }
-            if (frame.Proportion != null
-                && frame.Proportion.Depths.TryGetValue(
-                    segment.LineId.Handle.ToString(), out SketchSegmentDepth depth))
-            {
-                closeness = depth.Closeness;
-                mode = depth.Mode;
-            }
+            frame.Proportion?.Depths.TryGetValue(
+                segment.LineId.Handle.ToString(), out depth);
             return new RouteCrossingSegment(segment.LineId.Handle.ToString(),
-                start, end, closeness, mode);
+                start, end, depth);
         }
 
         private static void ApplyMoves(CadContext ctx, Transaction tr,
