@@ -36,7 +36,9 @@ internal static class Program
             raw.SetProvider(new SQLite3Provider_winsqlite3());
             Console.WriteLine("SQLite version number: " + raw.sqlite3_libversion_number());
             SqliteProbe(Path.Combine(directory, "机台 数据🌐.db"));
+            LegacySchemaProbe(Path.Combine(directory, "legacy-snapshot.db"));
             JsonProbe();
+            GoldenFixtureProbe();
             // A difference is a migration blocker, not a test infrastructure error.
             Console.WriteLine("Compatibility differences: " + differences);
             return differences == 0 ? 0 : 2;
@@ -190,6 +192,168 @@ internal static class Program
                 catch (SqliteException ex) { Compare(ex.SqliteErrorCode == 8, "ADO.NET read-only write rejection"); }
             }
         }
+    }
+
+    // A legacy snapshot shape (no batch column), written by the baseline P/Invoke
+    // provider and read/migrated at provider level by Microsoft.Data.Sqlite. The
+    // real MachineWorkbookSnapshotStore migration is covered by xUnit.
+    private static void LegacySchemaProbe(string path)
+    {
+        using (var baseline = new WindowsSqliteConnection(path))
+        {
+            baseline.Execute(@"
+CREATE TABLE machine_sources (
+    source_key TEXT NOT NULL PRIMARY KEY,
+    source_display TEXT NOT NULL,
+    workbook_hash TEXT NOT NULL,
+    refreshed_utc TEXT NOT NULL,
+    row_count INTEGER NOT NULL
+)");
+            baseline.Execute(@"
+CREATE TABLE machine_rows (
+    source_key TEXT NOT NULL,
+    source_row INTEGER NOT NULL,
+    machine_id TEXT NOT NULL,
+    circuit_name TEXT NOT NULL,
+    region TEXT NOT NULL,
+    cable TEXT NOT NULL,
+    fr TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    seq TEXT NOT NULL,
+    dia TEXT NOT NULL,
+    upstream_type TEXT NOT NULL,
+    downstream_axis TEXT NOT NULL,
+    upstream_axis TEXT NOT NULL,
+    device_floor TEXT NOT NULL,
+    panel_floor TEXT NOT NULL,
+    facility_switch TEXT NOT NULL,
+    PRIMARY KEY (source_key, source_row)
+)");
+            baseline.Execute("INSERT INTO machine_sources VALUES('legacy','旧工作簿','abc','2026-09-02T00:00:00Z',1)");
+            baseline.Execute("INSERT INTO machine_rows VALUES('legacy',1,'机台-旧','回路🌐','A区','YJV-3x4','FR1','N208','2','32','插座盘','E3','N1','F2','F3','SW-1')");
+        }
+
+        var settings = new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 1
+        };
+        using (var candidate = new SqliteConnection(settings.ToString()))
+        {
+            candidate.Open();
+            using (var command = candidate.CreateCommand())
+            {
+                command.CommandText = "SELECT circuit_name, cable, seq FROM machine_rows WHERE machine_id='机台-旧'";
+                using (var reader = command.ExecuteReader())
+                {
+                    Require(reader.Read(), "legacy schema row");
+                    Compare(reader.GetString(0) == "回路🌐" && reader.GetString(1) == "YJV-3x4" &&
+                        reader.GetString(2) == "2", "legacy snapshot Unicode/columns");
+                }
+                command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('machine_rows') WHERE name='batch'";
+                Compare(Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 0,
+                    "legacy snapshot has no batch column");
+                command.CommandText = "ALTER TABLE machine_rows ADD COLUMN batch TEXT NOT NULL DEFAULT ''";
+                command.ExecuteNonQuery();
+                command.CommandText = "SELECT batch FROM machine_rows WHERE machine_id='机台-旧'";
+                Compare((string)command.ExecuteScalar() == "", "legacy snapshot batch migration default");
+            }
+        }
+    }
+
+    private static void GoldenFixtureProbe()
+    {
+        Console.WriteLine("Historical golden fixtures (synthetic; see tools/LibraryReusePoc/fixtures/README.md):");
+        ConfigShareFixture();
+        FrameInfoFixture("frameinfo-v1-flat-historical.json");
+        FrameInfoFixture("frameinfo-v1-casefold-historical.json");
+        FrameInfoFixture("frameinfo-v2-pre-substitutions-historical.json");
+        OperationLogFixture();
+    }
+
+    private static string FixturePath(string name)
+        => Path.Combine(AppContext.BaseDirectory, "fixtures", name);
+
+    private static JObject FixtureJson(string name)
+    {
+        using (var input = new StringReader(File.ReadAllText(FixturePath(name), Encoding.UTF8)))
+        using (var reader = new JsonTextReader(input) { DateParseHandling = DateParseHandling.None })
+            return JObject.Load(reader);
+    }
+
+    private static void ConfigShareFixture()
+    {
+        JObject fixture = FixtureJson("configshare-v1-historical.json");
+        string code = (string)fixture["code"];
+        JObject expected = (JObject)fixture["expected"];
+        ConfigSharePayload decoded;
+        try
+        {
+            decoded = ConfigShareCodec.Decode(code);
+        }
+        catch (ConfigShareFormatException ex)
+        {
+            Compare(false, "historical configshare-v1 decode: " + ex.Message);
+            return;
+        }
+        Compare(decoded.Version == (int)expected["version"] &&
+            decoded.Product == (string)expected["product"] &&
+            decoded.AppVersion == (string)expected["appVersion"] &&
+            decoded.CreatedUtc.ToString("o", CultureInfo.InvariantCulture) == (string)expected["createdUtc"] &&
+            decoded.Checksum == (string)expected["checksum"],
+            "historical configshare-v1 decode/checksum");
+        var expectedItems = (JObject)expected["items"];
+        Compare(expectedItems.Properties().All(item =>
+                decoded.Items.TryGetValue(item.Name, out string actual) && actual == (string)item.Value) &&
+            decoded.Items.Count == expectedItems.Count,
+            "historical configshare-v1 items");
+        string json = Encoding.UTF8.GetString(Convert.FromBase64String(code));
+        JObject candidate = ParseCandidate(json);
+        string oldChecksum = (string)candidate["checksum"];
+        candidate.Remove("checksum");
+        Compare(oldChecksum == Hash(candidate.ToString(Formatting.None)),
+            "historical configshare-v1 canonical SHA256 (candidate writer)");
+    }
+
+    private static void FrameInfoFixture(string file)
+    {
+        JObject fixture = FixtureJson(file);
+        string payload = (string)fixture["payload"];
+        object baseline = Legacy.DeserializeObject(payload);
+        string baselineJson = Legacy.Serialize(baseline);
+        string candidateJson = ParseCandidate(payload).ToString(Formatting.None);
+        Compare(baselineJson == candidateJson, file + " byte representation");
+        Compare(baselineJson == Legacy.Serialize(Legacy.DeserializeObject(candidateJson)),
+            file + " legacy reader roundtrip");
+    }
+
+    private static void OperationLogFixture()
+    {
+        string[] lines = File.ReadAllLines(FixturePath("operationlog-historical.jsonl"), Encoding.UTF8)
+            .Where(line => line.Trim().Length > 0).ToArray();
+        int validRows = 0;
+        foreach (string line in lines)
+        {
+            object baseline = null;
+            bool baselineOk = true;
+            try { baseline = Legacy.DeserializeObject(line); }
+            catch { baselineOk = false; }
+            bool candidateOk = true;
+            try { ParseCandidate(line); }
+            catch { candidateOk = false; }
+            if (!baselineOk)
+            {
+                Compare(!candidateOk, "historical jsonl corrupt row rejected by both parsers");
+                continue;
+            }
+            validRows++;
+            string baselineJson = Legacy.Serialize(baseline);
+            string candidateJson = ParseCandidate(line).ToString(Formatting.None);
+            Compare(baselineJson == candidateJson,
+                "historical jsonl row " + validRows + " byte representation");
+            Compare(baselineJson == Legacy.Serialize(Legacy.DeserializeObject(candidateJson)),
+                "historical jsonl row " + validRows + " legacy reader roundtrip");
+        }
+        Require(validRows == 2, "Expected two valid historical JSONL rows.");
     }
 
     private static JObject ParseCandidate(string json)

@@ -1,6 +1,4 @@
-using System.Linq;
 using Autodesk.AutoCAD.Runtime;
-using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Cad;
 using UNCAD.Cad.Frame;
 using UNCAD.Core.Contracts;

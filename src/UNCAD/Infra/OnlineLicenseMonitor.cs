@@ -91,8 +91,6 @@ namespace UNCAD.Infra
         private static OnlineLicenseState _current = Pending("正在读取账号授权。");
         private static OnlineLicenseNotice _pendingNotice;
         private static string _pendingActivationReason;
-        private static string _pendingActivationKey;
-        private static string _lastActivationKey;
         private static string _lastNoticeKey;
 
         internal static OnlineLicenseState Current
@@ -119,8 +117,6 @@ namespace UNCAD.Infra
                 _current = Pending("正在验证账号授权。");
                 _pendingNotice = null;
                 _pendingActivationReason = null;
-                _pendingActivationKey = null;
-                _lastActivationKey = null;
                 _lastNoticeKey = null;
                 _timer = new Timer(Refresh, null, TimeSpan.Zero, RefreshInterval);
             }
@@ -147,8 +143,6 @@ namespace UNCAD.Infra
                 reason = _pendingActivationReason;
                 if (reason == null) return false;
                 _pendingActivationReason = null;
-                _lastActivationKey = _pendingActivationKey;
-                _pendingActivationKey = null;
                 return true;
             }
         }
@@ -266,10 +260,8 @@ namespace UNCAD.Infra
             QueueNotice(state);
             if (state.IsActive)
             {
-                // 恢复有效：清掉待处理的登录提示与去重痕迹
+                // 恢复有效：清掉待处理的登录提示
                 _pendingActivationReason = null;
-                _pendingActivationKey = null;
-                _lastActivationKey = null;
             }
             // 注意：这里**故意不**设置 _pendingActivationReason。
             // 周期性心跳的结果只通过 QueueNotice 在命令行提示（见 Bootstrap.OnLicenseIdle），

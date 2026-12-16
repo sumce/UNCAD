@@ -1,0 +1,33 @@
+{
+  "kind": "frameinfo-v1",
+  "provenance": "Legacy v1 flat frameinfo_json payload copied from FrameInfoJsonCodecTests.Parse_ReadsLegacyV1FlatPayloadWithLegacyChangeKeys. Synthetic values; represents pre-v2 DWG payloads.",
+  "payload": "{\"schemaVersion\":\"1\",\"machineId\":\"M9\",\"deviceName\":\"回路X\",\"next\":\"插座盘\",\"fr\":\"FR1\",\"upstreamAxis\":\"U1\",\"downstreamAxis\":\"D1\",\"deviceFloor\":\"F1\",\"panelFloor\":\"F2\",\"facilitySwitch\":\"SW\",\"originalCableModel\":\"OLD\",\"boqCableModel\":\"NEW\",\"boqBusPlugBoxCode\":\"5.6\",\"detail\":\"N208\",\"seq\":\"2\",\"hoseDiameter\":\"32\",\"lastModifiedUtc\":\"2026-09-02T08:00:00Z\",\"lastModifiedUser\":\"u\",\"changes\":[{\"timestampUtc\":\"t1\",\"command\":\"U1U\",\"field\":\"MachineId\",\"before\":\"A\",\"after\":\"B\",\"note\":\"n\"}]}",
+  "expected": {
+    "SchemaVersion": "1",
+    "MachineId": "M9",
+    "DeviceName": "回路X",
+    "Next": "插座盘",
+    "Fr": "FR1",
+    "UpstreamAxis": "U1",
+    "DownstreamAxis": "D1",
+    "DeviceFloor": "F1",
+    "PanelFloor": "F2",
+    "FacilitySwitch": "SW",
+    "OriginalCableModel": "OLD",
+    "BoqCableModel": "NEW",
+    "BoqBusPlugBoxCode": "5.6",
+    "Detail": "N208",
+    "Seq": "2",
+    "HoseDiameter": "32",
+    "LastModifiedUtc": "2026-09-02T08:00:00Z",
+    "LastModifiedUser": "u"
+  },
+  "expectedChange": {
+    "TimestampUtc": "t1",
+    "Command": "U1U",
+    "Field": "MachineId",
+    "Before": "A",
+    "After": "B",
+    "Note": "n"
+  }
+}

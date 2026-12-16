@@ -47,7 +47,7 @@
     <controls:DialogFrame TitleBarTitle="XLAYOUT · 选择要排版的机台/回路"
                           CommandTag="XLAYOUT"
                           Heading="选择要排版的机台/回路"
-                          Subtitle="树上可见且勾选的回路将参与排版；支持从 Excel/文本直接粘贴多行机台 ID。"
+                          Subtitle="搜索只过滤列表显示；勾选的回路（含不在当前搜索结果的）都参与排版；打开时默认不勾选，请手动勾选要排版的回路。"
                           BodyMargin="24,12,24,10">
         <controls:DialogFrame.HeaderSubContent>
             <WrapPanel Margin="0,4,0,0" VerticalAlignment="Center">
@@ -116,10 +116,13 @@
                         </Grid.ColumnDefinitions>
                         <WrapPanel Grid.Column="0" VerticalAlignment="Center">
                             <ui:Button x:Name="CheckAllButton" Content="全选"
+                                       ToolTip="勾选当前列表可见的回路（被筛选隐藏的已勾选回路保持不变）"
                                        Margin="0,2,6,2" Click="OnCheckAll" />
                             <ui:Button x:Name="UncheckAllButton" Content="全不选"
+                                       ToolTip="取消勾选当前列表可见的回路（被筛选隐藏的已勾选回路保持不变）"
                                        Margin="0,2,6,2" Click="OnUncheckAll" />
                             <ui:Button x:Name="InvertButton" Content="反选"
+                                       ToolTip="对当前列表可见的回路反选（被筛选隐藏的勾选状态保持不变）"
                                        Margin="0,2,12,2" Click="OnInvert" />
                             <ui:Button x:Name="ExpandAllButton" Content="展开"
                                        Margin="0,2,6,2" Click="OnExpandAll" />
@@ -127,7 +130,7 @@
                                        Margin="0,2,12,2" Click="OnCollapseAll" />
                             <ui:Button x:Name="ImportListButton" Content="导入清单…"
                                        Margin="0,2,0,2" Icon="{ui:SymbolIcon FolderOpen24}"
-                                       ToolTip="从 Excel/CSV 清单导入机台ID+回路名称，按清单预勾选（可继续手动调整）"
+                                       ToolTip="从 Excel/CSV 清单导入机台ID+回路名称（可选上游编号），按清单预勾选（可继续手动调整）"
                                        Click="OnImportList" />
                         </WrapPanel>
                         <Border Grid.Column="1" Margin="8,2,0,2" Padding="3,2" CornerRadius="6"

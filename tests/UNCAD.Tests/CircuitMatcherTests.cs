@@ -243,6 +243,22 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void StaleKeyWithRecordedUpstream_PendingTextNamesTheRecordedUpstream()
+        {
+            // XL-007 复核：图框记了明文上游但身份键对不上（复制框/改挂）时，
+            // 待确认文案不能说成“未记录上游编号”，要点明它记了哪条上游。
+            CircuitMatchResult result = Pair(
+                new[] { Row("3N-11B1A-PP-02"), Row("3N-31D2A-PP-03") },
+                new[] { Frame("3N-OLD-PP-09", "h1") });
+
+            string text = Assert.Single(CircuitMatchText.Unresolved(result));
+            Assert.Contains("2 条同名回路", text, StringComparison.Ordinal);
+            Assert.Contains("无可用身份键", text, StringComparison.Ordinal);
+            Assert.Contains("3N-OLD-PP-09", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("未记录上游编号", text, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public void UpstreamDisplayAndKey_StripSlotAndAxisAnnotations()
         {
             Assert.Equal("3U-UPS10D1-PP-03",

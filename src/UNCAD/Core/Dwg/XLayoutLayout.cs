@@ -153,6 +153,20 @@ namespace UNCAD.Core.Dwg
         public ISet<string> DuplicateNames { get; }
             = new HashSet<string>(IdentityTextNormalizer.Comparer);
 
+        /// <summary>
+        /// XL-007/XL-008：本次读到的全部台账行（保持 Excel 行序）。结果报表按它
+        /// 核对同机台同名回路的完整覆盖（指定上游条目只核对被指定的那一条），
+        /// 上游解析也按它给出“台账要求”的值。
+        /// </summary>
+        public List<XLayoutLedgerRow> Rows { get; } = new List<XLayoutLedgerRow>();
+
+        /// <summary>
+        /// 机台ID+回路 → 台账里同名各行的上游编号（保持 Excel 行序，含空串）。
+        /// 待确认说明里点名台账要求了哪些上游（XL-007）。
+        /// </summary>
+        public IDictionary<string, List<string>> UpstreamsByName { get; }
+            = new Dictionary<string, List<string>>(IdentityTextNormalizer.Comparer);
+
         public static string MakeKey(string machineId, string circuitName)
             => (machineId ?? "").Trim() + "\u001f" + (circuitName ?? "").Trim();
 
@@ -165,8 +179,23 @@ namespace UNCAD.Core.Dwg
             if (row == null || string.IsNullOrWhiteSpace(row.CircuitName)) return;
             string key = UNCAD.Core.Fill.CircuitIdentityKey.Of(row);
             string nameKey = MakeKey(row.MachineId, row.CircuitName);
+            string upstream = (row.Fr ?? "").Trim();
+            Rows.Add(new XLayoutLedgerRow
+            {
+                MachineId = (row.MachineId ?? "").Trim(),
+                CircuitName = (row.CircuitName ?? "").Trim(),
+                UpstreamId = upstream,
+                CircuitKey = key,
+                Order = order
+            });
+            if (!UpstreamsByName.TryGetValue(nameKey, out List<string> sameNameUpstreams))
+            {
+                sameNameUpstreams = new List<string>();
+                UpstreamsByName[nameKey] = sameNameUpstreams;
+            }
+            sameNameUpstreams.Add(upstream);
             RowOrderByKey[key] = order;
-            UpstreamByKey[key] = (row.Fr ?? "").Trim();
+            UpstreamByKey[key] = upstream;
             if (DuplicateNames.Contains(nameKey)) return;
             if (RowOrder.ContainsKey(nameKey))
             {
@@ -177,8 +206,28 @@ namespace UNCAD.Core.Dwg
                 return;
             }
             RowOrder[nameKey] = order;
-            UpstreamOf[nameKey] = (row.Fr ?? "").Trim();
+            UpstreamOf[nameKey] = upstream;
         }
+    }
+
+    /// <summary>XL-007/XL-008：一条台账行的纯数据快照（报表完整性与上游来源核对用）。</summary>
+    public sealed class XLayoutLedgerRow
+    {
+        public string MachineId { get; set; } = "";
+        public string CircuitName { get; set; } = "";
+        public string UpstreamId { get; set; } = "";
+        public string CircuitKey { get; set; } = "";
+        /// <summary>Excel 行序（越小越靠前）。</summary>
+        public int Order { get; set; }
+
+        public UNCAD.Core.Fill.CircuitSelection ToSelection()
+            => new UNCAD.Core.Fill.CircuitSelection
+            {
+                MachineId = MachineId ?? "",
+                CircuitName = CircuitName ?? "",
+                UpstreamId = UpstreamId ?? "",
+                CircuitKey = CircuitKey ?? ""
+            };
     }
 
     /// <summary>Arranges frames into rows (one per machine, or per upstream) with a fixed gap.</summary>
@@ -280,8 +329,10 @@ namespace UNCAD.Core.Dwg
                 .Select(group =>
                 {
                     XLayoutFrameItem first = group.First();
-                    bool ambiguous = IsAmbiguous(context, first);
-                    string upstream = UpstreamOf(context, first);
+                    XLayoutUpstreamResolution resolution =
+                        XLayoutUpstreamResolver.Resolve(context, first);
+                    bool ambiguous = resolution.IsPending;
+                    string upstream = resolution.Upstream;
                     bool unassigned = !ambiguous && upstream.Length == 0;
                     return new Row
                     {
@@ -302,40 +353,23 @@ namespace UNCAD.Core.Dwg
         private static string UpstreamBucketKey(XLayoutArrangeContext context,
             XLayoutFrameItem item)
         {
-            if (IsAmbiguous(context, item)) return "\u0002ambiguous";
+            XLayoutUpstreamResolution resolution =
+                XLayoutUpstreamResolver.Resolve(context, item);
+            if (resolution.IsPending) return "\u0002ambiguous";
             string key = UNCAD.Core.Fill.CircuitIdentityKey.UpstreamKey(
-                UpstreamOf(context, item));
+                resolution.Upstream);
             return key.Length == 0 ? "\u0001none" : key;
         }
 
         /// <summary>
-        /// 图框没有可用的身份键（老图框/上游改挂后键过期），而它的回路名在
-        /// 台账里又有重名：行序和上游都无法确定。
+        /// XL-007：图框对应台账行的上游编号——台账键/唯一回路名优先；台账不可用、
+        /// 缺机台或未登记上游时保留图框已记录的上游；同名歧义仍返回空（待确认）。
+        /// 冲突时返回图框记录值（图框实际），台账要求值由
+        /// <see cref="XLayoutUpstreamResolver"/> 显式给出。
         /// </summary>
-        private static bool IsAmbiguous(XLayoutArrangeContext context,
-            XLayoutFrameItem item)
-        {
-            if (item.CircuitKey.Length > 0
-                && (context.RowOrderByKey.ContainsKey(item.CircuitKey)
-                    || context.UpstreamByKey.ContainsKey(item.CircuitKey)))
-                return false;
-            return context.DuplicateNames.Contains(XLayoutArrangeContext.MakeKey(
-                item.MachineId, item.DeviceName));
-        }
-
-        /// <summary>图框对应台账行的上游编号：身份键优先，其次机台内唯一的回路名。</summary>
         public static string UpstreamOf(XLayoutArrangeContext context,
             XLayoutFrameItem item)
-        {
-            if (item == null) return "";
-            if (item.CircuitKey.Length > 0
-                && context.UpstreamByKey.TryGetValue(item.CircuitKey, out string keyed))
-                return keyed ?? "";
-            if (IsAmbiguous(context, item)) return "";
-            return context.UpstreamOf.TryGetValue(
-                XLayoutArrangeContext.MakeKey(item.MachineId, item.DeviceName),
-                out string upstream) ? upstream ?? "" : "";
-        }
+            => XLayoutUpstreamResolver.Resolve(context, item).Upstream;
 
         /// <summary>行内顺序：Excel 行序优先（身份键 → 唯一回路名；缺失映射的排末尾），
         /// 再按图上位置稳定排序。</summary>
@@ -359,7 +393,8 @@ namespace UNCAD.Core.Dwg
             if (item.CircuitKey.Length > 0
                 && context.RowOrderByKey.TryGetValue(item.CircuitKey, out int keyed))
                 return keyed;
-            if (IsAmbiguous(context, item)) return int.MaxValue;
+            if (XLayoutUpstreamResolver.Resolve(context, item).IsPending)
+                return int.MaxValue;
             return context.RowOrder.TryGetValue(
                 XLayoutArrangeContext.MakeKey(item.MachineId, item.DeviceName),
                 out int order) ? order : int.MaxValue;

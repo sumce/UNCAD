@@ -1,0 +1,18 @@
+{
+  "kind": "configshare-v1",
+  "provenance": "Frozen 2026-12-15 from ConfigShareCodec at commit 41cc20e (2.10.0). Encoder bytes unchanged at 01f68dd; only decoder legacy-version acceptance changed at 3.2.0.6. Synthetic settings only.",
+  "code": "eyJ2IjoxLCJwcm9kdWN0IjoiVU5DQUQgUHJvIiwidmVyc2lvbiI6IjIuMTAuMCIsImNyZWF0ZWRVdGMiOiIyMDI2LTA5LTAyVDAzOjA0OjA1LjAwMDAwMDArMDA6MDAiLCJpdGVtcyI6eyJFbXB0eSI6IiIsIlN1Ym1pdEZvbGRlciI6IkQ6XFxVTkNBROi+k+WHuiIsIlVubEhlaWdodCI6IjE4MCIsIlVubFRleHQiOiLmnLrlj7Dwn4yQXHUwMDI3XCJcdTAwM2NcdTAwM2VcdTAwMjZcXOWbnui3ryJ9LCJjaGVja3N1bSI6IjgwMmYzYjliNGY4ZmY0MTBlZmE3ZWMyYmIxYzBhMGJjYTczNDdkM2UzZWE1Yzk3M2RhMThjYzBhZTE5ZjM0YWMifQ==",
+  "expected": {
+    "version": 1,
+    "product": "UNCAD Pro",
+    "appVersion": "2.10.0",
+    "createdUtc": "2026-09-02T03:04:05.0000000+00:00",
+    "checksum": "802f3b9b4f8ff410efa7ec2bb1c0a0bca7347d3e3ea5c973da18cc0ae19f34ac",
+    "items": {
+      "Empty": "",
+      "SubmitFolder": "D:\\UNCAD输出",
+      "UnlHeight": "180",
+      "UnlText": "机台🌐'\"<>&\\回路"
+    }
+  }
+}

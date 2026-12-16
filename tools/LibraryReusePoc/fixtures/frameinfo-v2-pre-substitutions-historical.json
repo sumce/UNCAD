@@ -1,0 +1,41 @@
+{
+  "kind": "frameinfo-v2-pre-substitutions",
+  "provenance": "Reconstructed documented pre-D-060 v2 shape (the 3.6.0 codec emits the same sections without the substitutions key added by D-060 in 3.8.0.14). Synthetic values; no customer drawing.",
+  "payload": "{\"schemaVersion\":\"2\",\"identity\":{\"machineId\":\"机台-2F\",\"deviceName\":\"回路🌐\",\"region\":\"A区\"},\"upstream\":{\"type\":\"插座盘\",\"fr\":\"3N-11B1A-PP-02\",\"axis\":\"N1\",\"floor\":\"F2\",\"switch\":\"SW-1\"},\"downstream\":{\"axis\":\"E3\",\"floor\":\"F3\"},\"cable\":{\"original\":\"YJV-3x4\",\"boq\":\"YJV-3x4\",\"busPlugBoxCode\":\"5.6\",\"measuredM\":\"10.5\",\"panelReserveMm\":\"1200\",\"deviceReserveMm\":\"500\",\"totalM\":\"12.2\"},\"drawing\":{\"detail\":\"N208\",\"seq\":\"2\",\"hoseDiameter\":\"32\"},\"meta\":{\"updatedUtc\":\"2026-09-02T08:00:00Z\",\"updatedBy\":\"u\",\"frameHandle\":\"1A2B\",\"filledUtc\":\"2026-09-01T08:00:00Z\",\"lastCommand\":\"U1U\"},\"changes\":[{\"ts\":\"2026-09-02T08:00:00Z\",\"cmd\":\"U1U\",\"field\":\"BoqCableModel\",\"from\":\"OLD\",\"to\":\"NEW\"}]}",
+  "expected": {
+    "SchemaVersion": "2",
+    "MachineId": "机台-2F",
+    "DeviceName": "回路🌐",
+    "Region": "A区",
+    "Next": "插座盘",
+    "Fr": "3N-11B1A-PP-02",
+    "UpstreamAxis": "N1",
+    "DeviceFloor": "F2",
+    "FacilitySwitch": "SW-1",
+    "DownstreamAxis": "E3",
+    "PanelFloor": "F3",
+    "OriginalCableModel": "YJV-3x4",
+    "BoqCableModel": "YJV-3x4",
+    "BoqBusPlugBoxCode": "5.6",
+    "MeasuredCableM": "10.5",
+    "PanelReserveMm": "1200",
+    "DeviceReserveMm": "500",
+    "TotalCableM": "12.2",
+    "Detail": "N208",
+    "Seq": "2",
+    "HoseDiameter": "32",
+    "LastModifiedUtc": "2026-09-02T08:00:00Z",
+    "LastModifiedUser": "u",
+    "FrameHandle": "1A2B",
+    "FilledUtc": "2026-09-01T08:00:00Z",
+    "LastCommand": "U1U"
+  },
+  "expectedChange": {
+    "TimestampUtc": "2026-09-02T08:00:00Z",
+    "Command": "U1U",
+    "Field": "BoqCableModel",
+    "Before": "OLD",
+    "After": "NEW",
+    "Note": ""
+  }
+}

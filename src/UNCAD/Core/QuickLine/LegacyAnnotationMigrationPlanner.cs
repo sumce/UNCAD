@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UNCAD.Core.Dwg;
-using UNCAD.Core.Fill;
 
 namespace UNCAD.Core.QuickLine
 {

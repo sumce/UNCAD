@@ -405,8 +405,17 @@ namespace UNCAD.Core.Fill
                 string handles = string.Join("、", group
                     .Select(item => (item.Handle ?? "").Trim())
                     .Where(handle => handle.Length > 0));
+                // XL-007：图框可能记录了明文上游但身份键不可用（过期/复制框）；
+                // 这时说“未记录上游编号”会与图框实际矛盾，按实际措辞点名。
+                string recordedUpstreams = string.Join("、", group
+                    .Select(item => (item.UpstreamId ?? "").Trim())
+                    .Where(value => value.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase));
+                string identityText = recordedUpstreams.Length > 0
+                    ? "无可用身份键（图框记录上游 " + recordedUpstreams + "）"
+                    : NoUpstreamNote;
                 values.Add(name + "（机台有 " + total + " 条同名回路，图框 "
-                    + (handles.Length > 0 ? handles : "—") + " " + NoUpstreamNote
+                    + (handles.Length > 0 ? handles : "—") + " " + identityText
                     + "，无法判定对应哪一条"
                     + (missingCount > 0 ? "；其中缺 " + missingCount + " 张" : "")
                     + "）");
