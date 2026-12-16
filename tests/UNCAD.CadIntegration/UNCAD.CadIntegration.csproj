@@ -5,6 +5,7 @@
     <AssemblyName>UNCAD.CadIntegration</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
     <ProjectReference Include="..\..\src\UNCAD\UNCAD.csproj" />
   </ItemGroup>
   <Import Project="..\..\msbuild\AutoCAD.CompileReferences.props" />
