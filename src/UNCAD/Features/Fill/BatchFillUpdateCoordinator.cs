@@ -850,11 +850,13 @@ namespace UNCAD.Features.Fill
             else
                 finalOutcome = CadBoqOutcome.CadCommittedBoqWritten;
             int skippedBoq = coverageFailed.Count - forcedSet.Count + unverifiedCount;
+            // 同机台多张图框共用一份 BOQ，记录按目标机台数统计。
+            var writtenTargets = BatchBoqTargets(automaticExcelPath, boqPlans);
             string skipNote = skippedBoq > 0
-                ? "BOQ结果=已写入 " + boqPlans.Count + " 台，跳过 " + skippedBoq
+                ? "BOQ结果=已写入 " + writtenTargets.Count + " 台，跳过 " + skippedBoq
                     + " 台（缺回路/未校验，见结果窗）" : null;
             string finalDetail = CrossResourceOutcomeText.Detail(finalOutcome,
-                coverage.LogDetail, BatchBoqTargets(automaticExcelPath, boqPlans), skipNote);
+                coverage.LogDetail, writtenTargets, skipNote);
             if (finalOutcome == CadBoqOutcome.CadCommittedBoqUnverified)
                 ctx.Operation?.Fail(finalDetail);
             else

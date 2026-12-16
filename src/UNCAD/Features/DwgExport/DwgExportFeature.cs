@@ -7,6 +7,7 @@ using UNCAD.Cad;
 using UNCAD.Core.Contracts;
 using UNCAD.Core.Dwg;
 using UNCAD.Core.Fill;
+using UNCAD.Core.Text;
 using UNCAD.Features.Shared;
 using UNCAD.Infra;
 
@@ -80,27 +81,10 @@ namespace UNCAD.Features.DwgExport
                 ctx.Operation?.Fail(coverage.LogDetail + "；导出边界=未生成 DWG 文件");
                 return;
             }
-            var forcedMachines = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var forcedMachines = new HashSet<string>(IdentityTextNormalizer.Comparer);
             if (!coverage.AllowsDwgExportDirectly)
             {
-                var resultsByMachine = coverage.Machines
-                    .GroupBy(result => (result.MachineId ?? "").Trim(),
-                        StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(group => group.Key, group => group.First(),
-                        StringComparer.OrdinalIgnoreCase);
-                var choices = frames
-                    .GroupBy(frame => (frame.MachineId ?? "").Trim(),
-                        StringComparer.OrdinalIgnoreCase)
-                    .Select(group =>
-                    {
-                        resultsByMachine.TryGetValue(group.Key,
-                            out CircuitCoverageResult machineResult);
-                        return BuildDwgExportChoice(group.Key, group, machineResult,
-                            coverage);
-                    })
-                    .OrderBy(choice => choice.MachineId,
-                        StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+                var choices = BuildDwgExportChoices(frames, coverage);
                 var selectionWindow = new UNCAD.UI.DwgExportSelectionWindow(choices);
                 UNCAD.UI.ModalWindowHost.Show(selectionWindow);
                 if (!selectionWindow.Confirmed)
@@ -110,9 +94,6 @@ namespace UNCAD.Features.DwgExport
                         + "；用户取消机台选择，未生成 DWG 文件");
                     return;
                 }
-                HashSet<string> chosen = new HashSet<string>(
-                    selectionWindow.ComputeSelectedMachineIds(),
-                    StringComparer.OrdinalIgnoreCase);
                 foreach (UNCAD.UI.DwgExportMachineChoice choice in choices)
                 {
                     // 非"已校验通过"却仍被勾选导出 = 用户显式强制导出（D-047）。
@@ -120,8 +101,7 @@ namespace UNCAD.Features.DwgExport
                         forcedMachines.Add(choice.MachineId);
                 }
                 int beforeFrames = frames.Count;
-                frames = frames.Where(frame => chosen.Contains(
-                    (frame.MachineId ?? "").Trim())).ToList();
+                frames = SelectFrames(frames, selectionWindow.SelectedMachineIds);
                 ctx.Write("\n[U1DWG] 跳过 " + choices.Count(choice => !choice.Export)
                     + " 台未通过/未校验机台"
                     + (beforeFrames != frames.Count
@@ -141,10 +121,11 @@ namespace UNCAD.Features.DwgExport
             catch (System.Exception ex)
             {
                 Log.Error("U1DWG 导出失败", ex);
-                ctx.Write("\n[U1DWG] 导出已中止，未生成文件：\n[U1DWG]   " + ex.Message);
+                // 批次回滚也可能失败，不能宣称没有写出文件。
+                ctx.Write("\n[U1DWG] 导出已中止，请核对输出目录。\n[U1DWG]   " + ex.Message);
                 // #34：异常被吞掉后 CommandBase 会补记 SUCCESS——先落 FAILED。
                 ctx.Operation?.Fail(coverage.LogDetail
-                    + "；导出边界=导出失败，未生成 DWG 文件", ex);
+                    + "；导出边界=DWG 导出失败，请核对输出目录", ex);
                 return;
             }
             // 操作记录：登记机台与 DWG 输出文件（失败只写日志，不影响导出结果）。
@@ -172,6 +153,29 @@ namespace UNCAD.Features.DwgExport
             UNCAD.UI.ModalWindowHost.Show(resultWindow);
         }
 
+        // D-021：分组、校验结果索引和确认后筛选使用同一机台比较器，显示保留原文。
+        internal static List<UNCAD.UI.DwgExportMachineChoice> BuildDwgExportChoices(
+            IEnumerable<DwgExportFrame> frames, CircuitCoverageReport coverage)
+        {
+            var resultsByMachine = coverage.Machines.ToDictionary(
+                result => result.MachineId, IdentityTextNormalizer.Comparer);
+            return frames.GroupBy(frame => frame.MachineId, IdentityTextNormalizer.Comparer)
+                .Select(group =>
+                {
+                    resultsByMachine.TryGetValue(group.Key, out CircuitCoverageResult result);
+                    return BuildDwgExportChoice(group.Key, group, result, coverage);
+                })
+                .OrderBy(choice => choice.MachineId, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        internal static List<DwgExportFrame> SelectFrames(IEnumerable<DwgExportFrame> frames,
+            IEnumerable<string> selectedMachineIds)
+        {
+            var chosen = new HashSet<string>(selectedMachineIds, IdentityTextNormalizer.Comparer);
+            return frames.Where(frame => chosen.Contains(frame.MachineId)).ToList();
+        }
+
         /// <summary>
         /// 构造 U1DWG 选择窗的一行：只有"已校验通过"才默认导出；缺回路/未知机台/
         /// 读取失败默认不导出并写明原因，用户可显式勾选强制导出（D-047/#32）。
@@ -186,7 +190,7 @@ namespace UNCAD.Features.DwgExport
             int circuitCount = group
                 .Select(frame => (frame.CircuitKey ?? "").Length > 0
                     ? "k:" + frame.CircuitKey
-                    : "n:" + (frame.DeviceName ?? "").Trim())
+                    : "n:" + IdentityTextNormalizer.Key(frame.DeviceName))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count();
             CircuitCoverageState state = machineResult?.State
                 ?? CircuitCoverageState.UnknownMachine;

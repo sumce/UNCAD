@@ -40,6 +40,15 @@ namespace UNCAD.Tests
             catch { }
         }
 
+        [Fact]
+        public void BatchTargets_CountMachinesOnceAcrossFramesAndIdSpellings()
+        {
+            var targets = BoqWorkbookWriter.ComposeTargetPaths(_root,
+                new[] { M1, "m 01", M1, M2 });
+            Assert.Equal(new[] { BoqWorkbookWriter.ComposeTargetPath(_root, M1),
+                BoqWorkbookWriter.ComposeTargetPath(_root, M2) }, targets);
+        }
+
         // ---------------- 1. CAD 提交失败：BOQ 批次完全未动 ----------------
 
         [Fact]

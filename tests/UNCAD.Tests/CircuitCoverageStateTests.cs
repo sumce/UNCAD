@@ -2,8 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using UNCAD.Cad;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
+using UNCAD.Core.Geometry;
+using UNCAD.Core.Submission;
+using UNCAD.Features.DwgExport;
 using UNCAD.Features.Shared;
 using Xunit;
 
@@ -95,6 +99,28 @@ namespace UNCAD.Tests
             Assert.True(report.AllowsAutomaticBoq);
             Assert.True(report.AllowsDwgExportDirectly);
             Assert.False(report.AbortsBeforeWrite);
+        }
+
+        [Fact]
+        public void Submit_DisabledGateStillUsesAvailableSnapshotForSameNameColumns()
+        {
+            Seed(Row("M1", "ECS", "PP-01"), Row("M1", "ECS", "PP-02"));
+            CircuitCoverageReport report = CircuitCoverageGuard.LoadSource(_source, false,
+                path => _store.HasSnapshot(path),
+                path => FillWorkbookSnapshot.Load(path, _store),
+                out FillWorkbookSnapshot workbook, pinForSubmit: true);
+
+            Assert.Equal(CircuitCoverageState.DisabledBySetting, report.State);
+            Assert.True(report.AllowsFormalSubmit);
+            Assert.NotNull(workbook);
+            var pinned = workbook.CaptureRowsForMachines(new[] { "M1" });
+            var record = new SubmissionRecord
+            {
+                MachineId = "M1", DeviceName = "ECS",
+                CircuitKey = Selection("M1", "ECS", "PP-02").CircuitKey
+            };
+            BoqDeviceLabels.Apply(new[] { record }, pinned);
+            Assert.Equal("ECS（上游 PP-02）", record.DeviceLabel);
         }
 
         [Fact]
@@ -194,6 +220,21 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void EvaluateCoverage_UnknownMachineMatchingAnotherCircuitNameRemainsUnknown()
+        {
+            Seed(Row("M1", "M02", "PP-01"));
+            var workbook = FillWorkbookSnapshot.Load(_source, _store);
+            Assert.Equal("M1", Assert.Single(workbook.FindRows("M02")).MachineId);
+            var report = FillCoverageGate.EvaluateCoverage(workbook,
+                new[] { Selection("M02", "M02", "PP-01") }, true);
+
+            Assert.Equal(CircuitCoverageState.UnknownMachine, report.State);
+            Assert.False(report.AllowsFormalSubmit);
+            Assert.False(report.AllowsDwgExportDirectly);
+            Assert.Empty(Assert.Single(report.Machines).Expected);
+        }
+
+        [Fact]
         public void EvaluateCoverage_NoSelections_IsUnknown_NotVerifiedPass()
         {
             Seed(Row("M1", "C1", "PP-01"));
@@ -271,6 +312,38 @@ namespace UNCAD.Tests
             Assert.False(report.AbortsBeforeWrite);
             Assert.StartsWith("整机回路校验=已通过", report.LogDetail);
             Assert.Contains("来源", report.LogDetail);
+        }
+
+        [Fact]
+        public void DwgSelection_MixedWhitespaceHasOneStatusAndForcesAllFramesTogether()
+        {
+            Seed(Row("M01", "A", "P1"), Row("M01", "B", "P2"),
+                Row("M01", "C", "P3"), Row("M02", "A", "P4"));
+            var selections = new[]
+            {
+                Selection("M01", "A", "P1"), Selection("M 01", "B", "P2"),
+                Selection("M02", "A", "P4")
+            };
+            var report = FillCoverageGate.EvaluateCoverage(
+                FillWorkbookSnapshot.Load(_source, _store), selections, true);
+            var frames = selections.Select(item => new DwgExportFrame(
+                new FrameRegionGroup { Boundary = new FrameRectangle("F", 0, 0, 10, 10) },
+                item.MachineId, item.CircuitName, item.CircuitKey, item.UpstreamId)).ToList();
+            // 选择窗的首条机台原文与校验分组不同，仍应命中同一条缺回路结果。
+            frames.Reverse();
+            var choices = DwgExportFeature.BuildDwgExportChoices(frames, report);
+            Assert.Equal(2, choices.Count);
+            var incomplete = Assert.Single(choices, choice => !choice.Complete);
+            Assert.Equal("M 01", incomplete.MachineId);
+            Assert.Equal(2, incomplete.CircuitCount);
+            Assert.Equal("C", Assert.Single(incomplete.MissingNames));
+            Assert.False(incomplete.Export);
+            var defaults = DwgExportFeature.SelectFrames(frames,
+                choices.Where(choice => choice.Export).Select(choice => choice.MachineId));
+            Assert.Equal("M02", Assert.Single(defaults).MachineId);
+            incomplete.Export = true;
+            Assert.Equal(frames, DwgExportFeature.SelectFrames(frames,
+                choices.Where(choice => choice.Export).Select(choice => choice.MachineId)));
         }
 
         [Fact]

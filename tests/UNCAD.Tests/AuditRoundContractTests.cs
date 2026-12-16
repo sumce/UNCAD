@@ -264,7 +264,7 @@ namespace UNCAD.Tests
 
             string dwg = Read("src", "UNCAD", "Features", "DwgExport",
                 "DwgFrameExportService.cs");
-            Assert.Contains("AtomicFileWriter.Replace", dwg, StringComparison.Ordinal);
+            Assert.Contains("batch.WriteStaged(", dwg, StringComparison.Ordinal);
 
             // 共享实现里：替换成功后的备份清理必须吞错，不得参与成败判定。
             string atomic = Read("src", "UNCAD", "Core", "IO", "AtomicFileWriter.cs");
@@ -276,6 +276,8 @@ namespace UNCAD.Tests
                 "原子替换成功后备份清理必须吞错，不得参与成败判定");
 
             string rollback = Read("src", "UNCAD", "Infra", "FileBatchRollback.cs");
+            Assert.Contains("AtomicFileWriter.PublishNew", rollback, StringComparison.Ordinal);
+            Assert.Contains("AtomicFileWriter.ReplaceExisting", rollback, StringComparison.Ordinal);
             Assert.Contains("DeleteBackups(failedTargets)", rollback,
                 StringComparison.Ordinal);
         }

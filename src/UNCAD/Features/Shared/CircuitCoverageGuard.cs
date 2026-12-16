@@ -39,7 +39,8 @@ namespace UNCAD.Features.Shared
             pinnedWorkbookRows = new List<MachineRow>();
             List<CircuitSelection> selections = (machineCircuits
                 ?? Enumerable.Empty<CircuitSelection>()).ToList();
-            report = LoadAndReport(ctx, command, out FillWorkbookSnapshot workbook, out _);
+            report = LoadAndReport(ctx, command, out FillWorkbookSnapshot workbook,
+                pinForSubmit: true);
             if (workbook == null)
             {
                 if (report == null)
@@ -53,8 +54,9 @@ namespace UNCAD.Features.Shared
             }
             // 先评估与阻止（缺回路/未知机台/读取失败/快照失效），再取固定台账行；
             // "已通过"只在取行成功后才输出——避免先报通过、随后又发现快照已刷新。
-            report = FillCoverageGate.EvaluateCoverage(workbook, selections,
-                FillCoverageGate.RequireAllCircuits(), workbook.MachineSourcePath);
+            // 关掉门禁时仍用同一代台账区分 BOQ 同名回路，不能把可用快照当空台账。
+            report = report ?? FillCoverageGate.EvaluateCoverage(workbook, selections,
+                requireAllCircuits: true, source: workbook.MachineSourcePath);
             if (!report.AllowsFormalSubmit)
             {
                 FillCoverageGate.ReportCoverage(ctx, command, report);
@@ -106,7 +108,7 @@ namespace UNCAD.Features.Shared
             List<CircuitSelection> selections = (machineCircuits
                 ?? Enumerable.Empty<CircuitSelection>()).ToList();
             CircuitCoverageReport report = LoadAndReport(ctx, command,
-                out FillWorkbookSnapshot workbook, out _);
+                out FillWorkbookSnapshot workbook);
             if (report != null) return report;
             return FillCoverageGate.EvaluateAndReport(ctx, workbook, command, selections);
         }
@@ -114,29 +116,32 @@ namespace UNCAD.Features.Shared
         /// <summary>
         /// 加载机台数据源快照（可测试接缝）：明确区分关闭设置、未配置、尚未刷新、
         /// 读取/解析失败与成功。成功时返回 null 并给出 <paramref name="workbook"/>。
+        /// U1S 关闭校验时返回禁用状态，同时为 BOQ 列名和参考长度保留已有快照。
         /// 生产调用只传 SQLite 快照读取（不刷新源 Excel）。
         /// </summary>
         internal static CircuitCoverageReport LoadSource(string configuredSource,
             bool requireAllCircuits,
             Func<string, bool> hasSnapshot,
             Func<string, FillWorkbookSnapshot> loadSnapshot,
-            out FillWorkbookSnapshot workbook)
+            out FillWorkbookSnapshot workbook, bool pinForSubmit = false)
         {
             workbook = null;
             string source = (configuredSource ?? "").Trim();
-            if (!requireAllCircuits) return CircuitCoverageReport.Disabled(source);
+            CircuitCoverageReport disabled = requireAllCircuits
+                ? null : CircuitCoverageReport.Disabled(source);
+            if (disabled != null && (!pinForSubmit || source.Length == 0)) return disabled;
             if (source.Length == 0)
                 return CircuitCoverageReport.NoSnapshot("", "未配置机台数据源。", false);
             try
             {
                 if (!hasSnapshot(source))
-                    return CircuitCoverageReport.NoSnapshot(source,
+                    return disabled ?? CircuitCoverageReport.NoSnapshot(source,
                         "机台数据尚未刷新到 SQLite（源: " + source + "）。", true);
                 workbook = loadSnapshot(source);
                 if (workbook == null)
-                    return CircuitCoverageReport.NoSnapshot(source,
+                    return disabled ?? CircuitCoverageReport.NoSnapshot(source,
                         "机台数据快照为空（源: " + source + "）。", true);
-                return null;
+                return disabled;
             }
             catch (System.Exception ex)
             {
@@ -145,10 +150,9 @@ namespace UNCAD.Features.Shared
         }
 
         private static CircuitCoverageReport LoadAndReport(CadContext ctx, string command,
-            out FillWorkbookSnapshot workbook, out string configuredSource)
+            out FillWorkbookSnapshot workbook, bool pinForSubmit = false)
         {
             workbook = null;
-            configuredSource = "";
             string configured;
             try
             {
@@ -163,18 +167,15 @@ namespace UNCAD.Features.Shared
                 FillCoverageGate.ReportCoverage(ctx, command, configReport);
                 return configReport;
             }
-            configuredSource = configured;
             bool requireAll = FillCoverageGate.RequireAllCircuits();
             CircuitCoverageReport loadReport = LoadSource(configured, requireAll,
                 sourcePath => MachineWorkbookSource.TryGetSnapshot(sourcePath, out _),
                 source => FillWorkbookSnapshot.Load(source),
-                out workbook);
-            if (loadReport != null)
-            {
+                out workbook, pinForSubmit);
+            // U1S 已固定快照时，待取完台账行再一次性报告最终状态。
+            if (loadReport != null && workbook == null)
                 FillCoverageGate.ReportCoverage(ctx, command, loadReport);
-                return loadReport;
-            }
-            return null;
+            return loadReport;
         }
 
         private static IEnumerable<CircuitSelection> ToSelections(

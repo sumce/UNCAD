@@ -139,7 +139,10 @@ namespace UNCAD.Features.Shared
                 List<CircuitSelection> expected;
                 try
                 {
+                    // FindRows 也服务于选择窗：找不到机台时会按回路名搜索。
+                    // 整机校验只接受本机台的行，不能拿别台的搜索结果作为基准。
                     expected = workbook.FindRows(machineId)
+                        .Where(row => IdentityTextNormalizer.Equals(row.MachineId, machineId))
                         .Select(CircuitSelection.Of).ToList();
                 }
                 catch (MachineWorkbookSnapshotChangedException ex)

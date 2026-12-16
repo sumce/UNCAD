@@ -99,7 +99,7 @@ namespace UNCAD.Features.Submit
                 Log.Error("U1S 提交失败", ex);
                 ctx.Write("\n[U1S] 提交已中止，CAD 图纸未修改：\n[U1S]   " + ex.Message);
                 // #34：异常被本方法吞掉后 CommandBase 仍会补记 SUCCESS——这里先落 FAILED。
-                ctx.Operation?.Fail("U1S 提交失败，提交已中止，CAD 图纸未修改，Excel 未写入", ex);
+                ctx.Operation?.Fail("U1S 提交失败，CAD 图纸未修改，Excel 输出失败，请核对输出目录", ex);
                 return;
             }
             foreach (UNCAD.Core.Fill.CircuitSelection identity in identities)
