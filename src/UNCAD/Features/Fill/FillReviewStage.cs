@@ -43,11 +43,11 @@ namespace UNCAD.Features.Fill
 
         /// <summary>
         /// U1U 身份锁定：更新模式下不允许在确认窗改机台 ID 或设备名称，
-        /// 且确认后的身份必须仍能匹配快照行；任一失败返回 false 并中止。
+        /// 且确认后的身份必须仍匹配评审前所选的快照行。
         /// </summary>
         internal static bool ValidateIdentityAfterReview(CadContext ctx, bool updateMode,
-            string updateMachineId, string updateDeviceName, FillReviewData review,
-            FillWorkbookSnapshot workbook)
+            string updateMachineId, string updateDeviceName, string updateCircuitKey,
+            FillReviewData review, FillWorkbookSnapshot workbook)
         {
             if (updateMode && (!IdentityTextNormalizer.Equals(updateMachineId,
                     review.Machine?.MachineId)
@@ -60,23 +60,12 @@ namespace UNCAD.Features.Fill
                     "U1U 身份锁定", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
-            if (updateMode)
+            if (updateMode && !ExistingFillIdentityResolver.ValidateReviewedCircuit(
+                    updateCircuitKey, review.Machine, workbook.FindRows(review.Machine?.MachineId),
+                    out string identityError))
             {
-                MachineRow validated = ExistingFillIdentityResolver.MatchMachine(
-                    new ExistingFillIdentity
-                    {
-                        MachineId = review.Machine?.MachineId,
-                        DeviceName = review.Machine?.CircuitName,
-                        // D-056：复核行来自之前的键/指认匹配，重算键可让
-                        // 同名回路复核确定性命中，不再落进歧义分支。
-                        CircuitKey = UNCAD.Core.Fill.CircuitIdentityKey.Of(review.Machine)
-                    }, workbook.FindRows(review.Machine?.MachineId),
-                    preferWorkbookCircuitName: true, out _, out string identityError);
-                if (validated == null)
-                {
-                    ctx.Write("\n[U1U] " + identityError);
-                    return false;
-                }
+                ctx.Write("\n[U1U] " + identityError);
+                return false;
             }
             return true;
         }

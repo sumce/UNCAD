@@ -90,6 +90,37 @@ namespace UNCAD.Tests
             Assert.Contains("多个不同的设备名称", error);
         }
 
+        [Theory]
+        [InlineData("FR2", "另一条同名回路")]
+        [InlineData("FR3", "请选择")]
+        [InlineData("", "请选择")]
+        public void ReviewedCircuit_RejectsRedirectOrAmbiguousUpstream(
+            string newFeed, string expectedError)
+        {
+            var picked = new MachineRow { MachineId = "M01", CircuitName = "ECS", Fr = "FR1" };
+            var other = new MachineRow { MachineId = "M01", CircuitName = "ECS", Fr = "FR2" };
+            var reviewed = new MachineRow { MachineId = "M01", CircuitName = "ECS", Fr = newFeed };
+
+            Assert.False(ExistingFillIdentityResolver.ValidateReviewedCircuit(
+                CircuitIdentityKey.Of(picked), reviewed, new[] { other, picked }, out string error));
+            Assert.Contains(expectedError, error);
+        }
+
+        [Fact]
+        public void ReviewedCircuit_AcceptsSameFeedAnnotationsAndUniqueNameFallback()
+        {
+            var picked = new MachineRow { MachineId = "M01", CircuitName = "ECS", Fr = "FR1" };
+            var other = new MachineRow { MachineId = "M01", CircuitName = "ECS", Fr = "FR2" };
+            var reviewed = new MachineRow { MachineId = "M01", CircuitName = "ECS", Fr = "fr1 42(A)" };
+            string originalKey = CircuitIdentityKey.Of(picked);
+
+            Assert.True(ExistingFillIdentityResolver.ValidateReviewedCircuit(
+                originalKey, reviewed, new[] { other, picked }, out string error), error);
+            reviewed.Fr = "FR3";
+            Assert.True(ExistingFillIdentityResolver.ValidateReviewedCircuit(
+                originalKey, reviewed, new[] { picked }, out error), error);
+        }
+
         [Fact]
         public void MatchMachine_AutomaticallySelectsExactExistingDevice()
         {

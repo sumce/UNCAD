@@ -258,6 +258,7 @@ namespace UNCAD.Features.Fill
             // 阶段5：用户修改、增加、删除或取消清单项；异常型号必须明确确认。
             string updateMachineId = picked.MachineId;
             string updateDeviceName = picked.CircuitName;
+            string updateCircuitKey = updateMode ? CircuitIdentityKey.Of(picked) : null;
             Log.Info("U1F 审阅窗前清单: " + Describe(plan.Review));
             if (!FillReviewStage.ShowReview(plan.Review, catalog, options.Planning,
                     updateMode, out FillReviewData review, routeInspection)) return;
@@ -275,7 +276,7 @@ namespace UNCAD.Features.Fill
             }
             Log.Info("U1F 审阅窗后清单: " + Describe(review));
             if (!FillReviewStage.ValidateIdentityAfterReview(ctx, updateMode,
-                    updateMachineId, updateDeviceName, review, workbook)) return;
+                    updateMachineId, updateDeviceName, updateCircuitKey, review, workbook)) return;
             // If the user resolved an unknown cable inside the review dialog, the hose row
             // did not exist when the first Ruanguan read ran. Apply the block length once
             // after that replacement, while still honoring an explicit user deletion made

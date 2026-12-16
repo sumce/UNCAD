@@ -182,6 +182,28 @@ namespace UNCAD.Core.Fill
             return Adopt(match, identity, preferWorkbookCircuitName);
         }
 
+        // D-056：比较前后两次实际命中的台账行。唯一名仍允许按名回退，
+        // 同名改挂到另一条有效回路时，不能把原回路的清单和替代项带过去。
+        internal static bool ValidateReviewedCircuit(string pickedCircuitKey,
+            MachineRow reviewed, IEnumerable<MachineRow> candidates, out string error)
+        {
+            if (reviewed == null || string.IsNullOrEmpty(pickedCircuitKey))
+            {
+                error = "缺少回路身份，请重新执行 U1U。";
+                return false;
+            }
+            MachineRow matched = MatchMachine(new ExistingFillIdentity
+            {
+                MachineId = reviewed.MachineId,
+                DeviceName = reviewed.CircuitName,
+                CircuitKey = CircuitIdentityKey.Of(reviewed)
+            }, candidates, preferWorkbookCircuitName: true, out _, out error);
+            if (matched == null) return false;
+            if (CircuitIdentityKey.Of(matched) == pickedCircuitKey) return true;
+            error = "修改后的上游编号对应另一条同名回路，本次未写入。请重新选择回路。";
+            return false;
+        }
+
         private static MachineRow Adopt(MachineRow match, ExistingFillIdentity identity,
             bool preferWorkbookCircuitName)
         {
