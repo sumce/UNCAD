@@ -36,80 +36,94 @@ if ($LASTEXITCODE -ne 0) { throw 'CAD integration fixture build failed.' }
 if (!(Test-Path -LiteralPath $InputDrawing)) { throw "Input drawing not found: $InputDrawing" }
 
 $runId = [Guid]::NewGuid().ToString('N')
-$tempDir = [System.IO.Path]::GetTempPath()
-$scriptPath = Join-Path $tempDir "uncad-cad-$runId.scr"
-$resultPath = Join-Path $tempDir "uncad-cad-$runId.result"
-$drawingPath = Join-Path $tempDir "uncad-cad-$runId.dwg"
-$consoleLog = Join-Path $tempDir "uncad-cad-$runId.console.txt"
-$consoleExitCode = -1
+$tempDir = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$runDir = Join-Path $tempDir "uncad-cad-$runId"
+$profileDir = Join-Path $runDir 'profile'
+$profileKey = 'UNCADTest' + $runId
+$trustedDir = Join-Path $runDir 'bin'
+$scriptPath = Join-Path $runDir 'run.scr'
+$resultPath = Join-Path $runDir 'test.result'
+$drawingPath = Join-Path $runDir 'input.dwg'
 $consoleOutput = ''
-$previousResult = $env:UNCAD_CAD_INTEGRATION_RESULT
+$resultValue = ''
 $succeeded = $false
+# Never reuse an existing directory or trust a list of directories.
+if ($trustedDir.Contains(';')) { throw "TEMP must resolve to one directory: $tempDir" }
+New-Item -ItemType Directory -Path $runDir | Out-Null
 try {
+    New-Item -ItemType Directory -Path $profileDir, $trustedDir | Out-Null
     Copy-Item -LiteralPath $InputDrawing -Destination $drawingPath
+    Get-ChildItem -LiteralPath (Split-Path -LiteralPath $assembly) |
+        Copy-Item -Destination $trustedDir -Recurse -Force
+
+    # Check the actual profile before granting trust. Only the isolated copy of
+    # the fixture is trusted, and only during NETLOAD. With no isolation the
+    # command cannot run or produce PASS. Paths stay out of the ASCII script.
     $commands = @(
-        # 必须先关掉 SECURELOAD：否则 AutoCAD 会从"不受信任的位置"加载 DLL 时
-        # 只提示一句就放弃注册命令，脚本里只看到"未知命令 XXX"，非常难查。
-        'SECURELOAD',
-        '0',
-        '_.NETLOAD',
-        ('"' + ($assembly -replace '\\', '/') + '"'),
-        $Command,
+        '(setq uc_isolated (= (strcase (getvar "ROAMABLEROOTPREFIX")) (strcase (getenv "UNCAD_CAD_ROAMING"))))',
+        '(if uc_isolated (progn (setq uc_trust (getvar "TRUSTEDPATHS")) (setvar "TRUSTEDPATHS" (getenv "UNCAD_CAD_BIN"))))',
+        '(if uc_isolated (command "_.NETLOAD" (getenv "UNCAD_CAD_MODULE")))',
+        '(if uc_isolated (setvar "TRUSTEDPATHS" uc_trust))',
+        '(if uc_isolated (command (getenv "UNCAD_CAD_COMMAND")) (princ "CAD isolation failed"))',
         '_.QUIT',
         '_Y'
     )
     Set-Content -LiteralPath $scriptPath -Value $commands -Encoding ASCII
-    $env:UNCAD_CAD_INTEGRATION_RESULT = $resultPath
-    # 用 cmd 重定向控制台输出：让 accoreconsole 的 stdin 保持原样。
-    # 直接用 PowerShell 捕获 (& ... 2>&1) 会让脚本与命令行输入错位，
-    # 表现是"SECURELOAD 之后紧接着 未知命令 0"。
-    $nativePreference = $PSNativeCommandUseErrorActionPreference
-    $PSNativeCommandUseErrorActionPreference = $false
-    cmd /c "`"$console`" /i `"$drawingPath`" /s `"$scriptPath`" > `"$consoleLog`" 2>&1"
-    $consoleExitCode = $LASTEXITCODE
-    $PSNativeCommandUseErrorActionPreference = $nativePreference
-    $consoleOutput = if (Test-Path -LiteralPath $consoleLog) {
-        $bytes = [System.IO.File]::ReadAllBytes($consoleLog)
-        $encoding = if ($bytes.Length -gt 1 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
-            [System.Text.Encoding]::Unicode
-        } else {
-            [System.Text.Encoding]::Default
-        }
-        $encoding.GetString($bytes)
-    } else {
-        ''
+
+    # Redirect both streams without changing stdin or the caller's environment.
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = (Resolve-Path -LiteralPath $console).ProviderPath
+    $start.WorkingDirectory = $PWD.ProviderPath
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = [Text.Encoding]::Unicode
+    $start.Arguments = '/isolate "{0}" "{1}" /i "{2}" /s "{3}"' -f $profileKey, $profileDir, $drawingPath, $scriptPath
+    $start.EnvironmentVariables['UNCAD_CAD_ROAMING'] = $profileDir + '\Roaming\'
+    $start.EnvironmentVariables['UNCAD_CAD_BIN'] = $trustedDir
+    $start.EnvironmentVariables['UNCAD_CAD_MODULE'] = Join-Path $trustedDir 'UNCAD.CadIntegration.dll'
+    $start.EnvironmentVariables['UNCAD_CAD_COMMAND'] = $Command
+    $start.EnvironmentVariables['UNCAD_CAD_INTEGRATION_RESULT'] = $resultPath
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $consoleExitCode = $process.ExitCode
+        $global:LASTEXITCODE = $consoleExitCode
+        $consoleOutput = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
+    } finally {
+        $process.Dispose()
     }
-    $resultExists = Test-Path -LiteralPath $resultPath
-    $resultValue = if ($resultExists) {
-        (Get-Content -LiteralPath $resultPath -Raw).Trim()
-    } else {
-        ''
+    if (Test-Path -LiteralPath $resultPath -PathType Leaf) {
+        $resultValue = [IO.File]::ReadAllText($resultPath).Trim()
     }
-    if (!$resultExists -or $resultValue -ne 'PASS') {
+    # A fixture can write PASS before a native crash during shutdown.
+    if ($consoleExitCode -ne 0) {
+        throw "AutoCAD integration test $Command exited with code $consoleExitCode.`n$resultValue`n$consoleOutput"
+    }
+    if ($resultValue -ne 'PASS') {
         throw "AutoCAD integration test $Command did not report PASS (exit code $consoleExitCode).`n$resultValue`n$consoleOutput"
     }
     $succeeded = $true
     Write-Host 'UNCAD AutoCAD integration: PASS'
 }
 finally {
-    $env:UNCAD_CAD_INTEGRATION_RESULT = $previousResult
-    # 失败时保留现场：以前控制台日志与结果文件在 finally 里被删掉，调用方只看到
-    # "没有报 PASS"，真正的原生报错（例如 accoreconsole 崩溃）无从查起。
+    # Preserve native diagnostics on failure before discarding the profile.
     if (!$succeeded) {
         try {
             $keepDir = Join-Path $repoRoot 'tmp'
             New-Item -ItemType Directory -Path $keepDir -Force | Out-Null
             $keep = Join-Path $keepDir ($Command + '-' + $runId + '.cadlog.txt')
-            if (Test-Path -LiteralPath $consoleLog) {
-                Copy-Item -LiteralPath $consoleLog -Destination $keep -Force
-            }
+            [IO.File]::WriteAllText($keep, $consoleOutput, [Text.Encoding]::Unicode)
             Write-Host ('CAD 自检失败现场已保留：' + $keep)
             Write-Host ('结果文件内容：[' + $resultValue + ']')
         } catch { }
     }
-    Remove-Item -LiteralPath $scriptPath -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $resultPath -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $consoleLog -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $drawingPath -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath ([IO.Path]::ChangeExtension($drawingPath, '.bak')) -ErrorAction SilentlyContinue
+    $ownedDir = Get-Item -LiteralPath $runDir -Force -ErrorAction SilentlyContinue
+    if ($ownedDir -and $ownedDir.FullName -eq (Join-Path $tempDir "uncad-cad-$runId") -and
+        !($ownedDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Remove-Item -LiteralPath $ownedDir.FullName -Recurse -Force -ErrorAction Continue
+    }
 }

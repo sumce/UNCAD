@@ -164,6 +164,29 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void CadIntegrationRunner_TrustsOnlyItsTemporaryFixtureInsideAnIsolatedProfile()
+        {
+            string script = File.ReadAllText(RepoFile("tests", "UNCAD.CadIntegration", "run.ps1"));
+            Assert.DoesNotContain("SECURELOAD", script, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("/isolate \"{0}\" \"{1}\" /i \"{2}\" /s \"{3}\"", script);
+            Assert.Contains("$profileKey, $profileDir, $drawingPath, $scriptPath", script);
+            Assert.Contains("$trustedDir = Join-Path $runDir 'bin'", script);
+            Assert.Contains("['UNCAD_CAD_BIN'] = $trustedDir", script);
+            Assert.Contains("if ($consoleExitCode -ne 0)", script);
+            Assert.Contains("if ($resultValue -ne 'PASS')", script);
+            int verify = script.IndexOf("(getvar \"ROAMABLEROOTPREFIX\")", StringComparison.Ordinal);
+            int trust = script.IndexOf("(setvar \"TRUSTEDPATHS\" (getenv \"UNCAD_CAD_BIN\"))",
+                StringComparison.Ordinal);
+            int load = script.IndexOf("(if uc_isolated (command \"_.NETLOAD\"", StringComparison.Ordinal);
+            int restore = script.IndexOf("(if uc_isolated (setvar \"TRUSTEDPATHS\" uc_trust))",
+                StringComparison.Ordinal);
+            int run = script.IndexOf("(if uc_isolated (command (getenv \"UNCAD_CAD_COMMAND\"))",
+                StringComparison.Ordinal);
+            Assert.True(verify >= 0 && verify < trust && trust < load && load < restore && restore < run,
+                "Verify isolation before temporarily trusting the fixture, then restore trust before the test.");
+        }
+
+        [Fact]
         public void Release_RejectsStaleOrMismatchedBuildOutput()
         {
             string script = File.ReadAllText(RepoFile("release.ps1"));
