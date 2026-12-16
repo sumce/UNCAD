@@ -18,6 +18,7 @@ namespace UNCAD.Tests
     /// OperationLog), not by a PoC reimplementation. A migration away from
     /// JavaScriptSerializer / WindowsSqlite would have to keep these assertions green.
     /// </summary>
+    [Collection("OperationLogDirectory")] // Both fixtures replace the process-wide history directory.
     public sealed class LibraryReuseHistoricalFixturesTests
     {
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();

@@ -8,6 +8,7 @@ using Xunit;
 
 namespace UNCAD.Tests
 {
+    [Collection("OperationLogDirectory")] // Both fixtures replace the process-wide history directory.
     public sealed class OperationLogTests : IDisposable
     {
         private readonly string _directory = Path.Combine(Path.GetTempPath(),
