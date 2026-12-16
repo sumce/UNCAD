@@ -15,8 +15,8 @@ namespace UNCAD.Features.XLayout
     /// XLAYOUT 写事务内的执行器（XL-002/XL-004/XL-006/XL-011/XL-012）：
     /// 1. 无论黄框开关如何，先清除本次参与图框范围内的旧托管黄框（未参与框
     ///    的托管标记保留）；
-    /// 2. 托管行首标签按“行句柄集合”复用/更新；行组成变化或范围外旧标签清理，
-    ///    无 XData 的历史 DBText 绝不删除；
+    /// 2. 托管行首标签按“行句柄集合”复用/更新，局部参与的原标签留给未参与框，
+    ///    范围外的旧标签和无 XData 的历史 DBText 保留；
     /// 3. 按事务前计划平移图框实体（XY 为 WCS 平面平移，Z 为绝对目标标高）；
     /// 4. 黄框开关只决定是否重画新黄框；托管标签/黄框都带 XData 身份。
     /// 调用方负责事务提交与提交后处理；本类不碰任何 UI/进度窗。
@@ -38,12 +38,6 @@ namespace UNCAD.Features.XLayout
             public int RowLabelsReused { get; set; }
             public int RowLabelsErased { get; set; }
             public List<string> Notes { get; } = new List<string>();
-        }
-
-        private sealed class ManagedRowLabel
-        {
-            public DBText Label;
-            public string Signature = "";
         }
 
         private sealed class PlannedRow
@@ -264,24 +258,23 @@ namespace UNCAD.Features.XLayout
             XLayoutRuntimeOptions layout, ISet<string> targetHandles, WriteResult result)
         {
             List<PlannedRow> rows = BuildRows(plan, rowLabelColor, layout, result);
-            List<DBText> managed = FindManagedRowLabels(ctx, transaction);
-            var scoped = new List<ManagedRowLabel>();
-            foreach (DBText label in managed)
-            {
-                if (!XLayoutRowLabel.TryGetHandles(label, out string[] handles)) continue;
-                if (!handles.Any(handle => targetHandles.Contains(handle))) continue;
-                scoped.Add(new ManagedRowLabel
-                {
-                    Label = label,
-                    Signature = XLayoutRowLabel.Signature(handles)
-                });
-            }
+            var managed = new List<(string[] Handles, DBText Label)>();
+            foreach (DBText label in FindManagedRowLabels(ctx, transaction))
+                if (XLayoutRowLabel.TryGetHandles(label, out string[] handles))
+                    managed.Add((handles, label));
 
             XLayoutRowLabel.MatchExisting(
-                rows.Select(row => row.Signature).ToList(),
-                scoped.Select(candidate => new KeyValuePair<string, DBText>(
-                    candidate.Signature, candidate.Label)),
-                out Dictionary<int, DBText> reusedByIndex, out List<DBText> stale);
+                rows.Select(row => row.Signature).ToList(), targetHandles, managed,
+                out Dictionary<int, DBText> reusedByIndex, out List<DBText> stale,
+                out var retained);
+            foreach (var (label, remainingHandles) in retained)
+            {
+                if (!label.IsWriteEnabled) label.UpgradeOpen();
+                if (!XLayoutRowLabel.Set(label, remainingHandles))
+                    throw new InvalidOperationException(
+                        "无法保留未参与排版图框的行首标签归属，未提交排版。");
+                result.RowLabelsUpdated++;
+            }
             var reused = new Dictionary<PlannedRow, DBText>();
             foreach (KeyValuePair<int, DBText> pair in reusedByIndex)
                 reused[rows[pair.Key]] = pair.Value;

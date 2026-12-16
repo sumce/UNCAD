@@ -18,13 +18,18 @@ rewrite an existing entry.
 
 ## D-066: XLAYOUT Ownership and Managed Output (2026-12-16)
 
-- Status: proposed in #55, pending review of the limited change to D-009.
+- Status: accepted on 2026-12-16 for #55. This amends D-009 only for
+  managed row labels with explicit ownership.
 - Only participating frames may move. Include stationary frames in ownership
   and collision checks. Leave ambiguous and cross-frame geometry in place and
   identify it in diagnostics. Resolve collisions before the write transaction.
-- Proposed exception to D-009: reuse only labels carrying UNCAD_XLAYOUT
-  ownership for participating rows. Leave unmarked legacy and manual labels
-  alone. Recompute managed duplicate markers for the final participant set.
+- A repeated layout of the same row reuses its `UNCAD_XLAYOUT` / `ROW_LABEL`
+  output. Manage only the participating owners in the current space. If a row
+  splits, preserve the label for the owners that remain in place. Never infer
+  ownership from text, colour or position. Leave unmarked legacy labels and
+  manual geometry alone.
+- Recompute duplicate markers for the final participants. Turning warnings
+  off removes their managed markers and leaves other frames' markers intact.
 - Convert picked points to WCS and target absolute Z. Report a committed
   layout separately from any subsequent summary or report failure.
 
@@ -1239,10 +1244,10 @@ rewrite an existing entry.
 
 ## D-009: XLAYOUT Duplicate Labels Are Intentional
 
-- Status: accepted
-- Decision: repeated XLAYOUT execution may add another machine-ID label.
-- Consequence: performance improvements must not change this behavior unless a
-  new product decision explicitly replaces it.
+- Status: accepted, amended by D-066 on 2026-12-16.
+- Repeated XLAYOUT execution may add a machine-ID label alongside an existing
+  unmarked label. D-066 limits reuse to explicitly owned row labels. The
+  presence of duplicate text never authorizes a cleanup of legacy drawings.
 
 ## D-010: Release Metadata Must Agree
 

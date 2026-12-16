@@ -206,8 +206,9 @@ their version numbers or counts are stale.
   user's existing table, row, or column.
 - `frameinfo_json` is the persisted frame identity and change-history source.
 - `U1LX` distance values are intentionally outside U1U/U1F statistics for now.
-- Repeating `XLAYOUT` may add another machine-ID label; this behavior is
-  intentional and is not a cleanup task.
+- XLAYOUT reuses only explicitly owned row labels for participating frames
+  (D-009 as amended by D-066). Preserve unmarked labels, manual geometry
+  and the labels and markers of nonparticipating frames.
 - U1F/U1U do not create automatic upstream connection geometry.
 
 ## Layer Rules

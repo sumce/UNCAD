@@ -358,7 +358,8 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
 - Keep expensive scans in the relevant frame/connected component.
 - Use one transaction for a logical CAD update and avoid opening UI dialogs in
   per-frame loops.
-- Do not optimize away intentional XLAYOUT duplicate-label behavior.
+- XLAYOUT reuses explicitly managed row labels within the final participant
+  set (D-066). Preserve labels and markers of nonparticipating frames.
 
 ## Navigation
 

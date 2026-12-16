@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UNCAD.Features.XLayout;
 using Xunit;
@@ -7,48 +8,71 @@ namespace UNCAD.Tests
     /// <summary>
     /// XL-004：托管行首标签按“行句柄集合”复用/清理的纯匹配逻辑。
     /// 同签名复用旧标签（移动原点/改状态/改文字/改颜色不会新建）；
-    /// 行组成变化（换模式/排除原件副本/局部排版）让旧签名全部进清理列表；
+    /// 行组成变化时仅清理全部参与的标签，局部参与的标签保留未参与框的归属；
     /// 同一行若遗留多个托管标签只留一个，其余清理。
     /// </summary>
     public sealed class XLayoutRowLabelTests
     {
-        private static List<KeyValuePair<string, string>> Existing(
+        private static HashSet<string> Participants(params string[] handles)
+            => new HashSet<string>(handles, StringComparer.OrdinalIgnoreCase);
+
+        private static IEnumerable<(string[] Handles, string Label)> Existing(
             params (string signature, string label)[] items)
         {
-            var result = new List<KeyValuePair<string, string>>();
             foreach ((string signature, string label) in items)
-                result.Add(new KeyValuePair<string, string>(signature, label));
-            return result;
+                yield return (signature.Split(';'), label);
         }
 
         [Fact]
         public void SameRowSignature_ReusesExistingLabel()
         {
-            XLayoutRowLabel.MatchExisting(new[] { "A;B" }, Existing(("A;B", "L1")),
-                out Dictionary<int, string> reused, out List<string> stale);
+            XLayoutRowLabel.MatchExisting(new[] { "A;B" }, Participants("A", "B"),
+                Existing(("A;B", "L1")), out var reused, out var stale, out var retained);
 
             Assert.Equal("L1", reused[0]);
             Assert.Empty(stale);
+            Assert.Empty(retained);
         }
 
         [Fact]
-        public void ChangedRowComposition_ReusesMatchingRowAndCleansOldLabel()
+        public void PartialSelection_LeavesSharedLabelWithB_AndReusesAIndependently()
         {
-            // 旧行 A+B 被拆成只有 A 参与：旧的 A+B 标签清理，A 的新标签复用同签名旧标签。
-            XLayoutRowLabel.MatchExisting(new[] { "A" },
-                Existing(("A;B", "old-AB"), ("A", "old-A")),
-                out Dictionary<int, string> reused, out List<string> stale);
+            XLayoutRowLabel.MatchExisting(new[] { "A" }, Participants("A"),
+                Existing(("a;B", "old-AB"), ("A", "old-A"), ("C", "outside")),
+                out var reused, out var stale, out var retained);
 
             Assert.Equal("old-A", reused[0]);
-            Assert.Equal(new[] { "old-AB" }, stale);
+            Assert.Empty(stale);
+            var shared = Assert.Single(retained);
+            Assert.Equal("old-AB", shared.Label);
+            Assert.Equal(new[] { "B" }, shared.RemainingHandles);
+
+            XLayoutRowLabel.MatchExisting(new[] { "B" }, Participants("B"),
+                Existing((XLayoutRowLabel.Signature(shared.RemainingHandles), shared.Label),
+                    ("A", "old-A")), out reused, out stale, out retained);
+            Assert.Equal("old-AB", reused[0]);
+            Assert.Empty(stale);
+            Assert.Empty(retained);
+        }
+
+        [Fact]
+        public void PartialSelection_RemovesAllParticipatingOwnersAcrossRows()
+        {
+            XLayoutRowLabel.MatchExisting(new[] { "A", "C" }, Participants("A", "C"),
+                Existing(("A;B;C;D", "shared")), out var reused, out var stale,
+                out var retained);
+
+            Assert.Empty(reused);
+            Assert.Empty(stale);
+            Assert.Equal(new[] { "B", "D" }, Assert.Single(retained).RemainingHandles);
         }
 
         [Fact]
         public void DuplicateManagedLabelsForSameRow_KeepOneAndCleanTheRest()
         {
-            XLayoutRowLabel.MatchExisting(new[] { "A" },
+            XLayoutRowLabel.MatchExisting(new[] { "A" }, Participants("A"),
                 Existing(("A", "first"), ("A", "second")),
-                out Dictionary<int, string> reused, out List<string> stale);
+                out var reused, out var stale, out _);
 
             Assert.Equal("first", reused[0]);
             Assert.Equal(new[] { "second" }, stale);
@@ -58,9 +82,9 @@ namespace UNCAD.Tests
         public void ModeChangeRowSplit_CleansSingleOldRowAndCreatesNewRows()
         {
             // 换模式：旧的合并行 A+B 变成 A、B 两行；旧标签清理，两行都新建。
-            XLayoutRowLabel.MatchExisting(new[] { "A", "B" },
+            XLayoutRowLabel.MatchExisting(new[] { "A", "B" }, Participants("A", "B"),
                 Existing(("A;B", "merged")),
-                out Dictionary<int, string> reused, out List<string> stale);
+                out var reused, out var stale, out _);
 
             Assert.Empty(reused);
             Assert.Equal(new[] { "merged" }, stale);
@@ -69,8 +93,8 @@ namespace UNCAD.Tests
         [Fact]
         public void RowWithoutExistingLabel_IsCreated()
         {
-            XLayoutRowLabel.MatchExisting(new[] { "A" }, Existing(),
-                out Dictionary<int, string> reused, out List<string> stale);
+            XLayoutRowLabel.MatchExisting(new[] { "A" }, Participants("A"), Existing(),
+                out var reused, out var stale, out _);
 
             Assert.Empty(reused);
             Assert.Empty(stale);
