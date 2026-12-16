@@ -4,6 +4,30 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-065: XLAYOUT Selection and Report Scope (2026-12-16)
+
+- Status: proposed, documenting the behavior merged in #53.
+- Search controls visibility. All checked frames participate, including hidden
+  matches. Compare upstream values using the same resolver in the selection,
+  arrangement and report. Keep both values visible when they disagree.
+- Check coverage against the ledger via CircuitMatcher. An upstream-specific
+  request covers that circuit only. Otherwise cover all same-name circuits.
+  Keep ambiguous matches pending. Separate participation from completeness.
+- Absence from the initial selection is not evidence of absence from the
+  drawing. A total frame count alone cannot prove which identities exist.
+
+## D-066: XLAYOUT Ownership and Managed Output (2026-12-16)
+
+- Status: proposed in #55, pending review of the limited change to D-009.
+- Only participating frames may move. Include stationary frames in ownership
+  and collision checks. Leave ambiguous and cross-frame geometry in place and
+  identify it in diagnostics. Resolve collisions before the write transaction.
+- Proposed exception to D-009: reuse only labels carrying UNCAD_XLAYOUT
+  ownership for participating rows. Leave unmarked legacy and manual labels
+  alone. Recompute managed duplicate markers for the final participant set.
+- Convert picked points to WCS and target absolute Z. Report a committed
+  layout separately from any subsequent summary or report failure.
+
 ## D-064: Documentation-Only Changes Do Not Advance The Fourth Version Component (2026-12-14)
 
 - Status: accepted (maintainer decision during the 3.9.0.2 integration, when the

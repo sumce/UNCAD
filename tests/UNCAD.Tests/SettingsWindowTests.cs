@@ -552,7 +552,7 @@ namespace UNCAD.Tests
                 "FillInfoReviewer", "FillInfoDate", "FillInfoVersion",
                 "BoqTitleLine1", "BoqTitleLine2", "BoqTitleLine3",
                 "XLayoutSpacing", "XLayoutLabelTextHeight", "XLayoutLabelDistance",
-                "XLayoutWarningMarker",
+                "XLayoutLabelGap", "XLayoutWarningMarker",
                 // 3.7.0（D-058）：线路识别断口容差（图框与排版页）。
                 "RouteGapTolerance"
             };
