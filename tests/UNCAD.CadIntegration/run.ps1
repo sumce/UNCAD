@@ -15,7 +15,11 @@ if ([string]::IsNullOrWhiteSpace($InputDrawing)) {
     # 不依赖客户图纸 UNCAD.dwg。
     if ($Command -eq 'UNCAD_TABLE_FILL_SELFTEST' -or
         $Command -eq 'UNCAD_XFRAME_SELFTEST' -or
-        $Command -eq 'UNCAD_XFRAME_FIXTURE_SAVE') {
+        $Command -eq 'UNCAD_XFRAME_FIXTURE_SAVE' -or
+        $Command -eq 'UNCAD_BENCHMARK_SELFTEST' -or
+        $Command -eq 'UNCAD_XLAYOUT_BENCHMARK' -or
+        $Command -eq 'UNCAD_XLAYOUT_SELFTEST' -or
+        $Command -eq 'UNCAD_XLAYOUT_GEOMETRY_SELFTEST') {
         $InputDrawing = Join-Path $repoRoot 'src\UNCAD\bin\Release\net48\Resources\XFrameTemplate.dwg'
     } else {
         $InputDrawing = Join-Path $repoRoot 'UNCAD.dwg'

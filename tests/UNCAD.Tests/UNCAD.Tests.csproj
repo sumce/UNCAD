@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\UNCAD.CadIntegration\BenchmarkRun.cs" Link="BenchmarkRun.cs" />
     <ProjectReference Include="..\..\src\UNCAD\UNCAD.csproj" />
   </ItemGroup>
 
