@@ -6,7 +6,6 @@ using UNCAD.Cad;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Stat;
-using UNCAD.Core.Text;
 using UNCAD.Infra;
 using UNCAD.UI;
 using UNCAD.Cad.Frame;

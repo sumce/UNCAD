@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using UNCAD.Core.Dwg;
 using UNCAD.Infra;
@@ -32,9 +30,9 @@ namespace UNCAD.UI
                 if (_missingMachines > 0)
                     return "下一步：红色机台补画缺的回路后重跑 XLAYOUT；回路画全后执行 U1U 生成清单。";
                 if (_unresolvedMachines > 0)
-                    return "下一步：「待确认」机台的同名回路图框未记录上游编号——对其执行 U1F 或 U1U 指认后重跑 XLAYOUT。";
+                    return "下一步：「待确认」机台的同名回路图框缺少可用身份键（上游编号未记录或过期）——对其执行 U1F 或 U1U 指认后重跑 XLAYOUT。";
                 if (_warningMachines > 0)
-                    return "下一步：黄色机台按详情清理重复/多出图框；回路画全后执行 U1U 生成清单。";
+                    return "下一步：黄色机台按详情清理重复/多出图框，或按「上游冲突」核实图框与台账的上游编号后重跑 U1F/U1U；回路画全后执行 U1U 生成清单。";
                 return "下一步：全部机台完整，执行 U1U 生成清单。";
             }
         }
@@ -132,6 +130,7 @@ namespace UNCAD.UI
                 rows.Add(Row("多出回路", summary.ExtraCircuitNames));
             }
             rows.Add(Row("待确认", summary.UnresolvedCircuitNames));
+            rows.Add(Row("上游冲突", summary.UpstreamConflictNames));
             rows.Add(Row("重复图框", summary.DuplicateCircuitNames));
             _detailRows = rows;
             DetailTitle.Text = title;

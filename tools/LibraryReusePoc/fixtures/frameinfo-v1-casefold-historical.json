@@ -1,0 +1,25 @@
+{
+  "kind": "frameinfo-v1",
+  "provenance": "Minimal legacy v1 payload copied from FrameInfoJsonCodecTests.Parse_AcceptsLegacyCaseAndRejectsDamagedPayload. Synthetic values; represents very old flat payloads with PascalCase keys.",
+  "payload": "{\"MachineId\":\"M02\",\"DeviceName\":\"回路A\"}",
+  "expected": {
+    "SchemaVersion": "1",
+    "MachineId": "M02",
+    "DeviceName": "回路A",
+    "Next": "",
+    "Fr": "",
+    "UpstreamAxis": "",
+    "DownstreamAxis": "",
+    "DeviceFloor": "",
+    "PanelFloor": "",
+    "FacilitySwitch": "",
+    "OriginalCableModel": "",
+    "BoqCableModel": "",
+    "BoqBusPlugBoxCode": "",
+    "Detail": "",
+    "Seq": "",
+    "HoseDiameter": "",
+    "LastModifiedUtc": "",
+    "LastModifiedUser": ""
+  }
+}

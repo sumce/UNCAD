@@ -14,11 +14,17 @@ param(
     # GitHub Actions 托管打包：用 Autodesk NuGet 引用程序集编译，跳过需要
     # AutoCAD 运行时/accoreconsole 的测试、性能与迁移门禁。只允许对已通过
     # 本地/自带 runner 完整门禁的 tag 使用。
-    [switch]$PackageOnly
+    [switch]$PackageOnly,
+    # #36：发布清单里的操作者（默认 UNCAD_OPERATOR 或 git config user.name）。
+    [string]$Operator = "",
+    # 紧急跳过 PERF/MIGRATION 时写入清单证据的原因；-Skip* 产物默认不可发布。
+    [string]$SkipPerfReason = "",
+    [string]$SkipMigrationReason = ""
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $root "scripts\release-provenance.ps1")
 if ($Configuration -ne "Release") { throw "Only the unified UNCAD Pro Release configuration is supported." }
 if ($PackageOnly -and $NoBuild) {
     throw "-PackageOnly requires a build; do not combine it with -NoBuild."
@@ -108,13 +114,41 @@ Assert-TreeMatches (Split-Path -Parent $buildOutput) $bundle "DLL payload" "*.dl
 # 独立进程 WebV（UNCAD.Preview.exe）仍然退役，不入包。
 Assert-TreeMatches (Join-Path (Split-Path -Parent $buildOutput) "Web") (Join-Path $bundle "Web") "U1U preview page"
 
+# #36: read the bundle version before the gates so the test/gate evidence can
+# be collected under a run-scoped directory and referenced by the manifest that
+# release.ps1 emits next to the verified ZIP.
+[xml]$manifest = Get-Content (Join-Path $bundle "PackageContents.xml") -Raw -Encoding UTF8
+$package = $manifest.ApplicationPackage
+$version = [string]$package.AppVersion
+$baseName = "UNCAD-Pro-v" + $version
+if (-not [string]::IsNullOrWhiteSpace($Suffix)) { $baseName += "-" + $Suffix.Trim("-") }
+$artifacts = Join-Path $root "artifacts\Pro"
+$manifestPath = Join-Path $artifacts ($baseName + ".manifest.json")
+$evidenceRelative = "evidence/" + $baseName
+$evidencePending = Join-Path $artifacts ("evidence\.pending-" + $baseName + "-" + [Guid]::NewGuid().ToString('N'))
+$evidenceFinal = Join-Path $artifacts ("evidence\" + $baseName)
+
 if (-not $PackageOnly) {
+    New-Item -ItemType Directory -Path $evidencePending -Force | Out-Null
+    $trxDir = Join-Path $evidencePending "trx"
+    New-Item -ItemType Directory -Path $trxDir -Force | Out-Null
     $testArgs = @("test", "$root\UNCAD.slnx", "-c", $Configuration)
     # build.ps1 already built the solution; avoid a second timestamped DLL build.
     $testArgs += "--no-build"
     if ($NoRestore) { $testArgs += "--no-restore" }
+    # #36: the real TRX counters become part of the release evidence.
+    $testArgs += @("--results-directory", $trxDir, "--logger", "trx")
     & dotnet $testArgs
     if ($LASTEXITCODE -ne 0) { throw "Release tests failed." }
+    $testEvidence = Get-ReleaseTrxEvidence -TrxDirectory $trxDir -RelativeDirectory ($evidenceRelative + "/trx")
+    if ($testEvidence.total -le 0 -or $testEvidence.failed -ne 0 -or $testEvidence.skipped -ne 0 -or
+        $testEvidence.executed -ne $testEvidence.total -or $testEvidence.passed -ne $testEvidence.total) {
+        throw ("Release test evidence is not a clean pass: total={0} executed={1} passed={2} failed={3} skipped={4}." -f `
+            $testEvidence.total, $testEvidence.executed, $testEvidence.passed, $testEvidence.failed, $testEvidence.skipped)
+    }
+    Write-Host ("Test evidence: total={0} executed={1} passed={2} failed={3} skipped={4} TRX={5}" -f `
+        $testEvidence.total, $testEvidence.executed, $testEvidence.passed, $testEvidence.failed,
+        $testEvidence.skipped, @($testEvidence.trx).Count)
 }
 
 # 性能冒烟门禁（accoreconsole 真机）：在程序化生成的大图（36 图框 + 3600 线 +
@@ -122,13 +156,36 @@ if (-not $PackageOnly) {
 # 收集与按图框统计文字求和。背景：2.9.0 的 O(N²) 全图扫描曾造成单帧 8.7 秒、
 # 一天连发五个性能补丁；不设命令级基准，这类回归只能到客户机器上才暴露。
 # 超预算时 run.ps1 会抛错终止发布，各阶段耗时明细见其输出与 %UNCAD_PERF_SMOKE_REPORT%。
+$perfEvidence = [ordered]@{ status = "skipped"; command = ""; reason = "" }
 if (-not $SkipPerf -and -not $PackageOnly) {
     $perfDrawing = Join-Path (Split-Path -Parent $buildOutput) "Resources\XFrameTemplate.dwg"
-    & (Join-Path $root "tests\UNCAD.CadIntegration\run.ps1") `
-        -Command UNCAD_PERF_SMOKE -InputDrawing $perfDrawing
-    if ($LASTEXITCODE -ne 0) {
+    $perfReportPath = Join-Path $evidencePending "perf-smoke-report.txt"
+    $previousPerfReport = $env:UNCAD_PERF_SMOKE_REPORT
+    $env:UNCAD_PERF_SMOKE_REPORT = $perfReportPath
+    try {
+        & (Join-Path $root "tests\UNCAD.CadIntegration\run.ps1") `
+            -Command UNCAD_PERF_SMOKE -InputDrawing $perfDrawing
+        $perfExit = $LASTEXITCODE
+    } finally {
+        if ($null -eq $previousPerfReport) { Remove-Item Env:\UNCAD_PERF_SMOKE_REPORT -ErrorAction SilentlyContinue }
+        else { $env:UNCAD_PERF_SMOKE_REPORT = $previousPerfReport }
+    }
+    if ($perfExit -ne 0) {
         throw "Release performance smoke gate failed. 各阶段耗时明细见上方输出；修复后重试，紧急发布可用 -SkipPerf 跳过（须在发布记录中注明原因）。"
     }
+    if (-not (Test-Path -LiteralPath $perfReportPath -PathType Leaf)) {
+        throw "Release performance smoke evidence is missing: report not produced at $perfReportPath."
+    }
+    $perfEvidence = [ordered]@{
+        status = "passed"
+        command = "tests/UNCAD.CadIntegration/run.ps1 -Command UNCAD_PERF_SMOKE -InputDrawing src/UNCAD/bin/$Configuration/net48/Resources/XFrameTemplate.dwg"
+        report = (Get-ReleaseFileEvidence -Path $perfReportPath -RelativePath ($evidenceRelative + "/perf-smoke-report.txt"))
+    }
+} elseif ($PackageOnly) {
+    $perfEvidence["reason"] = "package-only build: AutoCAD runtime gates skipped by -PackageOnly"
+} else {
+    if ([string]::IsNullOrWhiteSpace($SkipPerfReason)) { $perfEvidence["reason"] = "unspecified (-SkipPerf)" }
+    else { $perfEvidence["reason"] = $SkipPerfReason }
 }
 
 # 图框迁移自检门禁（accoreconsole 真机）：在程序化构造的"老图"（四代图框
@@ -140,23 +197,47 @@ if (-not $SkipPerf -and -not $PackageOnly) {
 # must not resize a user's existing table, row, or column」此前只有单测字符串断言；
 # 任何 XFrameMigrationService/FrameInfoJsonBlockWriter/模板 DWG 的回归都会在这里
 # 被真机拦截。断言明细见 run.ps1 输出与 %UNCAD_MIGRATION_SELFTEST_REPORT%。
+$migrationEvidence = [ordered]@{ status = "skipped"; command = ""; reason = "" }
 if (-not $SkipMigration -and -not $PackageOnly) {
     $migrationDrawing = Join-Path (Split-Path -Parent $buildOutput) "Resources\XFrameTemplate.dwg"
-    & (Join-Path $root "tests\UNCAD.CadIntegration\run.ps1") `
-        -Command UNCAD_MIGRATION_SELFTEST -InputDrawing $migrationDrawing
-    if ($LASTEXITCODE -ne 0) {
+    $migrationReportPath = Join-Path $evidencePending "migration-selftest-report.txt"
+    $previousMigrationReport = $env:UNCAD_MIGRATION_SELFTEST_REPORT
+    $env:UNCAD_MIGRATION_SELFTEST_REPORT = $migrationReportPath
+    try {
+        & (Join-Path $root "tests\UNCAD.CadIntegration\run.ps1") `
+            -Command UNCAD_MIGRATION_SELFTEST -InputDrawing $migrationDrawing
+        $migrationExit = $LASTEXITCODE
+    } finally {
+        if ($null -eq $previousMigrationReport) { Remove-Item Env:\UNCAD_MIGRATION_SELFTEST_REPORT -ErrorAction SilentlyContinue }
+        else { $env:UNCAD_MIGRATION_SELFTEST_REPORT = $previousMigrationReport }
+    }
+    if ($migrationExit -ne 0) {
         throw "Release frame-migration self-test gate failed. 断言明细见上方输出与 %UNCAD_MIGRATION_SELFTEST_REPORT%；修复后重试，紧急发布可用 -SkipMigration 跳过（须在发布记录中注明原因）。"
     }
+    if (-not (Test-Path -LiteralPath $migrationReportPath -PathType Leaf)) {
+        throw "Release frame-migration self-test evidence is missing: report not produced at $migrationReportPath."
+    }
+    $migrationEvidence = [ordered]@{
+        status = "passed"
+        command = "tests/UNCAD.CadIntegration/run.ps1 -Command UNCAD_MIGRATION_SELFTEST -InputDrawing src/UNCAD/bin/$Configuration/net48/Resources/XFrameTemplate.dwg"
+        report = (Get-ReleaseFileEvidence -Path $migrationReportPath -RelativePath ($evidenceRelative + "/migration-selftest-report.txt"))
+    }
+} elseif ($PackageOnly) {
+    $migrationEvidence["reason"] = "package-only build: AutoCAD runtime gates skipped by -PackageOnly"
+} else {
+    if ([string]::IsNullOrWhiteSpace($SkipMigrationReason)) { $migrationEvidence["reason"] = "unspecified (-SkipMigration)" }
+    else { $migrationEvidence["reason"] = $SkipMigrationReason }
 }
 
+$verifyPackageEvidence = [ordered]@{
+    status = "pending"; bundle = "not-run"; staging = "not-run"; skipAutoCadCheck = [bool]$PackageOnly
+}
 $verifyArgs = @{ Mode = "VerifyPackage" }
 if ($PackageOnly) { $verifyArgs.SkipAutoCadCheck = $true }
 & (Join-Path $root "installer.ps1") @verifyArgs
 if ($LASTEXITCODE -ne 0) { throw "Release package validation failed." }
+$verifyPackageEvidence["bundle"] = "passed"
 
-[xml]$manifest = Get-Content (Join-Path $bundle "PackageContents.xml") -Raw -Encoding UTF8
-$package = $manifest.ApplicationPackage
-$version = [string]$package.AppVersion
 if (-not $Dev) {
     foreach ($module in @("UNCAD.dll", "UNCAD.BatchPlot.dll")) {
         $modulePath = Join-Path $bundle $module
@@ -220,9 +301,6 @@ if (-not $Dev) {
         throw "Release tag '$versionTag' does not point at an ancestor of HEAD; it belongs to another line of history."
     }
 }
-$baseName = "UNCAD-Pro-v" + $version
-if (-not [string]::IsNullOrWhiteSpace($Suffix)) { $baseName += "-" + $Suffix.Trim("-") }
-$artifacts = Join-Path $root "artifacts\Pro"
 $stage = Join-Path $artifacts $baseName
 $archive = Join-Path $artifacts ($baseName + ".zip")
 $distributionFiles = @(
@@ -240,11 +318,181 @@ Copy-Item ($distributionFiles | ForEach-Object { Join-Path $root $_ }) $stage -F
 
 & (Join-Path $stage "installer.ps1") @verifyArgs
 if ($LASTEXITCODE -ne 0) { throw "Unified Pro package validation failed." }
+$verifyPackageEvidence["staging"] = "passed"
+$verifyPackageEvidence["status"] = "passed"
 
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -CompressionLevel Optimal
 Remove-Item $stage -Recurse -Force
 $hash = (Get-FileHash $archive -Algorithm SHA256).Hash
+$archiveSha = $hash.ToLowerInvariant()
+$archiveBytes = [int64](Get-Item -LiteralPath $archive).Length
+
+# ---- #36: build-once provenance manifest next to the verified ZIP ----
+# The evidence written during the gates (TRX, PERF/MIGRATION reports) moves to
+# its final directory only once every gate has passed; a failed run never
+# overwrites the previous evidence/manifest pair for this version.
+if (Test-Path -LiteralPath $evidencePending -PathType Container) {
+    if (Test-Path -LiteralPath $evidenceFinal -PathType Container) {
+        Remove-Item -LiteralPath $evidenceFinal -Recurse -Force
+    }
+    $evidenceParent = Split-Path -Parent $evidenceFinal
+    if (-not (Test-Path -LiteralPath $evidenceParent -PathType Container)) {
+        New-Item -ItemType Directory -Path $evidenceParent -Force | Out-Null
+    }
+    Move-Item -LiteralPath $evidencePending -Destination $evidenceFinal
+}
+
+$previousEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $commitLines = @(& git -C $root rev-parse HEAD 2>$null)
+    $commitExit = $LASTEXITCODE
+    $branchLines = @(& git -C $root rev-parse --abbrev-ref HEAD 2>$null)
+    $statusLines = @(& git -C $root status --porcelain 2>$null)
+    $tagLines = @()
+    if (-not $Dev -and -not [string]::IsNullOrWhiteSpace($versionTag)) {
+        $tagLines = @(& git -C $root rev-list -n 1 $versionTag 2>$null)
+    }
+    $dotnetVersionLines = @(& dotnet --version 2>$null)
+    # Force English output so the recorded MSBuild string is not console-codepage mojibake.
+    $previousUiLanguage = $env:DOTNET_CLI_UI_LANGUAGE
+    $env:DOTNET_CLI_UI_LANGUAGE = "en"
+    try {
+        $msbuildLines = @(& dotnet msbuild -version 2>$null)
+    } finally {
+        if ($null -eq $previousUiLanguage) { Remove-Item Env:\DOTNET_CLI_UI_LANGUAGE -ErrorAction SilentlyContinue }
+        else { $env:DOTNET_CLI_UI_LANGUAGE = $previousUiLanguage }
+    }
+    $gitConfigNameLines = @(& git -C $root config user.name 2>$null)
+} finally {
+    $ErrorActionPreference = $previousEap
+}
+if ($commitExit -ne 0 -or $commitLines.Count -eq 0 -or [string]::IsNullOrWhiteSpace([string]$commitLines[0])) {
+    throw "Release provenance requires a git checkout: cannot resolve HEAD."
+}
+$sourceCommit = ([string]$commitLines[0]).Trim()
+$sourceBranch = "HEAD"
+if ($branchLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$branchLines[0])) {
+    $sourceBranch = ([string]$branchLines[0]).Trim()
+}
+$dirtyPaths = @($statusLines | ForEach-Object { ([string]$_).TrimEnd() } |
+    Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+$tagName = $null
+$tagCommit = $null
+if (-not $Dev) {
+    $tagName = $versionTag
+    if ($tagLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$tagLines[0])) {
+        $tagCommit = ([string]$tagLines[0]).Trim()
+    }
+}
+$dotnetVersion = ""
+if ($dotnetVersionLines.Count -gt 0) { $dotnetVersion = ([string]$dotnetVersionLines[0]).Trim() }
+$msbuildVersion = ""
+foreach ($line in $msbuildLines) {
+    $text = ([string]$line).Trim()
+    if ($text -match "MSBuild") { $msbuildVersion = $text; break }
+    if ([string]::IsNullOrWhiteSpace($msbuildVersion) -and $text -ne "") { $msbuildVersion = $text }
+}
+$operatorName = $Operator
+$operatorSource = "param"
+if ([string]::IsNullOrWhiteSpace($operatorName)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:UNCAD_OPERATOR)) {
+        $operatorName = $env:UNCAD_OPERATOR
+        $operatorSource = "env:UNCAD_OPERATOR"
+    } elseif ($gitConfigNameLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$gitConfigNameLines[0])) {
+        $operatorName = ([string]$gitConfigNameLines[0]).Trim()
+        $operatorSource = "git-config"
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:USERNAME)) {
+        $operatorName = $env:USERNAME
+        $operatorSource = "username"
+    } else {
+        $operatorName = "unknown"
+        $operatorSource = "unknown"
+    }
+}
+$manifestChannel = "stable"
+if ($Dev) { $manifestChannel = "dev" }
+elseif ($PackageOnly) { $manifestChannel = "package-only-ci" }
+$manifestChannels = @()
+if ($manifestChannel -eq "stable" -and -not $SkipPerf -and -not $SkipMigration) {
+    $manifestChannels = @("website", "github-release")
+}
+if ($PackageOnly) {
+    $testsEvidence = [ordered]@{
+        status = "not-run"; command = "(skipped: -PackageOnly)"
+        total = 0; executed = 0; passed = 0; failed = 0; skipped = 0; trx = @()
+    }
+    $verification = "package-only"
+    $buildMode = "package-only-ci"
+    $autoCadReferences = "nuget"
+} else {
+    $testCommand = "dotnet test UNCAD.slnx -c $Configuration --no-build"
+    if ($NoRestore) { $testCommand += " --no-restore" }
+    $testsEvidence = [ordered]@{
+        status = "passed"; command = $testCommand
+        total = [int]$testEvidence.total; executed = [int]$testEvidence.executed
+        passed = [int]$testEvidence.passed; failed = [int]$testEvidence.failed
+        skipped = [int]$testEvidence.skipped; trx = @($testEvidence.trx)
+    }
+    $verification = "full"
+    $buildMode = "local"
+    $autoCadReferences = "local"
+}
+$checksumsPath = Join-Path $bundle "checksums.sha256"
+if (-not (Test-Path -LiteralPath $checksumsPath -PathType Leaf)) {
+    throw "Bundle checksums file is missing: $checksumsPath"
+}
+$sourceEvidence = [ordered]@{
+    commit = $sourceCommit
+    branch = $sourceBranch
+    dirty = [bool]($dirtyPaths.Count -gt 0)
+    dirtyCount = [int]$dirtyPaths.Count
+    dirtyPaths = @($dirtyPaths | Select-Object -First 50)
+    tag = $tagName
+    tagCommit = $tagCommit
+}
+$artifactEvidence = [ordered]@{
+    fileName = [IO.Path]::GetFileName($archive)
+    sha256 = $archiveSha
+    bytes = $archiveBytes
+}
+$bundleEvidence = [ordered]@{ checksumsSha256 = (Get-ReleaseSha256Hex -Path $checksumsPath) }
+$toolchainEvidence = [ordered]@{
+    dotnetSdk = $dotnetVersion
+    msbuildVersion = $msbuildVersion
+    os = [System.Environment]::OSVersion.VersionString
+    powershell = $PSVersionTable.PSVersion.ToString()
+    configuration = $Configuration
+    buildMode = $buildMode
+    autoCadReferences = $autoCadReferences
+}
+$evidenceSection = [ordered]@{
+    verification = $verification
+    tests = $testsEvidence
+    gates = [ordered]@{
+        perfSmoke = $perfEvidence
+        migrationSelftest = $migrationEvidence
+        verifyPackage = $verifyPackageEvidence
+    }
+}
+$releaseManifest = New-ReleaseManifest `
+    -Version $version -VersionLabel $versionLabel -Suffix $Suffix `
+    -Channel $manifestChannel -Channels $manifestChannels `
+    -Source $sourceEvidence -Artifact $artifactEvidence -Bundle $bundleEvidence `
+    -Toolchain $toolchainEvidence -Evidence $evidenceSection `
+    -Operator $operatorName -OperatorSource $operatorSource
+Write-ReleaseManifestFile -Path $manifestPath -Manifest $releaseManifest
+$manifestSha = Get-ReleaseSha256Hex -Path $manifestPath
+
 Write-Host "UNCAD Pro release archive: $archive" -ForegroundColor Green
 Write-Host "Customer and expiry metadata are supplied by pro.key." -ForegroundColor Cyan
 Write-Host "SHA-256: $hash" -ForegroundColor Green
 Write-Host "Installer files: $($distributionFiles.Count)" -ForegroundColor Cyan
+Write-Host "Release manifest: $manifestPath" -ForegroundColor Green
+Write-Host "Manifest SHA-256: $manifestSha" -ForegroundColor Green
+Write-Host ("Provenance: commit={0} dirty={1} channel={2} channels=[{3}] verification={4} tests={5}/{6}" -f `
+        $sourceCommit, $sourceEvidence["dirty"], $manifestChannel, ($manifestChannels -join ","), `
+        $verification, $testsEvidence["passed"], $testsEvidence["total"]) -ForegroundColor Cyan
+if ($sourceEvidence["dirty"]) {
+    Write-Warning "Working tree was dirty when this artifact was built; source.dirty=true is recorded and publish-release.ps1 will refuse to publish it."
+}

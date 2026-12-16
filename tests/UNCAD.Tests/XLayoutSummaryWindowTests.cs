@@ -156,6 +156,55 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void Window_ShowsUpstreamConflictDetailAndNextStep()
+        {
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    // XL-007：图框记录上游与台账要求冲突 → 黄色警告，详情点名双方，
+                    // 图框明细状态为“上游冲突”（不伪装成“已核实”）。
+                    var summary = new XLayoutMachineSummary("MEDPC01")
+                    {
+                        CircuitCount = 1, ExpectedCircuitCount = 1,
+                        StatusKnown = true, IsComplete = false,
+                        UpstreamConflictCount = 1
+                    };
+                    summary.UpstreamConflictNames.Add(
+                        "图框 h1 上游冲突（图框记录 3U-OLD-PP-09，台账要求 3U-NEW-PP-01）");
+                    summary.Frames.Add(new XLayoutFrameRow
+                    {
+                        Handle = "h1", CircuitName = "Pump",
+                        UpstreamId = "3U-OLD-PP-09", LedgerUpstreamId = "3U-NEW-PP-01",
+                        UpstreamConflict = true, State = "上游冲突"
+                    });
+                    var window = new XLayoutSummaryWindow(new[] { summary }, 1);
+                    window.Show();
+                    Pump(2);
+
+                    Assert.Equal(XLayoutLabelStatus.Warning, summary.LabelStatus);
+                    Assert.Contains("上游冲突 1", summary.StatusText, StringComparison.Ordinal);
+                    Assert.Equal("图框 h1 上游冲突（图框记录 3U-OLD-PP-09，台账要求 3U-NEW-PP-01）",
+                        Detail(window, "上游冲突"));
+                    Assert.Contains("上游冲突", window.NextStep, StringComparison.Ordinal);
+                    // 警告计数包含上游冲突机台；待确认计数不受影响。
+                    string badges = StatusBadgeBar.Summary(window.BadgeBar);
+                    Assert.Contains("警告 1 台", badges, StringComparison.Ordinal);
+                    Assert.Contains("待确认 0 台", badges, StringComparison.Ordinal);
+                    Assert.Equal("上游冲突",
+                        ((XLayoutFrameRow)window.FrameGrid.Items[0]).State);
+                    window.Close();
+                }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null) throw failure;
+        }
+
+        [Fact]
         public void ExportButton_InvokesCallbackShowsPathAndDisables()
         {
             Exception failure = null;

@@ -44,7 +44,10 @@ namespace UNCAD.Core.Dwg
                 + (UpstreamId.Length > 0 ? "（上游 " + UpstreamId + "）" : "");
     }
 
-    /// <summary>一条清单条目对图框集合的命中结果：命中零个 = 图纸上找不到。</summary>
+    /// <summary>
+    /// 一条清单条目对给定图框集合的命中结果：命中零个只表示该集合内没有，
+    /// 是否图纸中不存在由结果报表的全图核查范围另行判定（XL-009）。
+    /// </summary>
     public sealed class XLayoutFilterMatch
     {
         public XLayoutFilterMatch(XLayoutFilterEntry entry,
@@ -101,8 +104,12 @@ namespace UNCAD.Core.Dwg
 
         /// <summary>条目是否命中该图框：机台相等；机台级条目命中全部回路；
         /// 回路级条目要求回路名相等，且条目带了上游编号时上游也要对上
-        /// （D-057：同机台同名回路只认那一条）。</summary>
-        public static bool Matches(XLayoutFilterEntry entry, XLayoutFrameItem item)
+        /// （D-057：同机台同名回路只认那一条）。
+        /// XL-007：传了台账对照时，与排列/报表同口径解析上游——老图框未记录
+        /// 上游但台账唯一回路名给出上游、或图框实际与台账要求冲突时，按
+        /// 图框实际或台账要求任一方命中；同名待确认仍不靠猜命中。</summary>
+        public static bool Matches(XLayoutFilterEntry entry, XLayoutFrameItem item,
+            XLayoutArrangeContext context = null)
         {
             if (entry == null || item == null) return false;
             if (!IdentityTextNormalizer.Equals(entry.MachineId, item.MachineId))
@@ -111,24 +118,34 @@ namespace UNCAD.Core.Dwg
             if (!IdentityTextNormalizer.Equals(entry.CircuitName, item.DeviceName))
                 return false;
             // 条目不带上游：同名图框全部命中（是否齐全由结果报表判）。
-            return !entry.HasUpstream
+            if (!entry.HasUpstream) return true;
+            if (entry.UpstreamKey == UNCAD.Core.Fill.CircuitIdentityKey
+                    .UpstreamKey(item.UpstreamId))
+                return true;
+            if (context == null) return false;
+            XLayoutUpstreamResolution resolution =
+                XLayoutUpstreamResolver.Resolve(context, item);
+            if (resolution.IsPending) return false;
+            return entry.UpstreamKey == UNCAD.Core.Fill.CircuitIdentityKey
+                    .UpstreamKey(resolution.Upstream)
                 || entry.UpstreamKey == UNCAD.Core.Fill.CircuitIdentityKey
-                    .UpstreamKey(item.UpstreamId);
+                    .UpstreamKey(resolution.LedgerUpstream);
         }
 
         /// <summary>图框是否被清单中任一条目命中（选择窗预勾选的判据）。</summary>
-        public bool IsMatched(XLayoutFrameItem item)
-            => Entries.Any(entry => Matches(entry, item));
+        public bool IsMatched(XLayoutFrameItem item, XLayoutArrangeContext context = null)
+            => Entries.Any(entry => Matches(entry, item, context));
 
         /// <summary>逐条目聚合命中（结果导出「以清单为纲」的数据源）。
         /// 顺序与清单一致；匹配在给定图框全集内进行。</summary>
         public IReadOnlyList<XLayoutFilterMatch> MatchAll(
-            IReadOnlyList<XLayoutFrameItem> items)
+            IReadOnlyList<XLayoutFrameItem> items,
+            XLayoutArrangeContext context = null)
         {
             var pool = items ?? Array.Empty<XLayoutFrameItem>();
             return Entries
                 .Select(entry => new XLayoutFilterMatch(entry, pool
-                    .Where(item => Matches(entry, item))
+                    .Where(item => Matches(entry, item, context))
                     .ToList()))
                 .ToList();
         }

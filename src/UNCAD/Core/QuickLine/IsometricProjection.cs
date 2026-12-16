@@ -1,5 +1,3 @@
-using System;
-
 namespace UNCAD.Core.QuickLine
 {
     /// <summary>

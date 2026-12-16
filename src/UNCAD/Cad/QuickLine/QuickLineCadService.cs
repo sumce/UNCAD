@@ -4,9 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
-using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
-using UNCAD.Cad;
 using UNCAD.Core.QuickLine;
 using UNCAD.Core.Geometry;
 using UNCAD.Infra;
@@ -1285,11 +1283,6 @@ namespace UNCAD.Cad.QuickLine
 
         public static string FormatMillimetres(double millimetres)
             => QuickLineMillimeterText.Format(millimetres);
-
-        private static bool IsFinite(Point3d point)
-            => !double.IsNaN(point.X) && !double.IsInfinity(point.X)
-                && !double.IsNaN(point.Y) && !double.IsInfinity(point.Y)
-                && !double.IsNaN(point.Z) && !double.IsInfinity(point.Z);
 
         private static bool IsFinite(double value)
             => !double.IsNaN(value) && !double.IsInfinity(value);
