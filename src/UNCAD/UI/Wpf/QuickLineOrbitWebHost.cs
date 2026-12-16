@@ -22,7 +22,7 @@ namespace UNCAD.UI
     ///    初始化失败时看到的是它，不是白屏/空舱。
     ///  · 顶层 = WebView2 + three.js（本页 Web/QuickLineOrbit，本地虚拟主机，
     ///    自带 vendor）。以 1×1 尺寸经历 Loaded（3.3.6.1 教训：Collapsed 起步
-    ///    会白屏），后台初始化；页面发 ready 后喂信封、再铺满盖住 WPF 层。
+    ///    会白屏），后台初始化；页面发 ready 后喂信封，当前场景首帧完成后才覆盖 WPF 层。
     ///  · 页面/内核任何异常（运行时缺失、30 s 控制器超时、导航失败、渲染进程
     ///    终止、页面 renderError）→ 收起 WebView2、亮出 WPF 场景和一行原因。
     ///
@@ -44,6 +44,8 @@ namespace UNCAD.UI
         private readonly WebView2 _webView;
         private readonly TextBlock _bannerText;
         private readonly Border _banner;
+        private readonly Action<string> _send;
+        private int _sceneId;
         private string _pendingJson;
         private bool _initializationStarted;
         private bool _loadedSeen;
@@ -61,7 +63,9 @@ namespace UNCAD.UI
         /// <summary>页面目录覆盖（测试宿主专用；生产按安装布局解析）。</summary>
         internal string WebRootOverride { get; set; }
 
-        public QuickLineOrbitWebHost()
+        public QuickLineOrbitWebHost() : this(null) { }
+
+        internal QuickLineOrbitWebHost(Action<string> send)
         {
             ClipToBounds = true;
             Children.Add(_fallback);
@@ -77,6 +81,7 @@ namespace UNCAD.UI
                     System.Drawing.Color.FromArgb(0x0D, 0x13, 0x1A)
             };
             Children.Add(_webView);
+            _send = send ?? (json => _webView.CoreWebView2.PostWebMessageAsJson(json));
 
             _bannerText = new TextBlock
             {
@@ -133,12 +138,24 @@ namespace UNCAD.UI
         public void SetModel(QuickLineOrbitPreviewModel model)
         {
             _fallback.SetModel(model);
-            _pendingJson = BuildInitializePayload(_fallback.CurrentEnvelope);
             if (_pageFatal || _closed) return;
+            _sceneId++;
+            PageRendered = false;
+            RenderedSegmentCount = 0;
+            // Keep the controller alive at 1x1 while WPF shows the new scene.
+            _webView.Width = _webView.Height = 1;
+            _webView.HorizontalAlignment = HorizontalAlignment.Left;
+            _webView.VerticalAlignment = VerticalAlignment.Top;
+            _pendingJson = null;
+            try { _pendingJson = BuildInitializePayload(CurrentEnvelope, _sceneId); }
+            catch (Exception ex)
+            {
+                ShowFatalError("3D 预览数据生成失败，已改用内置渲染：" + ex.Message);
+                return;
+            }
             if (_pageReady)
             {
                 DeliverEnvelope();
-                ApplyLayerVisibility();
             }
             else if (model != null && _loadedSeen)
             {
@@ -210,12 +227,13 @@ namespace UNCAD.UI
         // ---- WebView2 初始化与消息 ----------------------------------------------
 
         private static string BuildInitializePayload(
-            QuickLineOrbitPreviewEnvelope envelope)
+            QuickLineOrbitPreviewEnvelope envelope, int sceneId)
         {
             var payload = new Dictionary<string, object>
             {
                 { "type", "initialize" },
                 { "schemaVersion", 1 },
+                { "sceneId", sceneId },
                 { "envelope", envelope }
             };
             return new JavaScriptSerializer
@@ -324,12 +342,15 @@ namespace UNCAD.UI
 
         private void OnWebMessageReceived(object sender,
             CoreWebView2WebMessageReceivedEventArgs e)
+            => HandlePageMessage(e.WebMessageAsJson);
+
+        internal void HandlePageMessage(string json)
         {
             if (_pageFatal || _closed) return;
             try
             {
                 var message = new JavaScriptSerializer().DeserializeObject(
-                    e.WebMessageAsJson) as Dictionary<string, object>;
+                    json) as Dictionary<string, object>;
                 if (message == null
                     || !message.TryGetValue("type", out object rawType)) return;
                 string type = Convert.ToString(rawType);
@@ -338,7 +359,6 @@ namespace UNCAD.UI
                     _pageReady = true;
                     Log.Info("[U1U] 3D 预览页面就绪，发送场景信封。");
                     DeliverEnvelope();
-                    ApplyLayerVisibility();
                 }
                 else if (string.Equals(type, "pageError",
                     StringComparison.Ordinal))
@@ -352,10 +372,17 @@ namespace UNCAD.UI
                 else if (string.Equals(type, "rendered",
                     StringComparison.Ordinal))
                 {
+                    // A late frame may belong to another selection of the same length.
+                    if (!_pageReady || !message.TryGetValue("sceneId", out object id)
+                        || Convert.ToInt32(id) != _sceneId || CurrentEnvelope == null)
+                        return;
+                    if (!message.TryGetValue("segments", out object rawSegments)
+                        || Convert.ToInt32(rawSegments) != CurrentEnvelope.Segments.Count
+                        || CurrentEnvelope.Segments.Count == 0)
+                        return;
                     PageRendered = true;
-                    RenderedSegmentCount = message.TryGetValue("segments",
-                        out object rawSegments) && rawSegments != null
-                        ? Convert.ToInt32(rawSegments) : 0;
+                    RenderedSegmentCount = CurrentEnvelope.Segments.Count;
+                    ApplyLayerVisibility();
                     Log.Info("[U1U] 3D 预览页面首帧完成：段 " + RenderedSegmentCount);
                 }
                 else if (string.Equals(type, "renderError",
@@ -383,13 +410,11 @@ namespace UNCAD.UI
         }
 
         /// <summary>
-        /// 页面就绪后铺满（盖住 WPF 层）。没有场景时也保持铺满——页面自己显示
-        /// 「没有可预览的路由」提示；不来回收起/展开浏览器（隐藏再显示会白一帧）。
-        /// 只有页面降级时才收起（见 <see cref="ShowFatalError"/>）。
+        /// 当前场景已渲染时才覆盖 WPF；空场景保留内置提示。
         /// </summary>
         private void ApplyLayerVisibility()
         {
-            if (_pageFatal || _closed || !_pageReady) return;
+            if (_pageFatal || _closed || !_pageReady || !PageRendered) return;
             _webView.Width = double.NaN;
             _webView.Height = double.NaN;
             _webView.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -399,15 +424,15 @@ namespace UNCAD.UI
 
         private void PostJson(string json)
         {
-            if (_closed || _pageFatal || !_pageReady
-                || _webView.CoreWebView2 == null) return;
+            if (_closed || _pageFatal || !_pageReady) return;
             try
             {
-                _webView.CoreWebView2.PostWebMessageAsJson(json);
+                _send(json);
             }
             catch (Exception ex)
             {
                 Log.Warn("U1U 3D 预览消息发送失败: " + ex.Message);
+                ShowFatalError("3D 预览数据发送失败，已改用内置渲染：" + ex.Message);
             }
         }
 
