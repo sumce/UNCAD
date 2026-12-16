@@ -24,12 +24,56 @@
 
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" MinHeight="120" />
                 <!-- D-057：选中项详情条（机台/图框/异常行），可折叠 -->
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <TabControl x:Name="ReportTabs" Grid.Row="0"
+            <!-- UX-006：统一表格工具条——搜索、仅看异常、上一/下一异常、复制、定位。 -->
+            <WrapPanel x:Name="TableToolbar" x:FieldModifier="internal" Grid.Row="0"
+                       Margin="0,0,0,6">
+                <ui:TextBox x:Name="SearchBox" x:FieldModifier="internal" Width="260"
+                            Margin="0,0,8,4"
+                            PlaceholderText="搜索机台 / 回路 / 图框 / 原因…"
+                            Icon="{ui:SymbolIcon Search24}" ClearButtonEnabled="True"
+                            TextChanged="OnSearchChanged"
+                            AutomationProperties.Name="搜索统计结果" />
+                <CheckBox x:Name="OnlyIssuesCheck" x:FieldModifier="internal"
+                          Content="仅看异常" VerticalAlignment="Center" Margin="0,0,12,4"
+                          Checked="OnFilterChanged" Unchecked="OnFilterChanged"
+                          AutomationProperties.Name="仅看异常行" />
+                <TextBlock x:Name="FilterCountText" x:FieldModifier="internal"
+                           VerticalAlignment="Center" Margin="0,0,12,4"
+                           Style="{DynamicResource UncadCaption}"
+                           AutomationProperties.Name="当前页显示数量" />
+                <ui:Button x:Name="PreviousIssueButton" x:FieldModifier="internal"
+                           Content="上一个异常" Margin="0,0,6,4" MinWidth="92"
+                           ToolTip="跳到上一条异常图框并显示详情（F8 兼容鼠标操作）"
+                           Click="OnPreviousIssue" />
+                <ui:Button x:Name="NextIssueButton" x:FieldModifier="internal"
+                           Content="下一个异常" Margin="0,0,6,4" MinWidth="92"
+                           ToolTip="跳到下一条异常图框并显示详情"
+                           Click="OnNextIssue" />
+                <ui:Button x:Name="CopyButton" x:FieldModifier="internal"
+                           Content="复制当前页" Margin="0,0,6,4" MinWidth="96"
+                           ToolTip="复制当前页签的可见筛选结果（TSV，可直接粘贴到 Excel）；不改变统计与写入范围"
+                           Click="OnCopy" />
+                <ui:Button x:Name="LocateButton" x:FieldModifier="internal"
+                           Content="定位图框" Margin="0,0,6,4" MinWidth="88"
+                           IsEnabled="False"
+                           ToolTip="在当前图形中把视图平移到所选图框；只改视图，不改图形"
+                           Click="OnLocate" />
+            </WrapPanel>
+            <TextBlock x:Name="ActionFeedbackText" x:FieldModifier="internal" Grid.Row="1"
+                       Margin="0,0,0,6" TextWrapping="Wrap" FontSize="12"
+                       Foreground="{DynamicResource UncadTextPrimaryBrush}"
+                       AutomationProperties.Name="表格操作反馈"
+                       AutomationProperties.LiveSetting="Polite"
+                       Visibility="Collapsed" />
+
+            <TabControl x:Name="ReportTabs" Grid.Row="2" SelectionChanged="OnReportTabChanged"
                         Style="{DynamicResource UncadTabControl}">
                 <TabItem Header="回路统计">
                     <DataGrid x:Name="MachineGrid"
@@ -125,7 +169,8 @@
                               Style="{DynamicResource UncadDenseDataGrid}"
                               IsReadOnly="True" FrozenColumnCount="4"
                               EnableColumnVirtualization="True"
-                              SelectionChanged="OnFrameSelected">
+                              SelectionChanged="OnFrameSelected"
+                              MouseDoubleClick="OnFrameDoubleClick">
                         <DataGrid.Resources>
                             <Style TargetType="ToolTip">
                                 <Setter Property="MaxWidth" Value="560" />
@@ -158,7 +203,8 @@
                 <TabItem x:Name="IssueTab" Header="异常图框">
                     <DataGrid x:Name="IssueGrid"
                               Style="{DynamicResource UncadDenseDataGrid}"
-                              IsReadOnly="True" SelectionChanged="OnIssueSelected">
+                              IsReadOnly="True" SelectionChanged="OnIssueSelected"
+                              MouseDoubleClick="OnIssueDoubleClick">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="图框ID" Binding="{Binding FrameIdText}" Width="90" />
                             <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="130" />
@@ -177,7 +223,7 @@
                 </TabItem>
             </TabControl>
 
-            <Border x:Name="DetailStrip" x:FieldModifier="internal" Grid.Row="1" Margin="0,8,0,0"
+            <Border x:Name="DetailStrip" x:FieldModifier="internal" Grid.Row="3" Margin="0,8,0,0"
                     Style="{DynamicResource UncadSurfacePanel}" Padding="12,8" Visibility="Collapsed">
                 <StackPanel>
                     <Grid>

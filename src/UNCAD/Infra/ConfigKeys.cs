@@ -58,6 +58,9 @@ namespace UNCAD.Infra
         public const string UpdateNotesSeenVersion = "UNC_UPDATE_NOTES_SEEN_VERSION";
         // 启动全屏品牌动画（"1"=开启,默认）
         public const string StartupSplashEnabled = "UNC_STARTUP_SPLASH_ENABLED";
+        // 插件窗体主题（"light"=浅色,默认 / "dark"=深色 / "system"=跟随 Windows 应用模式）。
+        // 只按窗口合并资源，不写 AutoCAD 的 Application.Current 资源；未知值回落浅色。
+        public const string UiTheme = "UNC_UI_THEME";
 
         // Excel 生成与更新（U1F / U1U；注册表键名保持不变）
         public const string FillExcelPath = "UNC_FILL_EXCEL";    // 机台数据 Excel（用户唯一需要提供的文件）

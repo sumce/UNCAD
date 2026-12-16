@@ -127,8 +127,11 @@ namespace UNCAD.Features.PdfExport
         }
 
         /// <param name="progress">(已完成份数, 总份数, 当前回路标签)——结果窗/进度窗展示用；null 表示不回调。</param>
+        /// <param name="issueProgress">(已处理份数, 失败份数, 跳过份数)——每份处理完后回报累计异常数，
+        /// 供 UX-003 进度窗的警告/失败计数使用；null 表示不回调。</param>
         internal PdfExportRun Run(IReadOnlyList<PdfExportTarget> targets,
-            Action<int, int, string> progress = null)
+            Action<int, int, string> progress = null,
+            Action<int, int, int> issueProgress = null)
         {
             var run = new PdfExportRun { Total = targets?.Count ?? 0 };
             if (targets == null || targets.Count == 0) return run;
@@ -142,6 +145,7 @@ namespace UNCAD.Features.PdfExport
                 {
                     run.Skipped++;
                     _report("跳过图框 " + target.FrameHandle + "：" + target.LastError);
+                    issueProgress?.Invoke(index + 1, run.Failed, run.Skipped);
                     continue;
                 }
                 if (string.IsNullOrWhiteSpace(target.MachineId)
@@ -149,6 +153,7 @@ namespace UNCAD.Features.PdfExport
                 {
                     target.LastError = "缺少机台ID或回路名，未出图";
                     run.AddFailure(target.Label, target.LastError);
+                    issueProgress?.Invoke(index + 1, run.Failed, run.Skipped);
                     continue;
                 }
 
@@ -165,6 +170,7 @@ namespace UNCAD.Features.PdfExport
                 {
                     target.LastError = "出图失败：" + rendered.Error;
                     run.AddFailure(target.Label, target.LastError, rendered.Details);
+                    issueProgress?.Invoke(index + 1, run.Failed, run.Skipped);
                     continue;
                 }
                 run.Rendered++;
@@ -173,6 +179,7 @@ namespace UNCAD.Features.PdfExport
                     reportedSettings = true;
                     _report("出图设置：" + rendered.Details[0]);
                 }
+                issueProgress?.Invoke(index + 1, run.Failed, run.Skipped);
             }
             return run;
         }

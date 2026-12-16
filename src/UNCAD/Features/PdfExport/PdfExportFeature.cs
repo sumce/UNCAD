@@ -72,20 +72,25 @@ namespace UNCAD.Features.PdfExport
             // 图框 →（机台ID, 回路名）：与 U1F/U1U 同一套推导。
             List<PdfExportTarget> targets;
             Dictionary<string, FrameRegionGroup> regionsByHandle;
-            if (!TryResolveTargets(ctx, regions.Groups, out targets, out regionsByHandle,
-                out string resolveError))
+            string root;
+            string outputDirectory;
+            using (ctx.Operation?.BeginStage("解析图框与输出目录"))
             {
-                ctx.Write("\n[U1PDF] " + resolveError);
-                return;
-            }
-            // 输出目录：统一走 OutputLayout（<root>\<机台>\），不再使用 %TEMP%。
-            if (!TryPrepareOutputDirectory(
-                () => Settings.Get(ConfigKeys.SubmitFolder, ""),
-                value => Settings.Set(ConfigKeys.SubmitFolder, value),
-                out string root, out string outputDirectory, out string directoryError))
-            {
-                ctx.Write("\n[U1PDF] " + directoryError);
-                return;
+                if (!TryResolveTargets(ctx, regions.Groups, out targets, out regionsByHandle,
+                    out string resolveError))
+                {
+                    ctx.Write("\n[U1PDF] " + resolveError);
+                    return;
+                }
+                // 输出目录：统一走 OutputLayout（<root>\<机台>），不再使用 %TEMP%。
+                if (!TryPrepareOutputDirectory(
+                    () => Settings.Get(ConfigKeys.SubmitFolder, ""),
+                    value => Settings.Set(ConfigKeys.SubmitFolder, value),
+                    out root, out outputDirectory, out string directoryError))
+                {
+                    ctx.Write("\n[U1PDF] " + directoryError);
+                    return;
+                }
             }
 
             // 逐框预检保留原目标及顺序；不可打印的目标仍进入最终结果统计。
@@ -111,24 +116,34 @@ namespace UNCAD.Features.PdfExport
             var rendered = new List<PdfExportTarget>();
             var renderProgress = new ProgressWindow("U1PDF 出图");
             renderProgress.Show();
+            renderProgress.SetStage("逐份渲染 PDF");
             try
             {
-            var coordinator = new PdfExportCoordinator(
-                target =>
+                using (ctx.Operation?.BeginStage("逐份渲染 PDF"))
                 {
-                    PdfRenderResult result = regionsByHandle.TryGetValue(target.FrameHandle,
-                        out FrameRegionGroup region)
-                        ? PdfExportService.Render(ctx, region, target.CircuitName, target.FilePath)
-                        : PdfRenderResult.Fail("找不到图框 " + target.FrameHandle + "。");
-                    if (result.Ok) rendered.Add(target);
-                    return result;
-                },
-                message => Log.Info("[U1PDF] " + message));
+                    var coordinator = new PdfExportCoordinator(
+                        target =>
+                        {
+                            PdfRenderResult result = regionsByHandle.TryGetValue(target.FrameHandle,
+                                out FrameRegionGroup region)
+                                ? PdfExportService.Render(ctx, region, target.CircuitName, target.FilePath)
+                                : PdfRenderResult.Fail("找不到图框 " + target.FrameHandle + "。");
+                            if (result.Ok) rendered.Add(target);
+                            return result;
+                        },
+                        message => Log.Info("[U1PDF] " + message));
 
-                run = coordinator.Run(targets, (done, total, label) =>
-                    renderProgress.Update("出图 " + label, done, total));
+                    run = coordinator.Run(targets, (done, total, label) =>
+                            renderProgress.Update("出图 " + label, done, total),
+                        (done, failed, skipped) =>
+                            renderProgress.ReportIssues(skipped, failed));
+                }
+                renderProgress.SetStage("整理出图结果");
+                renderProgress.SetIndeterminate("正在汇总成功 / 失败 / 跳过与输出文件…");
             }
             finally { renderProgress.CloseByOwner(); }
+            // PDF 出图不是 CAD/数据库事务：明确记录为不适用，避免被误读为“已提交/未提交”。
+            ctx.Operation?.Transaction(OperationTransactionResult.NotApplicable);
             // 操作记录：只登记真正出图成功的回路与 PDF 文件。
             foreach (PdfExportTarget target in rendered)
             {
