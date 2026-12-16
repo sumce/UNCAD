@@ -22,7 +22,8 @@ namespace UNCAD.CadIntegration
     /// 3) 目标位置与静止图框重叠在事务前报碰撞；合法原点无碰撞；
     /// 4) 同原点连续执行 10 次：托管行标签/黄框数量与位置稳定、图框不重复移动；
     ///    非零 Z 用绝对目标标高，不累加；
-    /// 5) 黄框开关关→开：旧托管黄框被清理，标签位置不跳；历史手工文字/黄线保留。
+    /// 5) 黄框开关关→开：旧托管黄框被清理，标签位置不跳；历史手工文字/黄线保留；
+    /// 6) A+B 合排后仅重排 A：原标签只归 B，B 的黄框和原标签保留原实体。
     /// </summary>
     public sealed class XLayoutSafetySelfTestCommand
     {
@@ -327,8 +328,71 @@ namespace UNCAD.CadIntegration
             RequireRect(onMarkerBounds, firstMarkerBounds, "toggle on marker bounds");
             AssertLegacyEntitiesPreserved(database, fixture);
 
-            // ---- 7) XL-011 旋转 UCS：拾取点按 UCS→WCS 转换；边界/位移为 WCS。 ----
+            AssertPartialRowOwnership(ctx, fixture, options, markersOff);
+
+            // ---- 8) XL-011 旋转 UCS：拾取点按 UCS→WCS 转换；边界/位移为 WCS。 ----
             AssertUcsOriginContract();
+        }
+
+        private static void AssertPartialRowOwnership(CadContext ctx, Fixture fixture,
+            XLayoutRuntimeOptions markersOn, XLayoutRuntimeOptions markersOff)
+        {
+            XLayoutManagedWriter.WriteResult Arrange(double originX,
+                XLayoutRuntimeOptions options, params ObjectId[] selection)
+            {
+                FrameRegionCollection regions = FrameRegionCollector.CollectForLayoutSafe(
+                    ctx, selection);
+                Require(regions.Errors.Count == 0 && regions.Groups.Count == selection.Length,
+                    "partial row collection: " + string.Join(" | ", regions.Errors));
+                var groups = regions.Groups.ToDictionary(group => group.Handle,
+                    StringComparer.OrdinalIgnoreCase);
+                var placements = XLayoutLayout.Arrange(regions.Groups.Select(group =>
+                    Item(group, HandleEq(group.Handle, fixture.HandleA) ? "A" : "B")).ToList(),
+                    XLayoutArrangeContext.Empty, XLayoutArrangeMode.MachineReadiness, options.Spacing);
+                var plan = XLayoutMovePlan.Build(placements, originX, TargetOriginY, TargetOriginZ,
+                    regions.StationaryFrames.Select(frame =>
+                        new XLayoutStationaryFrame(frame.Handle, frame.Boundary)).ToList(),
+                    regions.Groups.ToDictionary(group => group.Handle, group => group.Elevation,
+                        StringComparer.OrdinalIgnoreCase));
+                Require(!plan.HasCollisions, "partial row collision");
+                return Apply(ctx, ctx.Db, plan, groups, options,
+                    new HashSet<string>(groups.Keys, StringComparer.OrdinalIgnoreCase));
+            }
+
+            // 先合排 A+B，再把 A 移到另一原点并关黄框。B 的原标签只改归属。
+            var joined = Arrange(30000d, markersOn, fixture.FrameA, fixture.FrameB);
+            Require(joined.RowLabelsCreated == 1 && joined.MarkersDrawn == 2,
+                "expected A+B in one row with two markers");
+            string both = XLayoutRowLabel.Signature(new[] { fixture.HandleA, fixture.HandleB });
+            var originalLines = new HashSet<ObjectId>();
+            SnapshotManaged(ctx.Db, out int shared, out Point3d position, out string original,
+                out int lines, out FrameRectangle bounds, both, fixture.HandleB, originalLines);
+            Require(shared == 1 && lines == 4, "missing shared label or B marker");
+
+            string labelA = null;
+            for (int run = 0; run < 2; run++)
+            {
+                var write = Arrange(50000d, markersOff, fixture.FrameA);
+                Require(write.RowLabelsErased == 0 && write.MarkersDrawn == 0
+                    && write.MarkersErased == (run == 0 ? 4 : 0)
+                    && write.RowLabelsCreated == (run == 0 ? 1 : 0)
+                    && write.RowLabelsUpdated == (run == 0 ? 1 : 0)
+                    && write.RowLabelsReused == run, "partial write counters run " + run);
+                SnapshotManaged(ctx.Db, out int countA, out _, out string currentA,
+                    out int linesA, out _, fixture.HandleA, fixture.HandleA);
+                Require(countA == 1 && linesA == 0 && !HandleEq(currentA, original)
+                    && (run == 0 || HandleEq(currentA, labelA)), "A label or markers changed");
+                labelA = currentA;
+                var remainingLines = new HashSet<ObjectId>();
+                SnapshotManaged(ctx.Db, out int countB, out Point3d currentPos, out string currentB,
+                    out _, out FrameRectangle currentBounds, fixture.HandleB, fixture.HandleB,
+                    remainingLines);
+                Require(countB == 1 && HandleEq(currentB, original)
+                    && currentPos.DistanceTo(position) < 1e-6, "B lost its original label");
+                Require(originalLines.SetEquals(remainingLines), "B marker lines replaced");
+                RequireRect(currentBounds, bounds, "B marker bounds");
+                AssertLegacyEntitiesPreserved(ctx.Db, fixture);
+            }
         }
 
         private static void AssertUcsOriginContract()
@@ -394,10 +458,10 @@ namespace UNCAD.CadIntegration
                     new Point3d(100, 200, 5000), new Point3d(21000, 4700, 0));
                 fixture.HandleLineCross = Handle(transaction, fixture.LineCross);
                 // 历史手工黄线（无托管 XData）与手工文字：不得被清理/移动。
-                fixture.LegacyYellowLine = AddLine(ctx, transaction,
-                    new Point3d(0, -300, 5000), new Point3d(1000, -300, 5000));
+                fixture.LegacyYellowLine = ctx.AddToCurrentSpace(transaction, EntityFactory.Line(ctx,
+                    new Point3d(0, -300, 5000), new Point3d(1000, -300, 5000), colorIndex: 2));
                 fixture.HandleLegacyYellow = Handle(transaction, fixture.LegacyYellowLine);
-                fixture.ManualLabel = AddText(ctx, transaction, style, "MANUAL-LEGACY-LABEL",
+                fixture.ManualLabel = AddText(ctx, transaction, style, MachineId,
                     new Point3d(-2000, 300, 5000), 50);
                 fixture.HandleManualLabel = Handle(transaction, fixture.ManualLabel);
                 transaction.Commit();
@@ -536,19 +600,24 @@ namespace UNCAD.CadIntegration
                 OpenMode.ForRead, true) as Entity;
             Require(legacyLine != null && !legacyLine.IsErased, "legacy yellow line was deleted");
             Line line = (Line)legacyLine;
+            Require(line.ColorIndex == 2 && !XLayoutDuplicateMarker.TryGetSourceHandle(line, out _),
+                "legacy yellow line was changed or claimed");
             Require(line.StartPoint.DistanceTo(new Point3d(0, -300, 5000)) < 1e-6
                 && line.EndPoint.DistanceTo(new Point3d(1000, -300, 5000)) < 1e-6,
                 "legacy yellow line was moved");
             DBText manual = transaction.GetObject(fixture.ManualLabel,
                 OpenMode.ForRead, true) as DBText;
             Require(manual != null && !manual.IsErased, "legacy manual text was deleted");
+            Require(manual.TextString == MachineId && !XLayoutRowLabel.TryGetHandles(manual, out _),
+                "legacy manual label was changed or claimed");
             Require(manual.Position.DistanceTo(new Point3d(-2000, 300, 5000)) < 1e-6,
                 "legacy manual text was moved");
         }
 
         private static void SnapshotManaged(Database database, out int labelCount,
             out Point3d labelPosition, out string labelHandle, out int markerCount,
-            out FrameRectangle markerBounds)
+            out FrameRectangle markerBounds, string labelSignature = null,
+            string markerOwner = null, ISet<ObjectId> markerIds = null)
         {
             labelCount = 0;
             labelPosition = Point3d.Origin;
@@ -566,15 +635,19 @@ namespace UNCAD.CadIntegration
                     Entity entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
                     if (entity == null || entity.IsErased) continue;
                     if (entity is DBText text
-                        && XLayoutRowLabel.TryGetHandles(text, out _))
+                        && XLayoutRowLabel.TryGetHandles(text, out string[] owners)
+                        && (labelSignature == null
+                            || HandleEq(XLayoutRowLabel.Signature(owners), labelSignature)))
                     {
                         labelCount++;
                         labelPosition = text.Position;
                         labelHandle = entity.Handle.ToString();
                     }
                     else if (entity is Line line
-                        && XLayoutDuplicateMarker.TryGetSourceHandle(line, out _))
+                        && XLayoutDuplicateMarker.TryGetSourceHandle(line, out string owner)
+                        && (markerOwner == null || HandleEq(owner, markerOwner)))
                     {
+                        markerIds?.Add(id);
                         markerCount++;
                         minX = Math.Min(minX, Math.Min(line.StartPoint.X, line.EndPoint.X));
                         maxX = Math.Max(maxX, Math.Max(line.StartPoint.X, line.EndPoint.X));

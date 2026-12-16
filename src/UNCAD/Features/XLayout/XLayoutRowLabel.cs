@@ -12,8 +12,7 @@ namespace UNCAD.Features.XLayout
     /// XL-004：XLAYOUT 托管行首标签的身份读写。标签挂 XData（RegApp
     /// <see cref="XLayoutManagedEntity.ApplicationName"/>，Kind=ROW_LABEL），
     /// 并记录本行参与图框的句柄集合。重复执行按句柄集合/位置/文字/颜色/字高
-    /// 复用或更新，行组成变化时清理旧标签；没有 XData 的历史 DBText 绝不按
-    /// 颜色或文字删除（D-009 只被托管标签的新行为取代）。
+    /// 复用或更新。仅全部参与的旧标签允许清理，未标记的历史 DBText 保留。
     /// </summary>
     internal static class XLayoutRowLabel
     {
@@ -83,17 +82,17 @@ namespace UNCAD.Features.XLayout
                     .OrderBy(handle => handle, StringComparer.OrdinalIgnoreCase));
 
         /// <summary>
-        /// XL-004：把本次计划行与范围内的旧托管标签配对。只有行句柄集合签名
-        /// 相同才复用（每行最多复用 1 个——重复的旧托管标签会进 stale 清理）；
-        /// 签名不同（换模式/行组成变化/排除原件副本）的旧标签全部进 stale，
-        /// 随后由写事务删除并重建。范围外的旧标签不传入，原样保留。
+        /// 只有全部所有者都参与本次排版的标签才按整行签名复用或清理。
+        /// 局部排版时原标签留给未参与框，仅移除已参与框的归属。范围外标签不动。
         /// </summary>
         internal static void MatchExisting<T>(IReadOnlyList<string> plannedSignatures,
-            IEnumerable<KeyValuePair<string, T>> existing,
-            out Dictionary<int, T> reused, out List<T> stale)
+            ISet<string> targetHandles, IEnumerable<(string[] Handles, T Label)> existing,
+            out Dictionary<int, T> reused, out List<T> stale,
+            out List<(T Label, string[] RemainingHandles)> retained)
         {
             reused = new Dictionary<int, T>();
             stale = new List<T>();
+            retained = new List<(T, string[])>();
             var queues = new Dictionary<string, Queue<int>>(StringComparer.OrdinalIgnoreCase);
             for (int index = 0; index < (plannedSignatures?.Count ?? 0); index++)
             {
@@ -105,14 +104,21 @@ namespace UNCAD.Features.XLayout
                 }
                 queue.Enqueue(index);
             }
-            foreach (KeyValuePair<string, T> pair in existing
-                ?? Enumerable.Empty<KeyValuePair<string, T>>())
+            foreach (var candidate in existing)
             {
-                if (queues.TryGetValue(pair.Key ?? "", out Queue<int> queue)
+                string[] owners = candidate.Handles;
+                if (!owners.Any(targetHandles.Contains)) continue;
+                string[] remaining = owners.Where(handle => !targetHandles.Contains(handle)).ToArray();
+                if (remaining.Length > 0)
+                {
+                    retained.Add((candidate.Label, remaining));
+                    continue;
+                }
+                if (queues.TryGetValue(Signature(owners), out Queue<int> queue)
                     && queue.Count > 0)
-                    reused[queue.Dequeue()] = pair.Value;
+                    reused[queue.Dequeue()] = candidate.Label;
                 else
-                    stale.Add(pair.Value);
+                    stale.Add(candidate.Label);
             }
         }
     }
