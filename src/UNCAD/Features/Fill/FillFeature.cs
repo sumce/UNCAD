@@ -108,6 +108,7 @@ namespace UNCAD.Features.Fill
             double textHeight = options.TextHeight;
 
             MachineRow picked;
+            IReadOnlyList<MachineRow> machineRows = null;
             string originalCableModel = "";
             string currentDeviceBlockName = "";
             if (updateMode)
@@ -122,8 +123,9 @@ namespace UNCAD.Features.Fill
                 currentDeviceBlockName = identity?.DeviceBlockName ?? "";
                 // D-056：键/唯一同名直接命中；同名歧义弹窗指认（CircuitAmbiguityPrompt）。
                 // U1U 同步采用 Excel 表格内的规范回路名称，并在写入阶段自动更新设备块 DEVICENAME。
+                machineRows = workbook.FindRows(identity.MachineId);
                 picked = CircuitAmbiguityPrompt.MatchOrPrompt(identity,
-                    workbook.FindRows(identity.MachineId), out string matchError,
+                    machineRows, out string matchError,
                     preferWorkbookCircuitName: true);
                 if (picked == null)
                 {
@@ -261,7 +263,7 @@ namespace UNCAD.Features.Fill
             // 阶段4：根据机台、盘柜和实际求和结果生成有序默认清单。
             FillPlanResult plan = FillPlanningStage.Build(ctx, selection, picked, catalog,
                 statistics, options, updateMode, frameInfoPrevious, cableReserve,
-                originalCableModel);
+                originalCableModel, machineRows);
             if (plan.Review != null)
             {
                 plan.Review.CurrentDeviceBlockName = currentDeviceBlockName;

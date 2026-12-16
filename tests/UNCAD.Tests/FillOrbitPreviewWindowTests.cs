@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -1437,6 +1437,48 @@ namespace UNCAD.Tests
             if (failure != null) throw failure;
         }
     }
+
+        [Fact]
+        public void WebHost_OnlyCurrentNonemptyRenderedSceneCanCoverWpf()
+        {
+            WpfStaRunner.Run(delegate
+            {
+                string sent = null;
+                var host = new QuickLineOrbitWebHost(json => sent = json);
+                var browser = (FrameworkElement)host.Children[1];
+                host.SetModel(PreviewModel("A"));
+                host.HandlePageMessage("{\"type\":\"ready\"}");
+                Assert.Contains("\"sceneId\":1", sent);
+                Assert.Equal(1.0, browser.Width);
+                const string first = "{\"type\":\"rendered\",\"sceneId\":1,\"segments\":2}";
+                host.HandlePageMessage(first);
+                Assert.True(double.IsNaN(browser.Width));
+                host.SetModel(PreviewModel("B"));
+                host.HandlePageMessage(first);
+                Assert.False(host.PageRendered);
+                Assert.Equal(1.0, browser.Width);
+                host.HandlePageMessage("{\"type\":\"rendered\",\"sceneId\":2,\"segments\":2}");
+                Assert.True(host.PageRendered);
+                host.SetModel(null);
+                Assert.False(host.PageRendered);
+                Assert.Equal(1.0, browser.Width);
+            });
+        }
+
+        [Fact]
+        public void WebHost_FailedDeliveryLeavesWpfAndReportsReason()
+        {
+            WpfStaRunner.Run(delegate
+            {
+                var host = new QuickLineOrbitWebHost(json => throw new InvalidOperationException("test-send"));
+                host.SetModel(PreviewModel("A"));
+                host.HandlePageMessage("{\"type\":\"ready\"}");
+                Assert.True(host.PageFailed);
+                Assert.Contains("test-send", host.ErrorBannerText);
+                Assert.Equal(2, host.BuiltSegmentLineCount);
+                Assert.Equal(Visibility.Collapsed, host.Children[1].Visibility);
+            });
+        }
 
         [Fact]
         public void WebHost_ForwardsModelCountersAndFallsBackToWpf()

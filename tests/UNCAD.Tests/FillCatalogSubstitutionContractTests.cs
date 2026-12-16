@@ -23,7 +23,7 @@ namespace UNCAD.Tests
 
             int busPlugBox = IndexOf(build, "review.RestoreBusPlugBoxChoice(saved, catalog);");
             int restore = IndexOf(build,
-                "WriteRestoredSubstitutions(ctx, review, saved, catalog);");
+                "WriteRestoredSubstitutions(ctx, review, saved, catalog, machineRows);");
             int cablePrompt = IndexOf(build, "ResolveMissingCableCatalog(review, catalog);");
             // 顺序：母线插接箱恢复 → 全类别替代项沿用 → 「固定清单找不到电缆型号」提示。
             // 上次替代过的电缆先沿用回来，再判断还要不要问。
@@ -38,7 +38,7 @@ namespace UNCAD.Tests
             // 守卫：调用在 if (updateMode) { ... } 块内（花括号之间到调用没有嵌套块，
             // 调用之后直接闭合）——U1F（updateMode=false）从不沿用。
             Match guard = Regex.Match(build,
-                @"if \(updateMode\)\s*\{[^{}]*WriteRestoredSubstitutions\(ctx, review, saved, catalog\);[^{}]*\}");
+                @"if \(updateMode\)\s*\{[^{}]*WriteRestoredSubstitutions\(ctx, review, saved, catalog, machineRows\);[^{}]*\}");
             Assert.True(guard.Success,
                 "WriteRestoredSubstitutions 必须在 if (updateMode) { ... } 块内");
             Assert.Contains("review.RestoreBusPlugBoxChoice(saved, catalog);", guard.Value);
@@ -55,9 +55,9 @@ namespace UNCAD.Tests
             //       .WriteRestoredSubstitutions(ctx, review, previousRecord,
             //           workbook.Catalog);
             Match restore = Regex.Match(preflight,
-                @"FillPlanningStage\s+\.WriteRestoredSubstitutions\(ctx, review, previousRecord,\s*workbook\.Catalog\);");
+                @"FillPlanningStage\s+\.WriteRestoredSubstitutions\(ctx, review, previousRecord,\s*workbook\.Catalog, machineRows\);");
             Assert.True(restore.Success,
-                "批量预检必须经 FillPlanningStage.WriteRestoredSubstitutions(ctx, review, previousRecord, workbook.Catalog) 沿用替代项");
+                "批量预检必须经 FillPlanningStage.WriteRestoredSubstitutions(ctx, review, previousRecord, workbook.Catalog, machineRows) 沿用替代项");
 
             int busPlugBox = IndexOf(preflight,
                 "review.RestoreBusPlugBoxChoice(previousRecord, workbook.Catalog);");
