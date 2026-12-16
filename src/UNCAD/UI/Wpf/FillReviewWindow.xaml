@@ -15,7 +15,7 @@
                           TitleBarTitle="清单确认"
                           CommandTag="U1F"
                           Heading="清单确认"
-                          Subtitle="核对机台/回路身份与清单行；未匹配型号必须显式替换或删除后再确认。"
+                          Subtitle="可直接在 CAD 中缩放、平移并核对图纸；未匹配型号必须显式替换或删除后再确认。"
                           BodyMargin="24,10,24,8">
         <controls:DialogFrame.HeaderSubContent>
             <!-- 3.3.0（D-054 特性①）：图层矫正报告（有计划才显示）。 -->
