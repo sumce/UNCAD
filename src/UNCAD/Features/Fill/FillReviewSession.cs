@@ -55,16 +55,25 @@ namespace UNCAD.Features.Fill
 
         internal static bool TryActivate(CadContext ctx)
         {
-            if (_current == null) return false;
-            if (ReferenceEquals(_current._doc, ctx.Doc) && !_current._closed)
+            var session = _current;
+            if (session == null) return false;
+            if (ReferenceEquals(session._doc, ctx.Doc) && !session._closed)
             {
-                if (_current._window.WindowState == WindowState.Minimized)
-                    _current._window.WindowState = WindowState.Normal;
-                _current._window.Activate();
+                if (session._window.WindowState == WindowState.Minimized)
+                    session._window.WindowState = WindowState.Normal;
+                session._window.Activate();
             }
             else
                 ctx.Write("\n[UNCAD] 已有待结束的清单核对，请先回原图纸确认或取消。");
+            CancelDuplicateCommand(ctx.Operation, session._ctx.Operation);
             return true;
+        }
+
+        // CommandBase 返回时会补记成功。只取消本次重复调用，原核对仍由会话收尾。
+        internal static void CancelDuplicateCommand(OperationLogScope incoming, OperationLogScope pending)
+        {
+            if (!ReferenceEquals(incoming, pending))
+                incoming?.Cancel("已有清单核对会话，本次重复命令未提交。");
         }
 
         internal static void Show(CadContext ctx, Window window,

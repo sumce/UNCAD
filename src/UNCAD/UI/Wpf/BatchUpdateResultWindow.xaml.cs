@@ -65,12 +65,11 @@ namespace UNCAD.UI
         public string SummaryText => "表格写入 " + _tableRows + " 行 · 块 " + _blocks
             + " 个共更新 " + _attributeValues + " 项属性 · BOQ 新建 " + _boqAdded
             + " / 覆盖 " + _boqReplaced;
-        public string Footer => "BOQ / DWG / PDF 都在输出目录的机台文件夹里；"
-            + "跳过 BOQ 的机台把回路画全后重跑 U1U 即可补齐。";
+        public string Footer => "已生成的 BOQ / DWG / PDF 保存在各机台的输出文件夹里。";
         /// <summary>UX-009：下一步指引随是否存在跳过/异常机台变化。</summary>
         public string NextStep => _attentionCount > 0
-            ? "下一步：按“仅看异常 / 跳过”逐台核对备注；跳过 BOQ 的机台把回路画全后重跑 U1U 即可补齐。"
-            : "下一步：结果全部正常；打开机台文件夹核对 BOQ / DWG / PDF，或直接交付。";
+            ? "勾选“仅看异常 / 跳过”核对备注。未校验时请检查 U1SET 中的校验开关和机台数据，缺回路时请补齐回路，再重跑 U1U。"
+            : "结果全部正常。交付前请打开机台文件夹核对 BOQ / DWG / PDF。";
 
         /// <summary>复制文本入口（默认写系统剪贴板；测试注入替身）。</summary>
         internal Action<string> CopyText { get; set; }
@@ -135,7 +134,7 @@ namespace UNCAD.UI
             if (value.Length == 0) return false;
             foreach (string keyword in new[]
                      {
-                         "跳过", "失败", "缺少", "缺回路", "回路不全", "未生成",
+                         "跳过", "失败", "缺少", "缺回路", "回路不全", "未生成", "未校验",
                          "未匹配", "警告", "异常", "占用", "不可写", "回退", "降级"
                      })
             {

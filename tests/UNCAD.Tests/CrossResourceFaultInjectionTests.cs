@@ -18,6 +18,7 @@ namespace UNCAD.Tests
     /// 共享目录不可用、异常退出残留、CAD Undo 后重跑对账；验证不误报成功、外部
     /// 修订不被自动覆盖、未知临时文件不被删除、无法安全恢复时保留备份并给出人工路径。
     /// </summary>
+    [Collection("OperationLogDirectory")]
     public sealed class CrossResourceFaultInjectionTests : IDisposable
     {
         private const string M1 = "M01";
@@ -377,6 +378,51 @@ namespace UNCAD.Tests
                 Assert.DoesNotContain("兜底完成", entry.Detail);
             }
             finally { OperationLog.ResetDirectoryForTests(); }
+        }
+
+        [Fact]
+        public void Review_SameTargetKeepsOriginalRevisionEvenAfterAnExternalSave()
+        {
+            string target = Target(M1, 1d);
+            var original = AutomaticSubmissionService.CaptureTargetRevisions(_root, new[] { M1 });
+            CreateWorkbook(target, 2d);
+            var after = AutomaticSubmissionService.ResolveReviewedTarget(
+                _root, M1, original, _ => throw new InvalidOperationException());
+            Assert.Same(original, after);
+            Assert.Throws<BoqExternalModificationException>(() =>
+                AutomaticSubmissionService.ValidateTargetRevisions(after, requireWritable: true));
+        }
+
+        [Fact]
+        public void Review_NewTargetRequiresConfirmationAndPinsBeforeThePrompt()
+        {
+            string target = Target(M2, 1d);
+            var original = AutomaticSubmissionService.CaptureTargetRevisions(_root, new[] { M1 });
+            Assert.Null(AutomaticSubmissionService.ResolveReviewedTarget(
+                _root, M2, original, _ => false));
+            var after = AutomaticSubmissionService.ResolveReviewedTarget(
+                _root, M2, original, path =>
+                {
+                    Assert.Equal(target, path);
+                    CreateWorkbook(path, 2d);
+                    return true;
+                });
+            Assert.Throws<BoqExternalModificationException>(() =>
+                AutomaticSubmissionService.ValidateTargetRevisions(after, requireWritable: true));
+        }
+
+        [Fact]
+        public void Review_UnchangedFileOpenedReadOnlyAfterReview_FailsBeforeCadTransaction()
+        {
+            string target = Target(M1, 1d);
+            var before = AutomaticSubmissionService.CaptureTargetRevisions(_root, new[] { M1 });
+            using (File.Open(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                AutomaticSubmissionService.ValidateTargetRevisions(before);
+                Assert.Throws<IOException>(() =>
+                    AutomaticSubmissionService.ValidateTargetRevisions(before, requireWritable: true));
+            }
+            AutomaticSubmissionService.ValidateTargetRevisions(before, requireWritable: true);
         }
 
         // ---------------- helpers ----------------

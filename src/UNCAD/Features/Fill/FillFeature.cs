@@ -224,7 +224,8 @@ namespace UNCAD.Features.Fill
                 ctx.Write("\n[" + command + "] 机台 " + picked.MachineId + " 回路不全：本次照常填写图框数据、"
                     + "不生成 BOQ；全部回路画完后执行 " + CommandIds.Submit + " 生成清单。"
                     + "若该机台不需要绘制全部回路，可在 U1SET 关闭「整机回路校验」。");
-            ctx.Operation?.Machine(picked.MachineId, picked.CircuitName);
+            var initialCircuit = CircuitSelection.Of(picked);
+            if (updateMode) ctx.Operation?.Machine(picked.MachineId, picked.CircuitName);
 
             string automaticExcelPath = null;
             IReadOnlyList<BoqWorkbookRevision> automaticExcelRevisions = null;
@@ -240,19 +241,20 @@ namespace UNCAD.Features.Fill
             if (copiedDeviceReserveHint.HasValue && copiedDeviceReserveHint.Value > 0d
                 && cableReserve != null && cableReserve.DeviceReserveMillimeters <= 0d)
                 ApplyDeviceReserve(statistics, cableReserve, copiedDeviceReserveHint.Value);
-            // 缺回路的 U1U 跳过 BOQ：不准备输出路径，也就不会登记批次文件。
-            if (updateMode && !boqBlockedByCoverage)
+            // U1F 在开窗前只读采集指纹，确认后才创建输出目录或写回默认配置。
+            if (!boqBlockedByCoverage)
             {
                 try
                 {
-                    automaticExcelPath = AutomaticSubmissionService.PrepareTargetPath(
-                        new[] { picked.MachineId });
+                    automaticExcelPath = updateMode
+                        ? AutomaticSubmissionService.PrepareTargetPath(new[] { picked.MachineId })
+                        : OutputLayout.NormalizeRoot(Settings.Get(ConfigKeys.SubmitFolder, ""));
                     automaticExcelRevisions = AutomaticSubmissionService.CaptureTargetRevisions(
                         automaticExcelPath, new[] { picked.MachineId });
                 }
                 catch (System.Exception ex)
                 {
-                    ctx.Write("\n[" + CommandIds.FillUpdate
+                    ctx.Write("\n[" + command
                         + "] BOQ 输出路径不可用，图纸未修改: " + ex.Message);
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                         CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
@@ -314,6 +316,26 @@ namespace UNCAD.Features.Fill
                 // Machine.Cable remains the source-device value. A BOQ replacement updates only
                 // the reviewed cable row, so frame/block attributes never receive a catalog substitute.
                 picked = review.Machine;
+                if (!updateMode)
+                {
+                    ctx.Operation?.Machine(picked.MachineId, picked.CircuitName);
+                    // U1F edits the row in place, so compare against the saved key.
+                    if (initialCircuit.CircuitKey != CircuitIdentityKey.Of(picked))
+                    {
+                        coverage = FillCoverageGate.EvaluateAndReport(ctx, workbook, command,
+                            new[] { CircuitSelection.Of(picked) });
+                        if (coverage.AbortsBeforeWrite)
+                        {
+                            ctx.Write("\n[U1F] 机台数据已刷新，本次未修改图纸与 BOQ；请重跑命令。");
+                            ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
+                                CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail));
+                            return false;
+                        }
+                        boqBlockedByCoverage = !coverage.AllowsAutomaticBoq;
+                        coverageUnverified = coverage.IsUnverified;
+                        if (boqBlockedByCoverage) automaticExcelRevisions = null;
+                    }
+                }
                 List<TableFillRow> tableRows = review.SelectedRows();
                 // Device visibility is the final socket authority; DETAIL selects 8.2/8.3 when possible.
                 tableRows = FillPlanningStage.ApplyReviewedOutlets(ctx, tableRows, picked,
@@ -355,8 +377,14 @@ namespace UNCAD.Features.Fill
                     {
                         automaticExcelPath = AutomaticSubmissionService.PrepareTargetPath(
                             new[] { picked.MachineId });
-                        automaticExcelRevisions = AutomaticSubmissionService.CaptureTargetRevisions(
-                            automaticExcelPath, new[] { picked.MachineId });
+                        automaticExcelRevisions = AutomaticSubmissionService.ResolveReviewedTarget(
+                            automaticExcelPath, picked.MachineId, automaticExcelRevisions,
+                            FillReviewStage.ConfirmChangedBoqTarget);
+                        if (automaticExcelRevisions == null)
+                        {
+                            ctx.Write("\n[U1F] 已取消新的 BOQ 目标，图纸与清单均未修改。");
+                            return false;
+                        }
                     }
                     AutomaticSubmissionService.ValidateTargetRevisions(
                         automaticExcelRevisions);
@@ -364,10 +392,10 @@ namespace UNCAD.Features.Fill
                 catch (System.Exception ex)
                 {
                     ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
-                        + "] BOQ 文件已变化，图纸未修改: " + ex.Message);
+                        + "] BOQ 复核失败，图纸未修改: " + ex.Message);
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                         CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
-                        null, "原因=BOQ 文件在确认期间发生变化：" + ex.Message), ex);
+                        null, "原因=BOQ 复核失败：" + ex.Message), ex);
                     return false;
                 }
 
@@ -395,10 +423,10 @@ namespace UNCAD.Features.Fill
                 {
                 // Recheck while the batch snapshot is held. BeginWrite then guards the
                 // remaining CAD-processing window against another external save.
-                AutomaticSubmissionService.ValidateTargetRevisions(
-                    automaticExcelRevisions);
                 try
                 {
+                    AutomaticSubmissionService.ValidateTargetRevisions(
+                        automaticExcelRevisions, requireWritable: true);
                     using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
                     {
                         xframeMigration = XFrameMigrationService.Migrate(ctx, transaction,

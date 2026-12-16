@@ -505,10 +505,10 @@ namespace UNCAD.Features.Fill
                 {
                 // Close the gap between the post-confirmation check and batch snapshot.
                 // BeginWrite performs the final check after the CAD work is prepared.
-                AutomaticSubmissionService.ValidateTargetRevisions(
-                    automaticExcelRevisions);
                 try
                 {
+                    AutomaticSubmissionService.ValidateTargetRevisions(
+                        automaticExcelRevisions, requireWritable: true);
                     perfPhase.Restart();
                     using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
                     {

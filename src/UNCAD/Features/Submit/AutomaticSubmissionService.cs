@@ -140,12 +140,33 @@ namespace UNCAD.Features.Submit
             => TargetPaths(outputRoot, machineIds)
                 .Select(BoqWorkbookWriter.CaptureRevision).ToList();
 
+        // U1F allows editing the machine. Never replace a pre-review fingerprint
+        // with a later one just because the user has finished the review.
+        internal static IReadOnlyList<BoqWorkbookRevision> ResolveReviewedTarget(
+            string outputRoot, string machineId, IReadOnlyList<BoqWorkbookRevision> original,
+            Func<string, bool> confirmNewTarget)
+        {
+            string path = Path.GetFullPath(BoqWorkbookWriter.ComposeTargetPath(outputRoot, machineId));
+            if (original?.Count == 1 && string.Equals(original[0].FullPath, path,
+                    StringComparison.OrdinalIgnoreCase))
+                return original;
+
+            // A different destination needs its own review. Pin it BEFORE confirmation.
+            var proposed = BoqWorkbookWriter.CaptureRevision(path);
+            return confirmNewTarget(path) ? new[] { proposed } : null;
+        }
+
         public static void ValidateTargetRevisions(
-            IEnumerable<BoqWorkbookRevision> revisions)
+            IEnumerable<BoqWorkbookRevision> revisions, bool requireWritable = false)
         {
             foreach (BoqWorkbookRevision revision in revisions
                 ?? Enumerable.Empty<BoqWorkbookRevision>())
+            {
                 BoqWorkbookWriter.ValidateRevision(revision);
+                // Excel can hold an unchanged file open for shared reading only.
+                if (requireWritable)
+                    OutputLayout.ValidateNotLocked(new[] { revision.FullPath });
+            }
         }
 
         /// <summary>

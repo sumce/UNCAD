@@ -74,6 +74,14 @@ namespace UNCAD.Features.Fill
             return true;
         }
 
+        internal static bool ConfirmChangedBoqTarget(string path)
+            => MessageBox.Show(new WindowWrapper(
+                    Autodesk.AutoCAD.ApplicationServices.Application.MainWindow.Handle),
+                "评审后需要写入新的 BOQ 目标，请核对文件路径：\r\n" + path
+                    + "\r\n\r\n确认后将更新这份清单。选择“否”将取消本次图纸和清单写入。",
+                "U1F 确认清单目标", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+
         /// <summary>
         /// 写入前的最后两道确认：空清单必须明确同意“只清空模板数据区”，
         /// 清单行数不得超过所选表格实际可写容量。返回 false 表示用户中止

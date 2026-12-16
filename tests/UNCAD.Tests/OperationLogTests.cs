@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using UNCAD.Features.Fill;
 using UNCAD.Infra;
 using Xunit;
 
@@ -58,6 +59,30 @@ namespace UNCAD.Tests
             Assert.True(entry.ThreadId > 0);
             Assert.True((DateTimeOffset.Now - entry.Timestamp).Duration()
                 < TimeSpan.FromMinutes(1));
+        }
+
+        [Fact]
+        public void RepeatedFillCommand_CancelsOnlyTheNewOperationBeforeCommandBaseCompletesIt()
+        {
+            using (var pending = OperationLog.Begin("U1F"))
+            {
+                FillReviewSession.CancelDuplicateCommand(pending, pending);
+                Assert.Empty(OperationLog.ReadRecent(10));
+                using (var incoming = OperationLog.Begin("U1U"))
+                {
+                    FillReviewSession.CancelDuplicateCommand(incoming, pending);
+                    incoming.Complete(); // CommandBase 在 Execute 返回后补记成功。
+                }
+                var duplicate = Assert.Single(OperationLog.ReadRecent(10));
+                Assert.Equal("U1U", duplicate.Command);
+                Assert.Equal("CANCELLED", duplicate.Result);
+                Assert.Contains("未提交", duplicate.Detail);
+
+                pending.Complete("核对提交完成");
+                var entries = OperationLog.ReadRecent(10);
+                Assert.Equal(2, entries.Count);
+                Assert.Contains(entries, item => item.Command == "U1F" && item.Result == "SUCCESS");
+            }
         }
 
         [Fact]

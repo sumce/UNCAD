@@ -105,6 +105,37 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void BatchResult_GeneratedBoqWithDisabledCoverageNeedsAttentionWithoutCountingAsSkipped()
+        {
+            RunSta(() =>
+            {
+                var unverified = new BatchUpdateMachineRow("M1") { BoqStatus = "已生成" };
+                unverified.AddNote("整机回路校验：未校验（已关闭整机回路校验）。");
+                var verified = new BatchUpdateMachineRow("M2") { BoqStatus = "已生成" };
+                verified.AddNote("整机回路校验：已通过。");
+                var window = new BatchUpdateResultWindow(new[] { unverified, verified },
+                    2, 4, 2, 8, 2, 0, @"C:\out");
+                try
+                {
+                    window.Show();
+                    Pump(3);
+                    string badges = StatusBadgeBar.Summary(window.BadgeBar);
+                    Assert.Contains("需关注 1 台", badges, StringComparison.Ordinal);
+                    Assert.Contains("跳过 BOQ 0 台", badges, StringComparison.Ordinal);
+                    Assert.Contains("未校验", window.NextStep, StringComparison.Ordinal);
+                    Assert.Contains("U1SET", window.NextStep, StringComparison.Ordinal);
+                    Assert.DoesNotContain("结果全部正常", window.NextStep);
+
+                    window.OnlyIssuesCheck.IsChecked = true;
+                    Pump(2);
+                    Assert.Same(unverified, Assert.Single(window.RowsGrid.Items.Cast<object>()));
+                    Assert.Equal("已生成", unverified.BoqStatus);
+                }
+                finally { window.Close(); }
+            });
+        }
+
+        [Fact]
         public void PdfResult_FiltersFailureAndSkippedRowsAndCopiesVisibleOnly()
         {
             RunSta(() =>
