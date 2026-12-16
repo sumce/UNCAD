@@ -24,4 +24,20 @@
                             '$(MSBuildProjectName)' == 'UNCAD.UiPreview'">
     <AutoCADDir Condition="'$(AutoCADDir)' == ''">D:\Program Files\Autodesk\AutoCAD 2022</AutoCADDir>
   </PropertyGroup>
+  <!-- NuGet lock files (#22). The local real-AutoCAD and hosted Autodesk-NuGet
+       profiles resolve different graphs, so each profile has its own committed
+       lock file. CI/release restore runs in locked mode; dependency upgrades
+       regenerate the lock files in a dedicated PR. PianNoCN has no
+       profile-conditional packages and keeps one lock file for both profiles.
+       WPF temporary projects are intentionally excluded. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'UNCAD' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.BatchPlot' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.Tests' Or
+                            '$(MSBuildProjectName)' == 'UNCAD.CadIntegration'">
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(UseAutoCadNuGet)' == 'true'">packages.hosted.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'PianNoCN'">
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
 </Project>

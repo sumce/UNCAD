@@ -43,10 +43,18 @@ jobs:
           }
           Write-Host "AutoCAD 目录就绪: $acad"
 
+      # 本机真实 AutoCAD 引用配置的还原图对应 packages.lock.json(local 档)；
+      # 用 locked mode 确保真机门禁跑的就是已提交锁文件解析出的依赖。
+      - name: 还原依赖（locked）
+        shell: powershell
+        run: |
+          dotnet restore UNCAD.slnx --locked-mode
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # 以子进程调用并透传退出码(0 成功 / 1 测试或门禁失败 / 2 并发保护 / 3 环境);
       # 脚本内部自带并发保护、tmp\ci\ 日志落盘与期望数门禁。
       - name: 运行本地 CI 脚本
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci-local.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci-local.ps1 -NoRestore
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

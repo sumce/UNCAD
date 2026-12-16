@@ -30,13 +30,27 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # Check the real-DLL profile's package graph without building it.
+      # Restore the hosted graph last so its assets drive the remaining steps.
+      - name: Check local profile lock files
+        run: dotnet restore UNCAD.slnx --locked-mode
+
       # AutoCAD.NET / .Core / .Model 24.1.51000 = AutoCAD 2022 API
       # (net47 reference assemblies; compile-only, never packaged).
+      # --locked-mode: the hosted profile resolves packages.hosted.lock.json;
+      # dependency upgrades regenerate the lock files in a dedicated PR.
       - name: Restore with AutoCAD NuGet references
-        run: dotnet restore UNCAD.slnx -p:UseAutoCadNuGet=true
+        run: dotnet restore UNCAD.slnx -p:UseAutoCadNuGet=true --locked-mode
 
       - name: Build (no AutoCAD install required)
         run: dotnet build UNCAD.slnx -c Release --no-restore -p:UseAutoCadNuGet=true
+
+      # Resolved dependency inventory + CycloneDX SBOM from the restored assets.
+      # The NuGet vulnerability scan is best-effort and recorded honestly; a
+      # failed/unavailable scan is reported as such and does not fake a pass.
+      - name: Dependency inventory and SBOM
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Get-DependencyInventory.ps1 -NoRestore -VulnerabilityScan
 
       - name: Architecture report
         shell: powershell
@@ -62,6 +76,15 @@ jobs:
           path: |
             tmp/ci/**/*.trx
             tmp/ci/ci-*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload dependency inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-inventory
+          path: artifacts/dependencies/**
           if-no-files-found: warn
           retention-days: 14
 

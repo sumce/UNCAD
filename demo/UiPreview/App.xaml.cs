@@ -322,7 +322,7 @@ namespace UNCAD.UiPreview
                 Capture(batchResult, appTheme,
                     Path.Combine(dir, "batch-u1u-result-" + theme + ".png"));
 
-                var dwgMachine = new Features.DwgExport.DwgExportMachine
+                var dwgMachine = new Core.Dwg.DwgExportMachine
                 {
                     MachineId = "M-2F-01",
                     FilePath = Path.Combine(dir, "M-2F-01", "M-2F-01.dwg"),
@@ -335,11 +335,11 @@ namespace UNCAD.UiPreview
                 Capture(dwgResult, appTheme,
                     Path.Combine(dir, "dwg-result-" + theme + ".png"));
 
-                var pdfOk = new Features.PdfExport.PdfExportTarget
+                var pdfOk = new Core.Submission.PdfExportTarget
                 {
                     MachineId = "M-2F-01", CircuitName = "AC Rack 2-1", FrameHandle = "1"
                 };
-                var pdfFail = new Features.PdfExport.PdfExportTarget
+                var pdfFail = new Core.Submission.PdfExportTarget
                 {
                     MachineId = "M-3F-07", CircuitName = "货梯 L1", FrameHandle = "4"
                 };
