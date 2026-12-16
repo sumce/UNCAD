@@ -193,10 +193,9 @@
 CAD 行为不能只靠纯单测；出图、写图这类必须真机验证：
 
 - 脚本：`tests/UNCAD.CadIntegration/run.ps1 -Command <命令> [-InputDrawing <dwg>]`。
-  它把图纸复制到临时目录，用 `accoreconsole.exe /i /s` 跑 `NETLOAD` + 自检命令，
-  自检命令把 `PASS`/`FAIL` 写到 `%UNCAD_CAD_INTEGRATION_RESULT%`。
-- **必须先 `SECURELOAD 0`**：否则 AutoCAD 会"加载成功但不注册命令"，脚本里只会看到
-  "未知命令"。`run.ps1` 已默认带上这一步。
+  它把图纸复制到临时目录，在 `accoreconsole.exe /isolate` 的独立配置中运行
+  `NETLOAD` 和自检命令。自检命令把 `PASS`/`FAIL` 写到 `%UNCAD_CAD_INTEGRATION_RESULT%`。
+- 仅在该次自检的临时配置内信任测试程序集目录，保留用户的加载安全设置。
 - `UNCAD_U1PDF_SELFTEST`（出图内核）：真机出图后逐项断言——页数 ≥ 1、
   MediaBox = A3 横向（1190.55×841.89 pt）、PDF 内容流里有**非灰度**颜色算子、
   出图**不改动**用户布局打印设置、结束后打印引擎回到 `NotPlotting`。
