@@ -73,7 +73,8 @@ namespace UNCAD.Core.Fill
         /// 和更严的条件（D-015）恢复。
         /// </summary>
         public static List<FillReviewItem> Restore(FillReviewData review,
-            FrameInfoJsonRecord previous, BoqCatalogIndex catalog)
+            FrameInfoJsonRecord previous, BoqCatalogIndex catalog,
+            IReadOnlyList<MachineRow> machineRows = null)
         {
             var restored = new List<FillReviewItem>();
             if (review?.Machine == null || previous == null || catalog == null
@@ -85,6 +86,10 @@ namespace UNCAD.Core.Fill
                     review.Machine.MachineId)
                 || !IdentityTextNormalizer.Equals(previous.DeviceName,
                     review.Machine.CircuitName))
+                return restored;
+            // D-056: an upstream change can mean a different same-name circuit.
+            // Only a unique name in this snapshot proves a legitimate re-home.
+            if (!CanReuseUpstream(previous, review.Machine, machineRows))
                 return restored;
             // 替换电缆会连带增删软管行，所以要一轮一轮来：每轮先定格当前待恢复的行，
             // 直到某一轮没有新的恢复为止（每恢复一行它的原始身份就变了，必然终止）。
@@ -126,6 +131,22 @@ namespace UNCAD.Core.Fill
                 }
                 if (restored.Count == before) return restored;
             }
+        }
+
+        private static bool CanReuseUpstream(FrameInfoJsonRecord previous,
+            MachineRow picked, IReadOnlyList<MachineRow> machineRows)
+        {
+            string oldFeed = CircuitIdentityKey.UpstreamKey(previous.Fr);
+            string newFeed = CircuitIdentityKey.UpstreamKey(picked.Fr);
+            if (oldFeed.Length != 0 && oldFeed == newFeed) return true;
+            // Older callers with no workbook can only establish exact equality.
+            if (machineRows == null) return oldFeed == newFeed;
+            var candidates = machineRows.Where(row => row != null
+                && IdentityTextNormalizer.Equals(row.MachineId, picked.MachineId)
+                && IdentityTextNormalizer.Equals(row.CircuitName, picked.CircuitName))
+                .Take(2).ToList();
+            return candidates.Count == 1 && CircuitIdentityKey.UpstreamKey(
+                candidates[0].Fr) == newFeed;
         }
 
         /// <summary>按类别计数的人读摘要（如「线管 1 项、软管 1 项」），供命令行说明用。</summary>
