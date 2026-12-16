@@ -18,7 +18,11 @@
 #     过滤运行只跑子集,期望数门禁自动关闭(仅看退出码与汇总行)
 #
 # Hosted: -HostedTier SourceContract / PureBehavior (after Release NuGet build).
-# Reuses the same executor; requires nonzero source/console/TRX counts and zero skips.
+# The class inventory and tier classification live in tests\test-tiers.json
+# (issue #21); a tier is hosted when listed in the manifest's hostedTiers.
+# The existing six contract groups stay registered there; every hosted class
+# is executed by its exact class-name filter. Reuses the same executor;
+# requires nonzero source/console/TRX counts and zero skips.
 #
 # 日志:
 #   完整控制台输出逐行回显并落盘 tmp\ci\ci-YYYYMMDD-HHmmss.log(UTF-8);
@@ -62,21 +66,44 @@ if ($HostedTier) {
         exit $exitEnv
     }
     # Keep the existing six contract classes and add only reviewed pure behavior.
-    # The version and dependency contract classes are file-only: they read XML,
-    # PowerShell scripts and repository paths, never the AutoCAD API. They are
-    # included explicitly because the old substring filter matched them by
-    # accident and the exact class-prefix filter introduced here would drop them.
-    $hostedClasses = @(switch ($HostedTier) {
-        "SourceContract" {
-            "LayerGuardTests"; "BundleLoadingTests"; "CommandAuditTests"
-            "ConfigKeysTests"; "FillFeatureStageContractTests"; "ArchitectureHealthReportTests"
-            "VersionBumpBundleLoadingTests"; "DependencyBundleLoadingTests"
+    # Registration is the reviewed classification in tests\test-tiers.json:
+    # hosted Tiers = SourceContract / PureBehavior. Non-hosted tiers
+    # (WindowsIO-WPF, CADRuntime, RealIntegration) never enter this filter.
+    $manifestPath = Join-Path $root "tests\test-tiers.json"
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        Write-Host "环境错误:找不到 hosted 测试清单 $manifestPath" -ForegroundColor Red
+        exit $exitEnv
+    }
+    try {
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Host "环境错误:无法解析 $manifestPath($($_.Exception.Message))" -ForegroundColor Red
+        exit $exitEnv
+    }
+    $hostedTiers = @($manifest.hostedTiers)
+    if ($hostedTiers -notcontains $HostedTier) {
+        Write-Host ("环境错误:HostedTier '{0}' 不在 tests\test-tiers.json 的 hostedTiers({1})中。" -f `
+            $HostedTier, ($hostedTiers -join ', ')) -ForegroundColor Red
+        exit $exitEnv
+    }
+    $hostedEntries = @($manifest.classes | Where-Object { $_.tier -eq $HostedTier })
+    if ($hostedEntries.Count -le 0) {
+        Write-Host "环境错误:hosted 层 $HostedTier 在 tests\test-tiers.json 中没有任何测试类。" -ForegroundColor Red
+        exit $exitEnv
+    }
+    $hostedClasses = @($hostedEntries | ForEach-Object { $_.name })
+    $hostedFiles = @{}
+    foreach ($entry in $hostedEntries) {
+        if ([string]::IsNullOrWhiteSpace($entry.name) -or [string]::IsNullOrWhiteSpace($entry.file)) {
+            Write-Host "环境错误:tests\test-tiers.json 存在缺少 name/file 的条目。" -ForegroundColor Red
+            exit $exitEnv
         }
-        "PureBehavior" {
-            "BlockNameNormalizerTests"; "CircuitIdentityKeyTests"; "BoqFeatureNameTests"
-            "StatCalculatorTests"; "TextParserTests"; "CableReservePolicyTests"
+        if ($hostedFiles.ContainsKey($entry.name)) {
+            Write-Host "环境错误:tests\test-tiers.json 中测试类重复:$($entry.name)" -ForegroundColor Red
+            exit $exitEnv
         }
-    })
+        $hostedFiles[$entry.name] = $entry.file
+    }
     $Filter = ($hostedClasses | ForEach-Object { "FullyQualifiedName~UNCAD.Tests.$_." }) -join "|"
     . (Join-Path $PSScriptRoot "ci-trx-gate.ps1")
 }
@@ -201,13 +228,17 @@ try {
     $testFiles = @(Get-ChildItem -LiteralPath $testRoot -Filter *.cs -File -Recurse |
         Where-Object { $_.FullName -notmatch "\\(bin|obj)\\" })
     if ($HostedTier) {
-        $testFiles = @(foreach ($className in $hostedClasses) {
-            $filePath = Join-Path $testRoot ($className + ".cs")
+        $testFiles = @(foreach ($fileName in ($hostedFiles.Values | Sort-Object -Unique)) {
+            $filePath = Join-Path $testRoot $fileName
             if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) {
                 throw "Missing hosted test class source: $filePath"
             }
             Get-Item -LiteralPath $filePath
         })
+        if ($testFiles.Count -ne $hostedClasses.Count) {
+            throw ("Hosted tier $HostedTier maps {0} classes to {1} source files; each class must have its own source file." -f `
+                $hostedClasses.Count, $testFiles.Count)
+        }
         New-Item -ItemType Directory -Path $trxDir | Out-Null
     }
     foreach ($file in $testFiles) {

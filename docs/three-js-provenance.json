@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "component": "three.js",
+  "purpose": "U1U batch confirmation 3D route preview page (Web/QuickLineOrbit), loaded by WebView2 through a local virtual host. Web-only; no network access (CSP default-src 'self').",
+  "license": "MIT",
+  "licenseFile": "src/UNCAD/Web/QuickLineOrbit/vendor/three/LICENSE.txt",
+  "vendoredDirectory": "src/UNCAD/Web/QuickLineOrbit/vendor/three",
+  "upstream": {
+    "repository": "https://github.com/mrdoob/three.js",
+    "tag": "r185",
+    "commit": "2431a09f46f34c560bc8e44b33be0e567723d5b9",
+    "revision": "185",
+    "npmPackage": "three",
+    "npmVersion": "0.185.1",
+    "npmGitHead": "2431a09f46f34c560bc8e44b33be0e567723d5b9",
+    "verifiedUtc": "2026-12-15",
+    "verification": "Compared the working tree with raw.githubusercontent.com at tag r185 after LF normalisation. three.core.min.js, three.module.min.js and LICENSE.txt are identical to upstream. OrbitControls.js differs only in its import specifier ('three' -> './three.module.min.js') so the standalone vendored page can load it without a bundler. npm registry three@0.185.1 reports the same gitHead as the r185 tag commit."
+  },
+  "upgradePolicy": "Do not edit vendored files in place. Upgrade by replacing all four files from one upstream tag (or npm release), re-running the provenance comparison, updating the commit/tag/npmVersion and the LF-normalised SHA-256 values here, and verifying the local virtual-host page plus bundle payload allowlist (build.ps1 / release.ps1) in the same dedicated dependency PR. A security advisory for three.js is handled as a dependency PR, not mixed with feature work.",
+  "files": [
+    {
+      "path": "src/UNCAD/Web/QuickLineOrbit/vendor/three/three.core.min.js",
+      "upstreamPath": "build/three.core.min.js",
+      "sha256LfNormalized": "05b2609338c76cd65daf74f3ac515bc9a5045e1b3b33edc07d8c9bd55250fa90",
+      "upstreamSha256LfNormalized": "05b2609338c76cd65daf74f3ac515bc9a5045e1b3b33edc07d8c9bd55250fa90",
+      "identicalToUpstream": true,
+      "modification": "",
+      "role": "three.js core module (REVISION 185)"
+    },
+    {
+      "path": "src/UNCAD/Web/QuickLineOrbit/vendor/three/three.module.min.js",
+      "upstreamPath": "build/three.module.min.js",
+      "sha256LfNormalized": "86bcee248b64f44bcfc23c331ae74619061957d59cab040171dcb6fb5900beb6",
+      "upstreamSha256LfNormalized": "86bcee248b64f44bcfc23c331ae74619061957d59cab040171dcb6fb5900beb6",
+      "identicalToUpstream": true,
+      "modification": "",
+      "role": "three.js public module entry (imports the core revision)"
+    },
+    {
+      "path": "src/UNCAD/Web/QuickLineOrbit/vendor/three/OrbitControls.js",
+      "upstreamPath": "examples/jsm/controls/OrbitControls.js",
+      "sha256LfNormalized": "845c827054bda45b84ae0e9e0db4e707f75d2182af9cd88787b2cac86aeef8ef",
+      "upstreamSha256LfNormalized": "faabb4e8dfd9235ee4a9fd7c9a3d75f90f1689dbd4944bd6fd32117dacec5f93",
+      "identicalToUpstream": false,
+      "modification": "Line 12 import specifier rewritten from 'three' to './three.module.min.js'. No other line differs from upstream r185.",
+      "role": "OrbitControls camera controls used by app.js"
+    },
+    {
+      "path": "src/UNCAD/Web/QuickLineOrbit/vendor/three/LICENSE.txt",
+      "upstreamPath": "LICENSE",
+      "sha256LfNormalized": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
+      "upstreamSha256LfNormalized": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
+      "identicalToUpstream": true,
+      "modification": "",
+      "role": "MIT licence text shipped in the bundle"
+    }
+  ]
+}

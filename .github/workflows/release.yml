@@ -61,8 +61,10 @@ jobs:
           "label=$($tag.Substring(1))" >> $env:GITHUB_OUTPUT
           "note_label=$($parts[0..2] -join '.')" >> $env:GITHUB_OUTPUT
 
+      # --locked-mode: the hosted profile resolves packages.hosted.lock.json;
+      # a dependency upgrade must commit the regenerated lock files first.
       - name: Restore Autodesk NuGet references
-        run: dotnet restore UNCAD.slnx -p:UseAutoCadNuGet=true
+        run: dotnet restore UNCAD.slnx -p:UseAutoCadNuGet=true --locked-mode
 
       # PackageOnly forces UseAutoCadNuGet=true and skips tests/PERF/MIGRATION.
       - name: Compile and package
