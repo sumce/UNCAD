@@ -5,20 +5,23 @@ shorter than the historical release notes.
 
 ## Status
 
-- Local integration candidate `3.10.0.0` combines the workbench, modeless
-  review, XLAYOUT safety, output protection and regression fixes. Previous
-  branch test counts and hashes do not identify this build. Interactive CAD
-  acceptance and publication are pending.
+- Release line `3.10.0.0` (tag `v3.10.0`) combines the workbench, modeless
+  review, XLAYOUT safety, output protection and regression fixes. On 2026-12-17
+  the maintainer retained the automated release gates and opted for user
+  feedback in place of a full desktop walkthrough for this release.
+  The development machine still has the earlier #7 candidate with the same
+  version number. Reinstall the published package to use the integrated build.
+  Check the GitHub release digest for the public ZIP and the local release
+  manifest for the separately built local ZIP.
 - Previously packaged local version: `3.9.0` (patch `3.9.0.2`, 2026-12-14; passed full
   `release.ps1 -NoRestore` gates — Release tests 2,121/2,121,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` (49 files,
   all SHA-256 matched) — packaged locally as
   `artifacts/Pro/UNCAD-Pro-v3.9.0.2.zip` (10,451,783 bytes, SHA-256
   `C9A94D35BB3EB7721B7C0B821BF6196397B2CDCC8A8ADC306F15614590D1AC46`); not
-  published yet. This cumulative patch contains the Issue #1/#10 fixes, D-063 /
+  published separately. This cumulative patch contains the Issue #1/#10 fixes, D-063 /
   D-064, the unified version tooling, build/CI/dependency baseline, the
-  Excel/BOQ/result-page fixes and the startup splash refactor. AutoCAD 2022 live
-  acceptance is the remaining release step.
+  Excel/BOQ/result-page fixes and the startup splash refactor.
 - Previous locally verified package: `3.9.0` (patch `3.9.0.1`, 2026-12-12; passed
   full `release.ps1 -NoRestore` gates — Release tests 2,070/2,070,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` —
@@ -137,9 +140,8 @@ shorter than the historical release notes.
   `6852A16D28A03C7F353DC405B5068E641317B72CD63E3D6F39C924B01C00226B`).
   Package/bundle `UNCAD.dll` SHA-256 is
   `5E7EC1FA0D2534AD00C21AEFA9FFDCDA33C6CC2049772896AAC23AC9D1C057A6`; the
-  development machine's installed copy remains `3.8.0.14` (built from `973b5a5`)
-  until `installer.ps1 -Mode InstallUser` is re-run with AutoCAD closed. The
-  current local tagged release is `3.9.0` (tag `v3.9.0`; D-062 embedded LA
+  development machine's installed copy at that time was `3.8.0.14` (built from `973b5a5`).
+  The previous tagged release was `3.9.0` (tag `v3.9.0`; D-062 embedded LA
   batch plot / `U1BP`); before that `3.8.0.17` (tag `v3.8.0.17`; D-061
   device-reserve minimum reminder), `3.8.0.16` (tag `v3.8.0.16`;
   Xauto reserve-marker relink fix), `3.8.0.13` (tag `v3.8.0.13`), then
