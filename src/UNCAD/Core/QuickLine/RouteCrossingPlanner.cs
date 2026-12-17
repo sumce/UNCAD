@@ -9,6 +9,20 @@ namespace UNCAD.Core.QuickLine
     /// camera closeness reconstructed by proportion planning when known.</summary>
     public sealed class RouteCrossingSegment
     {
+        private readonly SketchSegmentDepth _depth;
+
+        public RouteCrossingSegment(string id, QuickLinePoint start,
+            QuickLinePoint end, SketchSegmentDepth depth)
+            : this(id, start, end, depth?.Closeness,
+                depth?.Mode ?? QuickLineProjectionMode.Isometric)
+        {
+            _depth = depth;
+        }
+
+        // D-053: the two projected lines can cross far from either midpoint.
+        internal double ClosenessAt(double distance)
+            => _depth?.At(distance / Length) ?? Closeness.Value;
+
         public RouteCrossingSegment(string id, QuickLinePoint start,
             QuickLinePoint end, double? closeness,
             QuickLineProjectionMode mode)
@@ -115,8 +129,8 @@ namespace UNCAD.Core.QuickLine
                             + " 于 " + where + " 缺少等测深度，未开洞，请手动 U1R。");
                         continue;
                     }
-                    double difference = left.Closeness.Value
-                        - right.Closeness.Value;
+                    double difference = left.ClosenessAt(leftCenter)
+                        - right.ClosenessAt(rightCenter);
                     if (Math.Abs(difference) <= closenessTolerance)
                     {
                         skipped.Add("交叉 " + left.Id + "×" + right.Id

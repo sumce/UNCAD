@@ -24,7 +24,7 @@ namespace UNCAD.Tests
             int hose = planning.IndexOf("restoredHoseDiameter = RestoreHoseDiameter(",
                 updateBranch, StringComparison.Ordinal);
             int substitutions = planning.IndexOf(
-                "WriteRestoredSubstitutions(ctx, review, saved, catalog);",
+                "WriteRestoredSubstitutions(ctx, review, saved, catalog, machineRows);",
                 hose, StringComparison.Ordinal);
             // 软管直径沿用、替代项沿用都在 if (updateMode) { … } 之内，且都早于
             // 「固定清单找不到电缆型号」的询问（ResolveMissingCableCatalog）。

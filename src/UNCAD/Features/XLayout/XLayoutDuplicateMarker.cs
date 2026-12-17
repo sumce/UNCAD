@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Autodesk.AutoCAD.DatabaseServices;
+using UNCAD.Core.Dwg;
 using UNCAD.Infra;
 
 namespace UNCAD.Features.XLayout
@@ -9,8 +10,8 @@ namespace UNCAD.Features.XLayout
     /// <summary>Identifies yellow duplicate-circuit frames created by XLAYOUT.</summary>
     internal static class XLayoutDuplicateMarker
     {
-        internal const string ApplicationName = "UNCAD_XLAYOUT";
-        private const string Kind = "DUPLICATE_CIRCUIT";
+        internal const string ApplicationName = XLayoutManagedEntity.ApplicationName;
+        private const string Kind = XLayoutManagedEntity.DuplicateMarkerKind;
 
         internal static bool EnsureApplication(Database database, Transaction transaction)
         {
@@ -31,9 +32,9 @@ namespace UNCAD.Features.XLayout
             catch { return false; }
         }
 
-        internal static void Set(Entity entity, string sourceHandle)
+        internal static bool Set(Entity entity, string sourceHandle)
         {
-            if (entity == null || string.IsNullOrWhiteSpace(sourceHandle)) return;
+            if (entity == null || string.IsNullOrWhiteSpace(sourceHandle)) return false;
             try
             {
                 entity.XData = new ResultBuffer(
@@ -41,12 +42,14 @@ namespace UNCAD.Features.XLayout
                     new TypedValue((int)DxfCode.ExtendedDataAsciiString, Kind),
                     new TypedValue((int)DxfCode.ExtendedDataAsciiString,
                         sourceHandle.Trim()));
+                return true;
             }
             catch (Exception ex)
             {
                 // Marker metadata is optional; the yellow geometry remains valid.
                 // But a silent swallow here makes stale markers unremovable, so log it.
                 Log.Warn("XLAYOUT 重复回路标记元数据写入失败: " + ex.Message);
+                return false;
             }
         }
 

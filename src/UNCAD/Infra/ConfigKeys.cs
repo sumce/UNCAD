@@ -58,6 +58,9 @@ namespace UNCAD.Infra
         public const string UpdateNotesSeenVersion = "UNC_UPDATE_NOTES_SEEN_VERSION";
         // 启动全屏品牌动画（"1"=开启,默认）
         public const string StartupSplashEnabled = "UNC_STARTUP_SPLASH_ENABLED";
+        // 插件窗体主题（"light"=浅色,默认 / "dark"=深色 / "system"=跟随 Windows 应用模式）。
+        // 只按窗口合并资源，不写 AutoCAD 的 Application.Current 资源；未知值回落浅色。
+        public const string UiTheme = "UNC_UI_THEME";
 
         // Excel 生成与更新（U1F / U1U；注册表键名保持不变）
         public const string FillExcelPath = "UNC_FILL_EXCEL";    // 机台数据 Excel（用户唯一需要提供的文件）
@@ -138,6 +141,8 @@ namespace UNCAD.Infra
         public const string XLayoutSpacing = "UNC_XLAYOUT_SPACING";
         public const string XLayoutLabelTextHeight = "UNC_XLAYOUT_LABEL_HEIGHT";
         public const string XLayoutLabelDistance = "UNC_XLAYOUT_LABEL_DISTANCE";
+        // XL-012：标签右边缘与图框左边界的最小水平净距（0 合法）。
+        public const string XLayoutLabelGap = "UNC_XLAYOUT_LABEL_GAP";
         public const string XLayoutWarningMarker = "UNC_XLAYOUT_WARNING_MARKER";
         // 3.7.0（D-058）：线路识别的断口容差（图形单位）。U1U 的 3D 预览和连通性
         // 报告里，两端都带毫米标、端点相距不超过该值的线段接成一条路线；

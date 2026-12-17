@@ -14,7 +14,7 @@
     <controls:DialogFrame TitleBarTitle="U1U 批量确认"
                           CommandTag="U1U"
                           Heading="{Binding Heading, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}, Mode=OneWay}"
-                          Subtitle="所有图框将在一个事务中写入，任一失败则整批回滚；请逐行核对机台和回路。选中一行，左侧预览该图框的 U1L 路由（左键拖动旋转/滚轮缩放/右键拖动平移/双击复位）。"
+                          Subtitle="可直接在 CAD 中缩放、平移并核对图纸。所有图框将在一个事务中写入，任一失败则整批回滚；选中一行查看其 3D 路由。"
                           BodyMargin="24,12,24,8">
         <Grid x:Name="BodyGrid">
             <Grid.RowDefinitions>

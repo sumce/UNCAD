@@ -20,11 +20,33 @@
         </controls:DialogFrame.HeaderSubContent>
 
         <DockPanel>
-            <TextBlock x:Name="OutputFeedback" DockPanel.Dock="Top" Visibility="Collapsed"
-                       Margin="0,0,0,8" TextWrapping="Wrap"
-                       AutomationProperties.Name="打开目录结果"
-                       AutomationProperties.LiveSetting="Polite"
-                       Foreground="{DynamicResource UncadTextPrimaryBrush}" />
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <WrapPanel Margin="0,0,0,6">
+                    <ui:TextBox x:Name="SearchBox" x:FieldModifier="internal" Width="240"
+                                Margin="0,0,8,4"
+                                PlaceholderText="搜索机台 / 回路 / 原因"
+                                Icon="{ui:SymbolIcon Search24}" ClearButtonEnabled="True"
+                                TextChanged="OnSearchChanged"
+                                AutomationProperties.Name="搜索出图结果" />
+                    <CheckBox x:Name="OnlyIssuesCheck" x:FieldModifier="internal"
+                              Content="仅看失败 / 跳过" VerticalAlignment="Center"
+                              Margin="0,0,12,4"
+                              Checked="OnFilterChanged" Unchecked="OnFilterChanged"
+                              AutomationProperties.Name="仅看失败或跳过行" />
+                    <TextBlock x:Name="FilterCountText" x:FieldModifier="internal"
+                               VerticalAlignment="Center" Margin="0,0,12,4"
+                               Style="{DynamicResource UncadCaption}" />
+                    <ui:Button x:Name="CopyButton" x:FieldModifier="internal"
+                               Content="复制当前页" MinWidth="96" Margin="0,0,6,4"
+                               ToolTip="复制当前可见行（TSV，含表头），可直接粘贴到 Excel"
+                               Click="OnCopy" />
+                </WrapPanel>
+                <TextBlock x:Name="OutputFeedback" x:FieldModifier="internal" Visibility="Collapsed"
+                           TextWrapping="Wrap"
+                           AutomationProperties.Name="操作反馈"
+                           AutomationProperties.LiveSetting="Polite"
+                           Foreground="{DynamicResource UncadTextPrimaryBrush}" />
+            </StackPanel>
             <DataGrid x:Name="RowsGrid"
                       SelectionChanged="OnOutputSelectionChanged"
                       Style="{DynamicResource UncadDataGrid}" IsReadOnly="True">

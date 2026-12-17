@@ -24,6 +24,13 @@ namespace UNCAD.Features.Submit
         public int MaterialCount { get; set; }
     }
 
+    /// <summary>多机台 BOQ 批次写入的计数（#34 可测试的批处理接缝返回值）。</summary>
+    internal sealed class BoqBatchWriteCounts
+    {
+        public int Added { get; set; }
+        public int Replaced { get; set; }
+    }
+
     /// <summary>
     /// Synchronizes current CAD frame state into one BOQ workbook per machine.
     /// U1F/U1U call this after updates; U1S calls it directly without changing CAD.
@@ -122,26 +129,44 @@ namespace UNCAD.Features.Submit
 
         public static IReadOnlyList<string> TargetPaths(string outputRoot,
             IEnumerable<string> machineIds)
-            => (machineIds ?? Enumerable.Empty<string>())
-                .GroupBy(machineId => (machineId ?? "").Trim(),
-                    IdentityTextNormalizer.Comparer)
-                // 只拼路径：这是"预期文件集"（供批次备份与指纹快照），真正写盘时才建目录，
-                // 否则机台号写法变化会在客户输出目录里留下一个空的机台文件夹。
-                .Select(group => BoqWorkbookWriter.ComposeTargetPath(outputRoot,
-                    group.First()))
-                .ToList();
+            // 只拼路径：这是"预期文件集"（供批次备份与指纹快照），真正写盘时才建目录，
+            // 否则机台号写法变化会在客户输出目录里留下一个空的机台文件夹。
+            // 路径规则统一在 Core（BoqWorkbookWriter.ComposeTargetPaths），Features 失败
+            // 点名/批次保护也复用同一实现，避免跨 Feature 依赖。
+            => BoqWorkbookWriter.ComposeTargetPaths(outputRoot, machineIds);
 
         public static IReadOnlyList<BoqWorkbookRevision> CaptureTargetRevisions(
             string outputRoot, IEnumerable<string> machineIds)
             => TargetPaths(outputRoot, machineIds)
                 .Select(BoqWorkbookWriter.CaptureRevision).ToList();
 
+        // U1F allows editing the machine. Never replace a pre-review fingerprint
+        // with a later one just because the user has finished the review.
+        internal static IReadOnlyList<BoqWorkbookRevision> ResolveReviewedTarget(
+            string outputRoot, string machineId, IReadOnlyList<BoqWorkbookRevision> original,
+            Func<string, bool> confirmNewTarget)
+        {
+            string path = Path.GetFullPath(BoqWorkbookWriter.ComposeTargetPath(outputRoot, machineId));
+            if (original?.Count == 1 && string.Equals(original[0].FullPath, path,
+                    StringComparison.OrdinalIgnoreCase))
+                return original;
+
+            // A different destination needs its own review. Pin it BEFORE confirmation.
+            var proposed = BoqWorkbookWriter.CaptureRevision(path);
+            return confirmNewTarget(path) ? new[] { proposed } : null;
+        }
+
         public static void ValidateTargetRevisions(
-            IEnumerable<BoqWorkbookRevision> revisions)
+            IEnumerable<BoqWorkbookRevision> revisions, bool requireWritable = false)
         {
             foreach (BoqWorkbookRevision revision in revisions
                 ?? Enumerable.Empty<BoqWorkbookRevision>())
+            {
                 BoqWorkbookWriter.ValidateRevision(revision);
+                // Excel can hold an unchanged file open for shared reading only.
+                if (requireWritable)
+                    OutputLayout.ValidateNotLocked(new[] { revision.FullPath });
+            }
         }
 
         /// <summary>
@@ -257,42 +282,11 @@ namespace UNCAD.Features.Submit
                     .ToList();
                 // D-057：清单标题模板一次读取（U1SET「图框与排版」）。
                 BoqTitleTemplates titles = FillSettings.BoqTitles();
-                int machineDone = 0;
-                foreach (IGrouping<string, SubmissionRecord> machineGroup in machineGroups)
-                {
-                    machineDone++;
-                    // 上千个机台时逐个重写工作簿很慢，必须有进度输出。
-                    if (machineGroups.Count > 50
-                        && (machineDone % 50 == 0 || machineDone == machineGroups.Count))
-                        ReportBoqProgress(ctx, machineDone, machineGroups.Count);
-                    string target = BoqWorkbookWriter.BuildTargetPath(outputRoot, machineGroup.Key);
-                    // 长事务之后重新预检一次：用户可能在 CAD 编辑期间用 Excel 打开了目标文件。
-                    OutputLayout.ValidateNotLocked(new[] { target });
-                    bool existed = File.Exists(target);
-                    var progress = new BoqWorkbookWriteProgress();
-                    batch?.BeginWrite(target);
-                    try
-                    {
-                        BoqWorkbookWriter.WriteTracked(target, template, machineGroup,
-                            allowEmptyMaterials, progress, null, null, titles);
-                        batch?.MarkWritten(target, progress.WrittenFingerprint);
-                    }
-                    catch (BoqExternalModificationException)
-                    {
-                        batch?.CancelWrite(target);
-                        throw;
-                    }
-                    catch
-                    {
-                        if (progress.State == BoqWorkbookWriteState.Replaced)
-                            batch?.MarkWritten(target, progress.WrittenFingerprint);
-                        else
-                            batch?.CancelWrite(target);
-                        throw;
-                    }
-                    result.AddedCount += machineGroup.Count();
-                    if (existed) result.ReplacedCount++;
-                }
+                BoqBatchWriteCounts counts = WriteMachineGroups(outputRoot, machineGroups,
+                    template, allowEmptyMaterials, batch, titles,
+                    (done, total) => ReportBoqProgress(ctx, done, total));
+                result.AddedCount += counts.Added;
+                result.ReplacedCount += counts.Replaced;
             };
             if (externalBatch != null)
             {
@@ -319,6 +313,60 @@ namespace UNCAD.Features.Submit
                 }
             }
             return result;
+        }
+
+        /// <summary>
+        /// 多机台 BOQ 批次写入核心（#34 故障注入接缝）：逐机台建目标、重做占用预检、
+        /// BeginWrite → WriteTracked → MarkWritten/CancelWrite；任何一台失败都向上抛出，
+        /// 由调用方用同一个 <paramref name="batch"/> 回滚此前已写入的机台（外部修订不被覆盖）。
+        /// 与 CAD 无关，可在临时目录用真实文件做多机台故障注入测试。
+        /// </summary>
+        internal static BoqBatchWriteCounts WriteMachineGroups(string outputRoot,
+            IEnumerable<IGrouping<string, SubmissionRecord>> machineGroups,
+            string template, bool allowEmptyMaterials, FileBatchRollback batch,
+            BoqTitleTemplates titles, Action<int, int> reportProgress = null)
+        {
+            List<IGrouping<string, SubmissionRecord>> groups = (machineGroups
+                    ?? Enumerable.Empty<IGrouping<string, SubmissionRecord>>())
+                .Where(group => group != null).ToList();
+            var counts = new BoqBatchWriteCounts();
+            int machineDone = 0;
+            foreach (IGrouping<string, SubmissionRecord> machineGroup in groups)
+            {
+                machineDone++;
+                // 上千个机台时逐个重写工作簿很慢，必须有进度输出。
+                if (groups.Count > 50
+                    && (machineDone % 50 == 0 || machineDone == groups.Count))
+                    reportProgress?.Invoke(machineDone, groups.Count);
+                string target = BoqWorkbookWriter.BuildTargetPath(outputRoot, machineGroup.Key);
+                // 长事务之后重新预检一次：用户可能在 CAD 编辑期间用 Excel 打开了目标文件。
+                OutputLayout.ValidateNotLocked(new[] { target });
+                bool existed = File.Exists(target);
+                var progress = new BoqWorkbookWriteProgress();
+                batch?.BeginWrite(target);
+                try
+                {
+                    BoqWorkbookWriter.WriteTracked(target, template, machineGroup,
+                        allowEmptyMaterials, progress, null, null, titles);
+                    batch?.MarkWritten(target, progress.WrittenFingerprint);
+                }
+                catch (BoqExternalModificationException)
+                {
+                    batch?.CancelWrite(target);
+                    throw;
+                }
+                catch
+                {
+                    if (progress.State == BoqWorkbookWriteState.Replaced)
+                        batch?.MarkWritten(target, progress.WrittenFingerprint);
+                    else
+                        batch?.CancelWrite(target);
+                    throw;
+                }
+                counts.Added += machineGroup.Count();
+                if (existed) counts.Replaced++;
+            }
+            return counts;
         }
 
         /// <summary>BOQ 逐机台写入的进度提示（大批量 U1U 时避免误以为卡死）。</summary>

@@ -15,6 +15,8 @@ namespace UNCAD.Infra
             Settings.GetNonNegativeDouble(ConfigKeys.XLayoutLabelDistance,
                 XLayoutRuntimeOptions.DefaultLabelLeftDistance),
             Settings.GetBool(ConfigKeys.XLayoutWarningMarker,
-                XLayoutRuntimeOptions.DefaultWarningMarker));
+                XLayoutRuntimeOptions.DefaultWarningMarker),
+            Settings.GetNonNegativeDouble(ConfigKeys.XLayoutLabelGap,
+                XLayoutRuntimeOptions.DefaultLabelClearanceGap));
     }
 }

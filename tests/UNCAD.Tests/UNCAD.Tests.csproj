@@ -24,12 +24,18 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\UNCAD.CadIntegration\BenchmarkRun.cs" Link="BenchmarkRun.cs" />
     <ProjectReference Include="..\..\src\UNCAD\UNCAD.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- 真实台账脱敏夹具（tools/FixtureSanitizer 生成，生成时已过泄漏检查）随测试输出复制。 -->
     <None Include="..\Fixtures\*.xlsx" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- #33 合成 Golden Fixture 库：只含自造机台/回路数据，工作簿由
+         tools/GoldenFixtures/generate_workbook.py 生成。 -->
+    <None Include="..\Fixtures\Golden\**\*" Link="Fixtures\Golden\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 真实 BOQ 模板（与发布包同源），供 Golden 端到端写盘/回读对账。 -->
+    <None Include="..\..\BOQ_Template.xlsx" Link="Fixtures\BOQ_Template.xlsx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- 本地构建：测试输出目录必须始终带着 AutoCAD 托管程序集。build.ps1 会先

@@ -46,7 +46,7 @@ namespace UNCAD.Features.Fill
             MachineRow picked, BoqCatalogIndex catalog, CableStatResult statistics,
             FillRuntimeOptions options, bool updateMode,
             FrameInfoJsonRecord frameInfoPrevious, CableReserveInfo cableReserve,
-            string originalCableModel)
+            string originalCableModel, IReadOnlyList<MachineRow> machineRows)
         {
             FlexibleConduitCableMap.ApplyTo(picked);
             TableGenerationOutput tablePlan = FillTableModule.Plan(
@@ -118,7 +118,7 @@ namespace UNCAD.Features.Fill
                     options.Planning);
                 // D-060：其余类别（线管/软管/插座/断路器/电盘…）的替代项同样沿用
                 // ——上次 U1F/U1U 已为同一条未匹配行确认过，就不再让用户重选。
-                WriteRestoredSubstitutions(ctx, review, saved, catalog);
+                WriteRestoredSubstitutions(ctx, review, saved, catalog, machineRows);
             }
             if (cableReserve != null)
             {
@@ -299,10 +299,10 @@ namespace UNCAD.Features.Fill
         /// </summary>
         internal static List<FillReviewItem> WriteRestoredSubstitutions(CadContext ctx,
             FillReviewData review, FrameInfoJsonRecord previous,
-            BoqCatalogIndex catalog)
+            BoqCatalogIndex catalog, IReadOnlyList<MachineRow> machineRows)
         {
             List<FillReviewItem> restored = FillCatalogSubstitution.Restore(review,
-                previous, catalog);
+                previous, catalog, machineRows);
             if (restored.Count == 0) return restored;
             ctx.Write("\n[" + CommandIds.FillUpdate
                 + "] 已沿用 frameinfo_json 里此前确认的清单替代项 "

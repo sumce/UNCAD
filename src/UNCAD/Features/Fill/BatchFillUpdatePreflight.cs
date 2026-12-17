@@ -105,6 +105,8 @@ namespace UNCAD.Features.Fill
                 selection, out ExistingFillIdentity identity, out string identityError,
                 allowDeviceBlockMismatch: true);
             MachineRow machine = null;
+            IReadOnlyList<MachineRow> machineRows = validIdentity
+                ? workbook.FindRows(identity.MachineId) : null;
             string matchError = "";
             if (!validIdentity)
             {
@@ -118,8 +120,7 @@ namespace UNCAD.Features.Fill
             else
             {
                 machine = ExistingFillIdentityResolver.MatchMachine(identity,
-                    workbook.FindRows(identity.MachineId),
-                    preferWorkbookCircuitName: true,
+                    machineRows, preferWorkbookCircuitName: true,
                     out IReadOnlyList<MachineRow> ambiguous, out matchError);
                 if (machine == null && ambiguous.Count > 0)
                 {
@@ -407,7 +408,7 @@ namespace UNCAD.Features.Fill
             // ——沿用后仍未匹配的行才进下面的批量选择窗；沿用情况进结果窗备注。
             List<FillReviewItem> restoredSubstitutions = FillPlanningStage
                 .WriteRestoredSubstitutions(ctx, review, previousRecord,
-                    workbook.Catalog);
+                    workbook.Catalog, machineRows);
             if (restoredSubstitutions.Count > 0)
                 notes.Add("清单替代项已按此前确认沿用（"
                     + FillCatalogSubstitution.Describe(restoredSubstitutions)

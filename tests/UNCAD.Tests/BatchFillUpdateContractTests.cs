@@ -170,6 +170,29 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void Review_UsesFinalCoverageAndRechecksOccupancyBeforeCad()
+        {
+            string single = Read("src", "UNCAD", "Features", "Fill", "FillFeature.cs");
+            int capture = single.IndexOf("CaptureTargetRevisions(", StringComparison.Ordinal);
+            int review = single.IndexOf("FillReviewStage.ShowReview(", StringComparison.Ordinal);
+            int identity = single.IndexOf("initialCircuit.CircuitKey != CircuitIdentityKey.Of(picked)",
+                StringComparison.Ordinal);
+            int coverage = single.LastIndexOf("FillCoverageGate.EvaluateAndReport(", StringComparison.Ordinal);
+            int target = single.IndexOf("ResolveReviewedTarget(", StringComparison.Ordinal);
+            Assert.True(capture >= 0 && capture < review && review < identity
+                && identity < coverage && coverage < target);
+            Assert.Contains("boqBlockedByCoverage = !coverage.AllowsAutomaticBoq", single);
+            foreach (var source in new[] { single,
+                Read("src", "UNCAD", "Features", "Fill", "BatchFillUpdateCoordinator.cs") })
+            {
+                int snapshot = source.IndexOf("new FileBatchRollback(", StringComparison.Ordinal);
+                int writable = source.IndexOf("requireWritable: true", StringComparison.Ordinal);
+                int write = source.IndexOf("StartTransaction()", snapshot, StringComparison.Ordinal);
+                Assert.True(snapshot >= 0 && writable > snapshot && writable < write);
+            }
+        }
+
+        [Fact]
         public void FillFlows_SurfaceBatchRollbackFailures()
         {
             string single = Read("src", "UNCAD", "Features", "Fill", "FillFeature.cs");

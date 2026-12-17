@@ -37,7 +37,8 @@ deferred, or important for support diagnosis.
   catalog code. Empty or unreadable frames retain a row; duplicates stay separate.
   Near-name hints and the whole-drawing "not drawn" list were removed at the
   user's request on 2026-11-19, including their extra scan and analysis.
-- Repeating XLAYOUT can create another machine-ID label.
+- XLAYOUT can still place a managed machine-ID label beside an unmarked one.
+  Legacy and manual text has no reliable ownership and is retained (D-066).
 - Same-name circuits of one machine (D-056, D-057) are only paired with their
   workbook rows by the identity key. A frame of such a machine that has no
   recorded upstream number (frame older than the v2 record, or a copied frame

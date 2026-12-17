@@ -10,6 +10,7 @@ using UNCAD.Cad;
 using UNCAD.Core.Dwg;
 using UNCAD.Core.Geometry;
 using UNCAD.Features.DwgExport;
+using UNCAD.Infra;
 
 namespace UNCAD.CadIntegration
 {
@@ -35,8 +36,12 @@ namespace UNCAD.CadIntegration
                 IReadOnlyList<DwgFramePlacement> layout = DwgExportLayout.Arrange(frames);
                 string output = Path.Combine(tempRoot, "M-TEST.dwg");
 
-                DwgFrameExportService.WriteMachine(document.Database, output, layout,
-                    "M-TEST");
+                using (var batch = new FileBatchRollback(new[] { output }))
+                {
+                    DwgFrameExportService.WriteMachine(document.Database, output, layout,
+                        "M-TEST", batch);
+                    batch.Complete();
+                }
                 VerifyOutput(output);
                 Pass(document);
             }

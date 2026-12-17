@@ -90,13 +90,13 @@ function receive(raw) {
       return;
     }
     if (message.type !== 'initialize') return;
-    renderEnvelope(message.envelope);
+    renderEnvelope(message.envelope, message.sceneId);
   } catch (error) { fail(error); }
 }
 
 // ---- 场景构建（只消费信封里的现成几何） ----------------------------------
 
-function renderEnvelope(envelope) {
+function renderEnvelope(envelope, sceneId) {
   clearScene();
   const segments = (envelope && envelope.Segments) || [];
   if (!envelope || segments.length === 0) {
@@ -148,10 +148,11 @@ function renderEnvelope(envelope) {
   setGridVisible(state.showGrid);
   updateInfo(envelope);
   el.loading.style.display = 'none';
-  // 首帧已建好场景（WebGL 上下文在 boot 里创建，失败会走 renderError）。
+  // A ready controller can still have no scene. Confirm only after drawing this one.
+  state.renderer.render(state.scene, state.camera);
   // 回报段数/标签给宿主做运行时自检（真机不再只凭「ready」判断页面活了）。
   post({
-    type: 'rendered', schemaVersion: 1,
+    type: 'rendered', schemaVersion: 1, sceneId,
     segments: segments.length, labels: state.labels.length
   });
 }

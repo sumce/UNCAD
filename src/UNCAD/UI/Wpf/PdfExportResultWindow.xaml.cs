@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Windows;
+using System.Windows.Input;
 using UNCAD.Core.Submission;
 using Wpf.Ui.Controls;
 
@@ -26,6 +29,8 @@ namespace UNCAD.UI
         public string Status { get; }
         public string Error { get; }
         public string FilePath { get; }
+        /// <summary>失败或跳过 = 需关注行（用于“仅看失败 / 跳过”）。</summary>
+        public bool IsIssue => !string.Equals(Status, "已出图", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -35,6 +40,8 @@ namespace UNCAD.UI
     public sealed partial class PdfExportResultWindow : FluentWindow
     {
         private readonly string _outputRoot;
+        private readonly IReadOnlyList<PdfExportResultRow> _allRows;
+        private readonly int _issueCount;
 
         public string Heading => "出图完成 · 成功 " + _rendered + " / 失败 "
             + _failed + (_skipped > 0 ? " / 跳过 " + _skipped : "") + "（共 " + _total + " 份）";
@@ -51,6 +58,9 @@ namespace UNCAD.UI
         private readonly int _skipped;
         private readonly int _total;
 
+        /// <summary>复制文本入口（默认写系统剪贴板；测试注入替身）。</summary>
+        internal Action<string> CopyText { get; set; }
+
         public PdfExportResultWindow(IReadOnlyList<PdfExportTarget> targets,
             int rendered, int failed, string outputRoot)
         {
@@ -64,7 +74,12 @@ namespace UNCAD.UI
             DataContext = this;
             List<PdfExportResultRow> rows = (targets ?? new List<PdfExportTarget>())
                 .Select(target => new PdfExportResultRow(target)).ToList();
-            RowsGrid.ItemsSource = rows;
+            _allRows = rows;
+            _issueCount = rows.Count(row => row.IsIssue);
+            OnlyIssuesCheck.Content = _issueCount > 0
+                ? "仅看失败 / 跳过 (" + _issueCount + ")" : "仅看失败 / 跳过";
+            PreviewKeyDown += OnPreviewKeyDown;
+            ApplyFilter();
             StatusBadgeBar.Build(BadgeBar, new[]
             {
                 new StatusBadge("成功 " + _rendered + " 份",
@@ -74,6 +89,67 @@ namespace UNCAD.UI
                 new StatusBadge("跳过 " + _skipped + " 份", "neutral"),
                 new StatusBadge("合计 " + _total + " 份", "neutral")
             });
+        }
+
+        internal void ApplyFilter()
+        {
+            if (RowsGrid == null || SearchBox == null || OnlyIssuesCheck == null) return;
+            string query = (SearchBox.Text ?? "").Trim();
+            bool onlyIssues = OnlyIssuesCheck.IsChecked == true;
+            List<PdfExportResultRow> visible = _allRows
+                .Where(row => !onlyIssues || row.IsIssue)
+                .Where(row => TableInteraction.RowMatches(RowsGrid, row, query))
+                .ToList();
+            RowsGrid.ItemsSource = visible;
+            FilterCountText.Text = "显示 " + visible.Count + " / " + _allRows.Count + " 份"
+                + (query.Length > 0 || onlyIssues ? "（已筛选）" : "");
+            CopyButton.IsEnabled = visible.Count > 0;
+        }
+
+        private void OnSearchChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+            => ApplyFilter();
+
+        private void OnFilterChanged(object sender, RoutedEventArgs e) => ApplyFilter();
+
+        private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (TableInteraction.TryHandleShortcut(e, SearchBox, CopyCurrentPage))
+                e.Handled = true;
+        }
+
+        /// <summary>复制当前可见行（TSV，含表头）；只改复制内容，不影响出图结果口径。</summary>
+        internal void CopyCurrentPage()
+        {
+            string tsv = TableInteraction.BuildTsv(RowsGrid, RowsGrid.Items.Cast<object>());
+            if (string.IsNullOrEmpty(tsv))
+            {
+                ShowFeedback("当前没有可复制的表格内容。");
+                return;
+            }
+            int rows = RowsGrid.Items.Count;
+            if (CopyText != null)
+            {
+                try
+                {
+                    CopyText(tsv);
+                    ShowFeedback("已复制当前页 " + rows + " 行（含表头，TSV），可直接粘贴到 Excel。");
+                }
+                catch (Exception ex) { ShowFeedback("复制失败：" + ex.Message); }
+                return;
+            }
+            ShowFeedback(TableInteraction.TryCopyToClipboard(tsv, out string error)
+                ? "已复制当前页 " + rows + " 行（含表头，TSV），可直接粘贴到 Excel。"
+                : error);
+        }
+
+        private void OnCopy(object sender, RoutedEventArgs e) => CopyCurrentPage();
+
+        private void ShowFeedback(string message)
+        {
+            if (OutputFeedback == null) return;
+            OutputFeedback.Text = message ?? "";
+            OutputFeedback.Visibility = string.IsNullOrWhiteSpace(message)
+                ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private string SelectedOutputPath => RowsGrid.SelectedItems.Count == 1

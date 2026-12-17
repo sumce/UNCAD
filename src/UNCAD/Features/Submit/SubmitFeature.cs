@@ -6,6 +6,7 @@ using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Cad.Frame;
 using UNCAD.Core.Contracts;
+using UNCAD.Core.Fill;
 using UNCAD.Core.Submission;
 using UNCAD.Features.Shared;
 using UNCAD.Infra;
@@ -29,6 +30,7 @@ namespace UNCAD.Features.Submit
             if (selected == null || selected.Length == 0)
             {
                 ctx.Write("\n[U1S] 未选择图框，未提交 Excel。");
+                ctx.Operation?.Cancel("未选择图框，未提交 Excel");
                 return;
             }
 
@@ -37,11 +39,14 @@ namespace UNCAD.Features.Submit
             {
                 foreach (string error in regions.Errors)
                     ctx.Write("\n[U1S] 图框识别失败: " + error);
+                ctx.Operation?.Fail("U1S 图框识别失败，Excel 未写入："
+                    + string.Join("；", regions.Errors));
                 return;
             }
             if (regions.Groups.Count == 0)
             {
                 ctx.Write("\n[U1S] 未找到有效图框（" + FrameRegionCollector.SupportedFrameDescription + "）。");
+                ctx.Operation?.Fail("U1S 未找到有效图框，Excel 未写入");
                 return;
             }
 
@@ -70,11 +75,19 @@ namespace UNCAD.Features.Submit
             AutomaticSubmissionService.ValidateIdentityKeys(identities);
             AutomaticSubmissionWriteResult result;
             string outputRoot;
+            CircuitCoverageReport coverage;
             try
             {
                 // 整机校验与输出固定在同一代台账；快照变化时在写盘前中止。
                 if (!CircuitCoverageGuard.Ensure(ctx, CommandIds.Submit, identities,
-                    out var pinnedWorkbookRows)) return;
+                    out var pinnedWorkbookRows, out coverage))
+                {
+                    // #32/#34：校验阻止时不得把未提交记成成功；报告里带状态/来源/原因。
+                    ctx.Write("\n[U1S] 整机回路校验未通过，提交已中止，Excel 未修改。");
+                    ctx.Operation?.Fail(coverage.LogDetail
+                        + "；提交边界=CAD 图纸未修改，Excel 未写入（" + coverage.StateLabel + "）");
+                    return;
+                }
                 outputRoot = AutomaticSubmissionService.PrepareTargetPath(
                     records.Select(record => record.MachineId));
                 result = AutomaticSubmissionService.Write(ctx, outputRoot,
@@ -85,6 +98,8 @@ namespace UNCAD.Features.Submit
             {
                 Log.Error("U1S 提交失败", ex);
                 ctx.Write("\n[U1S] 提交已中止，CAD 图纸未修改：\n[U1S]   " + ex.Message);
+                // #34：异常被本方法吞掉后 CommandBase 仍会补记 SUCCESS——这里先落 FAILED。
+                ctx.Operation?.Fail("U1S 提交失败，CAD 图纸未修改，Excel 输出失败，请核对输出目录", ex);
                 return;
             }
             foreach (UNCAD.Core.Fill.CircuitSelection identity in identities)
@@ -92,6 +107,11 @@ namespace UNCAD.Features.Submit
             foreach (string path in (result.FilePath ?? "").Split(
                 new[] { "; " }, System.StringSplitOptions.RemoveEmptyEntries))
                 ctx.Operation?.Output("BOQ", path);
+            // #32/#34：成功只在 Excel 实际写入后记录；覆盖状态与校验结果一并落盘
+            // （无快照/关闭设置时明确写"未校验"，不冒充"已通过"）。
+            ctx.Operation?.Complete(coverage.LogDetail
+                + "；提交边界=CAD 图纸未修改，Excel 已写入（图框 " + result.RecordCount
+                + " 个，清单 " + result.MaterialCount + " 项）");
             ctx.Write("\n[U1S] 提交完成：图框 " + result.RecordCount + " 个，清单 "
                 + result.MaterialCount + " 项；输出目录: " + outputRoot
                 + "；Excel: " + result.FilePath + "。CAD 图纸未修改。");

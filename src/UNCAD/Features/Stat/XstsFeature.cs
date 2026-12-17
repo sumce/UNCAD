@@ -4,8 +4,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
+using UNCAD.Cad.QuickLine;
 using UNCAD.Core.Contracts;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
@@ -280,6 +282,19 @@ namespace UNCAD.Features.Stat
                 + "，异常 " + report.Issues.Count + " 项。Excel: " + path);
             // 3.0 WPF 窗体（D-038）：只读汇报窗，关闭即继续。
             var window = new XstsWindow(report, path);
+            // UX-007：复用 XLAYOUT 统计窗的定位模式（LocateRequested + TryCenterView），
+            // 只平移视图，不改图形；图框已删除/切换图纸时回调返回 false，窗口显示原因。
+            var frameCenters = new Dictionary<string, Point3d>(StringComparer.OrdinalIgnoreCase);
+            foreach (FrameRegionGroup region in regions.Groups)
+            {
+                if (region?.Boundary == null || string.IsNullOrWhiteSpace(region.Handle)) continue;
+                frameCenters[region.Handle.Trim()] = new Point3d(
+                    (region.Boundary.MinX + region.Boundary.MaxX) / 2d,
+                    (region.Boundary.MinY + region.Boundary.MaxY) / 2d, 0d);
+            }
+            window.LocateRequested = handle => frameCenters.TryGetValue(handle ?? "",
+                    out Point3d center)
+                && QuickLineCadService.TryCenterView(ctx, center);
             UNCAD.UI.ModalWindowHost.Show(window);
         }
     }

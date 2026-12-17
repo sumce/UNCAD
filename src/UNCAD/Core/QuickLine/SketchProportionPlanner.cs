@@ -99,15 +99,20 @@ namespace UNCAD.Core.QuickLine
     /// <summary>Camera closeness of a relaid segment, used for hop decisions.</summary>
     public sealed class SketchSegmentDepth
     {
-        internal SketchSegmentDepth(double closeness,
+        internal SketchSegmentDepth(double startCloseness, double endCloseness,
             QuickLineProjectionMode mode)
         {
-            Closeness = closeness;
+            StartCloseness = startCloseness;
+            EndCloseness = endCloseness;
             Mode = mode;
         }
 
-        /// <summary>z−x−y in mm (isometric) or y (orthographic); larger is nearer.</summary>
-        public double Closeness { get; }
+        // Endpoints follow SketchSegmentMove.NewStart/NewEnd, including reversed runs.
+        public double StartCloseness { get; }
+        public double EndCloseness { get; }
+        public double Closeness => At(0.5);
+        internal double At(double fraction)
+            => StartCloseness + (EndCloseness - StartCloseness) * fraction;
         public QuickLineProjectionMode Mode { get; }
     }
 
@@ -518,12 +523,10 @@ namespace UNCAD.Core.QuickLine
                     segment.StartNodeId);
                 QuickLineSpatialPoint end = NodePosition(secondPass,
                     segment.EndNodeId);
-                var midpoint = new QuickLineSpatialPoint(
-                    (start.X + end.X) / 2.0, (start.Y + end.Y) / 2.0,
-                    (start.Z + end.Z) / 2.0);
                 depths[segment.Id] = new SketchSegmentDepth(
-                    IsometricProjection.ClosenessToCamera(midpoint,
-                        secondPass.ProjectionMode), secondPass.ProjectionMode);
+                    IsometricProjection.ClosenessToCamera(start, secondPass.ProjectionMode),
+                    IsometricProjection.ClosenessToCamera(end, secondPass.ProjectionMode),
+                    secondPass.ProjectionMode);
             }
         }
 

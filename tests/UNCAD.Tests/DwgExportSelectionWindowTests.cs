@@ -23,7 +23,7 @@ namespace UNCAD.Tests
                 window.Show();
                 Pump(2);
 
-                Assert.Contains("有 1 台机台回路不全", window.HeaderText.Text);
+                Assert.Contains("有 1 台机台回路不全或未校验", window.HeaderText.Text);
                 Assert.Equal(2, window.Choices.Count);
 
                 DwgExportMachineChoice complete = window.Choices.First(c => c.Complete);
@@ -106,6 +106,53 @@ namespace UNCAD.Tests
                 MissingNames = new List<string> { "A" }
             };
             Assert.Equal("A", shortList.MissingText);
+        }
+
+        [Fact]
+        public void UnverifiedMachine_ShowsStatusAndReason_NotFakeMissingCircuits()
+        {
+            // #32：未知机台/读取失败不能伪装成"缺回路"，也不能默认勾选。
+            RunSta(() =>
+            {
+                var window = new DwgExportSelectionWindow(new List<DwgExportMachineChoice>
+                {
+                    new DwgExportMachineChoice
+                    {
+                        MachineId = "M1",
+                        Complete = true,
+                        Export = true
+                    },
+                    new DwgExportMachineChoice
+                    {
+                        MachineId = "M2",
+                        Complete = false,
+                        Export = false,
+                        StatusText = "未校验（读取失败）",
+                        StatusReason = "快照读取失败：文件被占用"
+                    },
+                    new DwgExportMachineChoice
+                    {
+                        MachineId = "M3",
+                        Complete = false,
+                        Export = false,
+                        StatusText = "未校验（未知机台）",
+                        StatusReason = "机台在台账中没有回路"
+                    }
+                });
+                window.Show();
+                Pump(2);
+
+                Assert.Contains("有 2 台机台回路不全或未校验", window.HeaderText.Text);
+                DwgExportMachineChoice failed = window.Choices.First(c => c.MachineId == "M2");
+                Assert.Equal("未校验（读取失败）", failed.StatusText);
+                Assert.Equal("快照读取失败：文件被占用", failed.MissingText);
+                Assert.False(failed.Export);
+                DwgExportMachineChoice unknown = window.Choices.First(c => c.MachineId == "M3");
+                Assert.Equal("未校验（未知机台）", unknown.StatusText);
+                Assert.Equal("机台在台账中没有回路", unknown.MissingText);
+                Assert.Equal(new[] { "M1" }, window.ComputeSelectedMachineIds().ToArray());
+                window.Close();
+            });
         }
 
         private static List<DwgExportMachineChoice> Choices() => new List<DwgExportMachineChoice>

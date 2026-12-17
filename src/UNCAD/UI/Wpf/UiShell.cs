@@ -92,9 +92,12 @@ namespace UNCAD.UI
             AdaptWindowToWorkArea(window);
         }
 
-        /// <summary>默认浅色（跟随 U1SET 外观页之前的最安全起点）。</summary>
+        /// <summary>
+        /// 生产入口：按 U1SET 保存的主题偏好解析（light 默认 / dark / system 跟随 Windows 应用模式），
+        /// 再按窗口合并主题字典。所有生产窗体都走这个重载，保证主题一致（UX-001）。
+        /// </summary>
         internal static void ApplyFluentTheme(Window window)
-            => ApplyFluentTheme(window, ApplicationTheme.Light);
+            => ApplyFluentTheme(window, UiThemePreference.ResolveConfigured());
 
         /// <summary>
         /// 自适应（2026-11-03）：窗口尺寸钳制到工作区 92%（下限 MinWidth/MinHeight），
@@ -102,10 +105,17 @@ namespace UNCAD.UI
         /// 不挪动；异常环境（无桌面会话）静默跳过。
         /// </summary>
         private static void AdaptWindowToWorkArea(Window window)
+            => AdaptWindowToWorkArea(window, SystemParameters.WorkArea);
+
+        /// <summary>
+        /// 可测试的工作区适配核心（UX-011）：传入实际工作区（DIP，已扣除任务栏）。
+        /// 生产环境由 <see cref="SystemParameters.WorkArea"/> 提供；测试用 1366×768 等
+        /// 小屏工作区验证钳制与不截断，不依赖测试机当前分辨率。
+        /// </summary>
+        internal static void AdaptWindowToWorkArea(Window window, Rect workArea)
         {
             try
             {
-                var workArea = SystemParameters.WorkArea;
                 if (workArea.Width <= 0 || workArea.Height <= 0) return;
                 double workMaxWidth = Math.Floor(workArea.Width * WorkAreaCoverage);
                 double workMaxHeight = Math.Floor(workArea.Height * WorkAreaCoverage);

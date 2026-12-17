@@ -20,34 +20,27 @@ namespace UNCAD.Features.Fill
     /// </summary>
     internal static class FillReviewStage
     {
-        /// <summary>
-        /// 弹清单确认窗；取消返回 false（confirmed 为 null）。
-        /// 3.3.0（D-054）：routeInspection（U1F/U1U 路由体检）非空时——U1U 的
-        /// 3D 路由预览显示在左侧（U1F 不带预览），两者的图层矫正报告都列出。
-        /// </summary>
-        internal static bool ShowReview(FillReviewData review, BoqCatalogIndex catalog,
-            FillPlanningOptions planning, bool updateMode,
-            out FillReviewData confirmed,
-            FillRouteInspection routeInspection = null)
+        /// <summary>展示非模态清单评审；窗口关闭并确认后，由会话在 CAD 命令上下文继续。</summary>
+        internal static void ShowReview(CadContext ctx, FillReviewData review,
+            BoqCatalogIndex catalog, FillPlanningOptions planning, bool updateMode,
+            string path, FillWorkbookSnapshot workbook,
+            Func<FillReviewData, bool> commit, FillRouteInspection routeInspection = null)
         {
-            confirmed = null;
-            // 3.0 WPF 窗体（D-038）：结果用 Confirmed 表达，Data 在确认后读取。
             var window = new FillReviewWindow(review, catalog, planning, updateMode,
                 updateMode ? routeInspection?.Preview : null,
                 routeInspection?.LayerCorrectionText);
-            UNCAD.UI.ModalWindowHost.Show(window);
-            if (!window.Confirmed) return false;
-            confirmed = window.Data;
-            return true;
+            FillReviewSession.Show(ctx, window, () => window.Confirmed,
+                () => commit(window.Data), path, workbook,
+                updateMode ? CommandIds.FillUpdate : CommandIds.Fill);
         }
 
         /// <summary>
         /// U1U 身份锁定：更新模式下不允许在确认窗改机台 ID 或设备名称，
-        /// 且确认后的身份必须仍能匹配快照行；任一失败返回 false 并中止。
+        /// 且确认后的身份必须仍匹配评审前所选的快照行。
         /// </summary>
         internal static bool ValidateIdentityAfterReview(CadContext ctx, bool updateMode,
-            string updateMachineId, string updateDeviceName, FillReviewData review,
-            FillWorkbookSnapshot workbook)
+            string updateMachineId, string updateDeviceName, string updateCircuitKey,
+            FillReviewData review, FillWorkbookSnapshot workbook)
         {
             if (updateMode && (!IdentityTextNormalizer.Equals(updateMachineId,
                     review.Machine?.MachineId)
@@ -60,26 +53,23 @@ namespace UNCAD.Features.Fill
                     "U1U 身份锁定", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
-            if (updateMode)
+            if (updateMode && !ExistingFillIdentityResolver.ValidateReviewedCircuit(
+                    updateCircuitKey, review.Machine, workbook.FindRows(review.Machine?.MachineId),
+                    out string identityError))
             {
-                MachineRow validated = ExistingFillIdentityResolver.MatchMachine(
-                    new ExistingFillIdentity
-                    {
-                        MachineId = review.Machine?.MachineId,
-                        DeviceName = review.Machine?.CircuitName,
-                        // D-056：复核行来自之前的键/指认匹配，重算键可让
-                        // 同名回路复核确定性命中，不再落进歧义分支。
-                        CircuitKey = UNCAD.Core.Fill.CircuitIdentityKey.Of(review.Machine)
-                    }, workbook.FindRows(review.Machine?.MachineId),
-                    preferWorkbookCircuitName: true, out _, out string identityError);
-                if (validated == null)
-                {
-                    ctx.Write("\n[U1U] " + identityError);
-                    return false;
-                }
+                ctx.Write("\n[U1U] " + identityError);
+                return false;
             }
             return true;
         }
+
+        internal static bool ConfirmChangedBoqTarget(string path)
+            => MessageBox.Show(new WindowWrapper(
+                    Autodesk.AutoCAD.ApplicationServices.Application.MainWindow.Handle),
+                "评审后需要写入新的 BOQ 目标，请核对文件路径：\r\n" + path
+                    + "\r\n\r\n确认后将更新这份清单。选择“否”将取消本次图纸和清单写入。",
+                "U1F 确认清单目标", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
         /// <summary>
         /// 写入前的最后两道确认：空清单必须明确同意“只清空模板数据区”，

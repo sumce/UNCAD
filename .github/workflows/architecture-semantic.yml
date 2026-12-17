@@ -47,7 +47,12 @@ jobs:
           foreach ($checkout in $checkouts) {
             $project = Join-Path $env:GITHUB_WORKSPACE "$checkout/src/UNCAD/UNCAD.csproj"
             $report = Join-Path $reports "$checkout.sarif"
-            dotnet build $project -c Release --no-incremental -p:UseAutoCadNuGet=true "-p:CustomAfterMicrosoftCommonTargets=$targets" "-p:ArchitectureGuardAnalyzer=$analyzer" "-p:ArchitectureGuardLog=$report"
+            # Older PR bases predate the committed locks. Always check the head.
+            $lockArgs = @()
+            if ($checkout -eq 'head' -or (Test-Path -LiteralPath (Join-Path (Split-Path $project) 'packages.hosted.lock.json'))) {
+              $lockArgs += '-p:RestoreLockedMode=true'
+            }
+            dotnet build $project -c Release --no-incremental -p:UseAutoCadNuGet=true @lockArgs "-p:CustomAfterMicrosoftCommonTargets=$targets" "-p:ArchitectureGuardAnalyzer=$analyzer" "-p:ArchitectureGuardLog=$report"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if (-not (Test-Path -LiteralPath $report)) { throw "Missing compiler report: $report" }
           }

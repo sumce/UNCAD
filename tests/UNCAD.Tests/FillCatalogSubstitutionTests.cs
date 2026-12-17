@@ -434,6 +434,33 @@ namespace UNCAD.Tests
         }
 
         [Theory]
+        [InlineData("PANEL-A", "PANEL-B", true, false)]
+        [InlineData("", "PANEL-B", true, false)]
+        [InlineData("", "", true, false)]
+        [InlineData("panel-b 1-2(41/Ab)", "PANEL-B", true, true)]
+        [InlineData("PANEL-A", "PANEL-B", false, true)]
+        [InlineData("", "PANEL-B", false, true)]
+        public void Restore_UsesUpstreamUnlessWorkbookNameIsUnique(string previousFeed,
+            string selectedFeed, bool sameNamePeer, bool shouldReuse)
+        {
+            var catalog = CreateCatalog();
+            var saved = SavedRecord(ConfirmRigidConduit(catalog, Rigid16, "3.1"));
+            saved.Fr = previousFeed;
+            var selected = Machine();
+            selected.Fr = selectedFeed;
+            var peer = Machine();
+            peer.Fr = "PANEL-A";
+            if (!sameNamePeer) peer.MachineId = "OTHER";
+            var review = Replan(catalog, selected, Rigid16);
+
+            var restored = FillCatalogSubstitution.Restore(review, saved, catalog,
+                new[] { peer, selected });
+            Assert.Equal(shouldReuse, restored.Any());
+            Assert.Equal(!shouldReuse, SingleRow(review, TableFillCategory.RigidConduit)
+                .RequiresCatalogConfirmation);
+        }
+
+        [Theory]
         [InlineData("OTHER-MACHINE", CircuitName, false)]
         [InlineData(MachineId, "Different circuit", false)]
         [InlineData("MECTT 03", "ac rack 2-1", true)]
