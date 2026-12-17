@@ -5,6 +5,13 @@
 # Keep this file PowerShell 5.1 compatible: Windows PowerShell 5.1 is the
 # default shell on the release machine and on the self-hosted runner.
 
+function Get-ReleaseGitUserName {
+    param([Parameter(Mandatory = $true)][string]$Root)
+    # Actions propagates the last native exit code. An unset user.name is
+    # normal on hosted runners and must allow the operator fallback.
+    & git -C $Root config --get --default= user.name 2>$null
+}
+
 function Get-ReleaseSha256Hex {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][string]$Path)

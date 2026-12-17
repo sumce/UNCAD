@@ -5,14 +5,19 @@ shorter than the historical release notes.
 
 ## Status
 
-- Release line `3.10.0.0` (tag `v3.10.0`) combines the workbench, modeless
+- Source patch `3.10.0.1` fixes the optional Git operator lookup on hosted
+  runners. It does not replace the published package.
+- Published [UNCAD Pro 3.10.0.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.0)
+  (tag `v3.10.0`, commit `bbd298e`) combines the workbench, modeless
   review, XLAYOUT safety, output protection and regression fixes. On 2026-12-17
   the maintainer retained the automated release gates and opted for user
   feedback in place of a full desktop walkthrough for this release.
   The development machine still has the earlier #7 candidate with the same
   version number. Reinstall the published package to use the integrated build.
-  Check the GitHub release digest for the public ZIP and the local release
-  manifest for the separately built local ZIP.
+  The hosted job returned exit code 1 after packaging. The published ZIP
+  is the local full-gate build (2,380/2,380 tests, PERF_SMOKE, MIGRATION_SELFTEST,
+  VerifyPackage). The downloaded ZIP matched all 10,703,495 bytes by SHA-256
+  `A9A8226562DA99844E6BD1AF9F02F1008531BB4B59B14C990186523978261A4C`.
 - Previously packaged local version: `3.9.0` (patch `3.9.0.2`, 2026-12-14; passed full
   `release.ps1 -NoRestore` gates — Release tests 2,121/2,121,
   `UNCAD_PERF_SMOKE`, `UNCAD_MIGRATION_SELFTEST`, and `VerifyPackage` (49 files,

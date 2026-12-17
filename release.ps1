@@ -363,7 +363,7 @@ try {
         if ($null -eq $previousUiLanguage) { Remove-Item Env:\DOTNET_CLI_UI_LANGUAGE -ErrorAction SilentlyContinue }
         else { $env:DOTNET_CLI_UI_LANGUAGE = $previousUiLanguage }
     }
-    $gitConfigNameLines = @(& git -C $root config user.name 2>$null)
+    $gitConfigNameLines = @(Get-ReleaseGitUserName -Root $root)
 } finally {
     $ErrorActionPreference = $previousEap
 }
