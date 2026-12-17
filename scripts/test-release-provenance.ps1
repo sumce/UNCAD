@@ -211,6 +211,21 @@ try {
     Write-Host ("PowerShell: " + $PSVersionTable.PSVersion.ToString() + "  host: " + $script:HostExe)
     Write-Host ''
 
+    # Use an isolated config even if the developer has a global or local name.
+    $configRoot = (New-CaseDirectory 'operator-name').FixtureRoot
+    $previousConfig = $env:GIT_CONFIG
+    try {
+        $env:GIT_CONFIG = Join-Path $configRoot 'gitconfig'
+        [IO.File]::WriteAllText($env:GIT_CONFIG, '')
+        $name = Get-ReleaseGitUserName -Root $configRoot
+        Assert-Equal 0 $LASTEXITCODE 'unset user.name leaves a successful Actions exit code'
+        Assert-True ([string]::IsNullOrWhiteSpace($name)) 'missing name lets release.ps1 use its fallback'
+        [IO.File]::WriteAllText($env:GIT_CONFIG, "[user]`nname = Test Operator`n")
+        Assert-Equal 'Test Operator' (Get-ReleaseGitUserName -Root $configRoot) 'configured name is preserved'
+    } finally {
+        $env:GIT_CONFIG = $previousConfig
+    }
+
     # ---------------------------------------------------------------- 1. normal publish + history
     Write-Host '[1] normal publish, history preserved, latest switches'
     $case = New-CaseDirectory 'normal-publish'
