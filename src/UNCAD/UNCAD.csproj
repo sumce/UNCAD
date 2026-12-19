@@ -50,6 +50,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4191.47" />
     <PackageReference Include="NPOI" Version="2.5.6" />
+    <!-- U1PDF merges plotted pages using the same binary shipped with U1BP. -->
+    <PackageReference Include="PDFsharp" Version="1.50.5147" />
     <!-- 3.0 UI（D-038）：全部窗体迁 WPF + WPF-UI Fluent 库 -->
     <PackageReference Include="WPF-UI" Version="4.0.2" />
   </ItemGroup>

@@ -37,6 +37,7 @@ namespace UNCAD.Features.PdfExport
         private int _mediaCount;
         private PdfPlotWindow _window;
         private PdfPlotRotation _rotation;
+        private double _scaleDenominator;
 
         private AutoCadPlotSession(Layout layout, ObjectId layoutId)
         {
@@ -168,6 +169,13 @@ namespace UNCAD.Features.PdfExport
             => Guard("设置比例为布满图纸(Fit)", () => PlotSettingsValidator.Current
                 .SetStdScaleType(_layout, StdScaleType.ScaleToFit));
 
+        public void SetCustomPrintScale(double denominator)
+        {
+            _scaleDenominator = denominator;
+            Guard("设置打印比例 1:" + denominator, () => PlotSettingsValidator.Current
+                .SetCustomPrintScale(_layout, new CustomScale(1d, denominator)));
+        }
+
         /// <summary>
         /// 彩色：不套用打印样式表（<c>PlotPlotStyles</c> 即"打印样式表(笔指定)"开关）。
         /// 指定 monochrome.ctb 之类会把图层颜色全部变成黑色，用户要的是彩色 PDF。
@@ -208,6 +216,36 @@ namespace UNCAD.Features.PdfExport
                 }
                 catch (System.Exception) { return ""; }
             }
+        }
+
+        public PdfValidatedPage ReadValidatedPage(bool fixedScale)
+        {
+            PlotSettings settings = _info.ValidatedSettings;
+            if (settings == null)
+                throw new PdfPlotException("AutoCAD 未返回校验后的纸张和可打印范围。");
+            var size = settings.PlotPaperSize;
+            var page = new PdfValidatedPage { Width = size.X, Height = size.Y };
+            if (!fixedScale) return page;
+
+            if (settings.PlotPaperUnits != PlotPaperUnit.Millimeters || settings.UseStandardScale)
+                throw new PdfPlotException("AutoCAD 未采用以毫米为单位的自定义打印比例。");
+            if (!settings.PlotCentered)
+                throw new PdfPlotException("图框未居中，无法确认固定比例的可打印范围。");
+            if (settings.PlotRotation != PlotRotation.Degrees000
+                && settings.PlotRotation != PlotRotation.Degrees090)
+                throw new PdfPlotException("无法确认纸张旋转方向和可打印范围。");
+
+            page.Rotation = settings.PlotRotation == PlotRotation.Degrees090
+                ? PdfPlotRotation.Quarter : PdfPlotRotation.None;
+            Extents2d margins = settings.PlotPaperMargins;
+            page.Left = margins.MinPoint.X;
+            page.Bottom = margins.MinPoint.Y;
+            page.Right = margins.MaxPoint.X;
+            page.Top = margins.MaxPoint.Y;
+            CustomScale scale = settings.CustomPrintScale;
+            page.ScaleNumerator = scale.Numerator;
+            page.ScaleDenominator = scale.Denominator;
+            return page;
         }
 
         public void BeginPlot()
@@ -266,6 +304,7 @@ namespace UNCAD.Features.PdfExport
                 + "  介质数量=" + _mediaCount
                 + (_window == null ? "" : "  " + _window.Describe())
                 + "  旋转=" + PdfPlotPolicy.DescribeRotation(_rotation)
+                + "  比例=" + (_scaleDenominator > 0d ? "1:" + _scaleDenominator : "自动适配")
                 + "  打印样式表=" + (_layout != null && _layout.PlotPlotStyles
                     ? "套用" : "不套用(彩色)")
                 + "  校验=" + (IsValidated ? "通过" : "未通过");

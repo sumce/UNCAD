@@ -1304,8 +1304,7 @@ namespace UNCAD.Cad.QuickLine
                     // and view twist are both part of the WCS-to-DCS transform;
                     // omitting either pans to the wrong point in a rotated or
                     // oblique view.
-                    Point3d dcs = ToDisplayCoordinates(center,
-                        view.ViewDirection, view.Target, view.ViewTwist);
+                    Point3d dcs = center.TransformBy(CadDisplayCoordinates.WorldToDisplay(view));
                     view.CenterPoint = new Point2d(dcs.X, dcs.Y);
                     ctx.Ed.SetCurrentView(view);
                     return true;
@@ -1321,20 +1320,6 @@ namespace UNCAD.Cad.QuickLine
 
         public static bool TryCenterView(CadContext ctx, QuickLineCadSegment segment)
             => segment != null && TryCenterView(ctx, segment.MidPoint);
-
-        private static Point3d ToDisplayCoordinates(Point3d point,
-            Vector3d viewDirection, Point3d target, double viewTwist)
-        {
-            // Build DCS-to-WCS in the same order used by AutoCAD's view APIs,
-            // then invert it.  In particular, DCS origin is the WCS Target,
-            // not the WCS origin.
-            Matrix3d displayToWorld = Matrix3d.PlaneToWorld(viewDirection);
-            displayToWorld = Matrix3d.Displacement(target - Point3d.Origin)
-                * displayToWorld;
-            displayToWorld = Matrix3d.Rotation(-viewTwist, viewDirection, target)
-                * displayToWorld;
-            return point.TransformBy(displayToWorld.Inverse());
-        }
 
         private static void ValidateScanOptions(QuickLineScanOptions options)
         {

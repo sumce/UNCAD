@@ -31,6 +31,11 @@ namespace UNCAD.Infra
         public static readonly IReadOnlyList<VersionChangeLogEntry> Entries =
                 new List<VersionChangeLogEntry>
             {
+                new VersionChangeLogEntry("3.10.1", "2026-12-19",
+                    "框选图框后执行 U1PDF，在确认窗口核对页码、机台、回路、纸张及比例。默认每台一份 PDF，也可合并全部或逐框输出。重出同名文件时，请勾选要保留的全部页面。",
+                    "U1PDF 修复视图偏移或旋转时出空白页的问题。自动适配优先使用满版纸，最窄边约 2 毫米。手填比例保持不变。发现空白页时保留原文件。",
+                    "XLAYOUT 整行移走时保留原位置的机台号或上游编号，排回原位时复用已有标签。",
+                    "U1U 单独提醒设备内预留为 0 或留空的回路。单框可点「去核对」修改，批量更新可在写入前集中核对，也可以保留 0。"),
                 new VersionChangeLogEntry("3.10.0", "2026-12-16",
                     "U1F、U1U 主评审和批量最终确认期间可以缩放、平移和选择图形。确认时重新检查当前文档、台账和授权，过期计划需要重新生成。",
                     "XLAYOUT 增加目标碰撞检查，重复排版复用托管标签，局部排版保留未参与图框的标签与黄框。U1DWG 保护临时导出失败时的外部修改。U1U 按上游身份复核同名回路的材料替代项。",

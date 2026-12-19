@@ -220,7 +220,7 @@ public static class PdfRasterExport
     /// <summary>
     /// CAD 宿主进程默认在 exe 目录搜 pdfium；NETLOAD 插件必须先按完整路径加载插件旁的原生库。
     /// </summary>
-    private static void EnsurePdfiumLoaded()
+    public static void EnsurePdfiumLoaded()
     {
         if (_pdfiumLoaded)
         {
@@ -259,7 +259,7 @@ public static class PdfRasterExport
             if (!loaded)
             {
                 throw new FileNotFoundException(
-                    "未找到或无法加载 pdfium.dll，无法将 PDF 转为 PNG/JPG。请把插件目录中的 pdfium.dll 与主 DLL 放在一起后重试。",
+                    "未找到或无法加载 pdfium.dll，无法渲染 PDF。请把插件目录中的 pdfium.dll 与主 DLL 放在一起后重试。",
                     candidates[0]);
             }
 

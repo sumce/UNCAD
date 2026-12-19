@@ -63,7 +63,7 @@ namespace UNCAD.UI
                     RibbonItemDefinition.Button("U1DWG 导出", CommandIds.DwgExport,
                         "按机台 ID 导出图框内容，并将同机台图框横向排列"),
                     RibbonItemDefinition.Button("U1PDF 导出 PDF", CommandIds.PdfExport,
-                        "按回路（一个图框一份）导出彩色 PDF（不再上传），保存到本地 PDF 目录"),
+                        "核对图框、纸张和比例，按机台、整批合并或逐框输出彩色 PDF"),
                     RibbonItemDefinition.Button("U1BP 批量打印", CommandIds.BatchPlot,
                         "图框库/矩形框/单张批量打印：PDF、PNG、JPG、DWF、DWG，支持跨文件与图框库识别"),
                     RibbonItemDefinition.Button("XLAYOUT 排版", CommandIds.XLayout,

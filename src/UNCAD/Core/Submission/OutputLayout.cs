@@ -106,7 +106,18 @@ namespace UNCAD.Core.Submission
             => Path.Combine(ResolveMachineDirectory(root, machineId),
                 (machineId ?? "").Trim() + ".dwg");
 
-        /// <summary>PDF 目标文件：&lt;root&gt;\&lt;机台&gt;\&lt;文件名&gt;（按回路一份，文件名由 PdfExportNaming 生成）。</summary>
+        /// <summary>整批合并时文件直接落在输出根目录。只接受单个文件名。</summary>
+        internal static string ComposeCombinedPdfPath(string root, string fileName)
+        {
+            string name = (fileName ?? "").Trim();
+            if (name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                name = name.Substring(0, name.Length - 4).TrimEnd();
+            if (name.Length == 0) throw new ArgumentException("请填写合并后的 PDF 文件名。");
+            ValidatePathPart(name, "合并文件名");
+            return CombineChild(NormalizeRoot(root), name + ".pdf");
+        }
+
+        /// <summary>按机台或逐框出图时，PDF 与该机台的 BOQ 和 DWG 同目录。</summary>
         internal static string ComposePdfPath(string root, string machineId, string fileName)
         {
             string name = (fileName ?? "").Trim();

@@ -19,6 +19,9 @@ Upstream folders not vendored: `src/ZWCAD*`, `src/BatchPlotter*`,
 
 ## Local modifications (keep this list current)
 
+- `src/Common/Services/Plotting/PdfRasterExport.cs` exposes the existing
+  plugin-local PDFium loader for U1PDF page checks.
+
 - `src/Common/Infrastructure/BatchPlotHost.cs` (new): UNCAD host detection,
   license gate (`EnsureAllowed`), and the "hosted by UNCAD" switches that keep
   the upstream autoload/menu installers from running inside the UNCAD bundle.

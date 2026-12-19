@@ -63,13 +63,9 @@ namespace UNCAD.Tests
         {
             string source = File.ReadAllText(RepoFile("src", "UNCAD", "Cad",
                 "QuickLine", "QuickLineCadService.cs"));
-            int methodStart = source.IndexOf(
-                "private static Point3d ToDisplayCoordinates(",
-                StringComparison.Ordinal);
-            Assert.True(methodStart >= 0,
-                "The WCS-to-DCS view conversion helper was not found.");
-
-            string method = source.Substring(methodStart);
+            Assert.Contains("center.TransformBy(CadDisplayCoordinates.WorldToDisplay(view))", source);
+            string method = File.ReadAllText(RepoFile("src", "UNCAD", "Cad",
+                "CadDisplayCoordinates.cs"));
             int targetTranslation = method.IndexOf(
                 "Matrix3d.Displacement(target - Point3d.Origin)",
                 StringComparison.Ordinal);

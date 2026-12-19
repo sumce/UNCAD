@@ -15,23 +15,9 @@ using UNCAD.Infra;
 
 namespace UNCAD.Features.PdfExport
 {
-    /// <summary>
-    /// U1PDF：框选图框 → **每个图框（= 一个回路）出一份彩色 PDF**，
-    /// 按输出布局落到 `<root>\<机台>\<机台>_<回路>.pdf`（同批同名冲突加 -2/-3），
-    /// 写盘前做占用预检。
-    ///
-    /// 与 U1DWG 的粒度差异：**DWG 按机台**（一份 DWG 覆盖多个回路），
-    /// **PDF 按回路**（一个图框一份）。
-    ///
-    /// 回路名的推导与 U1F/U1U 上报清单时**完全同一套**
-    /// （`FrameIdentityReader` 读图框持久身份 + `ExistingFillIdentityResolver.MatchMachine`），
-    /// 避免"PDF 挂到错误的回路"。
-    ///
-    /// 出图在主线程逐份执行并打印进度（批量较慢，必须让用户看到进度）；
-    /// 失败的份只跳过该份并在命令行给出中文原因，绝不影响图纸与其余份。
-    /// </summary>
+    /// <summary>框选图框后核对纸张、比例、页序和文件分组，确认后才开始打印。</summary>
     [Feature("pdf-export", "PDF 出图", Commands = CommandIds.PdfExportFeatureCommands,
-        Description = "框选图框，按回路导出彩色 PDF 到输出目录")]
+        Description = "框选图框，按机台、整批合并或逐框导出彩色 PDF")]
     public sealed class PdfExportFeature : CommandBase
     {
         [CommandMethod(CommandIds.PdfExport, CommandFlags.UsePickSet)]
@@ -69,11 +55,8 @@ namespace UNCAD.Features.PdfExport
                 return;
             }
 
-            // 图框 →（机台ID, 回路名）：与 U1F/U1U 同一套推导。
             List<PdfExportTarget> targets;
             Dictionary<string, FrameRegionGroup> regionsByHandle;
-            string root;
-            string outputDirectory;
             using (ctx.Operation?.BeginStage("解析图框与输出目录"))
             {
                 if (!TryResolveTargets(ctx, regions.Groups, out targets, out regionsByHandle,
@@ -82,107 +65,92 @@ namespace UNCAD.Features.PdfExport
                     ctx.Write("\n[U1PDF] " + resolveError);
                     return;
                 }
-                // 输出目录：统一走 OutputLayout（<root>\<机台>），不再使用 %TEMP%。
-                if (!TryPrepareOutputDirectory(
-                    () => Settings.Get(ConfigKeys.SubmitFolder, ""),
-                    value => Settings.Set(ConfigKeys.SubmitFolder, value),
-                    out root, out outputDirectory, out string directoryError))
-                {
-                    ctx.Write("\n[U1PDF] " + directoryError);
-                    return;
-                }
+                PdfOutputPlanner.CheckIdentities(targets);
             }
 
-            // 逐框预检保留原目标及顺序；不可打印的目标仍进入最终结果统计。
-            PrepareTargetPaths(root, targets);
-            foreach (PdfExportTarget target in targets.Where(target => target.Skipped))
-                ctx.Write("\n[U1PDF] 已跳过：图框 " + target.FrameHandle + "：" + target.LastError);
+            string configured = Settings.Get(ConfigKeys.SubmitFolder, "");
+            string initialRoot;
+            try { initialRoot = OutputLayout.NormalizeRoot(configured); }
+            catch (System.Exception) { initialRoot = configured; } // 允许在窗口中修正无效目录。
+            string drawing = Path.GetFileNameWithoutExtension(ctx.Doc.Name);
+            string combinedName = string.IsNullOrWhiteSpace(drawing) ? "图框汇总.pdf" : drawing + "_汇总.pdf";
+            var review = new PdfExportReviewWindow(targets, initialRoot, combinedName, PdfOutputPlanner.Create);
+            ModalWindowHost.Show(review);
+            if (review.DialogResult != true || review.OutputPlan == null)
+            {
+                ctx.Write("\n[U1PDF] 已取消，未生成 PDF。");
+                return;
+            }
+
+            PdfOutputPlan plan = review.OutputPlan;
+            // 先预检最终交付路径。锁定任一文件时，整批不出图。
             try
             {
-                OutputLayout.ValidateNotLocked(targets.Where(target => !target.Skipped)
-                    .Select(target => target.FilePath));
+                OutputLayout.ValidateNotLocked(plan.Files.Select(file => file.FilePath));
             }
             catch (System.Exception ex)
             {
-                ctx.Write("\n[U1PDF] PDF 输出文件被占用或被锁定，已中止（未出图）：");
-                ctx.Write("\n[U1PDF]   " + ex.Message);
-                foreach (PdfExportTarget target in targets.Where(target => !target.Skipped))
+                ctx.Write("\n[U1PDF] PDF 输出文件被占用或被锁定，已中止（未出图）：" + ex.Message);
+                foreach (var target in targets.Where(t => !t.Skipped))
                     target.MarkSkipped("整批出图已中止：" + ex.Message);
+                ModalWindowHost.Show(new PdfExportResultWindow(targets, 0, 0, review.OutputRoot, plan.Mode));
+                return;
             }
 
-            // 渲染在主线程同步逐份执行；进度在进度窗（命令行不再逐份刷屏），
-            // PDF 直接写最终输出目录，不做任何上传。
+            // 本次改目录不会改变 BOQ/DWG 的设置。沿用原来的空目录默认值写回语义。
+            bool useOriginal = string.Equals(review.OutputRoot, initialRoot, StringComparison.OrdinalIgnoreCase);
+            if (!TryPrepareOutputDirectory(() => useOriginal ? configured : review.OutputRoot,
+                value => { if (useOriginal) Settings.Set(ConfigKeys.SubmitFolder, value); },
+                out _, out string outputDirectory, out string directoryError))
+            {
+                ctx.Write("\n[U1PDF] " + directoryError);
+                return;
+            }
+            PdfOutputPlanner.PrepareTargetPaths(plan, targets);
+            foreach (var target in targets.Where(t => t.Skipped))
+                Log.Info("[U1PDF] 跳过图框 " + target.FrameHandle + "：" + target.LastError);
+
             PdfExportRun run;
-            var rendered = new List<PdfExportTarget>();
             var renderProgress = new ProgressWindow("U1PDF 出图");
             renderProgress.Show();
-            renderProgress.SetStage("逐份渲染 PDF");
             try
             {
-                using (ctx.Operation?.BeginStage("逐份渲染 PDF"))
+                using (ctx.Operation?.BeginStage("逐页出图与合并 PDF"))
                 {
-                    var coordinator = new PdfExportCoordinator(
-                        target =>
-                        {
-                            PdfRenderResult result = regionsByHandle.TryGetValue(target.FrameHandle,
-                                out FrameRegionGroup region)
-                                ? PdfExportService.Render(ctx, region, target.CircuitName, target.FilePath)
-                                : PdfRenderResult.Fail("找不到图框 " + target.FrameHandle + "。");
-                            if (result.Ok) rendered.Add(target);
-                            return result;
-                        },
+                    var runner = new PdfBatchRunner((target, path) =>
+                        regionsByHandle.TryGetValue(target.FrameHandle, out FrameRegionGroup region)
+                            ? PdfExportService.Render(ctx, region, target.CircuitName, path, review.PageOptions)
+                            : PdfRenderResult.Fail("找不到图框 " + target.FrameHandle + "。"),
                         message => Log.Info("[U1PDF] " + message));
-
-                    run = coordinator.Run(targets, (done, total, label) =>
-                            renderProgress.Update("出图 " + label, done, total),
-                        (done, failed, skipped) =>
-                            renderProgress.ReportIssues(skipped, failed));
+                    run = runner.Run(plan, targets, (done, total, label) =>
+                    {
+                        renderProgress.SetStage("逐页渲染 PDF");
+                        renderProgress.Update("出图 " + label, done, total);
+                    }, (skipped, failed) => renderProgress.ReportIssues(skipped, failed),
+                    name =>
+                    {
+                        renderProgress.SetStage("合并并校验 PDF");
+                        renderProgress.SetIndeterminate("正在合并 " + name);
+                    });
                 }
-                renderProgress.SetStage("整理出图结果");
-                renderProgress.SetIndeterminate("正在汇总成功 / 失败 / 跳过与输出文件…");
             }
             finally { renderProgress.CloseByOwner(); }
-            // PDF 出图不是 CAD/数据库事务：明确记录为不适用，避免被误读为“已提交/未提交”。
+
             ctx.Operation?.Transaction(OperationTransactionResult.NotApplicable);
-            // 操作记录：只登记真正出图成功的回路与 PDF 文件。
-            foreach (PdfExportTarget target in rendered)
+            var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var target in targets.Where(t => !t.Skipped && string.IsNullOrEmpty(t.LastError)))
             {
                 ctx.Operation?.Machine(target.MachineId, target.CircuitName);
-                ctx.Operation?.Output("PDF", target.FilePath);
+                if (written.Add(target.FilePath))
+                    ctx.Operation?.Output("PDF", target.FilePath);
             }
-            // D-042 UI 信息完整性：每份 PDF 一行的结果窗（状态/原因/文件），
-            // 命令行只留一行摘要；失败明细在结果窗与日志里。
-            ctx.Write("\n[U1PDF] " + run.BuildSummary() + "；明细见结果窗。");
+            ctx.Write("\n[U1PDF] 已输出 " + written.Count + " 个 PDF，成功 " + run.Rendered
+                + " 页，失败 " + run.Failed + " 页，跳过 " + run.Skipped + " 个图框。");
             Log.Info("[U1PDF] 输出目录：" + outputDirectory
-                + (run.Failed > 0
-                    ? "；首失败 " + run.FirstFailureLabel + "：" + string.Join(" | ",
-                        run.FirstFailureDetails)
-                    : ""));
-            var resultWindow = new UNCAD.UI.PdfExportResultWindow(targets,
-                run.Rendered, run.Failed, outputDirectory);
-            UNCAD.UI.ModalWindowHost.Show(resultWindow);
-        }
-
-        // 路径计算、目录创建均在逐框异常边界内；不丢弃失败目标。
-        internal static void PrepareTargetPaths(string root, IReadOnlyList<PdfExportTarget> targets)
-        {
-            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (PdfExportTarget target in targets)
-            {
-                if (target.Skipped) continue;
-                try
-                {
-                    OutputLayout.ValidateMachineId(target.MachineId);
-                    string fileName = PdfExportNaming.AllocateFileName(target.MachineId,
-                        target.CircuitName, usedNames, target.UpstreamId);
-                    target.FilePath = OutputLayout.ComposePdfPath(root, target.MachineId, fileName);
-                    Directory.CreateDirectory(Path.GetDirectoryName(target.FilePath));
-                }
-                catch (System.Exception ex)
-                {
-                    target.MarkSkipped("无法准备输出路径：" + ex.Message);
-                }
-            }
+                + (run.Failed > 0 ? "；首失败 " + run.FirstFailureLabel + "："
+                    + string.Join(" | ", run.FirstFailureDetails) : ""));
+            ModalWindowHost.Show(new PdfExportResultWindow(targets, run.Rendered,
+                run.Failed, outputDirectory, plan.Mode));
         }
 
         /// <summary>
@@ -260,9 +228,14 @@ namespace UNCAD.Features.PdfExport
                 {
                     if (!FrameCircuitResolver.TryResolveFrameCircuit(transaction, region, workbook,
                         definitions, out string machineId, out string circuitName,
-                        out string upstreamId, out string frameError))
+                        out string upstreamId, out string displayUpstream, out string frameError))
                     {
-                        var skipped = new PdfExportTarget { FrameHandle = region.Handle };
+                        var skipped = new PdfExportTarget
+                        {
+                            FrameHandle = region.Handle,
+                            FrameWidth = region.Boundary?.Width ?? 0,
+                            FrameHeight = region.Boundary?.Height ?? 0
+                        };
                         skipped.MarkSkipped(frameError);
                         targets.Add(skipped);
                         continue;
@@ -273,7 +246,10 @@ namespace UNCAD.Features.PdfExport
                         CircuitName = circuitName,
                         // D-057：机台内有同名回路时非空，文件名带上它。
                         UpstreamId = upstreamId,
-                        FrameHandle = region.Handle
+                        DisplayUpstream = displayUpstream,
+                        FrameHandle = region.Handle,
+                        FrameWidth = region.Boundary.Width,
+                        FrameHeight = region.Boundary.Height
                     });
                     regionsByHandle[region.Handle] = region;
                 }

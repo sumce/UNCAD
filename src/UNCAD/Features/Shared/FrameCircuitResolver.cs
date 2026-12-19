@@ -71,7 +71,16 @@ namespace UNCAD.Features.Shared
             CadBlockDefinitionReader definitions,
             out string machineId, out string circuitName, out string upstreamId,
             out string error)
+            => TryResolveFrameCircuit(transaction, region, workbook, definitions,
+                out machineId, out circuitName, out upstreamId, out _, out error);
+
+        internal static bool TryResolveFrameCircuit(Transaction transaction,
+            FrameRegionGroup region, FillWorkbookSnapshot workbook,
+            CadBlockDefinitionReader definitions,
+            out string machineId, out string circuitName, out string upstreamId,
+            out string displayUpstream, out string error)
         {
+            displayUpstream = "";
             machineId = "";
             circuitName = "";
             upstreamId = "";
@@ -107,8 +116,8 @@ namespace UNCAD.Features.Shared
             }
             int sameName = workbook.FindRows(machineId).Count(row =>
                 IdentityTextNormalizer.Equals(row.CircuitName, machine.CircuitName));
-            if (sameName > 1)
-                upstreamId = CircuitIdentityKey.UpstreamDisplay(machine.Fr);
+            displayUpstream = CircuitIdentityKey.UpstreamDisplay(machine.Fr);
+            if (sameName > 1) upstreamId = displayUpstream;
             return true;
         }
     }

@@ -5,11 +5,13 @@ shorter than the historical release notes.
 
 ## Status
 
-- Source patch `3.10.0.2` preserves former XLAYOUT row labels and calls out
-  zero device reserves in U1U. It includes the `3.10.0.1` fix for optional
-  Git operator lookup on hosted runners. AutoCAD 2022 passed
-  `UNCAD_XLAYOUT_SELFTEST`, `UNCAD_XLAYOUT_GEOMETRY_SELFTEST` and
-  `UNCAD_TABLE_FILL_SELFTEST` on temporary drawings.
+- [UNCAD Pro 3.10.1](RELEASE-3.10.1.md) is in local release preparation
+  (`3.10.1.0`, tag `v3.10.1`). It includes the U1PDF changes from the
+  December 17–18 development builds, XLAYOUT row history, U1U zero-reserve
+  reminders and the hosted Git operator lookup fix. The local build uses
+  `release.ps1 -NoRestore`. Its ZIP hash and test evidence belong to
+  `artifacts/Pro/UNCAD-Pro-v3.10.1.0.manifest.json`. The public version and
+  installed copy remain unchanged during preparation.
 - Published [UNCAD Pro 3.10.0.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.0)
   (tag `v3.10.0`, commit `bbd298e`) combines the workbench, modeless
   review, XLAYOUT safety, output protection and regression fixes. On 2026-12-17
@@ -194,7 +196,7 @@ copy in `AGENTS.md` still claimed `3.4.1` while the product was `3.8.0.10`.
 | Layout | `Features/XLayout/`, `Core/Dwg/` | XLAYOUT arrangement, duplicate markers, and Xmerge |
 | Statistics | `Features/Stat/`, `Features/Unadd/`, `Core/Stat/` | XSTS and legacy UNADD reports |
 | Export/Submit | `Features/DwgExport/`, `Features/Submit/` | U1DWG and U1S outputs; `Core/Submission/OutputLayout` owns folder layout and write-occupancy precheck |
-| PDF export | `Features/PdfExport/` | U1PDF: one coloured PDF per frame/circuit via the built-in plot engine, written to the output folder (no upload) |
+| PDF export | `Features/PdfExport/` | U1PDF reviews pages and plots locally by machine, as a single combined file or per frame (D-068) |
 | Batch plot | `Features/BatchPlot/`, `src/UNCAD.BatchPlot/`, `vendor/la-batchplot/` | U1BP: embedded LA batch plot (MIT, D-062) — frame library / rectangle scan / single-frame plot; PDF/PNG/JPG/DWF output and DWG split; compatibility `ZBP_*` commands stay registered but are gated and undocumented |
 | Host/Settings | `Infra/`, `Cad/`, `UI/` | registration, settings, licensing, dialogs, and AutoCAD adapters |
 
@@ -205,7 +207,7 @@ descriptions are in `src/UNCAD/Infra/CommandHelpCatalog.cs`.
 
 | Command family | Commands |
 | --- | --- |
-| Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (colour PDF per circuit), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
+| Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (grouped colour PDFs), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
 | Drawing helpers | `U1L`, `U1LX`, `U1UL` (millimetre-label alignment), `U13D`, `U1DT`, `U1C`/`U1C20`/`U1C25`/`U1C38`/`U1C51`, `U1R`, `U1B` (hose), `U1Q1`, `U1Q2`, `U1Q4` |
 | Project tools | `Xauto`, `XLAYOUT`, `XSTS`, `Xmerge`, `U1HELP`, `U1A` |
 | Online account | `UNC_LOGIN` (WebView2 login; account + single-device online) |

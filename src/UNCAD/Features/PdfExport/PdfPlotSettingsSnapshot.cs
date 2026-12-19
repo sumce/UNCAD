@@ -40,6 +40,7 @@ namespace UNCAD.Features.PdfExport
         private bool UseStandardScale { get; set; }
         private StdScaleType StandardScaleType { get; set; }
         private double StandardScale { get; set; }
+        private CustomScale CustomPrintScale { get; set; }
         private Extents2d WindowArea { get; set; }
         private string ViewName { get; set; } = "";
         private bool PlotPlotStyles { get; set; }
@@ -70,6 +71,7 @@ namespace UNCAD.Features.PdfExport
             snapshot.UseStandardScale = settings.UseStandardScale;
             snapshot.StandardScaleType = settings.StdScaleType;
             snapshot.StandardScale = settings.StdScale;
+            if (!snapshot.UseStandardScale) snapshot.CustomPrintScale = settings.CustomPrintScale;
             snapshot.WindowArea = settings.PlotWindowArea;
             snapshot.ViewName = settings.PlotViewName ?? "";
             snapshot.PlotPlotStyles = settings.PlotPlotStyles;
@@ -120,6 +122,16 @@ namespace UNCAD.Features.PdfExport
                 Step("标准比例类型", () => validator.SetStdScaleType(settings, StandardScaleType));
             // 打印范围类型放最后：Window 需要窗口区域已经就位。
             Step("打印范围类型", () => validator.SetPlotType(settings, PlotType));
+            // 自定义比例是用户设置，不能用 StdScale 缓存替代。任一分量未还原就回滚事务。
+            if (!UseStandardScale)
+                Step("自定义打印比例", () =>
+                {
+                    validator.SetCustomPrintScale(settings, CustomPrintScale);
+                    CustomScale restored = settings.CustomPrintScale;
+                    if (settings.UseStandardScale || restored.Numerator != CustomPrintScale.Numerator
+                        || restored.Denominator != CustomPrintScale.Denominator)
+                        throw new InvalidOperationException("自定义打印比例未恢复。");
+                });
         }
 
         /// <summary>一行诊断文案（含"本来是什么"，便于对照）。</summary>

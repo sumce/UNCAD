@@ -4,6 +4,39 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-068: Review and group U1PDF pages (2026-12-17)
+
+- Status: accepted for the requested U1PDF workflow in Beta20261217.
+- Review the selected frames, target files, paper and scale together before
+  writing. Default to one PDF per machine. Also support one combined PDF
+  for all checked frames and the earlier one-file-per-frame mode.
+- Auto-fit keeps the frame centered at its original aspect ratio and targets
+  a 2 mm minimum margin on full-bleed ISO paper. Use the device's printable
+  area when unavailable. Preserve explicit 1:N scales.
+- Each checked, identified frame is one page in drawing reading order.
+  Machine grouping follows D-021. D-057 still disambiguates circuit names.
+  Combined output goes directly in the selected root. Other modes keep
+  the D-042 machine folders. Directory changes apply to this run only.
+- Publish each file only when all its pages are ready. A failed file must
+  leave the previous copy in place. A successful reprint replaces the file
+  with the selected pages, including when the user chose a subset.
+- Amendment (2026-12-20). Carry this workflow into the 3.10.1 stable line.
+
+## D-067: UNCAD Beta20261217 development build (2026-12-17)
+
+- Status: accepted for this requested developer build only.
+- Reopen the D-039 channel as `3.10.1-dev` from `2729206`. Use the dated
+  name `UNCAD Beta20261217` in the interface and on the local installer ZIP.
+  Keep Pro online licensing and the existing installation slot. The numeric
+  DLL version identifies the build. Do not publish a stable release or tag.
+
+- Amendment (2026-12-18). Continue the same development channel for the
+  requested local installer UNCAD Beta20261218, including the 1217 U1PDF
+  fixes and the changes to D-061 and D-066.
+- Amendment (2026-12-20). Close the development channel for stable release
+  preparation under D-032 and D-039. Keep the existing Pro installation
+  slot and online licensing. The stable assembly version starts at 3.10.1.0.
+
 ## D-065: XLAYOUT Selection and Report Scope (2026-12-16)
 
 - Status: proposed, documenting the behavior merged in #53.

@@ -103,7 +103,8 @@
         "dependencies": {
           "Microsoft.Web.WebView2": "[1.0.4191.47, )",
           "NPOI": "[2.5.6, )",
-          "UNCAD.BatchPlot": "[3.9.0, )",
+          "PDFsharp": "[1.50.5147, )",
+          "UNCAD.BatchPlot": "[3.10.1, )",
           "WPF-UI": "[4.0.2, )"
         }
       },

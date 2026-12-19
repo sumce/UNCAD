@@ -62,7 +62,10 @@ namespace UNCAD.Tests
 
             string pdf = File.ReadAllText(Repo("src", "UNCAD", "Features", "PdfExport",
                 "PdfExportFeature.cs"));
-            Assert.Contains("OutputLayout.ComposePdfPath(", pdf);
+            string planner = File.ReadAllText(Repo("src", "UNCAD", "Features", "PdfExport",
+                "PdfOutputPlanner.cs"));
+            Assert.Contains("OutputLayout.ComposePdfPath(", planner);
+            Assert.Contains("OutputLayout.ComposeCombinedPdfPath(", planner);
             Assert.Contains("OutputLayout.ValidateNotLocked(", pdf);
         }
 

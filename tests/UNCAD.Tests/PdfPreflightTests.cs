@@ -25,7 +25,10 @@ namespace UNCAD.Tests
                 var failed = new PdfExportTarget { FrameHandle = "E", MachineId = "M1", CircuitName = "AP" };
                 var targets = new[] { unresolved, invalid, blocked, valid, failed };
 
-                PdfExportFeature.PrepareTargetPaths(root, targets);
+                PdfOutputPlanner.CheckIdentities(targets);
+                var plan = PdfOutputPlanner.Create(PdfOutputMode.PerFrame, root, "", targets);
+                Assert.Empty(plan.Error);
+                PdfOutputPlanner.PrepareTargetPaths(plan, targets);
                 var calls = new List<string>();
                 var coordinator = new PdfExportCoordinator(target =>
                 {

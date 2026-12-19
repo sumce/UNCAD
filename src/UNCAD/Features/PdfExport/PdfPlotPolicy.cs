@@ -14,8 +14,7 @@ namespace UNCAD.Features.PdfExport
     }
 
     /// <summary>
-    /// 一个出图窗口（轴对齐，模型空间或图纸空间的 WCS 坐标）。
-    /// 坐标由 <c>FrameRegionCollector</c> 的图框边界给出，已在收集阶段做过旋转检查。
+    /// 轴对齐的出图窗口。模型图框按当前视图投影到 DCS，图纸空间沿用纸面坐标。
     /// </summary>
     internal sealed class PdfPlotWindow
     {
@@ -74,6 +73,20 @@ namespace UNCAD.Features.PdfExport
                 + PdfPlotPolicy.DescribeRotation(Rotation);
     }
 
+    /// <summary>校验器实际采用的物理纸张和四边页边距（毫米）。方向尚未换算。</summary>
+    internal sealed class PdfValidatedPage
+    {
+        internal double Width { get; set; }
+        internal double Height { get; set; }
+        internal double Left { get; set; }
+        internal double Right { get; set; }
+        internal double Bottom { get; set; }
+        internal double Top { get; set; }
+        internal PdfPlotRotation Rotation { get; set; }
+        internal double ScaleNumerator { get; set; }
+        internal double ScaleDenominator { get; set; }
+    }
+
     /// <summary>
     /// U1PDF 出图的**纯策略**（不依赖 AutoCAD，可单测）：
     /// 规范介质选择、纸张方向、窗口数值校验。
@@ -87,12 +100,19 @@ namespace UNCAD.Features.PdfExport
         /// <summary>纸张优选顺序：A3（图框常用）→ A4 → A2 → A1 → A0，都没有则取列表首项。</summary>
         private static readonly string[] PreferredPaperTokens = { "A3", "A4", "A2", "A1", "A0" };
 
-        /// <summary>
-        /// 名字里带这些字样的介质优先度更低：
-        /// <c>full_bleed</c>/<c>expand</c> 没有正常页边距，会让图框边线紧贴纸边；
-        /// <c>UserDefined</c>/<c>Pixels</c> 不是定尺图纸。
-        /// 只有在没有更好选择时才会用到它们。
-        /// </summary>
+        private static readonly Dictionary<string, (int Long, int Short)> PaperSizes =
+            new Dictionary<string, (int, int)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["A0"] = (1189, 841), ["A1"] = (841, 594), ["A2"] = (594, 420),
+                ["A3"] = (420, 297), ["A4"] = (297, 210)
+            };
+
+        private static readonly Regex PaperToken = new Regex(
+            @"(?:^|[_ ])(A[0-4])(?=$|[_ ])",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+        // 固定比例沿用原设备的普通纸优先级。自动适配另选同尺寸的满版纸。
+        private const double FitMarginMm = 2d;
         private static readonly string[] DiscouragedMediaTokens =
             { "UserDefined", "Pixels", "full_bleed", "expand" };
 
@@ -119,14 +139,9 @@ namespace UNCAD.Features.PdfExport
             return width > 0d && height > 0d;
         }
 
-        /// <summary>
-        /// 选规范介质：优选标准 A3（其次 A4/A2/A1/A0），并优先挑**不带**
-        /// full_bleed/expand 前缀、且**横竖方向与图框一致**的那一份
-        /// （这样 PDF 页面方向就和图框一致，网页预览不用转屏）。
-        /// 列表为空返回 null（调用方必须停止出图 —— 没有介质时打印引擎必然报错）。
-        /// </summary>
+        /// <summary>先选纸号，再按比例模式挑选同号介质。缺少指定纸号时不能降级。</summary>
         internal static PdfPlotMediaChoice SelectMedia(IReadOnlyList<string> mediaNames,
-            PdfPlotWindow window)
+            PdfPlotWindow window, string paper = "Auto", bool autoFit = true)
         {
             List<string> names = (mediaNames ?? Array.Empty<string>())
                 .Select(name => (name ?? "").Trim())
@@ -134,26 +149,112 @@ namespace UNCAD.Features.PdfExport
                 .ToList();
             if (names.Count == 0) return null;
 
-            List<string> clean = names.Where(name => !IsDiscouraged(name)).ToList();
-            foreach (string token in PreferredPaperTokens)
+            bool autoPaper = string.Equals(paper, "Auto", StringComparison.OrdinalIgnoreCase);
+            if (!autoPaper && (paper == null || !PaperSizes.ContainsKey(paper))) return null;
+            foreach (string token in autoPaper ? PreferredPaperTokens : new[] { paper })
             {
-                // 首选：既匹配纸张、又是"干净"的介质名。
-                string match = PickByOrientation(
-                    clean.Where(name => Contains(name, token)).ToList(), window);
-                if (match == null)
-                {
-                    // 次选：只有 full_bleed/expand 版本时也接受（好过没有）。
-                    match = PickByOrientation(
-                        names.Where(name => Contains(name, token)).ToList(), window);
-                }
-                if (match != null) return Build(match, window);
+                List<string> matching = names.Where(name => MatchesPaper(name, token)).ToList();
+                if (matching.Count == 0) continue;
+                string chosen = autoFit
+                    ? PickByOrientation(matching.Where(IsFullBleed).ToList(), window)
+                    : null;
+                chosen = chosen ?? PickByOrientation(matching.Where(name => !IsDiscouraged(name)).ToList(),
+                    window) ?? PickByOrientation(matching, window);
+                return Build(chosen, window);
             }
-            string fallback = clean.Count > 0 ? clean[0] : names[0];
-            return Build(fallback, window);
+            if (!autoPaper) return null;
+            return Build(names.FirstOrDefault(name => !IsDiscouraged(name)) ?? names[0], window);
         }
 
-        private static bool Contains(string name, string token)
-            => name.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0;
+        private static bool IsFullBleed(string name)
+            => name.StartsWith("ISO_full_bleed_", StringComparison.OrdinalIgnoreCase)
+                && name.EndsWith("_MM)", StringComparison.OrdinalIgnoreCase)
+                && TryParseMediaSize(name, out _, out _);
+
+        /// <summary>满版纸按原始图框等比缩放，长宽任一方向均保留安全边距。
+        /// 普通纸返回 0，仍由驱动适配其可打印区域。</summary>
+        internal static double FitDenominator(PdfPlotMediaChoice media, PdfPlotWindow window)
+        {
+            if (!IsFullBleed(media.MediaName)) return 0d;
+            double width = media.PaperWidth - 2d * FitMarginMm;
+            double height = media.PaperHeight - 2d * FitMarginMm;
+            if (width <= 0d || height <= 0d) return 0d;
+            if (media.Rotation == PdfPlotRotation.Quarter) (width, height) = (height, width);
+            return Math.Max(window.Width / width, window.Height / height);
+        }
+
+        // 打印窗口若压在线条中心，PDF 裁剪路径会切掉外半边，缩小时可能整条消失。
+        // 比例仍取原框，仅给四边笔画各留纸面 0.25 mm，不把整段白边算进取图范围。
+        internal static PdfPlotWindow IncludeBorderStroke(PdfPlotWindow window, double denominator)
+        {
+            double pad = 0.25d * denominator;
+            return new PdfPlotWindow(window.MinX - pad, window.MinY - pad,
+                window.MaxX + pad, window.MaxY + pad);
+        }
+
+        private static bool MatchesPaper(string name, string paper)
+        {
+            string token = PaperToken.Match(name).Groups[1].Value;
+            if (!string.Equals(token, paper, StringComparison.OrdinalIgnoreCase)) return false;
+            // 规范名不带尺寸时，以校验后的实际纸宽、纸高为准。
+            return !TryParseMediaSize(name, out double width, out double height)
+                || HasPaperSize(paper, width, height);
+        }
+
+        private static bool HasPaperSize(string paper, double width, double height)
+            => PaperSizes.TryGetValue(paper, out var size)
+                && Math.Abs(Math.Max(width, height) - size.Long) <= 0.1d
+                && Math.Abs(Math.Min(width, height) - size.Short) <= 0.1d;
+
+        /// <summary>在 BeginPlot 前按校验后的物理尺寸检查，纸张名中的标称大小不含页边距信息。</summary>
+        internal static bool TryValidatePage(PdfValidatedPage page, PdfPlotWindow window,
+            string paper, double denominator, out string error)
+        {
+            error = "";
+            if (page == null || !Positive(page.Width) || !Positive(page.Height))
+            {
+                error = "无法确认实际纸张尺寸。";
+                return false;
+            }
+            if (!string.Equals(paper, "Auto", StringComparison.OrdinalIgnoreCase)
+                && !HasPaperSize(paper, page.Width, page.Height))
+            {
+                error = "实际纸张尺寸与指定的 " + paper + " 不符。";
+                return false;
+            }
+            if (denominator == 0d) return true;
+            string scale = "1:" + denominator.ToString("G", CultureInfo.InvariantCulture);
+            if (!Positive(page.ScaleNumerator) || !Positive(page.ScaleDenominator)
+                || Math.Abs(page.ScaleDenominator / page.ScaleNumerator / denominator - 1d) > 1e-9d)
+            {
+                error = "AutoCAD 未采用指定的打印比例 " + scale + "。";
+                return false;
+            }
+
+            // PlotPaperMargins 的 MaxPoint 是右、上两侧的边距，不是可打印区域的右上角坐标。
+            double width = page.Width - page.Left - page.Right;
+            double height = page.Height - page.Bottom - page.Top;
+            if (page.Left < 0d || page.Right < 0d || page.Bottom < 0d || page.Top < 0d
+                || !Positive(width) || !Positive(height))
+            {
+                error = "无法确认纸张的可打印范围，不能按 " + scale + " 出图。";
+                return false;
+            }
+            if (page.Rotation == PdfPlotRotation.Quarter) (width, height) = (height, width);
+            double neededWidth = window.Width / denominator;
+            double neededHeight = window.Height / denominator;
+            if (neededWidth > width + 1e-6d || neededHeight > height + 1e-6d)
+            {
+                error = "图框按 " + scale + " 需要 " + PdfPlotWindow.Num(neededWidth) + "×"
+                    + PdfPlotWindow.Num(neededHeight) + " mm，超出可打印范围 "
+                    + PdfPlotWindow.Num(width) + "×" + PdfPlotWindow.Num(height)
+                    + " mm。请选择更大的纸张、增大比例分母或改用自动适配。";
+                return false;
+            }
+            return true;
+        }
+
+        private static bool Positive(double value) => value > 0d && !double.IsInfinity(value);
 
         /// <summary>在候选里挑与图框横竖一致的那份；没有一致的取第一份。</summary>
         private static string PickByOrientation(List<string> candidates, PdfPlotWindow window)
