@@ -5,8 +5,11 @@ shorter than the historical release notes.
 
 ## Status
 
-- Source patch `3.10.0.1` fixes the optional Git operator lookup on hosted
-  runners. It does not replace the published package.
+- Source patch `3.10.0.2` preserves former XLAYOUT row labels and calls out
+  zero device reserves in U1U. It includes the `3.10.0.1` fix for optional
+  Git operator lookup on hosted runners. AutoCAD 2022 passed
+  `UNCAD_XLAYOUT_SELFTEST`, `UNCAD_XLAYOUT_GEOMETRY_SELFTEST` and
+  `UNCAD_TABLE_FILL_SELFTEST` on temporary drawings.
 - Published [UNCAD Pro 3.10.0.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.0)
   (tag `v3.10.0`, commit `bbd298e`) combines the workbench, modeless
   review, XLAYOUT safety, output protection and regression fixes. On 2026-12-17
@@ -365,8 +368,8 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
 - Keep expensive scans in the relevant frame/connected component.
 - Use one transaction for a logical CAD update and avoid opening UI dialogs in
   per-frame loops.
-- XLAYOUT reuses explicitly managed row labels within the final participant
-  set (D-066). Preserve labels and markers of nonparticipating frames.
+- XLAYOUT retains former row labels and reuses explicitly managed labels
+  when the row returns (D-066). Preserve nonparticipants' labels and markers.
 
 ## Navigation
 

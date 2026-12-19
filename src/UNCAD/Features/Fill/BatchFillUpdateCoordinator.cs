@@ -196,12 +196,10 @@ namespace UNCAD.Features.Fill
                 return;
             }
 
-            // 首次使用的图框：在 GUI 里逐框填写设备内预留（不同设备预留通常
-            // 不同，不能整批共用一个值）；已有 frameinfo_json 记录的图框保持
-            // 原值，不再询问。命令行不出现任何输入提示。
-            List<BatchFillUpdatePlan> reserveMissing = plans.Where(plan => plan.Reserve != null
-                && (plan.PreviousRecord == null
-                    || string.IsNullOrWhiteSpace(plan.PreviousRecord.DeviceReserveMm)))
+            // D-061：按恢复、吸收横排标记后的实际值核对，已记录的 0 也要进窗。
+            // 无实测电缆时 Reserve 为空；复制源建议仍只在窗口预填，等用户确认。
+            List<BatchFillUpdatePlan> reserveMissing = plans
+                .Where(plan => DeviceReserveMinimum.NeedsBatchReview(plan.Reserve))
                 .ToList();
             if (reserveMissing.Count > 0)
             {
@@ -214,7 +212,10 @@ namespace UNCAD.Features.Fill
                             ? UNCAD.Core.Text.TextFormatter.FormatNum(
                                 plan.DeviceReserveHintMm.Value)
                             : null,
-                        plan.DeviceReserveHintMm.HasValue ? "复制源预填，请核对" : ""));
+                        plan.DeviceReserveHintMm.HasValue ? "复制源预填，请核对" : "")
+                    {
+                        Upstream = CircuitIdentityKey.UpstreamDisplay(plan.Machine?.Fr)
+                    });
                 // 3.0 WPF 窗体（D-038）：确认与否用 Confirmed 表达。
                 var reserveWindow = new DeviceReserveWindow(reserveRows);
                 UNCAD.UI.ModalWindowHost.Show(reserveWindow);

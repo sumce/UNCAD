@@ -407,7 +407,8 @@ namespace UNCAD.Features.XLayout
                 Log.Info("[XLAYOUT] 排版完成：" + scopeNote + "原位跳过 "
                     + skippedInPlace + " 个；托管标签新建 " + writeResult.RowLabelsCreated
                     + " / 更新 " + writeResult.RowLabelsUpdated + " / 复用 "
-                    + writeResult.RowLabelsReused + " / 清理 " + writeResult.RowLabelsErased
+                    + writeResult.RowLabelsReused + " / 原位保留 " + writeResult.RowLabelsPreserved
+                    + " / 清理 " + writeResult.RowLabelsErased
                     + "；黄框清理 " + writeResult.MarkersErased + " / 重画 "
                     + writeResult.MarkersDrawn + "。");
                 // 统计窗展示所有非完整机台，文件日志保留逐机台诊断。

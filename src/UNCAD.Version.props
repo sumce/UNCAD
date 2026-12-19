@@ -2,7 +2,7 @@
   <!-- D-032: shared by UNCAD and the hosted BatchPlot assembly only. -->
   <PropertyGroup>
     <Version>3.10.0</Version>
-    <AssemblyVersion>3.10.0.1</AssemblyVersion>
+    <AssemblyVersion>3.10.0.2</AssemblyVersion>
     <FileVersion>$(AssemblyVersion)</FileVersion>
   </PropertyGroup>
 </Project>

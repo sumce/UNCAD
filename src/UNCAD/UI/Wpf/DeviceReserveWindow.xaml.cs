@@ -12,7 +12,7 @@ using Wpf.Ui.Controls;
 
 namespace UNCAD.UI
 {
-    /// <summary>批量 U1U 待填行：一个还没有设备内预留记录的图框。</summary>
+    /// <summary>批量 U1U 的一个待核对图框，包括已有零预留记录的图框。</summary>
     public sealed class DeviceReserveRow : INotifyPropertyChanged
     {
         public DeviceReserveRow(string machineId, string deviceName)
@@ -39,6 +39,9 @@ namespace UNCAD.UI
 
         public string DeviceName { get; }
 
+        /// <summary>同一机台的同名回路用上游编号区分。</summary>
+        public string Upstream { get; set; } = "";
+
         /// <summary>来源标注（如“复制源预填，请核对”）；空 = 常规新框。</summary>
         public string Note { get; }
 
@@ -49,8 +52,15 @@ namespace UNCAD.UI
         public string ReserveMm
         {
             get { return _reserveMm; }
-            set { _reserveMm = value ?? ""; OnPropertyChanged(); }
+            set
+            {
+                _reserveMm = value ?? "";
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsZero));
+            }
         }
+
+        public bool IsZero => DeviceReserveMinimum.TryParseReserve(ReserveMm) == 0d;
 
         private string _reserveMm;
 
@@ -61,9 +71,9 @@ namespace UNCAD.UI
     }
 
     /// <summary>
-    /// 批量 U1U 首次使用：逐图框输入设备内预留（毫米）。不同设备的预留通常
+    /// 批量 U1U：逐图框核对设备内预留（毫米）。不同设备的预留通常
     /// 不同，因此一行一框；顶部“统一值”只是快捷填充，确认仍按行取值。
-    /// 只应用于本次还没有设备内预留记录的图框；已有记录保持原值、不进列表。
+    /// 列出未填、预留为 0 或待核对复制源建议值的图框。
     /// 3.0 WPF 版（D-038，P3 事务确认模式）；权威校验在“确定”按钮里。
     /// </summary>
     public sealed partial class DeviceReserveWindow : FluentWindow
@@ -74,12 +84,12 @@ namespace UNCAD.UI
         /// <summary>用户点了“确定”为 true；关闭/取消/Esc 一律 false。</summary>
         public bool Confirmed { get; private set; }
 
-        public string Heading => "有 " + _rows.Count + " 个图框还没有设备内预留记录。"
-            + "逐行填写，或先统一填入再单独调整；确认后写入 frameinfo_json，后续 U1U 不再询问。"
-            + "现场要求设备内预留最少 "
+        public string Heading => "请核对 " + _rows.Count + " 个图框的设备内预留。"
+            + "现场要求最少 "
             + TextFormatter.FormatNum(DeviceReserveMinimum.Millimeters) + "mm。";
 
         private readonly List<DeviceReserveRow> _rows;
+        private bool _applyingUniformValue;
 
         public DeviceReserveWindow(IReadOnlyList<DeviceReserveRow> rows)
         {
@@ -98,7 +108,7 @@ namespace UNCAD.UI
 
         private void OnRowPropertyChanged(object sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(DeviceReserveRow.ReserveMm))
+            if (!_applyingUniformValue && e.PropertyName == nameof(DeviceReserveRow.ReserveMm))
                 UpdateMinReserveWarning();
         }
 
@@ -109,15 +119,9 @@ namespace UNCAD.UI
         private void UpdateMinReserveWarning()
         {
             if (MinReserveBar == null) return;
-            int below = _rows.Count(row =>
-                DeviceReserveMinimum.TryParseReserve(row.ReserveMm) is double value
-                && DeviceReserveMinimum.IsBelowMinimum(value));
-            MinReserveBar.Message = below > 0
-                ? "有 " + below + " 行设备内预留低于最少要求的 "
-                    + TextFormatter.FormatNum(DeviceReserveMinimum.Millimeters)
-                    + "mm（留空按 0）；确认前请核对。"
-                : "";
-            MinReserveBar.IsOpen = below > 0;
+            string reminder = DeviceReserveMinimum.BuildBatchReminder(_rows.Select(row => row.ReserveMm));
+            MinReserveBar.Message = reminder;
+            MinReserveBar.IsOpen = reminder.Length > 0;
         }
 
         /// <summary>第 index 行（与构造顺序一致）确认后的设备内预留（毫米）。</summary>
@@ -174,7 +178,17 @@ namespace UNCAD.UI
                 return;
             }
             string formatted = TextFormatter.FormatNum(ParseReserve(text));
-            foreach (DeviceReserveRow row in _rows) row.ReserveMm = formatted;
+            // 大批量零预留图框统一填写时只需在最后汇总一次。
+            _applyingUniformValue = true;
+            try
+            {
+                foreach (DeviceReserveRow row in _rows) row.ReserveMm = formatted;
+            }
+            finally
+            {
+                _applyingUniformValue = false;
+                UpdateMinReserveWarning();
+            }
             HideError();
         }
 

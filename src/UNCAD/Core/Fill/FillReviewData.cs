@@ -57,6 +57,10 @@ namespace UNCAD.Core.Fill
         public string PanelReserveMm { get; set; } = "";
         /// <summary>设备内预留（毫米，用户在清单确认窗口修改）。</summary>
         public string DeviceReserveMm { get; set; } = "";
+        /// <summary>U1U 清空输入按 0 核对，预览与确认写入必须使用同一值。</summary>
+        internal string EffectiveDeviceReserveMm =>
+            RequireDeviceReserveMinimum && string.IsNullOrWhiteSpace(DeviceReserveMm)
+                ? "0" : DeviceReserveMm;
         /// <summary>业主统一预留（毫米，全局配置，只读）。</summary>
         public string OwnerReserveMm { get; set; } = "";
         /// <summary>清单确认窗口是否显示电缆预留输入（U1F/U1U）。</summary>
@@ -413,7 +417,7 @@ namespace UNCAD.Core.Fill
             if (!CableReserveEditable) return;
             if (!TryParse(MeasuredCableMeters, out double measured)
                 || !TryParse(PanelReserveMm, out double panel)
-                || !TryParse(DeviceReserveMm, out double device)
+                || !TryParse(EffectiveDeviceReserveMm, out double device)
                 || !TryParse(OwnerReserveMm, out double owner)) return;
             double total = measured + (panel + device + owner) / 1000d;
             if (total < 0d) return;

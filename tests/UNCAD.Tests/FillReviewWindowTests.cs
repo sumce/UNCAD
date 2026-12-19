@@ -662,19 +662,33 @@ namespace UNCAD.Tests
                     Assert.Contains("100mm", window.DeviceReserveMinHint.Text);
                     Assert.Contains("设备内预留", window.DeviceReserveMinHint.Text);
 
+                    window.ReviewTabs.SelectedIndex = 1;
+                    Pump(2);
+                    Assert.True(window.CheckDeviceReserveButton.IsVisible);
+                    Click(window.CheckDeviceReserveButton);
+                    Pump(2);
+                    Assert.Equal(0, window.ReviewTabs.SelectedIndex);
+                    Assert.Equal("0", window.DeviceReserveBox.SelectedText);
+
                     window.DeviceReserveBox.Text = "100";
                     Pump(2);
                     Assert.Equal(Visibility.Collapsed, window.DeviceReserveMinHint.Visibility);
+                    Assert.Equal(Visibility.Collapsed, window.CheckDeviceReserveButton.Visibility);
 
                     window.DeviceReserveBox.Text = "50";
                     Pump(2);
                     Assert.Equal(Visibility.Visible, window.DeviceReserveMinHint.Visibility);
+                    Assert.Equal(Visibility.Collapsed, window.CheckDeviceReserveButton.Visibility);
+
+                    window.DeviceReserveBox.Text = "";
+                    Assert.Equal(Visibility.Visible, window.CheckDeviceReserveButton.Visibility);
 
                     // U1F 口径：不要求最少值时同样为 0 也不提醒。
                     data.RequireDeviceReserveMinimum = false;
                     window.DeviceReserveBox.Text = "0";
                     Pump(2);
                     Assert.Equal(Visibility.Collapsed, window.DeviceReserveMinHint.Visibility);
+                    Assert.Equal(Visibility.Collapsed, window.CheckDeviceReserveButton.Visibility);
                     window.Close();
                 }
                 catch (Exception ex) { failure = ex; }

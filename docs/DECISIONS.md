@@ -32,6 +32,12 @@ rewrite an existing entry.
   off removes their managed markers and leaves other frames' markers intact.
 - Convert picked points to WCS and target absolute Z. Report a committed
   layout separately from any subsequent summary or report failure.
+- Amendment (2026-12-18). When a row moves away, leave its original machine
+  ID or upstream label at the old location with its original text, colour and
+  height. The destination label reflects current status. Reuse the label on
+  repeat layouts and on return to the same row origin. If another row takes
+  its place, keep the former label and make room for the new one. Partial
+  selections preserve the remaining owners' label.
 
 ## D-064: Documentation-Only Changes Do Not Advance The Fourth Version Component (2026-12-14)
 
@@ -151,6 +157,12 @@ rewrite an existing entry.
   written is exactly what the user confirmed. A frame whose recorded reserve is
   still below 100 mm is reminded on every U1U until the user corrects it; the
   record is never rewritten automatically.
+- Amendment (2026-12-18). For frames with measured cable, call out a zero
+  device reserve separately even when a previous update saved zero. Show a
+  shortcut to the field beside single-frame confirmation. In a batch, list
+  these frames for review before writing and count them separately from
+  positive values below 100 mm. Clearing the field counts as zero in both
+  the preview and the confirmed value. The user may keep zero.
 
 ## D-060: U1U Reuses What Was Confirmed In U1F — BOQ Substitutes Of Every Category, Typed Hose Diameter (2026-11-29)
 

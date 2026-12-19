@@ -310,6 +310,12 @@
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">
+                <ui:Button x:Name="CheckDeviceReserveButton" Content="设备内预留为 0 mm，去核对"
+                           Visibility="Collapsed" Margin="0,0,16,0"
+                           Background="{DynamicResource UncadWarningBgBrush}"
+                           BorderBrush="{DynamicResource UncadWarningBorderBrush}"
+                           Foreground="{DynamicResource UncadWarningFgBrush}"
+                           Click="OnCheckDeviceReserve" />
                 <ui:Button x:Name="CancelButton" Content="取消" MinWidth="100"
                            Margin="0,0,10,0" IsCancel="True" Click="OnCancel" />
                 <ui:Button x:Name="ConfirmButton" Content="确认填充" MinWidth="116"

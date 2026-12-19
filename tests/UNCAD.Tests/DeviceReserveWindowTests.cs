@@ -31,10 +31,11 @@ namespace UNCAD.Tests
                     Pump(4);
 
                     Assert.Equal(6, window.ReserveGrid.Items.Count);
-                    // D-052-B：新增只读“备注”列（复制图框预填时显示来源标注）。
-                    Assert.Equal(5, window.ReserveGrid.Columns.Count);
-                    // 只有“设备内预留”列可编辑，其余四列只读。
-                    Assert.Equal(4, window.ReserveGrid.Columns.Count(c => c.IsReadOnly));
+                    Assert.Contains(window.ReserveGrid.Columns,
+                        column => Equals("上游编号", column.Header) && column.IsReadOnly);
+                    Assert.Equal(6, window.ReserveGrid.Columns.Count);
+                    // 只有“设备内预留”列可编辑，其余五列只读。
+                    Assert.Equal(5, window.ReserveGrid.Columns.Count(c => c.IsReadOnly));
                     Assert.Equal(1, window.ReserveGrid.Columns.Count(c => !c.IsReadOnly));
                     Assert.All(rows, row => Assert.Equal("0", row.ReserveMm));
                     Assert.True(window.Resources.MergedDictionaries.Count >= 2,
@@ -73,6 +74,7 @@ namespace UNCAD.Tests
                     Click(window.ApplyAllButton);
                     Pump(2);
                     Assert.All(rows, row => Assert.Equal("2000", row.ReserveMm));
+                    Assert.False(window.MinReserveBar.IsOpen);
 
                     // 应用后仍可逐行覆盖。
                     rows[2].ReserveMm = "500";
@@ -180,6 +182,13 @@ namespace UNCAD.Tests
                     Assert.Contains("2 行", window.MinReserveBar.Message);
                     Assert.Contains("100mm", window.MinReserveBar.Message);
                     Assert.Contains("100mm", window.Heading);
+
+                    rows[0].ReserveMm = "50";
+                    rows[1].ReserveMm = " ";
+                    Assert.False(rows[0].IsZero);
+                    Assert.True(rows[1].IsZero);
+                    Assert.Contains("1 行设备内预留为 0", window.MinReserveBar.Message);
+                    Assert.Contains("1 行已填写", window.MinReserveBar.Message);
 
                     rows[0].ReserveMm = "100";
                     Pump(2);

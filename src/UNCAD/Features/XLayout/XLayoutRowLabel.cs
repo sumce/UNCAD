@@ -3,22 +3,32 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
 using UNCAD.Core.Dwg;
 using UNCAD.Infra;
 
 namespace UNCAD.Features.XLayout
 {
     /// <summary>
-    /// XL-004：XLAYOUT 托管行首标签的身份读写。标签挂 XData（RegApp
-    /// <see cref="XLayoutManagedEntity.ApplicationName"/>，Kind=ROW_LABEL），
-    /// 并记录本行参与图框的句柄集合。重复执行按句柄集合/位置/文字/颜色/字高
-    /// 复用或更新。仅全部参与的旧标签允许清理，未标记的历史 DBText 保留。
+    /// XLAYOUT 行首文字的 XData。历史标签和拆行后留在原处的活动标签记录
+    /// 原行左上角，避免把后续第一张剩余图框当成原行首。
     /// </summary>
     internal static class XLayoutRowLabel
     {
         internal static bool TryGetHandles(Entity entity, out string[] handles)
         {
+            if (TryRead(entity, out handles, out _, out bool historical) && !historical)
+                return true;
             handles = Array.Empty<string>();
+            return false;
+        }
+
+        internal static bool TryRead(Entity entity, out string[] handles,
+            out (double X, double Y)? rowOrigin, out bool historical)
+        {
+            handles = Array.Empty<string>();
+            rowOrigin = null;
+            historical = false;
             if (entity == null) return false;
             try
             {
@@ -28,13 +38,21 @@ namespace UNCAD.Features.XLayout
                     if (data == null) return false;
                     var values = new List<string>();
                     foreach (TypedValue value in data)
+                    {
                         if (value.TypeCode == (int)DxfCode.ExtendedDataAsciiString)
                             values.Add(Convert.ToString(value.Value,
                                 CultureInfo.InvariantCulture) ?? "");
+                        else if (value.TypeCode == (int)DxfCode.ExtendedDataXCoordinate
+                            && value.Value is Point3d point)
+                            rowOrigin = (point.X, point.Y);
+                    }
                     int kind = values.FindIndex(value =>
-                        string.Equals(value, XLayoutManagedEntity.RowLabelKind,
-                            StringComparison.OrdinalIgnoreCase));
+                        string.Equals(value, XLayoutManagedEntity.RowLabelKind, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(value, XLayoutManagedEntity.RowLabelHistoryKind, StringComparison.OrdinalIgnoreCase));
                     if (kind < 0 || kind + 1 >= values.Count) return false;
+                    historical = string.Equals(values[kind], XLayoutManagedEntity.RowLabelHistoryKind,
+                        StringComparison.OrdinalIgnoreCase);
+                    if (historical && !rowOrigin.HasValue) return false;
                     string[] parsed = values[kind + 1]
                         .Split(new[] { XLayoutManagedEntity.HandleSeparator },
                             StringSplitOptions.RemoveEmptyEntries)
@@ -50,19 +68,30 @@ namespace UNCAD.Features.XLayout
             catch { return false; }
         }
 
-        internal static bool Set(Entity entity, IEnumerable<string> handles)
+        internal static bool Set(Entity entity, IEnumerable<string> handles,
+            (double X, double Y)? rowOrigin = null, bool historical = false)
         {
             if (entity == null) return false;
             string joined = Signature(handles);
             if (joined.Length == 0) return false;
             try
             {
-                entity.XData = new ResultBuffer(
+                string kind = historical
+                    ? XLayoutManagedEntity.RowLabelHistoryKind : XLayoutManagedEntity.RowLabelKind;
+                using (var data = new ResultBuffer(
                     new TypedValue((int)DxfCode.ExtendedDataRegAppName,
                         XLayoutManagedEntity.ApplicationName),
-                    new TypedValue((int)DxfCode.ExtendedDataAsciiString,
-                        XLayoutManagedEntity.RowLabelKind),
-                    new TypedValue((int)DxfCode.ExtendedDataAsciiString, joined));
+                    new TypedValue((int)DxfCode.ExtendedDataAsciiString, kind),
+                    new TypedValue((int)DxfCode.ExtendedDataAsciiString, joined)))
+                {
+                    if (rowOrigin.HasValue)
+                    {
+                        var origin = rowOrigin.Value;
+                        data.Add(new TypedValue((int)DxfCode.ExtendedDataXCoordinate,
+                            new Point3d(origin.X, origin.Y, 0d)));
+                    }
+                    entity.XData = data;
+                }
                 return true;
             }
             catch (Exception ex)

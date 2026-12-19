@@ -16,7 +16,7 @@ namespace UNCAD.Core.Fill
         /// <summary>
         /// 从图框现有 CABLE_INFO 文本里恢复设备内预留（2026-11-02 现场需求）：
         /// 形如「…+N（设备内）+…」，N 为任意数值（整数/小数）。U1U 在
-        /// frameinfo_json 没有记录时默认采用文本里的这个值，不再询问用户。
+        /// frameinfo_json 没有记录时默认采用文本里的这个值，恢复为 0 时仍提醒核对。
         /// 只认「数值（设备内）」结构，不会误读「（预留）」等其他段。
         /// </summary>
         public static bool TryParseDeviceReserveMillimeters(string cableInfoText,
@@ -109,7 +109,7 @@ namespace UNCAD.Core.Fill
         {
             if (statistics == null || reserve == null || review == null) return;
             double device = reserve.DeviceReserveMillimeters;
-            string text = (review.DeviceReserveMm ?? "").Trim();
+            string text = (review.EffectiveDeviceReserveMm ?? "").Trim();
             if (text.Length > 0
                 && double.TryParse(text, System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out double parsed)

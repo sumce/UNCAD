@@ -14,11 +14,14 @@ namespace UNCAD.Core.Dwg
         public const string DuplicateMarkerKind = "DUPLICATE_CIRCUIT";
         /// <summary>行首机台/上游标签（DBText）。</summary>
         public const string RowLabelKind = "ROW_LABEL";
+        /// <summary>留在旧排版位置的行首文字，记录原行归属和首框左上角。</summary>
+        public const string RowLabelHistoryKind = "ROW_LABEL_HISTORY";
         /// <summary>托管实体内多个图框句柄的分隔符（XData ASCII 字符串）。</summary>
         public const char HandleSeparator = ';';
 
         public static bool IsKnownKind(string kind)
             => string.Equals(kind, DuplicateMarkerKind, System.StringComparison.OrdinalIgnoreCase)
-                || string.Equals(kind, RowLabelKind, System.StringComparison.OrdinalIgnoreCase);
+                || string.Equals(kind, RowLabelKind, System.StringComparison.OrdinalIgnoreCase)
+                || string.Equals(kind, RowLabelHistoryKind, System.StringComparison.OrdinalIgnoreCase);
     }
 }

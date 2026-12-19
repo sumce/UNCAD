@@ -262,6 +262,23 @@ namespace UNCAD.UI
             DeviceReserveMinHint.Text = hint;
             DeviceReserveMinHint.Visibility = hint.Length > 0
                 ? Visibility.Visible : Visibility.Collapsed;
+            // 预览默认打开清单选择页，基础信息内的提示此时不可见。
+            CheckDeviceReserveButton.Visibility = hint.Length > 0
+                && DeviceReserveMinimum.TryParseReserve(DeviceReserveBox.Text) == 0d
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnCheckDeviceReserve(object sender, RoutedEventArgs e)
+            => FocusDeviceReserve();
+
+        private void FocusDeviceReserve()
+        {
+            ReviewTabs.SelectedIndex = 0;
+            // 从清单页切换时需先让输入框参与布局，才能滚到可见区域。
+            ReviewTabs.UpdateLayout();
+            DeviceReserveBox.BringIntoView();
+            DeviceReserveBox.Focus();
+            DeviceReserveBox.SelectAll();
         }
 
         private void OnDiameterChanged(object sender, TextChangedEventArgs e)
@@ -522,9 +539,7 @@ namespace UNCAD.UI
                         NumberStyles.Float, CultureInfo.InvariantCulture, out double reserve)
                     || reserve < 0d || reserve > 100000d))
             {
-                ReviewTabs.SelectedIndex = 0;
-                DeviceReserveBox.Focus();
-                DeviceReserveBox.SelectAll();
+                FocusDeviceReserve();
                 ShowError("设备内预留必须是 0~100000 的毫米数。", "U1U");
                 return;
             }

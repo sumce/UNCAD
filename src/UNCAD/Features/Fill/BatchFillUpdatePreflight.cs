@@ -169,7 +169,7 @@ namespace UNCAD.Features.Fill
             // D-052-B：复制图框的设备内预留建议值（CABLE_INFO 残留解析，仅预填）。
             double? plan_DeviceReserveHintMm = null;
 
-            // 首次 U1U 时读 frameinfo_json 决定设备内预留；没有记录才询问一次并写入 JSON。
+            // 优先从 frameinfo_json 读取设备内预留，最终为 0 的图框在预检后集中核对。
             // 必须同时读图框块上的旧内嵌 FRAMEINFO_JSON：迁移会移除该属性，晚读就丢了。
             // 2026-11-04：带句柄校验——复制图框的源框 JSON（预留/替代型号/历史）
             // 不继承，备注进结果窗告知用户。

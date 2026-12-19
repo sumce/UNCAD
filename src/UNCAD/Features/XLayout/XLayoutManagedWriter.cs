@@ -15,8 +15,8 @@ namespace UNCAD.Features.XLayout
     /// XLAYOUT 写事务内的执行器（XL-002/XL-004/XL-006/XL-011/XL-012）：
     /// 1. 无论黄框开关如何，先清除本次参与图框范围内的旧托管黄框（未参与框
     ///    的托管标记保留）；
-    /// 2. 托管行首标签按“行句柄集合”复用/更新，局部参与的原标签留给未参与框，
-    ///    范围外的旧标签和无 XData 的历史 DBText 保留；
+    /// 2. 移走的行在原处保留行首文字，原位排版按图框句柄复用标签，
+    ///    局部参与的原标签留给未参与框；
     /// 3. 按事务前计划平移图框实体（XY 为 WCS 平面平移，Z 为绝对目标标高）；
     /// 4. 黄框开关只决定是否重画新黄框；托管标签/黄框都带 XData 身份。
     /// 调用方负责事务提交与提交后处理；本类不碰任何 UI/进度窗。
@@ -37,14 +37,14 @@ namespace UNCAD.Features.XLayout
             public int RowLabelsUpdated { get; set; }
             public int RowLabelsReused { get; set; }
             public int RowLabelsErased { get; set; }
+            public int RowLabelsPreserved { get; set; }
             public List<string> Notes { get; } = new List<string>();
         }
 
         private sealed class PlannedRow
         {
-            public XLayoutPlacement First;
             public FrameRectangle FirstTarget;
-            public List<XLayoutPlacement> Placements = new List<XLayoutPlacement>();
+            public double AnchorY => FirstTarget.MinY + FirstTarget.Height / 2d;
             public List<string> Handles = new List<string>();
             public string Signature = "";
             public string Text = "";
@@ -80,7 +80,7 @@ namespace UNCAD.Features.XLayout
             // XL-006：旧托管黄框在本次参与范围内一律清理；开关只决定是否重建。
             result.MarkersErased = RemoveManagedMarkers(ctx, transaction, targetHandles);
 
-            // XL-004：托管行首标签复用/更新/清理；历史无标记文字不动。
+            // XL-004：只在有明确归属的行首文字中匹配当前行和旧位置。
             SyncRowLabels(ctx, transaction, plan, rowLabelColor ?? (_ => (short)3),
                 layout, targetHandles, result);
 
@@ -227,9 +227,7 @@ namespace UNCAD.Features.XLayout
                     .Select(operation => operation.Placement).ToList();
                 var row = new PlannedRow
                 {
-                    First = first.Placement,
                     FirstTarget = first.Target,
-                    Placements = placements,
                     Handles = placements.Select(placement => placement.Item.Handle ?? "")
                         .Where(handle => handle.Length > 0)
                         .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -252,32 +250,58 @@ namespace UNCAD.Features.XLayout
             return rows;
         }
 
+        /// <summary>原行移走时只改 XData，保留原文字、颜色、字高和位置。整行返回
+        /// 时允许原文字再次参加匹配，局部选择只拆分活动标签的归属。</summary>
+        private static List<(string[] Handles, DBText Label)> CollectCurrentLabels(
+            IEnumerable<DBText> labels, XLayoutMovePlan plan, ISet<string> targetHandles,
+            List<DBText> stationary, WriteResult result)
+        {
+            var operations = plan.Operations.ToDictionary(operation => operation.Handle,
+                StringComparer.OrdinalIgnoreCase);
+            var managed = new List<(string[] Handles, DBText Label)>();
+            foreach (DBText label in labels)
+            {
+                if (!XLayoutRowLabel.TryRead(label, out string[] handles, out var recorded,
+                    out bool historical)) continue;
+                if (!handles.All(targetHandles.Contains))
+                {
+                    stationary.Add(label);
+                    if (!historical) managed.Add((handles, label));
+                    continue;
+                }
+                var former = XLayoutLabelGeometry.FormerRowOrigin(
+                    handles.Select(handle => operations[handle]).ToList(), plan.OriginX, recorded);
+                if (!former.HasValue)
+                {
+                    managed.Add((handles, label));
+                    continue;
+                }
+
+                stationary.Add(label);
+                if (historical) continue;
+                if (!label.IsWriteEnabled) label.UpgradeOpen();
+                if (!XLayoutRowLabel.Set(label, handles, former, historical: true))
+                    throw new InvalidOperationException("无法保留原位置的行首标签，未提交排版。");
+                result.RowLabelsPreserved++;
+            }
+            return managed;
+        }
+
         private static void SyncRowLabels(CadContext ctx, Transaction transaction,
             XLayoutMovePlan plan,
             Func<IReadOnlyList<XLayoutPlacement>, short> rowLabelColor,
             XLayoutRuntimeOptions layout, ISet<string> targetHandles, WriteResult result)
         {
             List<PlannedRow> rows = BuildRows(plan, rowLabelColor, layout, result);
-            var managed = new List<(string[] Handles, DBText Label)>();
-            foreach (DBText label in FindManagedRowLabels(ctx, transaction))
-                if (XLayoutRowLabel.TryGetHandles(label, out string[] handles))
-                    managed.Add((handles, label));
+            var stationary = new List<DBText>();
+            var managed = CollectCurrentLabels(FindManagedRowLabels(ctx, transaction),
+                plan, targetHandles, stationary, result);
 
             XLayoutRowLabel.MatchExisting(
                 rows.Select(row => row.Signature).ToList(), targetHandles, managed,
                 out Dictionary<int, DBText> reusedByIndex, out List<DBText> stale,
                 out var retained);
-            foreach (var (label, remainingHandles) in retained)
-            {
-                if (!label.IsWriteEnabled) label.UpgradeOpen();
-                if (!XLayoutRowLabel.Set(label, remainingHandles))
-                    throw new InvalidOperationException(
-                        "无法保留未参与排版图框的行首标签归属，未提交排版。");
-                result.RowLabelsUpdated++;
-            }
-            var reused = new Dictionary<PlannedRow, DBText>();
-            foreach (KeyValuePair<int, DBText> pair in reusedByIndex)
-                reused[rows[pair.Key]] = pair.Value;
+            RetainSharedLabels(plan, retained, result);
             foreach (DBText label in stale)
             {
                 if (!label.IsErased)
@@ -288,13 +312,49 @@ namespace UNCAD.Features.XLayout
                 result.RowLabelsErased++;
             }
 
-            foreach (PlannedRow row in rows)
+            // 同一原点换序时，新行首可能正好落到另一机台的原位文字上。
+            // 用最大字高划分水平带，只需在本带和上下相邻带内检查文字是否重叠。
+            double bandHeight = Math.Max(stationary.Select(text => text.Height).DefaultIfEmpty(1d).Max(),
+                rows.Select(row => row.TextHeight).DefaultIfEmpty(1d).Max());
+            var byBand = stationary.ToLookup(label => Math.Floor(label.Position.Y / bandHeight));
+            for (int index = 0; index < rows.Count; index++)
             {
-                double gap = RowLabelGap(row, layout);
-                if (reused.TryGetValue(row, out DBText existing))
-                    UpdateRowLabel(transaction, existing, row, layout, gap, plan.OriginZ, result);
+                PlannedRow row = rows[index];
+                double band = Math.Floor(row.AnchorY / bandHeight);
+                var occupied = byBand[band - 1].Concat(byBand[band]).Concat(byBand[band + 1])
+                    .Where(text => text.Position.Y < row.AnchorY + row.TextHeight
+                        && text.Position.Y + text.Height > row.AnchorY);
+                if (reusedByIndex.TryGetValue(index, out DBText existing))
+                    UpdateRowLabel(existing, row, layout, occupied, plan.OriginZ, result);
                 else
-                    CreateRowLabel(ctx, transaction, row, layout, gap, plan.OriginZ, result);
+                    CreateRowLabel(ctx, transaction, row, layout, occupied, plan.OriginZ, result);
+            }
+        }
+
+        private static void RetainSharedLabels(XLayoutMovePlan plan,
+            List<(DBText Label, string[] RemainingHandles)> retained, WriteResult result)
+        {
+            if (retained.Count == 0) return;
+            // 旧版标签只有句柄。第一次拆行时首框可能参与移动，也可能留在原地，
+            // 因此从移动计划与碰撞预检的原始边界共同确定行首，以后沿用该坐标。
+            var sources = plan.Operations.ToDictionary(operation => operation.Handle,
+                operation => operation.Placement.Item.Boundary, StringComparer.OrdinalIgnoreCase);
+            foreach (var frame in plan.StationaryFrames) sources[frame.Handle] = frame.Boundary;
+            foreach (var (label, remainingHandles) in retained)
+            {
+                if (!XLayoutRowLabel.TryRead(label, out string[] previous, out var origin, out _))
+                    throw new InvalidOperationException("无法读取原行标签归属，未提交排版。");
+                if (!origin.HasValue)
+                {
+                    FrameRectangle first = previous.Where(sources.ContainsKey)
+                        .Select(handle => sources[handle]).OrderBy(frame => frame.MinX).First();
+                    origin = (first.MinX, first.MaxY);
+                }
+                if (!label.IsWriteEnabled) label.UpgradeOpen();
+                if (!XLayoutRowLabel.Set(label, remainingHandles, origin))
+                    throw new InvalidOperationException(
+                        "无法保留未参与排版图框的行首标签归属，未提交排版。");
+                result.RowLabelsUpdated++;
             }
         }
 
@@ -346,8 +406,8 @@ namespace UNCAD.Features.XLayout
             return labels;
         }
 
-        private static void UpdateRowLabel(Transaction transaction, DBText label,
-            PlannedRow row, XLayoutRuntimeOptions layout, double gap,
+        private static void UpdateRowLabel(DBText label,
+            PlannedRow row, XLayoutRuntimeOptions layout, IEnumerable<DBText> occupied,
             double originZ, WriteResult result)
         {
             if (label == null || label.IsErased) return;
@@ -369,16 +429,13 @@ namespace UNCAD.Features.XLayout
                 changed = true;
             }
 
-            double width = MeasureTextWidth(label, row.Text, row.TextHeight);
-            double anchorX = XLayoutLabelGeometry.ResolveAnchorX(row.FirstTarget.MinX,
-                width, layout.LabelLeftDistance, gap);
-            double anchorY = row.FirstTarget.MinY + row.FirstTarget.Height / 2d;
+            double anchorX = RowLabelX(label, row, layout, occupied);
             Point3d current = label.Position;
             if (Math.Abs(current.X - anchorX) > PositionTolerance
-                || Math.Abs(current.Y - anchorY) > PositionTolerance
+                || Math.Abs(current.Y - row.AnchorY) > PositionTolerance
                 || Math.Abs(current.Z - originZ) > PositionTolerance)
             {
-                label.Position = new Point3d(anchorX, anchorY, originZ);
+                label.Position = new Point3d(anchorX, row.AnchorY, originZ);
                 changed = true;
             }
 
@@ -397,13 +454,12 @@ namespace UNCAD.Features.XLayout
         }
 
         private static void CreateRowLabel(CadContext ctx, Transaction transaction,
-            PlannedRow row, XLayoutRuntimeOptions layout, double gap,
+            PlannedRow row, XLayoutRuntimeOptions layout, IEnumerable<DBText> occupied,
             double originZ, WriteResult result)
         {
             ObjectId textStyle = StyleManager.GetDrawingStandardStyle(ctx, transaction);
-            double anchorY = row.FirstTarget.MinY + row.FirstTarget.Height / 2d;
             Point3d provisional = new Point3d(
-                row.FirstTarget.MinX - layout.LabelLeftDistance, anchorY, originZ);
+                row.FirstTarget.MinX - layout.LabelLeftDistance, row.AnchorY, originZ);
             DBText label = EntityFactory.DBText(ctx, row.Text, provisional,
                 row.TextHeight, 0d, AttachmentPoint.BaseLeft,
                 colorIndex: row.ColorIndex, textStyleId: textStyle);
@@ -411,12 +467,23 @@ namespace UNCAD.Features.XLayout
             if (!XLayoutRowLabel.Set(label, row.Handles))
                 throw new InvalidOperationException(
                     "无法写入 XLAYOUT 行首标签托管元数据，未提交排版。");
-            double width = MeasureTextWidth(label, row.Text, row.TextHeight);
-            double anchorX = XLayoutLabelGeometry.ResolveAnchorX(row.FirstTarget.MinX,
-                width, layout.LabelLeftDistance, gap);
+            double anchorX = RowLabelX(label, row, layout, occupied);
             if (Math.Abs(provisional.X - anchorX) > PositionTolerance)
-                label.Position = new Point3d(anchorX, anchorY, originZ);
+                label.Position = new Point3d(anchorX, row.AnchorY, originZ);
             result.RowLabelsCreated++;
+        }
+
+        private static double RowLabelX(DBText label, PlannedRow row,
+            XLayoutRuntimeOptions layout, IEnumerable<DBText> occupied)
+        {
+            double width = MeasureTextWidth(label, row.Text, row.TextHeight);
+            double gap = RowLabelGap(row, layout);
+            double anchor = XLayoutLabelGeometry.ResolveAnchorX(row.FirstTarget.MinX,
+                width, layout.LabelLeftDistance, gap);
+            var spans = occupied.Select(text => (text.Position.X,
+                text.Position.X + MeasureTextWidth(text, text.TextString, text.Height)));
+            return XLayoutLabelGeometry.AvoidOverlap(anchor, width, row.TextHeight,
+                row.FirstTarget.MinX - gap, spans);
         }
 
         /// <summary>真实文字外包框宽度；读不到时退回估算（保证不压框的保守值）。</summary>
