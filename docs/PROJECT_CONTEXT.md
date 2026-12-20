@@ -5,8 +5,28 @@ shorter than the historical release notes.
 
 ## Status
 
-- Release candidate [3.10.2.1](RELEASE-3.10.2.md) adds `XSEARCH` for the current
-  drawing space or selection. The first candidate 3.10.2.0 was not published.
+- Published [UNCAD Pro 3.10.2.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.2)
+  on 2026-12-20 (tag `v3.10.2`, commit `1fbf109`,
+  [PR #69](https://github.com/sumce/UNCAD/pull/69) and
+  [PR #70](https://github.com/sumce/UNCAD/pull/70)).
+  [XSEARCH](RELEASE-3.10.2.md) searches the current space or selection and
+  locates text, attributes, cells, annotations, block names and layers.
+  - The [GitHub ZIP](https://github.com/sumce/UNCAD/releases/download/v3.10.2/UNCAD-Pro-v3.10.2.1.zip)
+    came from the [tag build](https://github.com/sumce/UNCAD/actions/runs/50659652197)
+    with Autodesk NuGet references. An anonymous download matched all
+    10,578,587 bytes and SHA-256
+    `C66F2CD781729AB69F62C3318F705A7F1CE2ACCD1C2BED5463953C9F8CE45F9C`.
+    Both Windows PowerShell 5.1 and PowerShell 7 verified the 49 bundle files.
+    The downloaded plugin passed all 2,642 tests and 29 AutoCAD 2022 Core
+    Console checks, including XSEARCH, migration, performance, DWG and PDF.
+  - The local `release.ps1 -NoRestore` build of the same commit passed 2,642
+    Release tests, PERF_SMOKE, MIGRATION_SELFTEST and both VerifyPackage gates
+    before the tag was pushed. Debug passed the same 2,642 cases. The local ZIP
+    is 10,776,275 bytes with SHA-256
+    `DCD86FF4A28FF1BEBC0A55D809D02B39E9EF934E13BFE31FD8B1127B566D3C10`.
+    The first candidate 3.10.2.0 was not released. The development machine
+    retains its current-user 3.10.0.0 installation. Desktop focus and temporary
+    corner markers still need hands-on feedback.
 - Published [UNCAD Pro 3.10.1.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.1)
   on 2026-12-20 (tag `v3.10.1`, commit `9959dc8`,
   [PR #67](https://github.com/sumce/UNCAD/pull/67)). See the
