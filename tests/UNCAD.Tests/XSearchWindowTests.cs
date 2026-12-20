@@ -17,6 +17,7 @@ using Xunit;
 namespace UNCAD.Tests
 {
     /// <summary>在 STA 上实际布局搜索窗，验证输入竞态、快捷导航、失效和界面可达性。</summary>
+    [Collection("WpfUiSerial")]
     public sealed class XSearchWindowTests
     {
         private static readonly SearchItem[] Sample =

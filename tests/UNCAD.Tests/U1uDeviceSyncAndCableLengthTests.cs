@@ -18,6 +18,7 @@ using Xunit;
 
 namespace UNCAD.Tests
 {
+    [Collection("WpfUiSerial")]
     public sealed class U1uDeviceSyncAndCableLengthTests
     {
         [Fact]

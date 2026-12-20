@@ -30,6 +30,25 @@ namespace UNCAD.Tests
             new Rect(0, 0, 1366 / 1.5, 728 / 1.5);
 
         [Fact]
+        public void WindowTests_ShareNonParallelWpfCollection()
+        {
+            // WindowChrome 的属性订阅表是进程共享的，两个独立 STA 并行建窗也会发生竞态。
+            var definition = typeof(WpfUiSerialCollection).GetCustomAttributesData()
+                .Single(a => a.AttributeType == typeof(CollectionDefinitionAttribute));
+            Assert.Contains(definition.NamedArguments,
+                a => a.MemberName == nameof(CollectionDefinitionAttribute.DisableParallelization)
+                    && true.Equals(a.TypedValue.Value));
+            string group = (string)definition.ConstructorArguments[0].Value;
+            var ungrouped = typeof(UiRegressionGateTests).Assembly.GetTypes()
+                .Where(t => t.Name.EndsWith("WindowTests", StringComparison.Ordinal)
+                    || t == typeof(U1uDeviceSyncAndCableLengthTests))
+                .Where(t => !t.GetCustomAttributesData().Any(a => a.AttributeType == typeof(CollectionAttribute)
+                    && group.Equals(a.ConstructorArguments[0].Value)))
+                .Select(t => t.Name).ToArray();
+            Assert.Empty(ungrouped);
+        }
+
+        [Fact]
         public void WorkArea_1366x768_ClampsOversizedWindowsTo92PercentAndCenters()
         {
             RunSta(() =>
