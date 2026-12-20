@@ -26,7 +26,11 @@ namespace UNCAD.Features.Fill
             {
                 var picker = new BatchCatalogSelectionWindow(catalogRequests);
                 ModalWindowHost.Show(picker);
-                if (!picker.Confirmed) return false;
+                if (!picker.Confirmed)
+                {
+                    ctx.Operation?.Cancel("已取消批量规格替代选择，图纸与清单均未修改。");
+                    return false;
+                }
 
                 foreach (BatchFillUpdatePlan plan in plans)
                 {
@@ -66,7 +70,11 @@ namespace UNCAD.Features.Fill
                         && plan.Review.FlexibleConduitItem() != null
                         && !FillFeature.ApplyRuanguanLength(ctx, plan.Selection,
                             plan.Review, workbook.Catalog, planning, true))
+                    {
+                        ctx.Operation?.Fail("图框 " + plan.Region.Handle
+                            + " 电缆替代后无法核对软管长度，图纸与清单均未修改。");
                         return false;
+                    }
                 }
             }
 
@@ -93,6 +101,8 @@ namespace UNCAD.Features.Fill
                             "固定清单没有可选择的软管规格。图纸未修改。",
                             "U1U 批量替代", MessageBoxButtons.OK,
                             MessageBoxIcon.Warning);
+                        ctx.Operation?.Fail("图框 " + plan.Region.Handle + " 的软管规格“"
+                            + item.Description + "”没有可选择的替代项，图纸与清单均未修改。");
                         return false;
                     }
                     hoseRequests.Add(request);
@@ -111,6 +121,7 @@ namespace UNCAD.Features.Fill
             if (!hosePicker.Confirmed)
             {
                 ctx.Write("\n[U1U] 已取消软管替代选择，图纸未修改。");
+                ctx.Operation?.Cancel("已取消软管替代选择，图纸与清单均未修改。");
                 return false;
             }
             foreach (Tuple<BatchFillUpdatePlan, BatchCatalogAssignment> entry

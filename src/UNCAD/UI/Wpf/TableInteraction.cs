@@ -39,13 +39,23 @@ namespace UNCAD.UI
         /// <summary>搜索：查询按空白/逗号拆词，全部命中任一列文本（不区分大小写）。</summary>
         internal static bool RowMatches(DataGrid grid, object row, string query)
         {
-            string keyword = (query ?? "").Trim();
-            if (keyword.Length == 0) return true;
+            if (string.IsNullOrWhiteSpace(query)) return true;
             if (row == null) return false;
-            string haystack = string.Join("\u001f", RowValues(grid, row));
-            if (haystack.Length == 0) haystack = Convert.ToString(row) ?? "";
-            string[] terms = keyword.Split(new[] { ' ', '\t', '，', ',' },
+            return MatchesAll(SearchText(grid, row), Terms(query));
+        }
+
+        internal static string[] Terms(string query)
+            => (query ?? "").Trim().Split(new[] { ' ', '\t', '，', ',' },
                 StringSplitOptions.RemoveEmptyEntries);
+
+        internal static string SearchText(DataGrid grid, object row)
+        {
+            string haystack = string.Join("\u001f", RowValues(grid, row));
+            return haystack.Length == 0 ? Convert.ToString(row) ?? "" : haystack;
+        }
+
+        internal static bool MatchesAll(string haystack, string[] terms)
+        {
             foreach (string term in terms)
                 if (haystack.IndexOf(term, StringComparison.OrdinalIgnoreCase) < 0)
                     return false;

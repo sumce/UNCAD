@@ -20,6 +20,55 @@ namespace UNCAD.Tests
             return statistics;
         }
 
+        [Theory]
+        [InlineData("100001")]
+        [InlineData("1E6")]
+        [InlineData("NaN")]
+        [InlineData("Infinity")]
+        [InlineData("-80")]
+        [InlineData("bad")]
+        public void InvalidHistoricalReserveIsExcludedAndSentForReview(string recorded)
+        {
+            var statistics = Stats(23d);
+            var previous = new FrameInfoJsonRecord { DeviceReserveMm = recorded };
+            Assert.Null(FillFeature.ParseJsonReserve(previous));
+            var reserve = FillFeature.ResolveCableReserve(previous,
+                new MachineRow { Next = "I-Line盘" }, statistics, 3000d);
+            Assert.Equal(29.4d, statistics.CableSum, 6);
+            Assert.Equal(29.4d, reserve.TotalMeters, 6);
+            Assert.Equal(0d, statistics.DeviceReserveMillimeters);
+            Assert.True(reserve.InvalidDeviceReserveHistory);
+            Assert.True(DeviceReserveMinimum.NeedsBatchReview(reserve));
+            var review = new FillReviewData { RequireDeviceReserveMinimum = true };
+            CableReserveReview.InitializeReserveReview(review, reserve);
+            Assert.Equal("0", review.DeviceReserveMm);
+            Assert.Equal("29.4", review.CableMeters);
+            Assert.NotEmpty(DeviceReserveMinimum.BuildReminderFromText(review.DeviceReserveMm));
+            Assert.Equal(recorded, previous.DeviceReserveMm);
+
+            review.DeviceReserveMm = "100";
+            CableReserveReview.ApplyReviewReserve(statistics, reserve, review);
+            Assert.Equal(29.5d, statistics.CableSum, 6);
+            Assert.False(DeviceReserveMinimum.NeedsBatchReview(reserve));
+        }
+
+        [Theory]
+        [InlineData("0", 0d)]
+        [InlineData(" 80.5 ", 80.5d)]
+        [InlineData("1e3", 1000d)]
+        [InlineData("100000", 100000d)]
+        public void ValidHistoricalReserveIsRestoredByBothPaths(string recorded, double expected)
+        {
+            var previous = new FrameInfoJsonRecord { DeviceReserveMm = recorded };
+            var statistics = Stats(23d);
+            var reserve = FillFeature.ResolveCableReserve(previous,
+                new MachineRow { Next = "I-Line盘" }, statistics, 3000d);
+            Assert.Equal(expected, FillFeature.ParseJsonReserve(previous));
+            Assert.Equal(expected, reserve.DeviceReserveMillimeters);
+            Assert.False(reserve.InvalidDeviceReserveHistory);
+            Assert.Equal(29.4d + expected / 1000d, statistics.CableSum, 6);
+        }
+
         [Fact]
         public void ResolveCableReserve_AppliesForNewFill_WithSavedDeviceReserve()
         {

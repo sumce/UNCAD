@@ -33,6 +33,17 @@ namespace UNCAD.Core.Submission
         public IReadOnlyList<PdfOutputFile> Files { get; }
         public string Error { get; }
 
+        /// <summary>每份文件的本次候选页数，独立于勾选、筛选和排序。这里不读取磁盘上的旧文件。</summary>
+        internal IReadOnlyDictionary<PdfOutputFile, int> CandidatePageCounts(IEnumerable<PdfExportTarget> targets)
+        {
+            var eligible = targets.Where(p => !p.Skipped).ToList();
+            var counts = eligible.GroupBy(p => p.MachineId, IdentityTextNormalizer.Comparer)
+                .ToDictionary(g => g.Key, g => g.Count(), IdentityTextNormalizer.Comparer);
+            return Files.ToDictionary(file => file, file =>
+                Mode == PdfOutputMode.Combined ? eligible.Count
+                : Mode == PdfOutputMode.PerMachine ? counts[file.Pages[0].MachineId] : 1);
+        }
+
         internal PdfOutputPlan(PdfOutputMode mode, IReadOnlyList<PdfOutputFile> files, string error = "")
         {
             Mode = mode;

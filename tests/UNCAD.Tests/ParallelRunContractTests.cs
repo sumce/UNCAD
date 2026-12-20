@@ -45,8 +45,13 @@ namespace UNCAD.Tests
             int label = source.IndexOf("runLabelFactory(run)", StringComparison.Ordinal);
             Assert.True(plan >= 0 && offset > plan && label > offset,
                 "AddRuns 必须：分趟 → 解析式偏移 → 生成标注（顺序接线）");
-            // 整趟替换失败保护：一趟都没生成不得删旧输出。
-            Assert.Contains("if (created > 0) ErasePreviousEntities", source);
+            // 旧输出删除和新结果共用子事务，生成失败不得删旧输出。
+            int create = source.IndexOf("if (!CreateRunAnnotation(ctx, replacement",
+                StringComparison.Ordinal);
+            int erase = source.IndexOf("ErasePreviousEntities(replacement",
+                StringComparison.Ordinal);
+            int commit = source.IndexOf("replacement.Commit()", StringComparison.Ordinal);
+            Assert.True(create >= 0 && erase > create && commit > erase);
             // RUN 元数据写入（SOURCE=首成员 + RUN=全部成员）。
             Assert.Contains("ParallelAnnotationMetadata.Set(curve, options.AnnotationKind,",
                 source);

@@ -19,6 +19,10 @@ namespace UNCAD.Tests
         [InlineData("…+950 （设备内）+…", 950d)]                             // 括号前空白
         [InlineData("2000（设备内预留说明）之后又出现 650（设备内）", 650d)]  // 取第一个合法段
         [InlineData("0（设备内）", 0d)]
+        [InlineData("1,500.5（设备内）", 1500.5d)]
+        [InlineData("1000 + 100,000（设备内）", 100000d)]
+        [InlineData("＋ .5 ( 设备内 )", 0.5d)]
+        [InlineData("旧值+-80（设备内），修订 +950（设备内）", 950d)]
         public void Parses_AnyDeviceReserveValue(string cableInfo, double expected)
         {
             Assert.True(CableReserveReview.TryParseDeviceReserveMillimeters(
@@ -37,6 +41,34 @@ namespace UNCAD.Tests
         {
             Assert.False(CableReserveReview.TryParseDeviceReserveMillimeters(
                 cableInfo, out _));
+        }
+
+        [Theory]
+        [InlineData("1000+-80（设备内）")]
+        [InlineData("1000 + - 80 (设备内)")]
+        [InlineData("−80（设备内）")]
+        [InlineData("－80（设备内）")]
+        [InlineData("1000++80（设备内）")]
+        [InlineData("1e+6（设备内）")]
+        [InlineData("1e6（设备内）")]
+        [InlineData("1,50（设备内）")]
+        [InlineData("100,001（设备内）")]
+        [InlineData("100000.01（设备内）")]
+        [InlineData("NaN（设备内）")]
+        public void InvalidDeviceSegmentsDoNotRecoverANumericSuffix(string cableInfo)
+        {
+            Assert.False(CableReserveReview.TryParseDeviceReserveMillimeters(
+                cableInfo, out double value, out bool invalid));
+            Assert.True(invalid);
+            Assert.Equal(0d, value);
+        }
+
+        [Fact]
+        public void MissingDeviceSegmentIsNotReportedAsInvalid()
+        {
+            Assert.False(CableReserveReview.TryParseDeviceReserveMillimeters(
+                "3400（盘内） +3000（预留）", out _, out bool invalid));
+            Assert.False(invalid);
         }
 
         [Fact]

@@ -4,6 +4,7 @@ using System.Linq;
 using UNCAD.Cad;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
+using UNCAD.Core.Text;
 using UNCAD.Infra;
 
 namespace UNCAD.Features.Shared
@@ -16,6 +17,37 @@ namespace UNCAD.Features.Shared
     /// </summary>
     internal static class CircuitCoverageGuard
     {
+        /// <summary>
+        /// 登记实际核对的选集。配对、重复和待确认都沿用本次门禁快照。
+        /// 没有台账时只用图框自身的身份，不按同名猜测上游。交付文件另在写出后登记。
+        /// </summary>
+        internal static void RecordSelection(OperationLogScope operation,
+            IEnumerable<CircuitSelection> selections, CircuitCoverageReport coverage)
+        {
+            if (operation == null) return;
+            var byMachine = coverage.Machines.ToDictionary(m => m.MachineId, IdentityTextNormalizer.Comparer);
+            foreach (var group in selections.GroupBy(s => s.MachineId, IdentityTextNormalizer.Comparer))
+            {
+                operation.Machine(group.Key);
+                byMachine.TryGetValue(group.Key, out CircuitCoverageResult assessment);
+                var match = assessment?.Match;
+                if (match != null)
+                {
+                    foreach (var pair in match.Pairs)
+                        operation.Machine(group.Key, pair.Expected.CircuitName, pair.Expected.UpstreamId);
+                    foreach (var pending in match.Unresolved)
+                        operation.PendingFrame(group.Key, pending.Handle);
+                    continue;
+                }
+                foreach (var frame in group)
+                {
+                    if (string.IsNullOrWhiteSpace(frame.CircuitKey))
+                        operation.PendingFrame(group.Key, frame.Handle);
+                    else operation.Machine(group.Key, frame.CircuitName, frame.UpstreamId);
+                }
+            }
+        }
+
         internal static bool Ensure(CadContext ctx, string command,
             IEnumerable<KeyValuePair<string, string>> machineCircuits)
             => Ensure(ctx, command, ToSelections(machineCircuits));

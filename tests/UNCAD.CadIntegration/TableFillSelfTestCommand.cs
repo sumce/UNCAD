@@ -186,6 +186,38 @@ namespace UNCAD.CadIntegration
                         || Math.Abs(invalid.Rows[2].Height - invalidHeight) > 0.01)
                         throw new InvalidOperationException("Rejected fill modified the table.");
                     invalid.Erase();
+                    transaction.Commit();
+                }
+
+                stage = "empty plan review and limited clear";
+                var selected = new[] { tableId };
+                using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
+                {
+                    if (CadTableFillWriter.CountRowsToClear(transaction, selected, 1, 1) != 1
+                        || CadTableFillWriter.CountRowsToClear(transaction, selected, 1, 11) != 2
+                        || CadTableFillWriter.CountRowsToClear(transaction, selected, 3, 1) != 0)
+                        throw new InvalidOperationException("Review did not count just the occupied target rows.");
+                    transaction.Commit();
+                }
+                using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
+                {
+                    var table = (Table)transaction.GetObject(tableId, OpenMode.ForRead);
+                    if (table.TextString(2, 2) != "短描述" || table.TextString(3, 1) != "桥架")
+                        throw new InvalidOperationException("Review alone changed the table.");
+                    if (CadTableFillWriter.Fill(ctx, transaction, selected, 1, 1,
+                            new List<TableFillRow>(), 500d) != 0)
+                        throw new InvalidOperationException("Empty plan should write zero new items.");
+                    transaction.Commit();
+                }
+                using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
+                {
+                    var table = (Table)transaction.GetObject(tableId, OpenMode.ForWrite);
+                    AssertFixedGeometry(table, widths, headerHeight);
+                    if (table.Rows.Count != 13 || table.Columns.Count != 6
+                        || table.TextString(1, 1) != "项目名称" || table.TextString(3, 1) != "桥架"
+                        || Enumerable.Range(0, 6).Any(col => !string.IsNullOrWhiteSpace(table.TextString(2, col)))
+                        || CadTableFillWriter.CountRowsToClear(transaction, selected, 1, 1) != 0)
+                        throw new InvalidOperationException("Committed clear disagrees with the review scope.");
                     table.Erase();
                     transaction.Commit();
                 }

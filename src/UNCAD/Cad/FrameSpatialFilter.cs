@@ -74,7 +74,13 @@ namespace UNCAD.Cad
                 if (entity is Dimension dimension)
                 {
                     Point3d textPos = dimension.TextPosition;
-                    return _bounds.ContainsPoint(textPos.X, textPos.Y);
+                    if (_bounds.ContainsPoint(textPos.X, textPos.Y)) return true;
+                    // 尺寸文字可被拖到图框外，线性尺寸仍按两条尺寸界线的原点匹配。
+                    if (dimension is AlignedDimension aligned)
+                        return WitnessesOverlap(aligned.XLine1Point, aligned.XLine2Point);
+                    if (dimension is RotatedDimension rotated)
+                        return WitnessesOverlap(rotated.XLine1Point, rotated.XLine2Point);
+                    return false;
                 }
                 if (entity is BlockReference block)
                 {
@@ -111,5 +117,8 @@ namespace UNCAD.Cad
                 return true;
             }
         }
+
+        private bool WitnessesOverlap(Point3d first, Point3d second)
+            => _bounds.Intersects(first.X, first.Y, second.X, second.Y);
     }
 }

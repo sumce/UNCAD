@@ -12,7 +12,7 @@ using UNCAD.Features.Fill;
 namespace UNCAD.CadIntegration
 {
     /// <summary>Exercises U1Q pick-first filtering and generated-line re-selection.</summary>
-    public sealed class U1QSelfTestCommand
+    public sealed partial class U1QSelfTestCommand
     {
         [CommandMethod("UNCAD_U1Q_SELFTEST")]
         public void Run()
@@ -93,6 +93,9 @@ namespace UNCAD.CadIntegration
                 VerifyLegacyBridgeRotation(context);
                 VerifyBatchDiagonalLines(context);
                 VerifyRunMerging(context);
+                VerifyRunReplacement(context);
+                VerifyQuickLineWrites(context);
+                VerifyXAutoParallelReplacement(context);
 
                 Pass(document);
             }

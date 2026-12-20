@@ -26,10 +26,11 @@ namespace UNCAD.Features.PdfExport
             Action<int, int, string> progress = null, Action<int, int> issues = null,
             Action<string> merging = null)
         {
-            var run = new PdfExportRun { Total = targets.Count, Skipped = targets.Count(t => t.Skipped) };
+            var run = new PdfExportRun { Total = targets.Count };
+            foreach (var target in targets.Where(t => t.Skipped)) run.AddExcluded(target);
             int done = 0;
-            int total = run.Total - run.Skipped;
-            issues?.Invoke(run.Skipped, 0);
+            int total = run.Total - run.Skipped - run.NotSelected - run.Failed;
+            issues?.Invoke(run.Skipped, run.Failed);
             foreach (var file in plan.Files)
             {
                 if (file.Pages.All(page => page.Skipped)) continue;
@@ -50,6 +51,8 @@ namespace UNCAD.Features.PdfExport
                 done += file.Pages.Count;
                 if (result.Ok)
                 {
+                    // 单页已写盘或整份合并、发布已成功，至此才承认最终文件路径。
+                    foreach (var page in file.Pages) page.FilePath = file.FilePath;
                     run.Rendered += file.Pages.Count;
                     _log("已保存 " + file.FilePath + "（" + file.Pages.Count + " 页）");
                 }

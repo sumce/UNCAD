@@ -56,6 +56,16 @@ namespace UNCAD.UI.Controls
         public static readonly DependencyProperty ShowFooterProperty = DependencyProperty.Register(
             nameof(ShowFooter), typeof(bool), typeof(DialogFrame), new PropertyMetadata(true));
 
+        /// <summary>只压缩已适配窗口的装饰间距，正文、告警和操作区仍由各窗口管理。</summary>
+        public static readonly DependencyProperty IsCompactProperty = DependencyProperty.Register(
+            nameof(IsCompact), typeof(bool), typeof(DialogFrame), new PropertyMetadata(false));
+
+        public bool IsCompact
+        {
+            get => (bool)GetValue(IsCompactProperty);
+            set => SetValue(IsCompactProperty, value);
+        }
+
         public string TitleBarTitle
         {
             get => (string)GetValue(TitleBarTitleProperty);

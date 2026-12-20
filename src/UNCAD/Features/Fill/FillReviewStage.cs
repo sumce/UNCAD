@@ -24,12 +24,13 @@ namespace UNCAD.Features.Fill
         internal static void ShowReview(CadContext ctx, FillReviewData review,
             BoqCatalogIndex catalog, FillPlanningOptions planning, bool updateMode,
             string path, FillWorkbookSnapshot workbook,
-            Func<FillReviewData, bool> commit, FillRouteInspection routeInspection = null)
+            Func<FillReviewData, bool> commit, FillRouteInspection routeInspection = null,
+            bool hasReserveMarker = false)
         {
             var window = new FillReviewWindow(review, catalog, planning, updateMode,
                 updateMode ? routeInspection?.Preview : null,
-                routeInspection?.LayerCorrectionText);
-            FillReviewSession.Show(ctx, window, () => window.Confirmed,
+                routeInspection?.LayerCorrectionText, hasReserveMarker);
+            FillReviewSession.Show(ctx, window, window.ReviewStatus, () => window.Confirmed,
                 () => commit(window.Data), path, workbook,
                 updateMode ? CommandIds.FillUpdate : CommandIds.Fill);
         }
@@ -89,6 +90,7 @@ namespace UNCAD.Features.Fill
                 != DialogResult.Yes)
             {
                 tableCapacity = 0;
+                ctx.Operation?.Cancel("已取消清空模板数据区，图纸与清单均未修改。");
                 return false;
             }
             tableCapacity = FillPlanningStage.ResolveWriteCapacity(ctx,
@@ -101,6 +103,7 @@ namespace UNCAD.Features.Fill
                     + tableCapacity + " 行。请删除部分清单项，或在 U1SET 中调整起始行和清除行数。",
                     "清单表格容量不足", MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
+                ctx.Operation?.Fail("清单表格容量不足，图纸与清单均未修改。");
                 return false;
             }
             return true;

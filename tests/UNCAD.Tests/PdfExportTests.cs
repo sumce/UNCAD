@@ -395,8 +395,8 @@ namespace UNCAD.Tests
             Assert.DoesNotContain("ClientSubmissionUploader", feature);
             Assert.DoesNotContain("QueueUploads", feature);
             // 操作记录：成功回路与 PDF 路径要登记
-            Assert.Contains("Operation?.Machine(target.MachineId, target.CircuitName)", feature);
-            Assert.Contains("Operation?.Output(\"PDF\", target.FilePath)", feature);
+            Assert.Contains("operation.Machine(target.MachineId, target.CircuitName, target.Upstream)", feature);
+            Assert.Contains("operation.Output(\"PDF\", target.FilePath)", feature);
             // 出图：窗口 + Fit + 彩色（不套打印样式表）+ 完成后校验 PDF 产物
             Assert.Contains("SetPlotWindowArea", session);
             Assert.Contains("StdScaleType.ScaleToFit", session);

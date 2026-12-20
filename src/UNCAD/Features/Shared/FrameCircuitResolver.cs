@@ -20,7 +20,12 @@ namespace UNCAD.Features.Shared
     {
         internal static string ResolveMachineWorkbookPath(
             CadContext ctx, string configuredPath)
+            => ResolveMachineWorkbookPath(ctx, configuredPath, out _);
+
+        internal static string ResolveMachineWorkbookPath(
+            CadContext ctx, string configuredPath, out bool cancelled)
         {
+            cancelled = false;
             string path = (configuredPath ?? "").Trim();
             try
             {
@@ -57,7 +62,11 @@ namespace UNCAD.Features.Shared
             {
                 if (dialog.ShowDialog(new WindowWrapper(
                         Autodesk.AutoCAD.ApplicationServices.Application.MainWindow.Handle))
-                    != DialogResult.OK) return null;
+                    != DialogResult.OK)
+                {
+                    cancelled = true;
+                    return null;
+                }
                 path = dialog.FileName;
             }
             Settings.Set(ConfigKeys.FillExcelPath, path);
@@ -72,14 +81,15 @@ namespace UNCAD.Features.Shared
             out string machineId, out string circuitName, out string upstreamId,
             out string error)
             => TryResolveFrameCircuit(transaction, region, workbook, definitions,
-                out machineId, out circuitName, out upstreamId, out _, out error);
+                out machineId, out circuitName, out upstreamId, out _, out _, out error);
 
         internal static bool TryResolveFrameCircuit(Transaction transaction,
             FrameRegionGroup region, FillWorkbookSnapshot workbook,
             CadBlockDefinitionReader definitions,
             out string machineId, out string circuitName, out string upstreamId,
-            out string displayUpstream, out string error)
+            out string displayUpstream, out bool pendingIdentity, out string error)
         {
+            pendingIdentity = false;
             displayUpstream = "";
             machineId = "";
             circuitName = "";
@@ -100,10 +110,15 @@ namespace UNCAD.Features.Shared
                 error = ex.Message;
                 return false;
             }
+            var rows = workbook.FindRows(identity.MachineId);
             MachineRow machine = ExistingFillIdentityResolver.MatchMachine(identity,
-                workbook.FindRows(identity.MachineId), out string matchError);
+                rows, out var candidates, out string matchError);
             if (machine == null)
             {
+                machineId = identity.MachineId ?? "";
+                circuitName = identity.DeviceName ?? "";
+                displayUpstream = CircuitIdentityKey.UpstreamDisplay(identity.UpstreamId);
+                pendingIdentity = candidates.Count > 1;
                 error = matchError;
                 return false;
             }
@@ -114,8 +129,8 @@ namespace UNCAD.Features.Shared
                 error = "图框缺少机台ID或回路名。";
                 return false;
             }
-            int sameName = workbook.FindRows(machineId).Count(row =>
-                IdentityTextNormalizer.Equals(row.CircuitName, machine.CircuitName));
+            int sameName = rows.Count(row => IdentityTextNormalizer.Equals(row.MachineId, machine.MachineId)
+                && IdentityTextNormalizer.Equals(row.CircuitName, machine.CircuitName));
             displayUpstream = CircuitIdentityKey.UpstreamDisplay(machine.Fr);
             if (sameName > 1) upstreamId = displayUpstream;
             return true;

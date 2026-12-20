@@ -2,11 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
 using UNCAD.Core.Dwg;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Geometry;
 using UNCAD.UI;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace UNCAD.Tests
 {
@@ -18,6 +25,10 @@ namespace UNCAD.Tests
     [Collection("WpfUiSerial")]
     public sealed class XLayoutSelectionWindowTests
     {
+        private readonly ITestOutputHelper _output;
+
+        public XLayoutSelectionWindowTests(ITestOutputHelper output) => _output = output;
+
         [Fact]
         public void Window_OpensWithNothingChecked_AndSearchDoesNotAutoCheck()
         {
@@ -298,7 +309,7 @@ namespace UNCAD.Tests
                 // 没传区域映射：下拉隐藏（不可用），全部机台可见。
                 Assert.Equal(System.Windows.Visibility.Collapsed,
                     window.RegionBox.Visibility);
-                Assert.Equal(0, window.RegionBox.Items.Count);
+                Assert.Empty(window.RegionBox.Items);
                 Assert.Equal(3, window.Roots.Count);
                 Assert.DoesNotContain("·", window.Roots[0].Header, StringComparison.Ordinal);
                 window.Close();
@@ -627,6 +638,201 @@ namespace UNCAD.Tests
             });
         }
 
+        [Fact]
+        public void ImmediateBulkActionsFlushPendingSearchAndPreserveHiddenChecks()
+        {
+            RunSta(() =>
+            {
+                var window = new XLayoutSelectionWindow(Items());
+                window.Show();
+                try
+                {
+                    window.FilterBox.Text = "MQBAN03";
+                    Click(window.CheckAllButton);
+                    Assert.Equal(2, window.VisibleCircuitCount);
+                    Assert.Equal("全选当前 2 条", window.CheckAllButton.Content);
+                    Assert.Equal(new[] { "h2", "h3" },
+                        window.ComputeSelectedItems().Select(item => item.Handle));
+                    window.FilterBox.Text = "MQIMA02";
+                    Click(window.InvertButton);
+                    Assert.Equal(3, window.ComputeSelectedItems().Count);
+                    window.FilterBox.Text = "电脑插座1";
+                    Click(window.UncheckAllButton);
+                    Assert.Equal(new[] { "h3", "h4" },
+                        window.ComputeSelectedItems().Select(item => item.Handle));
+                    window.FilterBox.Text = "不存在";
+                    Click(window.CheckAllButton);
+                    Assert.Equal(0, window.VisibleCircuitCount);
+                    Assert.Equal(2, window.ComputeSelectedItems().Count);
+                }
+                finally { CloseAfterRendering(window); }
+            });
+        }
+
+        [Fact]
+        public void StateFilterRefreshesOnceForBatchAndAfterMachineAndLeafChecks()
+        {
+            RunSta(() =>
+            {
+                var window = new XLayoutSelectionWindow(Items());
+                try
+                {
+                    window.ApplyCheckStateFilter(2);
+                    Click(window.CheckAllButton);
+                    Assert.Equal(5, window.ComputeSelectedItems().Count);
+                    Assert.Equal(0, window.VisibleCircuitCount);
+                    window.ApplyCheckStateFilter(1);
+                    window.Roots[0].Children[0].IsChecked = false;
+                    Assert.Equal(4, window.VisibleCircuitCount);
+                    window.Roots[0].IsChecked = false;
+                    Assert.Equal(3, window.VisibleCircuitCount);
+                    Click(window.InvertButton);
+                    Assert.Equal(0, window.VisibleCircuitCount);
+                    Assert.Empty(window.ComputeSelectedItems());
+                }
+                finally { CloseAfterRendering(window); }
+            });
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1.25)]
+        [InlineData(1.5)]
+        public void WorkAreaKeepsTreeAndActionsUsable(double scale)
+        {
+            RunSta(() =>
+            {
+                var window = new XLayoutSelectionWindow(Items());
+                UiShell.AdaptWindowToWorkArea(window, new Rect(0, 0, 1366 / scale, 728 / scale));
+                window.Show();
+                try
+                {
+                    window.SetVisibleChecked(true);
+                    window.ApplyFilter("主机");
+                    window.UpdateLayout();
+                    Assert.True(window.Tree.ActualHeight >= 130,
+                        "可用树高度仅 " + window.Tree.ActualHeight + " DIP");
+                    Assert.True(window.ConfirmButton.TranslatePoint(
+                        new Point(0, window.ConfirmButton.ActualHeight), window).Y <= window.ActualHeight);
+                    Assert.Equal(5, window.ComputeSelectedItems().Count);
+                    Assert.Contains("4 个已勾选回路不在当前筛选中", window.SelectionCountText.Text);
+                    window.WarningBar.Message = string.Concat(Enumerable.Repeat("清单中还有待核对的机台和回路。", 30));
+                    window.WarningBar.IsOpen = true;
+                    window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    window.UpdateLayout();
+                    Assert.True(window.Tree.ActualHeight >= 110,
+                        "长提醒后可用树高度仅 " + window.Tree.ActualHeight + " DIP");
+                    Assert.True(window.WarningHost.ActualHeight <= window.WarningHost.MaxHeight);
+                }
+                finally { CloseAfterRendering(window); }
+            });
+        }
+
+        [Theory]
+        [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Dark)]
+        [InlineData(Wpf.Ui.Appearance.ApplicationTheme.Light)]
+        public void TreeTemplatesExposeNamesAndUseThemeForBothLevels(
+            Wpf.Ui.Appearance.ApplicationTheme theme)
+        {
+            RunSta(() =>
+            {
+                var window = new XLayoutSelectionWindow(new[]
+                {
+                    new XLayoutFrameItem("M001", "主电源",
+                        new FrameRectangle("4B1", 0, 0, 800, 400), "4B1", "DP-03")
+                });
+                UiShell.ApplyFluentTheme(window, theme);
+                window.Show();
+                try
+                {
+                    Pump(2);
+                    Assert.Contains("回路", AutomationProperties.GetName(window.FilterBox));
+                    Assert.Contains("回路",
+                        UIElementAutomationPeer.CreatePeerForElement(window.FilterBox).GetName());
+                    var machine = Assert.IsType<TreeViewItem>(
+                        window.Tree.ItemContainerGenerator.ContainerFromIndex(0));
+                    var leaf = Assert.IsType<TreeViewItem>(
+                        machine.ItemContainerGenerator.ContainerFromIndex(0));
+                    var primary = (SolidColorBrush)window.Resources["UncadTextPrimaryBrush"];
+                    var selected = (SolidColorBrush)window.Resources["UncadRowSelectedBgBrush"];
+                    foreach (var row in new[] { machine, leaf })
+                    {
+                        row.IsSelected = true;
+                        window.UpdateLayout();
+                        string name = AutomationProperties.GetName(row);
+                        Assert.Contains("M001", name);
+                        Assert.Equal(name, UIElementAutomationPeer.CreatePeerForElement(row).GetName());
+                        if (row == leaf)
+                            foreach (string part in new[] { "主电源", "DP-03", "4B1" })
+                                Assert.Contains(part, name);
+                        var header = (ContentPresenter)row.Template.FindName("PART_Header", row);
+                        var panel = (StackPanel)VisualTreeHelper.GetChild(header, 0);
+                        var check = (CheckBox)panel.Children[0];
+                        Assert.Equal(name, AutomationProperties.GetName(check));
+                        var peer = UIElementAutomationPeer.CreatePeerForElement(check);
+                        Assert.Equal(name, peer.GetName());
+                        Assert.NotNull(peer.GetPattern(PatternInterface.Toggle));
+                        var title = (TextBlock)panel.Children[1];
+                        Assert.Equal(primary.Color, ((SolidColorBrush)title.Foreground).Color);
+                        var surface = (Border)row.Template.FindName("Row", row);
+                        Assert.Equal(selected.Color, ((SolidColorBrush)surface.Background).Color);
+                    }
+                }
+                finally { CloseAfterRendering(window); }
+            });
+        }
+
+        [Theory]
+        [InlineData(1000)]
+        [InlineData(5000)]
+        public void SmartQueries_KeepSelectionsAndReportWarmSynchronousMedians(int frames)
+        {
+            RunSta(() =>
+            {
+                var items = Enumerable.Range(1, frames).Select(i =>
+                    new XLayoutFrameItem("M" + ((i - 1) % 50 + 1).ToString("D3"),
+                        "C" + i.ToString("D4"), new FrameRectangle(i.ToString("X"),
+                            i * 2500, 0, i * 2500 + 2200, 1200), i.ToString("X"),
+                        "UP" + i.ToString("D4"))).ToList();
+                var window = new XLayoutSelectionWindow(items)
+                {
+                    ShowActivated = false, ShowInTaskbar = false,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -4000, Top = -3000
+                };
+                window.Show();
+                try
+                {
+                    window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    window.Roots[0].Children[0].IsChecked = true;
+                    var queries = new[] { "M001", "C0001", "C00*", "UP0001", "M0* !M001", "" };
+                    var expected = new[] { frames / 50, 1, 99, 1, frames - frames / 50, frames };
+                    var times = queries.Select(_ => new List<double>()).ToArray();
+                    for (int iteration = -1; iteration < 5; iteration++)
+                        for (int i = 0; i < queries.Length; i++)
+                        {
+                            var timer = System.Diagnostics.Stopwatch.StartNew();
+                            window.ApplyFilter(queries[i]);
+                            timer.Stop();
+                            if (iteration >= 0) times[i].Add(timer.Elapsed.TotalMilliseconds);
+                            Assert.Equal(expected[i], window.VisibleCircuitCount);
+                            Assert.Same(items[0], Assert.Single(window.ComputeSelectedItems()));
+                            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                        }
+                    for (int i = 0; i < queries.Length; i++)
+                        _output.WriteLine("XLAYOUT {0} frames, '{1}', {2} hits, median {3:F2} ms",
+                            frames, queries[i], expected[i], times[i].OrderBy(v => v).ElementAt(2));
+                }
+                finally { CloseAfterRendering(window); }
+            });
+        }
+
+        private static void CloseAfterRendering(Window window)
+        {
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            window.Close();
+        }
+
         private static IReadOnlyList<XLayoutFrameItem> RegionItems() => new[]
         {
             Item("M651", "RCM", 0),
@@ -666,7 +872,7 @@ namespace UNCAD.Tests
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
-            thread.Join(60000);
+            Assert.True(thread.Join(60000), "XLAYOUT 窗体测试超过 60 秒");
             if (failure != null) throw failure;
         }
 

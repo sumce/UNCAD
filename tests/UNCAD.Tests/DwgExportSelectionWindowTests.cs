@@ -52,7 +52,14 @@ namespace UNCAD.Tests
                 Pump(2);
 
                 DwgExportMachineChoice incomplete = window.Choices.First(c => !c.Complete);
+                DwgExportMachineChoice complete = window.Choices.First(c => c.Complete);
+                Assert.False(complete.CanToggle);
+                Assert.True(incomplete.CanToggle);
+                complete.Export = false;
+                Assert.True(complete.Export);
+                Assert.Equal("导出 1 份 DWG", window.ExportButton.Content);
                 incomplete.Export = true;
+                Assert.Equal("导出 2 份 DWG", window.ExportButton.Content);
                 Click(window.ExportButton);
                 Pump(2);
 
@@ -68,12 +75,13 @@ namespace UNCAD.Tests
         {
             RunSta(() =>
             {
-                var window = new DwgExportSelectionWindow(Choices());
+                var window = new DwgExportSelectionWindow(Choices().Where(c => !c.Complete).ToList());
                 window.Show();
                 Pump(2);
 
                 foreach (DwgExportMachineChoice choice in window.Choices)
                     choice.Export = false;
+                Assert.False(window.ExportButton.IsEnabled);
                 Click(window.ExportButton);
                 Pump(2);
                 Assert.False(window.Confirmed, "空选择不得确认");
@@ -84,7 +92,39 @@ namespace UNCAD.Tests
                 Click(window.CancelButton);
                 Pump(2);
                 Assert.False(window.Confirmed, "取消 = 本次不出任何文件");
+                Assert.Empty(window.SelectedMachineIds);
                 window.Close();
+            });
+        }
+
+        [Fact]
+        public void CancelEvenWithCompleteAndForcedMachinesReturnsNothing()
+        {
+            RunSta(() =>
+            {
+                var window = new DwgExportSelectionWindow(Choices());
+                window.Show();
+                Pump(1);
+                window.Choices.Last().Export = true;
+                Click(window.CancelButton);
+                Assert.False(window.Confirmed);
+                Assert.Empty(window.SelectedMachineIds);
+            });
+        }
+
+        [Fact]
+        public void AllIncompleteCanStillBeForced()
+        {
+            RunSta(() =>
+            {
+                var window = new DwgExportSelectionWindow(Choices().Where(c => !c.Complete).ToList());
+                window.Show();
+                Pump(1);
+                window.Choices.Single().Export = true;
+                Assert.True(window.ExportButton.IsEnabled);
+                Click(window.ExportButton);
+                Assert.True(window.Confirmed);
+                Assert.Equal("MDAPT02", Assert.Single(window.SelectedMachineIds));
             });
         }
 
@@ -100,6 +140,7 @@ namespace UNCAD.Tests
             };
             Assert.Contains("A、B、C、D、E、F", choice.MissingText);
             Assert.Contains("等 8 个", choice.MissingText);
+            Assert.Equal("A、B、C、D、E、F、G、H", choice.MissingDetails);
             var shortList = new DwgExportMachineChoice
             {
                 MachineId = "M2",
@@ -184,7 +225,7 @@ namespace UNCAD.Tests
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
-            thread.Join(60000);
+            Assert.True(thread.Join(60000), "导出机台选择窗测试超时。");
             if (failure != null) throw failure;
         }
 
@@ -201,7 +242,7 @@ namespace UNCAD.Tests
             {
                 var frame = new System.Windows.Threading.DispatcherFrame();
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
-                    System.Windows.Threading.DispatcherPriority.Loaded,
+                    System.Windows.Threading.DispatcherPriority.ApplicationIdle,
                     new Action(() => frame.Continue = false));
                 System.Windows.Threading.Dispatcher.PushFrame(frame);
                 Thread.Sleep(30);

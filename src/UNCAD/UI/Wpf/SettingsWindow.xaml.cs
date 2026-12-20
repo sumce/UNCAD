@@ -83,8 +83,11 @@ namespace UNCAD.UI
         private readonly object[] _pages;
         private readonly int _initialPage;
         private int _currentPage = -1;
-        private bool _machineRefreshInProgress;
+        private readonly MachineDataRefreshCoordinator _refreshCoordinator;
+        private readonly Action<string> _saveSource;
+        private Task<MachineRefreshOutcome> _observedRefresh;
         private bool _loading;
+        private Dictionary<string, string> _savedValues;
         private SettingsSearchIndex _searchIndex;
         private IReadOnlyList<OperationLogEntry> _operationEntries =
             Array.Empty<OperationLogEntry>();
@@ -93,8 +96,13 @@ namespace UNCAD.UI
 
         public SettingsWindow() : this(0) { }
 
-        public SettingsWindow(int pageIndex)
+        public SettingsWindow(int pageIndex) : this(pageIndex, MachineDataRefreshCoordinator.Default,
+            source => Settings.Set(ConfigKeys.FillExcelPath, source)) { }
+
+        internal SettingsWindow(int pageIndex, MachineDataRefreshCoordinator coordinator, Action<string> saveSource)
         {
+            _refreshCoordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+            _saveSource = saveSource ?? throw new ArgumentNullException(nameof(saveSource));
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
             BrandMarkBrush.ImageSource = UiShell.LoadBrandMark();
@@ -129,7 +137,12 @@ namespace UNCAD.UI
                 + DefaultOutputRoot();
             LoadValues();
             // NavigationView 的内容区在模板应用后才存在，首次导航必须等 Loaded。
-            Loaded += (sender, args) => ShowPage(_initialPage);
+            Loaded += (sender, args) =>
+            {
+                ShowPage(_initialPage);
+                UpdateMachineSnapshotStatus();
+            };
+            Closed += (sender, args) => _observedRefresh = null;
         }
 
         /// <summary>当前选中导航项的下标（与 PageTitles 对应；未选中为 -1）。</summary>
@@ -151,6 +164,8 @@ namespace UNCAD.UI
         {
             if (!IsLoaded) return;
             int clamped = Math.Max(0, Math.Min(index, _pages.Length - 1));
+            if (ReferenceEquals(_pages[clamped], LogsPage) && _currentPage != clamped)
+                RefreshOperationLog();
             _currentPage = clamped;
             for (int i = 0; i < _menuItems.Count; i++)
                 _menuItems[i].IsActive = i == clamped;
@@ -192,23 +207,33 @@ namespace UNCAD.UI
             {
                 if (!(pageObj is UIElement page)) continue;
                 page.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,
-                    new System.Windows.Controls.TextChangedEventHandler((s, e) => MarkDirty()));
+                    new System.Windows.Controls.TextChangedEventHandler((s, e) =>
+                    {
+                        if (ReferenceEquals(e.OriginalSource, LogsPage.OperationSearchBox)
+                            || ReferenceEquals(e.OriginalSource, LogsPage.OperationDetailText)) return;
+                        UpdateDirtyBadge();
+                    }));
                 page.AddHandler(System.Windows.Controls.Primitives.ToggleButton.CheckedEvent,
-                    new RoutedEventHandler((s, e) => MarkDirty()));
+                    new RoutedEventHandler((s, e) => UpdateDirtyBadge()));
                 page.AddHandler(System.Windows.Controls.Primitives.ToggleButton.UncheckedEvent,
-                    new RoutedEventHandler((s, e) => MarkDirty()));
+                    new RoutedEventHandler((s, e) => UpdateDirtyBadge()));
                 page.AddHandler(System.Windows.Controls.Primitives.Selector.SelectionChangedEvent,
                     new System.Windows.Controls.SelectionChangedEventHandler((s, e) =>
                     {
-                        if (e.OriginalSource is System.Windows.Controls.ComboBox) MarkDirty();
+                        if (e.OriginalSource is ComboBox
+                            && !ReferenceEquals(e.OriginalSource, LogsPage.OperationResultFilter))
+                            UpdateDirtyBadge();
                     }));
             }
         }
 
-        private void MarkDirty()
+        private void UpdateDirtyBadge()
         {
-            if (_loading) return;
-            if (DirtyBadge != null) DirtyBadge.Visibility = Visibility.Visible;
+            if (_loading || _savedValues == null) return;
+            bool dirty = CollectSettings().Any(pair =>
+                !_savedValues.TryGetValue(pair.Key, out var original)
+                || !string.Equals(pair.Value, original, StringComparison.Ordinal));
+            DirtyBadge.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void OnSearchTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
@@ -292,8 +317,9 @@ namespace UNCAD.UI
             MachinePage.FillExcelPath.TextChanged +=
                 (sender, args) =>
                 {
+                    if (_loading) return;
+                    MachinePage.MachineInfoBar.IsOpen = false;
                     UpdateMachineSnapshotStatus();
-                    RefreshOverviewStatus();
                 };
             OutputPage.BrowseButton.Click += OnBrowseOutput;
             OutputPage.OpenButton.Click += (sender, args) => OpenFolder(CurrentOutputRoot());
@@ -324,7 +350,6 @@ namespace UNCAD.UI
         /// <summary>校验 → 全部通过才置 Confirmed 并关窗；失败保留输入并定位字段。</summary>
         internal void TryConfirm()
         {
-            if (_machineRefreshInProgress) return;
             if (!ConduitDiameter.TryNormalize(DrawPage.ConduitDiameter.Text, out string diameter))
             {
                 ShowValidationError(1, "默认管径无效，请输入1到1000毫米之间的数值。");
@@ -575,7 +600,8 @@ namespace UNCAD.UI
             finally
             {
                 _loading = false;
-                if (DirtyBadge != null) DirtyBadge.Visibility = Visibility.Collapsed;
+                _savedValues = CollectSettings();
+                DirtyBadge.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -585,25 +611,7 @@ namespace UNCAD.UI
         {
             try
             {
-                string source = MachinePage.FillExcelPath.Text.Trim();
-                if (source.Length == 0)
-                {
-                    OverviewPage.DataSourceText.Text = "尚未配置";
-                    OverviewPage.DataSourceDetailText.Text = "选机台 Excel 或网络地址后刷新";
-                }
-                else if (MachineWorkbookSource.TryGetSnapshot(source,
-                    out MachineWorkbookSnapshotInfo snapshot))
-                {
-                    OverviewPage.DataSourceText.Text = "已就绪 · " + snapshot.RowCount + " 回路";
-                    OverviewPage.DataSourceDetailText.Text = RefreshedTime(snapshot.RefreshedUtc)
-                        + " · " + SourceLabel(source);
-                }
-                else
-                {
-                    OverviewPage.DataSourceText.Text = "未刷新";
-                    OverviewPage.DataSourceDetailText.Text = SourceLabel(source)
-                        + " · 到机台数据页点“刷新”";
-                }
+                UpdateMachineSnapshotStatus();
 
                 string outputRoot = CurrentOutputRoot();
                 OverviewPage.OutputText.Text = string.IsNullOrWhiteSpace(outputRoot)
@@ -617,10 +625,6 @@ namespace UNCAD.UI
                 Log.Warn("概览状态刷新失败: " + ex.Message);
             }
         }
-
-        private static string SourceLabel(string source)
-            => MachineWorkbookSource.IsRemote(source)
-                ? "网络地址" : "本地/共享文件";
 
         private static string RefreshedTime(string refreshedUtc)
         {
@@ -682,139 +686,152 @@ namespace UNCAD.UI
 
         public void Save()
         {
+            var values = CollectSettings();
+            Settings.SetMany(values);
+            _savedValues = values;
+            UpdateDirtyBadge();
+        }
+
+        // 标记与保存共用同一份归一化结果。搜索、表格选择和运行状态永远不写入设置。
+        private Dictionary<string, string> CollectSettings()
+        {
+            var values = new Dictionary<string, string>(StringComparer.Ordinal);
+            void Set(string key, string value) => values[key] = value;
+            void SetBool(string key, bool value) => Set(key, value ? "1" : "0");
             // 线段
-            Settings.Set(ConfigKeys.UnlText, DrawPage.UnlText.Text.Trim());
-            Settings.Set(ConfigKeys.UnlHeight, NumberText(DrawPage.UnlHeight));
-            Settings.Set(ConfigKeys.UnlPos,
+            Set(ConfigKeys.UnlText, DrawPage.UnlText.Text.Trim());
+            Set(ConfigKeys.UnlHeight, NumberText(DrawPage.UnlHeight));
+            Set(ConfigKeys.UnlPos,
                 Convert.ToString(DrawPage.UnlPos.SelectedValue ?? "1"));
-            Settings.Set(ConfigKeys.UnlOffset, NumberText(DrawPage.UnlOffset));
-            Settings.SetBool(ConfigKeys.FillCorrectCableLabelPlacement,
+            Set(ConfigKeys.UnlOffset, NumberText(DrawPage.UnlOffset));
+            SetBool(ConfigKeys.FillCorrectCableLabelPlacement,
                 IsOn(DrawPage.CorrectCableLabelPlacement));
 
             // 桥架（偏移允许 0=自动/贴线）；规格由 U1Q1/U1Q2/U1Q4 固定传入，不写配置。
-            Settings.Set(ConfigKeys.UnqHeight, NumberText(DrawPage.UnqHeight));
-            Settings.Set(ConfigKeys.UnqLineOff, NumberText(DrawPage.UnqLineOff));
-            Settings.Set(ConfigKeys.UnqTextOff, NumberText(DrawPage.UnqTextOff));
-            Settings.Set(ConfigKeys.UnqSide,
+            Set(ConfigKeys.UnqHeight, NumberText(DrawPage.UnqHeight));
+            Set(ConfigKeys.UnqLineOff, NumberText(DrawPage.UnqLineOff));
+            Set(ConfigKeys.UnqTextOff, NumberText(DrawPage.UnqTextOff));
+            Set(ConfigKeys.UnqSide,
                 Convert.ToString(DrawPage.UnqSide.SelectedValue ?? "1") == "0" ? "0" : "1");
 
             // 线管：管径 + 独立标注几何（D-050 + 2026-11-15 默认改桥架同车道；字高仍共用 UNQ_HEIGHT）。
-            Settings.Set(ConfigKeys.ConduitDiameter,
+            Set(ConfigKeys.ConduitDiameter,
                 ConduitDiameter.NormalizeOrDefault(DrawPage.ConduitDiameter.Text, "20"));
-            Settings.Set(ConfigKeys.ConduitLineOff, NumberText(DrawPage.ConduitLineOff));
-            Settings.Set(ConfigKeys.ConduitTextOff, NumberText(DrawPage.ConduitTextOff));
-            Settings.Set(ConfigKeys.ConduitSide,
+            Set(ConfigKeys.ConduitLineOff, NumberText(DrawPage.ConduitLineOff));
+            Set(ConfigKeys.ConduitTextOff, NumberText(DrawPage.ConduitTextOff));
+            Set(ConfigKeys.ConduitSide,
                 Convert.ToString(DrawPage.ConduitSide.SelectedValue ?? "1") == "1"
                     ? "1" : "0");
 
             // 拱桥
-            Settings.Set(ConfigKeys.UnrDiameter, NumberText(DrawPage.UnrDiameter));
+            Set(ConfigKeys.UnrDiameter, NumberText(DrawPage.UnrDiameter));
 
             // 软管（U1B）
-            Settings.Set(ConfigKeys.HoseDiameter, NumberText(DrawPage.HoseDiameter));
-            Settings.Set(ConfigKeys.XAutoFillRatio,
+            Set(ConfigKeys.HoseDiameter, NumberText(DrawPage.HoseDiameter));
+            Set(ConfigKeys.XAutoFillRatio,
                 NumberText(DrawPage.XAutoFillRatio));
-            Settings.Set(ConfigKeys.PreviewReferenceLevels,
+            Set(ConfigKeys.PreviewReferenceLevels,
                 DrawPage.PreviewReferenceLevels.Text.Trim());
 
             // 统计
-            Settings.Set(ConfigKeys.UnaddHeight, NumberText(StatPage.UnaddHeight));
-            Settings.Set(ConfigKeys.UnaddMmPerGrid, NumberText(StatPage.UnaddMmPerGrid));
-            Settings.SetBool(ConfigKeys.UnaddTextEnabled, IsOn(StatPage.StatTextEnabled));
-            Settings.SetBool(ConfigKeys.UnaddMTextEnabled, IsOn(StatPage.StatMTextEnabled));
-            Settings.SetBool(ConfigKeys.UnaddDimensionEnabled,
+            Set(ConfigKeys.UnaddHeight, NumberText(StatPage.UnaddHeight));
+            Set(ConfigKeys.UnaddMmPerGrid, NumberText(StatPage.UnaddMmPerGrid));
+            SetBool(ConfigKeys.UnaddTextEnabled, IsOn(StatPage.StatTextEnabled));
+            SetBool(ConfigKeys.UnaddMTextEnabled, IsOn(StatPage.StatMTextEnabled));
+            SetBool(ConfigKeys.UnaddDimensionEnabled,
                 IsOn(StatPage.StatDimensionEnabled));
-            Settings.SetBool(ConfigKeys.UnaddCableEnabled, IsOn(StatPage.StatCableEnabled));
-            Settings.SetBool(ConfigKeys.UnaddBridgeEnabled, IsOn(StatPage.StatBridgeEnabled));
-            Settings.SetBool(ConfigKeys.UnaddConduitEnabled, IsOn(StatPage.StatConduitEnabled));
-            Settings.SetBool(ConfigKeys.StartupSplashEnabled, IsOn(StartupPage.SplashEnabled));
-            Settings.Set(ConfigKeys.UiTheme, SelectedTheme());
+            SetBool(ConfigKeys.UnaddCableEnabled, IsOn(StatPage.StatCableEnabled));
+            SetBool(ConfigKeys.UnaddBridgeEnabled, IsOn(StatPage.StatBridgeEnabled));
+            SetBool(ConfigKeys.UnaddConduitEnabled, IsOn(StatPage.StatConduitEnabled));
+            SetBool(ConfigKeys.StartupSplashEnabled, IsOn(StartupPage.SplashEnabled));
+            Set(ConfigKeys.UiTheme, SelectedTheme());
 
             // 文字样式
-            Settings.Set(ConfigKeys.StyleName, StylePage.StyleName.Text.Trim());
-            Settings.Set(ConfigKeys.StyleFont, StylePage.StyleFont.Text.Trim());
-            Settings.Set(ConfigKeys.StyleBigFont, StylePage.StyleBigFont.Text.Trim());
-            Settings.Set(ConfigKeys.StyleWidth, NumberText(StylePage.StyleWidth));
+            Set(ConfigKeys.StyleName, StylePage.StyleName.Text.Trim());
+            Set(ConfigKeys.StyleFont, StylePage.StyleFont.Text.Trim());
+            Set(ConfigKeys.StyleBigFont, StylePage.StyleBigFont.Text.Trim());
+            Set(ConfigKeys.StyleWidth, NumberText(StylePage.StyleWidth));
 
             // Excel 填充
-            Settings.Set(ConfigKeys.FillExcelPath, MachinePage.FillExcelPath.Text.Trim());
-            Settings.Set(ConfigKeys.FillTableRow, IntegerText(BomPage.FillTableRow));
-            Settings.Set(ConfigKeys.FillClearRows, IntegerText(BomPage.FillClearRows));
-            Settings.Set(ConfigKeys.FillTextHeight, NumberText(BomPage.FillTextHeight));
-            Settings.Set(ConfigKeys.FillFlexibleConduitMeters,
+            Set(ConfigKeys.FillExcelPath, MachinePage.FillExcelPath.Text.Trim());
+            Set(ConfigKeys.FillTableRow, IntegerText(BomPage.FillTableRow));
+            Set(ConfigKeys.FillClearRows, IntegerText(BomPage.FillClearRows));
+            Set(ConfigKeys.FillTextHeight, NumberText(BomPage.FillTextHeight));
+            Set(ConfigKeys.FillFlexibleConduitMeters,
                 NumberText(BomPage.FillFlexibleMeters));
-            Settings.Set(ConfigKeys.FillCableOwnerReserve,
+            Set(ConfigKeys.FillCableOwnerReserve,
                 NumberText(BomPage.FillCableOwnerReserve));
-            Settings.Set(ConfigKeys.FillDownstreamSocketAmps,
+            Set(ConfigKeys.FillDownstreamSocketAmps,
                 IntegerText(DownstreamPage.FillDownstreamAmps));
-            Settings.Set(ConfigKeys.FillDownstreamPanelAmps,
+            Set(ConfigKeys.FillDownstreamPanelAmps,
                 IntegerText(DownstreamPage.FillDownstreamPanelAmps));
-            Settings.SetBool(ConfigKeys.FillDownstreamSocketEnabled,
+            SetBool(ConfigKeys.FillDownstreamSocketEnabled,
                 IsOn(DownstreamPage.DownstreamSocketEnabled));
-            Settings.SetBool(ConfigKeys.FillDownstreamPanelEnabled,
+            SetBool(ConfigKeys.FillDownstreamPanelEnabled,
                 IsOn(DownstreamPage.DownstreamPanelEnabled));
-            Settings.Set(ConfigKeys.SubmitFolder, OutputPage.SubmitFolder.Text.Trim());
+            Set(ConfigKeys.SubmitFolder, OutputPage.SubmitFolder.Text.Trim());
             // D-057：图框与排版（制图信息表模板 / 清单标题 / XLAYOUT 参数）
-            Settings.Set(ConfigKeys.FillInfoProfession, FramePage.InfoProfession.Text.Trim());
-            Settings.Set(ConfigKeys.FillInfoFloor, FramePage.InfoFloor.Text.Trim());
-            Settings.Set(ConfigKeys.FillInfoDrafter, FramePage.InfoDrafter.Text.Trim());
-            Settings.Set(ConfigKeys.FillInfoReviewer, FramePage.InfoReviewer.Text.Trim());
-            Settings.Set(ConfigKeys.FillInfoDate, FramePage.InfoDate.Text.Trim());
-            Settings.Set(ConfigKeys.FillInfoVersion, FramePage.InfoVersion.Text.Trim());
-            Settings.Set(ConfigKeys.BoqTitleLine1, FramePage.BoqTitle1.Text.Trim());
-            Settings.Set(ConfigKeys.BoqTitleLine2, FramePage.BoqTitle2.Text.Trim());
-            Settings.Set(ConfigKeys.BoqTitleLine3, FramePage.BoqTitle3.Text.Trim());
-            Settings.Set(ConfigKeys.XLayoutSpacing, NumberText(FramePage.XLayoutSpacing));
-            Settings.Set(ConfigKeys.XLayoutLabelTextHeight,
+            Set(ConfigKeys.FillInfoProfession, FramePage.InfoProfession.Text.Trim());
+            Set(ConfigKeys.FillInfoFloor, FramePage.InfoFloor.Text.Trim());
+            Set(ConfigKeys.FillInfoDrafter, FramePage.InfoDrafter.Text.Trim());
+            Set(ConfigKeys.FillInfoReviewer, FramePage.InfoReviewer.Text.Trim());
+            Set(ConfigKeys.FillInfoDate, FramePage.InfoDate.Text.Trim());
+            Set(ConfigKeys.FillInfoVersion, FramePage.InfoVersion.Text.Trim());
+            Set(ConfigKeys.BoqTitleLine1, FramePage.BoqTitle1.Text.Trim());
+            Set(ConfigKeys.BoqTitleLine2, FramePage.BoqTitle2.Text.Trim());
+            Set(ConfigKeys.BoqTitleLine3, FramePage.BoqTitle3.Text.Trim());
+            Set(ConfigKeys.XLayoutSpacing, NumberText(FramePage.XLayoutSpacing));
+            Set(ConfigKeys.XLayoutLabelTextHeight,
                 NumberText(FramePage.XLayoutLabelTextHeight));
-            Settings.Set(ConfigKeys.XLayoutLabelDistance,
+            Set(ConfigKeys.XLayoutLabelDistance,
                 NumberText(FramePage.XLayoutLabelDistance));
-            Settings.Set(ConfigKeys.XLayoutLabelGap, NumberText(FramePage.XLayoutLabelGap));
-            Settings.SetBool(ConfigKeys.XLayoutWarningMarker,
+            Set(ConfigKeys.XLayoutLabelGap, NumberText(FramePage.XLayoutLabelGap));
+            SetBool(ConfigKeys.XLayoutWarningMarker,
                 IsOn(FramePage.XLayoutWarningMarker));
-            Settings.Set(ConfigKeys.RouteGapTolerance, NumberText(FramePage.RouteGapTolerance));
-            Settings.Set(ConfigKeys.FillDeviceColorIndex,
+            Set(ConfigKeys.RouteGapTolerance, NumberText(FramePage.RouteGapTolerance));
+            Set(ConfigKeys.FillDeviceColorIndex,
                 SelectedColorIndex(ColorPage.DeviceColorBox,
                     FillColorSettings.DefaultDeviceColorIndex)
                 .ToString(CultureInfo.InvariantCulture));
-            Settings.Set(ConfigKeys.FillUpstreamColorIndex,
+            Set(ConfigKeys.FillUpstreamColorIndex,
                 SelectedColorIndex(ColorPage.UpstreamColorBox,
                     FillColorSettings.DefaultUpstreamColorIndex)
                 .ToString(CultureInfo.InvariantCulture));
-            Settings.SetBool(ConfigKeys.FillAutofillCable, IsOn(BomPage.AutofillCable));
-            Settings.SetBool(ConfigKeys.FillAutofillBreaker, IsOn(BomPage.AutofillBreaker));
-            Settings.SetBool(ConfigKeys.FillAutofillPanel, IsOn(BomPage.AutofillPanel));
-            Settings.SetBool(ConfigKeys.FillAutofillFlexibleConduit,
+            SetBool(ConfigKeys.FillAutofillCable, IsOn(BomPage.AutofillCable));
+            SetBool(ConfigKeys.FillAutofillBreaker, IsOn(BomPage.AutofillBreaker));
+            SetBool(ConfigKeys.FillAutofillPanel, IsOn(BomPage.AutofillPanel));
+            SetBool(ConfigKeys.FillAutofillFlexibleConduit,
                 IsOn(BomPage.AutofillFlexibleConduit));
-            Settings.SetBool(ConfigKeys.FillAutofillRigidConduit,
+            SetBool(ConfigKeys.FillAutofillRigidConduit,
                 IsOn(BomPage.AutofillRigidConduit));
-            Settings.SetBool(ConfigKeys.FillAutofillBridge, IsOn(BomPage.AutofillBridge));
-            Settings.SetBool(ConfigKeys.FillAutofillOutletPanel,
+            SetBool(ConfigKeys.FillAutofillBridge, IsOn(BomPage.AutofillBridge));
+            SetBool(ConfigKeys.FillAutofillOutletPanel,
                 IsOn(BomPage.AutofillOutletPanel));
-            Settings.SetBool(ConfigKeys.FillAutofillBusPlugBox,
+            SetBool(ConfigKeys.FillAutofillBusPlugBox,
                 IsOn(BomPage.AutofillBusPlugBox));
 
             // 电缆盘内/箱内预留与整机回路校验
-            Settings.Set(ConfigKeys.CableReserveILine, NumberText(BomPage.CableReserveILine));
-            Settings.Set(ConfigKeys.CableReserveSocket,
+            Set(ConfigKeys.CableReserveILine, NumberText(BomPage.CableReserveILine));
+            Set(ConfigKeys.CableReserveSocket,
                 NumberText(BomPage.CableReserveSocket));
-            Settings.Set(ConfigKeys.CableReserveBusbar,
+            Set(ConfigKeys.CableReserveBusbar,
                 NumberText(BomPage.CableReserveBusbar));
-            Settings.Set(ConfigKeys.CableLengthDiffThresholdMeters,
+            Set(ConfigKeys.CableLengthDiffThresholdMeters,
                 NumberText(BomPage.CableLengthDiffThreshold));
-            Settings.SetBool(ConfigKeys.FillRequireAllCircuits,
+            SetBool(ConfigKeys.FillRequireAllCircuits,
                 IsOn(BomPage.RequireAllCircuits));
-            Settings.SetBool(ConfigKeys.FillDeviceReserveAutoDetect,
+            SetBool(ConfigKeys.FillDeviceReserveAutoDetect,
                 IsOn(BomPage.DeviceReserveAutoDetect));
-            Settings.SetBool(ConfigKeys.FillLayerGovernor,
+            SetBool(ConfigKeys.FillLayerGovernor,
                 IsOn(BomPage.FillLayerGovernor));
 
             // 输出结构与日志/操作记录
-            Settings.Set(ConfigKeys.LogLevel, SelectedLogLevel());
-            Settings.Set(ConfigKeys.LogRetentionDays,
+            Set(ConfigKeys.LogLevel, SelectedLogLevel());
+            Set(ConfigKeys.LogRetentionDays,
                 IntegerText(LogsPage.LogRetentionDays));
-            Settings.Set(ConfigKeys.HistoryRetentionMonths,
+            Set(ConfigKeys.HistoryRetentionMonths,
                 IntegerText(LogsPage.HistoryRetentionMonths));
+            return values;
         }
 
         private string SelectedLogLevel()
@@ -876,7 +893,7 @@ namespace UNCAD.UI
                 MachinePage.FillExcelPath.Text = dialog.FileName;
         }
 
-        private async void RefreshMachineWorkbook()
+        private void RefreshMachineWorkbook()
         {
             string source = MachinePage.FillExcelPath.Text.Trim();
             if (source.Length == 0)
@@ -884,66 +901,25 @@ namespace UNCAD.UI
                 ShowMachineInfo(InfoBarSeverity.Informational, "请先选择或输入机台数据源。");
                 return;
             }
-            bool remote = MachineWorkbookSource.IsRemote(source);
-            if (!remote && !File.Exists(source))
+            if (!MachineWorkbookSource.IsRemote(source) && !File.Exists(source))
             {
-                ShowMachineInfo(InfoBarSeverity.Warning, "机台数据文件不存在：" + source);
+                ShowMachineInfo(InfoBarSeverity.Warning, "机台数据文件不存在，未保存来源。");
                 return;
             }
-            // Refresh is an explicit user action, so remember the source before
-            // the asynchronous import even if the settings window is later closed.
-            Settings.Set(ConfigKeys.FillExcelPath, source);
-            // 每次点击都写日志：现场反馈“点了没反应”时先看这里有没有开始/结束记录。
-            Log.Info("U1SET 机台数据刷新开始（" + (remote ? "网络下载" : "本地文件") + "）: "
-                + source);
-            _machineRefreshInProgress = true;
-            var button = MachinePage.RefreshButton;
-            button.IsEnabled = false;
-            string oldText = Convert.ToString(button.Content);
-            button.Content = "刷新中...";
             try
             {
-                // D-041：网络地址只在这一步下载（GET、不上传）；下载或解析失败时
-                // 保留上一次成功快照，不阻塞用户继续使用。
-                MachineWorkbookSourceResult result = null;
-                await Task.Run(() => { result = MachineWorkbookSource.Refresh(source); });
-                string message = result.UsedCachedFallback
-                    ? "网络下载失败，继续使用上次 SQLite 快照。"
-                    : remote ? "网络机台 Excel 已下载并写入 SQLite 快照。"
-                        : "机台 Excel 已解析并写入 SQLite 快照。";
-                if (!result.UsedCachedFallback && result.Snapshot != null)
-                    message += " 有效回路: " + result.Snapshot.RowCount + " 行。";
-                string missingMachineIds = result.Snapshot?.MissingMachineIdWarning;
-                if (!string.IsNullOrWhiteSpace(missingMachineIds))
-                    message += " " + missingMachineIds;
-                string duplicateCircuitKeys = result.Snapshot?.DuplicateCircuitKeyWarning;
-                if (!string.IsNullOrWhiteSpace(duplicateCircuitKeys))
-                    message += " " + duplicateCircuitKeys;
-                if (!string.IsNullOrWhiteSpace(result.Warning))
-                    message += " " + result.Warning;
-                Log.Info("U1SET 机台数据刷新完成: " + message);
-                if (!IsLoaded) return;
+                // 只提交这一项。其他修改的未保存标记不能因刷新而丢失。
+                _saveSource(source);
+                _savedValues[ConfigKeys.FillExcelPath] = source;
+                UpdateDirtyBadge();
+                MachinePage.MachineInfoBar.IsOpen = false;
+                _refreshCoordinator.TryStartManualRefresh(source, out _);
                 UpdateMachineSnapshotStatus();
-                ShowMachineInfo(
-                    result.UsedCachedFallback || !string.IsNullOrWhiteSpace(result.Warning)
-                        || !string.IsNullOrWhiteSpace(missingMachineIds)
-                        || !string.IsNullOrWhiteSpace(duplicateCircuitKeys)
-                        ? InfoBarSeverity.Warning : InfoBarSeverity.Success, message);
             }
             catch (Exception ex)
             {
-                Log.Error("U1SET refresh machine workbook failed", ex);
-                if (!IsLoaded) return;
-                ShowMachineInfo(InfoBarSeverity.Warning, "刷新失败：" + ex.Message);
-            }
-            finally
-            {
-                if (IsLoaded)
-                {
-                    button.Content = oldText;
-                    button.IsEnabled = true;
-                }
-                _machineRefreshInProgress = false;
+                Log.Error("U1SET 保存来源或启动刷新失败", ex);
+                ShowMachineInfo(InfoBarSeverity.Warning, "无法保存来源或启动刷新：" + ex.Message);
             }
         }
 
@@ -954,33 +930,88 @@ namespace UNCAD.UI
             MachinePage.MachineInfoBar.IsOpen = true;
         }
 
+        // U1DATA 也可能在本窗口打开之前已入队。观察既有任务，不启动新的读表操作。
+        private async Task ObserveMachineRefresh(Task<MachineRefreshOutcome> task)
+        {
+            // CAD 宿主可能在 WPF 同步上下文建立前构造设置窗。
+            var dispatcher = Dispatcher;
+            await task.ConfigureAwait(false);
+            if (dispatcher.HasShutdownStarted) return;
+            _ = dispatcher.BeginInvoke(new Action(() =>
+            {
+                // 窗口关闭、切换来源或后续再次刷新时，旧结果不得覆盖当前来源。
+                if (!IsLoaded || !ReferenceEquals(task, _observedRefresh)) return;
+                UpdateMachineSnapshotStatus();
+                RefreshOperationLog();
+            }));
+        }
+
         private void UpdateMachineSnapshotStatus()
         {
             string source = MachinePage.FillExcelPath.Text.Trim();
+            var button = MachinePage.RefreshButton;
+            button.IsEnabled = true;
+            button.Content = "保存来源并刷新";
             if (source.Length == 0)
             {
+                _observedRefresh = null;
                 MachinePage.SourceTypeText.Text = "未选择数据源";
                 MachinePage.MachineSnapshotStatus.Text = "未选择数据源";
+                OverviewPage.DataSourceText.Text = "尚未配置";
+                OverviewPage.DataSourceDetailText.Text = "选机台 Excel 或网络地址后刷新";
                 return;
             }
-            bool remote = MachineWorkbookSource.IsRemote(source);
-            MachinePage.SourceTypeText.Text = remote
-                ? "网络地址 · 点“刷新”或执行 U1DATA 时下载（只下载，不上传）"
-                : "本地/共享文件夹文件";
-            if (!MachineWorkbookSource.TryGetSnapshot(source,
-                out MachineWorkbookSnapshotInfo snapshot))
+            MachinePage.SourceTypeText.Text = MachineWorkbookSource.IsRemote(source)
+                ? "网络地址 · 仅显式刷新时下载" : "本地或共享文件";
+            try
             {
-                MachinePage.MachineSnapshotStatus.Text = "尚未刷新"
-                    + (remote ? "（点“刷新”下载数据）" : "");
-                return;
+                Task<MachineRefreshOutcome> current = _refreshCoordinator.ReadStatus(source,
+                    out MachineWorkbookSnapshotInfo snapshot, out MachineRefreshOutcome outcome);
+                bool running = current != null;
+                string state = running ? "刷新中" : outcome?.State
+                    ?? (snapshot == null ? "未刷新 · 无可用数据"
+                        : snapshot.RowCount == 0 ? "无可用数据" : "已就绪");
+                string detail = MachineRefreshOutcome.SourceLabel(source);
+                if (snapshot != null)
+                {
+                    state += " · " + snapshot.RowCount + " 个有效回路";
+                    detail += " · " + (running ? "上次快照 " : "") + RefreshedTime(snapshot.RefreshedUtc);
+                }
+                else if (running) detail += " · 暂无可用快照";
+                MachinePage.MachineSnapshotStatus.Text = state + " · " + detail;
+                OverviewPage.DataSourceText.Text = state;
+                OverviewPage.DataSourceDetailText.Text = detail;
+                if (running)
+                {
+                    MachinePage.MachineInfoBar.IsOpen = false;
+                    button.Content = "刷新中…";
+                    button.IsEnabled = false;
+                    if (!ReferenceEquals(current, _observedRefresh))
+                    {
+                        _observedRefresh = current;
+                        _ = ObserveMachineRefresh(current);
+                    }
+                }
+                else
+                {
+                    _observedRefresh = null;
+                    if (outcome != null)
+                        ShowMachineInfo(outcome.HasWarning ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                            outcome.Summary);
+                    else if (snapshot?.RowCount == 0)
+                        ShowMachineInfo(InfoBarSeverity.Warning, MachineRefreshOutcome.EmptyHint);
+                    else MachinePage.MachineInfoBar.IsOpen = false;
+                }
             }
-            string refreshed = snapshot.RefreshedUtc;
-            if (DateTime.TryParse(snapshot.RefreshedUtc, CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind, out DateTime utc))
-                refreshed = utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm",
-                    CultureInfo.InvariantCulture);
-            MachinePage.MachineSnapshotStatus.Text = "已刷新 · " + snapshot.RowCount
-                + " 个有效回路 · " + refreshed;
+            catch (Exception ex)
+            {
+                // 输入路径时可能暂时不是可解析的本地路径。不得留下上一个来源的就绪状态。
+                _observedRefresh = null;
+                MachinePage.MachineSnapshotStatus.Text = "无法读取该来源的快照，请核对路径或网址。";
+                OverviewPage.DataSourceText.Text = "无可用数据";
+                OverviewPage.DataSourceDetailText.Text = "请核对路径或网址";
+                Log.Warn("机台快照状态读取失败：" + ex.Message);
+            }
         }
 
         // ---------- 输出目录 ----------
@@ -1296,7 +1327,18 @@ namespace UNCAD.UI
                         + OperationDiagnosticExport.DescribeStageResult(stage.Result) + "]");
                 }
             }
-            text.AppendLine("机台/回路数：" + entry.MachineCount.ToString(CultureInfo.InvariantCulture));
+            if (entry.HasSeparateCounts)
+            {
+                text.AppendLine("机台 " + entry.MachineCount + " 台 · 已确认回路 " + entry.CircuitCount
+                    + " 条 · 待确认图框 " + entry.PendingFrameCount + " 个 · 输出文件 " + entry.OutputPaths.Count + " 个");
+                if (entry.PendingFrameCount > 0)
+                    text.AppendLine("待确认图框句柄：" + string.Join("、", entry.PendingFrameHandles));
+            }
+            else
+            {
+                text.AppendLine("机台/回路数：" + entry.MachineCount.ToString(CultureInfo.InvariantCulture)
+                    + "（旧记录合计）");
+            }
             if (entry.OutputPaths.Count == 0)
             {
                 text.AppendLine("输出：无");

@@ -17,11 +17,11 @@ using UNCAD.Infra;
 namespace UNCAD.Features.XAuto
 {
     /// <summary>
-    /// Xauto：框选完整图框，按毫米标注自动重排等测草图比例并自动开拱桥。
+    /// Xauto：选图框或线路，按毫米标注自动重排等测草图比例并自动开拱桥。
     ///
     /// 重排：复用 3D 预览的等测重建链路，把显示距离换成真实毫米值重新
     /// 展开，再投影回草图平面；草图整体按占用率铺进图框可用空间并联合
-    /// 居中（3.2.0.1 D-053 修订；3.2.0.11 起占用率默认 0.65，
+    /// 居中（D-053 修订，当前占用率默认 0.88，
     /// UNC_XAUTO_FILL_RATIO 可调，1.0 恢复旧"铺满"），短段钳到"洞+毫米标
     /// 文字都放得下"的下限，占位标只跟缩不跟涨（防棘轮）。
     /// 拱桥：交叉处靠近相机的一侧开半圆洞（直径沿用 U1SET 的 U1R 设置），
@@ -202,10 +202,7 @@ namespace UNCAD.Features.XAuto
                 ctx.Write("\n[Xauto] 没有需要处理的线路。");
                 return;
             }
-            if (diagnostics.Count > 0)
-                ctx.Write("\n[Xauto] 有 " + diagnostics.Count
-                    + " 条提示，确认后随结果一并列出。");
-            if (!Confirm(ctx))
+            if (!Confirm(ctx, diagnostics))
             {
                 ctx.Write("\n[Xauto] 已取消，图纸未修改。");
                 return;
@@ -263,20 +260,40 @@ namespace UNCAD.Features.XAuto
                 + "（一次 U 可整体撤销）。");
         }
 
-        private static bool Confirm(CadContext ctx)
+        private const int PreviewLimit = 3;
+
+        internal static IEnumerable<string> PreflightDetails(IReadOnlyList<string> diagnostics,
+            bool showAll)
+            => showAll ? diagnostics : diagnostics.Take(PreviewLimit);
+
+        private static bool Confirm(CadContext ctx, IReadOnlyList<string> diagnostics)
         {
-            var options = new PromptKeywordOptions(
-                "\n[Xauto] 确认执行重排并开拱桥")
+            if (diagnostics.Count > 0)
             {
-                AllowNone = true
-            };
-            options.Keywords.Add("Proceed", "Proceed", "执行(Proceed)");
-            options.Keywords.Add("Cancel", "Cancel", "取消(Cancel)");
-            options.Keywords.Default = "Proceed";
-            PromptResult choice = ctx.Ed.GetKeywords(options);
-            return choice.Status == PromptStatus.OK
-                && string.Equals(choice.StringResult, "Proceed",
-                    StringComparison.OrdinalIgnoreCase);
+                ctx.Write("\n[Xauto] 执行前有 " + diagnostics.Count + " 条提示"
+                    + (diagnostics.Count > PreviewLimit ? "，先列前 3 条。" : "。"));
+                foreach (string diagnostic in PreflightDetails(diagnostics, false))
+                    ctx.Write("\n[Xauto] " + diagnostic);
+            }
+            while (true)
+            {
+                var options = new PromptKeywordOptions("\n[Xauto] 确认重排并开拱桥")
+                    { AllowNone = true };
+                options.Keywords.Add("Proceed", "Proceed", "执行(P)");
+                if (diagnostics.Count > PreviewLimit)
+                    options.Keywords.Add("Details", "Details", "查看全部(D)");
+                options.Keywords.Add("Cancel", "Cancel", "取消(C)");
+                options.Keywords.Default = "Proceed";
+                PromptResult choice = ctx.Ed.GetKeywords(options);
+                if (choice.Status != PromptStatus.OK) return false;
+                if (!string.Equals(choice.StringResult, "Details",
+                        StringComparison.OrdinalIgnoreCase))
+                    return string.Equals(choice.StringResult, "Proceed",
+                        StringComparison.OrdinalIgnoreCase);
+                // 查看全部只展开已算出的诊断，返回确认提示，仍未开启写事务。
+                foreach (string diagnostic in PreflightDetails(diagnostics, true))
+                    ctx.Write("\n[Xauto] " + diagnostic);
+            }
         }
 
         /// <summary>

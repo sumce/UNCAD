@@ -208,6 +208,8 @@ namespace UNCAD.Cad.QuickLine
                         Array.Empty<QuickLineUnboundLabel>());
                 }
 
+                // 文字可被手工移到框外。先保留显式关联，等本次候选线齐全后再解析其内容。
+                var remoteLabels = new List<(Entity Text, string Host, int Order)>();
                 foreach (ObjectId id in space)
                 {
                     int entityOrder = order++;
@@ -229,9 +231,17 @@ namespace UNCAD.Cad.QuickLine
                         continue;
                     }
                     if (entity == null || entity.IsErased) continue;
-                    // 图框局部扫描先用轻量坐标/外包盒跳过框外实体，避免对其调用
-                    // XData、多段线全顶点和块属性遍历。
-                    if (spatialFilter != null && !spatialFilter.MayOverlap(entity)) continue;
+                    // 框外的无关联文字不参加几何竞争，块和多段线仍免于展开。
+                    if (spatialFilter != null && !spatialFilter.MayOverlap(entity))
+                    {
+                        if (entity is DBText || entity is MText)
+                        {
+                            string host = QuickLineMetadataStore.ReadAssociatedLineHandle(entity);
+                            if (host.Length != 0 && host != "0")
+                                remoteLabels.Add((entity, host, entityOrder));
+                        }
+                        continue;
+                    }
                     // U1LX operates on U1L design lines. Ignore U1Q/U1C generated
                     // geometry and labels so a later scan cannot treat an annotation
                     // as a new cable route. Only output classes ever carry UNCAD_PARALLEL.
@@ -392,27 +402,9 @@ namespace UNCAD.Cad.QuickLine
                         continue;
                     }
 
-                    // AttributeReference derives from DBText.  Check it first
-                    // so block attributes retain their own source kind and
-                    // can be opened for write through their ObjectId later.
-                    var attribute = entity as AttributeReference;
-                    if (attribute != null)
+                    if (entity is DBText || entity is MText)
                     {
-                        TryAddAttributeLabel(attribute, id, entityOrder, labels);
-                        continue;
-                    }
-
-                    var dbText = entity as DBText;
-                    if (dbText != null)
-                    {
-                        TryAddDbTextLabel(dbText, id, entityOrder, labels);
-                        continue;
-                    }
-
-                    var mText = entity as MText;
-                    if (mText != null)
-                    {
-                        TryAddMTextLabel(mText, id, entityOrder, labels);
+                        TryAddTextLabel(entity, entityOrder, labels);
                         continue;
                     }
 
@@ -426,6 +418,20 @@ namespace UNCAD.Cad.QuickLine
                     var block = entity as BlockReference;
                     if (block != null)
                         TryAddBlockAttributeLabels(block, tr, labels, ref order);
+                }
+                if (remoteLabels.Count > 0)
+                {
+                    var hosts = new HashSet<string>(lines.Where(line => line.PartIndex == 0)
+                        .Select(line => line.Handle), StringComparer.OrdinalIgnoreCase);
+                    int localCount = labels.Count;
+                    foreach (var remote in remoteLabels)
+                    {
+                        if (!hosts.Contains(remote.Host)
+                            || ParallelAnnotationMetadata.TryRead(remote.Text, out _, out _)) continue;
+                        TryAddTextLabel(remote.Text, remote.Order, labels);
+                    }
+                    // 同一线有多个关联时，仍按原图实体顺序选择，不能让框内的后写值抢占。
+                    if (labels.Count != localCount) labels.Sort((a, b) => a.Order.CompareTo(b.Order));
                 }
                 tr.Commit();
             }
@@ -1071,6 +1077,36 @@ namespace UNCAD.Cad.QuickLine
                 && TryUpdateMillimetreLabel(ctx, segment.LabelId, millimetres);
 
         /// <summary>
+        /// U1LX 回车传 null，手输数值即使等于测量值也按显式修改处理。
+        /// 真实尺寸上的回车不打开写事务，保留自动测量、&lt;&gt; 占位符及前后缀。
+        /// </summary>
+        internal static bool TryWriteSegmentMillimetre(CadContext ctx,
+            QuickLineCadSegment segment, double? enteredMillimetres, out bool keptDimension)
+        {
+            keptDimension = false;
+            if (ctx == null || segment == null) return false;
+            if (!enteredMillimetres.HasValue && segment.HasMillimetreLabel
+                && segment.LabelKind == "Dimension")
+            {
+                // WithObservation 也会把尺寸的测量值和来源提供给 U1L 占位文字。
+                // 只看来源会漏填占位文字，须核对实际写入对象。
+                try
+                {
+                    ObjectId target = segment.LabelId;
+                    if (!target.IsValid || target.IsErased) return false;
+                    if (target.ObjectClass.IsDerivedFrom(DimensionClass))
+                    {
+                        keptDimension = true;
+                        return true;
+                    }
+                }
+                catch (Autodesk.AutoCAD.Runtime.Exception) { return false; }
+            }
+            return TryWriteSegmentMillimetre(ctx, segment,
+                enteredMillimetres ?? segment.LabelMillimetres ?? segment.Length);
+        }
+
+        /// <summary>
         /// 快速标注:更新线段已有标注;没有标注时在线段中点新建一个并写
         /// XData 关联。供 U1LX 逐段命令行填写使用。
         /// </summary>
@@ -1078,8 +1114,10 @@ namespace UNCAD.Cad.QuickLine
             QuickLineCadSegment segment, double millimetres)
         {
             if (segment == null) return false;
-            if (!segment.LabelId.IsNull
-                && TryUpdateMillimetreLabel(ctx, segment, millimetres)) return true;
+            // 已有关联或按位置找到旧标时，更新失败不能按“无标段”再次新建。
+            // 否则同一段会留下两个数值，下次扫描还可能优先读取旧值。
+            if (!segment.LabelId.IsNull)
+                return TryUpdateMillimetreLabel(ctx, segment, millimetres);
             if (double.IsNaN(millimetres)
                 || double.IsInfinity(millimetres) || millimetres < 0.0)
                 return false;
@@ -1133,6 +1171,31 @@ namespace UNCAD.Cad.QuickLine
             catch
             {
                 return false;
+            }
+        }
+
+        /// <summary>只在逐段写入失败时回查旧标图层，提供可操作的定位信息。</summary>
+        internal static string DescribeWriteFailure(CadContext ctx, QuickLineCadSegment segment)
+        {
+            string line = "线段 " + segment.Key;
+            if (segment.LabelId.IsNull)
+                return line + " 无法新建标注，请检查 U_CABLE 图层是否可写。";
+            try
+            {
+                line += " 的旧标 " + segment.LabelId.Handle;
+                using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
+                {
+                    var label = (Entity)tr.GetObject(segment.LabelId, OpenMode.ForRead);
+                    var layer = (LayerTableRecord)tr.GetObject(label.LayerId, OpenMode.ForRead);
+                    return line + " 所在图层「" + layer.Name + "」"
+                        + (layer.IsLocked ? "已锁定，请解锁后重试。"
+                            : "无法更新，请核对文字格式和图层写入权限。");
+                }
+            }
+            catch
+            {
+                // 旧标在扫描后不可用时同样不新建，避免与尚未识别的旧数据重复。
+                return line + " 无法读取，请重新选择线段核对原标注。";
             }
         }
 
@@ -1347,6 +1410,17 @@ namespace UNCAD.Cad.QuickLine
                 throw new ArgumentOutOfRangeException(
                     nameof(options.StaleAssociationMaximumDistance),
                     "Stale association distance must be finite and non-negative.");
+        }
+
+        private static void TryAddTextLabel(Entity text, int order, ICollection<LabelSnapshot> labels)
+        {
+            // AttributeReference 继承 DBText，先匹配以保留属性类型和可写的 ObjectId。
+            if (text is AttributeReference attribute)
+                TryAddAttributeLabel(attribute, text.ObjectId, order, labels);
+            else if (text is DBText single)
+                TryAddDbTextLabel(single, text.ObjectId, order, labels);
+            else if (text is MText multi)
+                TryAddMTextLabel(multi, text.ObjectId, order, labels);
         }
 
         private static void TryAddDbTextLabel(DBText text, ObjectId id,

@@ -22,6 +22,10 @@ namespace UNCAD.Core.Excel
         /// <summary>D-056：同机台「同名且同上游编号」重复行提示（刷新时回填，不落库）。</summary>
         public IReadOnlyList<string> DuplicateCircuitKeyNotes { get; set; }
 
+        internal bool IsSameSnapshot(MachineWorkbookSnapshotInfo other)
+            => other != null && SourceKey == other.SourceKey && WorkbookHash == other.WorkbookHash
+                && RefreshedUtc == other.RefreshedUtc && RowCount == other.RowCount;
+
         internal string MissingMachineIdWarning
         {
             get
@@ -274,10 +278,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             MachineWorkbookSnapshotInfo current)
         {
             if (expected == null) return;
-            if (current == null || expected.SourceKey != current.SourceKey
-                || expected.WorkbookHash != current.WorkbookHash
-                || expected.RefreshedUtc != current.RefreshedUtc
-                || expected.RowCount != current.RowCount)
+            if (!expected.IsSameSnapshot(current))
                 throw new MachineWorkbookSnapshotChangedException();
         }
 

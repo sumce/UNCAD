@@ -6,7 +6,7 @@
                  xmlns:controls="clr-namespace:UNCAD.UI.Controls"
                  xmlns:pdf="clr-namespace:UNCAD.Core.Submission"
                  Title="U1PDF · 出图确认"
-                 Width="1160" Height="710" MinWidth="760" MinHeight="460"
+                 Width="1160" Height="710" MinWidth="760" MinHeight="420"
                  FontFamily="Microsoft YaHei UI, Segoe UI"
                  WindowStartupLocation="CenterOwner" WindowBackdropType="None"
                  ExtendsContentIntoTitleBar="True" ResizeMode="CanResize"
@@ -76,25 +76,25 @@
                     </ComboBox>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Margin="0,0,12,0">
-                    <TextBlock Text="比例（可输入 1:N）" Style="{DynamicResource UncadFieldLabel}" />
+                    <TextBlock x:Name="ScaleLabel" Text="比例（可输入 1:N）" Style="{DynamicResource UncadFieldLabel}" />
                     <ComboBox x:Name="ScaleBox" IsEditable="True" IsTextSearchEnabled="True"
                               AutomationProperties.Name="出图比例"
                               ToolTip="自动适配优先使用满版纸，等比居中，最窄边约 2 mm。输入 1:125 等固定比例时，留白随图框大小变化。" />
                 </StackPanel>
                 <StackPanel Grid.Column="3" x:Name="NamePanel">
-                    <TextBlock Text="合并文件名" Style="{DynamicResource UncadFieldLabel}" />
+                    <TextBlock x:Name="NameLabel" Text="合并文件名" Style="{DynamicResource UncadFieldLabel}" />
                     <ui:TextBox x:Name="CombinedNameBox" PlaceholderText="全部合并时使用"
                                 AutomationProperties.Name="合并文件名" TextChanged="OnPathChanged" />
                 </StackPanel>
             </Grid>
 
-            <Grid Grid.Row="1" Margin="0,10,0,12">
+            <Grid Grid.Row="1" x:Name="PathBar" Margin="0,10,0,12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="输出目录" Style="{DynamicResource UncadFormLabel}"
+                <TextBlock x:Name="RootLabel" Text="输出目录" Style="{DynamicResource UncadFormLabel}"
                            VerticalAlignment="Center" Margin="0,0,12,0" />
                 <ui:TextBox Grid.Column="1" x:Name="RootBox" AutomationProperties.Name="输出目录"
                             TextChanged="OnPathChanged" PlaceholderText="输入或选择本次出图目录" />
@@ -102,21 +102,28 @@
                            Margin="8,0,0,0" Click="OnBrowse" AutomationProperties.Name="选择输出目录" />
             </Grid>
 
-            <Grid Grid.Row="2" Margin="0,0,0,8">
+            <Grid Grid.Row="2" x:Name="SelectionBar" Margin="0,0,0,8">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="1.2*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <CheckBox x:Name="AllCheck" Content="全选有效框" Click="OnToggleAll"
-                          Margin="0,0,16,0" VerticalAlignment="Center"
+                <CheckBox Grid.Column="2" x:Name="AllCheck" Content="选全部" Click="OnToggleAll"
+                          Margin="8,0,4,0" VerticalAlignment="Center"
                           ToolTip="包含搜索结果以外的有效图框" />
-                <ui:TextBox x:Name="SearchBox" Grid.Column="1" MaxWidth="300" MinWidth="135"
+                <ui:TextBox x:Name="SearchBox" MaxWidth="300" MinWidth="104"
                             HorizontalAlignment="Stretch" Icon="{ui:SymbolIcon Search24}"
                             PlaceholderText="搜索机台 / 回路 / 图框" ClearButtonEnabled="True"
                             AutomationProperties.Name="搜索图框（Ctrl+F）" TextChanged="OnSearchChanged" />
-                <TextBlock Grid.Column="2" x:Name="SummaryText" Margin="12,0,0,0"
+                <ui:Button Grid.Column="1" x:Name="OnlyCurrentButton" Content="仅选当前" Margin="6,0,0,0"
+                           ToolTip="只勾选当前可见的有效图框，取消其他图框的勾选" Click="OnOnlyCurrent" />
+                <ui:Button Grid.Column="3" x:Name="UndoSelectionButton" Content="撤销" IsEnabled="False"
+                           ToolTip="撤销上一次批量勾选" Click="OnUndoSelection" />
+                <TextBlock Grid.Column="4" x:Name="SummaryText" Margin="8,0,0,0"
                            Style="{DynamicResource UncadBodyStrong}" TextAlignment="Right"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                            VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
             </Grid>
 
@@ -144,8 +151,8 @@
                                         Binding="{Binding Circuit}" ElementStyle="{StaticResource FrameText}" />
                     <DataGridTextColumn Header="上游编号" Width="1.25*" MinWidth="106"
                                         Binding="{Binding Upstream}" ElementStyle="{StaticResource FrameText}" />
-                    <DataGridTextColumn Header="PDF 文件 / 跳过原因" Width="2.2*" MinWidth="168"
-                                        Binding="{Binding Destination}" ElementStyle="{StaticResource FrameDestination}" />
+                    <DataGridTextColumn Header="PDF 文件（已选 / 可选）" Width="2.2*" MinWidth="166"
+                                        Binding="{Binding FileSummary}" ElementStyle="{StaticResource FrameDestination}" />
                     <DataGridTextColumn Header="页码" Width="67" Binding="{Binding Page}"
                                         ElementStyle="{StaticResource FrameNumber}" />
                     <DataGridTextColumn Header="图框尺寸 (mm)" Width="165" Binding="{Binding Size}"
@@ -170,8 +177,10 @@
                        AutomationProperties.Name="出图检查" AutomationProperties.LiveSetting="Assertive" />
         </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
-            <TextBlock Style="{DynamicResource UncadCaption}" VerticalAlignment="Center"
-                       Text="出图成功后会替换同名 PDF。仅重出部分回路时，新文件将不含未勾选的页面。" />
+            <TextBlock x:Name="ReplaceText" Style="{DynamicResource UncadCaption}" VerticalAlignment="Center"
+                       TextWrapping="Wrap" MaxHeight="38" TextTrimming="CharacterEllipsis"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" ToolTipService.ShowDuration="30000"
+                       AutomationProperties.LiveSetting="Polite" />
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">

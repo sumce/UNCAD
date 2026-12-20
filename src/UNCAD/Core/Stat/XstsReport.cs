@@ -29,6 +29,8 @@ namespace UNCAD.Core.Stat
         /// <summary>机台级元数据；同一机台在报表中只占一个序号字段。</summary>
         public string Seq { get; set; } = "";
         public int SelectedCircuitCount { get; set; }
+        // 仅供本次命令按已核实的台账身份登记操作记录。已选数还可能包含待确认框。
+        internal IReadOnlyList<CircuitPair> ConfirmedPairs { get; set; } = Array.Empty<CircuitPair>();
         public int ExpectedCircuitCount { get; set; }
         public int UnexpectedCircuitCount => UnexpectedCircuits.Count;
         public bool ExpectedDataAvailable { get; set; }
@@ -81,6 +83,8 @@ namespace UNCAD.Core.Stat
         /// <summary>图框记录的上游编号（frameinfo_json 明文；老图框可能为空）。</summary>
         public string UpstreamId { get; set; } = "";
         public string Description { get; set; } = "";
+        /// <summary>来自 CircuitMatcher 的待确认项。定位提示不依赖中文描述。</summary>
+        public bool PendingIdentity { get; set; }
     }
 
     /// <summary>
@@ -271,6 +275,7 @@ namespace UNCAD.Core.Stat
                 CircuitMatchResult match = CircuitMatcher.Pair(machineId, baseline,
                     drawn, row.ExpectedDataAvailable);
                 matches[machineId] = match;
+                row.ConfirmedPairs = match.Pairs;
                 row.SelectedCircuitCount = match.DistinctDrawnCount;
                 row.SelectedCircuits.AddRange(CircuitMatchText.Selected(match));
                 row.DuplicateFrameCount = match.Duplicates.Count(
@@ -436,7 +441,9 @@ namespace UNCAD.Core.Stat
                         CircuitName = record.CircuitName.Trim(),
                         UpstreamId = (record.UpstreamId ?? "").Trim(),
                         Description = CircuitMatchText.DuplicateFrameNote(match,
-                            duplicate, originalHandle)
+                            duplicate, originalHandle),
+                        // 无基准且同名无键，对应上面 UnresolvedCircuitCount 的待确认项。
+                        PendingIdentity = !duplicate.Certain
                     });
                 }
                 foreach (CircuitSelection item in match.Unresolved)
@@ -451,7 +458,8 @@ namespace UNCAD.Core.Stat
                         MachineId = record.MachineId.Trim(),
                         CircuitName = record.CircuitName.Trim(),
                         UpstreamId = (record.UpstreamId ?? "").Trim(),
-                        Description = CircuitMatchText.UnresolvedFrameNote(match, item)
+                        Description = CircuitMatchText.UnresolvedFrameNote(match, item),
+                        PendingIdentity = true
                     });
                 }
             }

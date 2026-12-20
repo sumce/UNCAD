@@ -11,6 +11,64 @@ namespace UNCAD.Tests
     public sealed class DeviceReserveMinimumTests
     {
         [Theory]
+        [InlineData("NaN")]
+        [InlineData("Infinity")]
+        [InlineData("-Infinity")]
+        [InlineData("-1")]
+        [InlineData("100001")]
+        [InlineData("abc")]
+        public void InvalidReserveCannotReplaceTheLastValidCableTotal(string text)
+        {
+            Assert.Null(DeviceReserveMinimum.TryParseReserve(text));
+            var review = new FillReviewData
+            {
+                RequireDeviceReserveMinimum = true, CableReserveEditable = true,
+                MeasuredCableMeters = "23", PanelReserveMm = "3400", OwnerReserveMm = "3000"
+            };
+            review.Items.Add(new FillReviewItem { Category = TableFillCategory.Cable });
+            foreach (var sample in new[] { ("", "29.4"), ("0", "29.4"), ("80", "29.48"), ("100", "29.5") })
+            {
+                review.DeviceReserveMm = sample.Item1;
+                review.SyncCableReserveMeters();
+                Assert.Equal(sample.Item2, review.CableMeters);
+                review.DeviceReserveMm = text;
+                review.SyncCableReserveMeters();
+                Assert.Equal(sample.Item2, review.CableMeters);
+                Assert.Equal(sample.Item2, review.Items[0].Quantity);
+            }
+        }
+
+        [Fact]
+        public void NonFiniteReserveAndManualTotalCannotMutateTheStatistics()
+        {
+            var stats = new CableStatResult { CableSum = 23d };
+            var reserve = CableReservePolicy.Apply(stats, "I-Line", 100d);
+            Assert.Throws<System.ArgumentOutOfRangeException>(() =>
+                CableReserveReview.ApplyDeviceReserve(stats, reserve, double.NaN));
+            Assert.False(CableReserveReview.ApplyCableLengthOverride(stats, "NaN"));
+            CableReserveReview.SyncCableReserveTotal(reserve, "Infinity");
+            Assert.Equal(29.5d, stats.CableSum);
+            Assert.Equal(29.5d, reserve.TotalMeters);
+            Assert.Equal(100d, reserve.DeviceReserveMillimeters);
+        }
+
+        [Theory]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(double.NaN)]
+        [InlineData(-1d)]
+        [InlineData(100001d)]
+        public void InvalidRawReserveCannotBypassBatchReviewOrInflateCable(double raw)
+        {
+            Assert.True(DeviceReserveMinimum.NeedsBatchReview(
+                new CableReserveInfo { DeviceReserveMillimeters = raw }));
+            var stats = new CableStatResult { CableSum = 23d };
+            var reserve = CableReservePolicy.Apply(stats, "I-Line", raw);
+            Assert.True(DeviceReserveMinimum.NeedsBatchReview(reserve));
+            Assert.True(reserve.InvalidDeviceReserveHistory);
+            Assert.Equal(29.4d, stats.CableSum, 6);
+        }
+
+        [Theory]
         [InlineData(0d)]
         [InlineData(50d)]
         [InlineData(99d)]

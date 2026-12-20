@@ -64,27 +64,44 @@ namespace UNCAD.Features.PdfExport
             }
         }
 
-        /// <summary>在确认后应用页号。已损坏的单个机台目录不妨碍其他机台。</summary>
-        internal static void PrepareTargetPaths(PdfOutputPlan plan, IReadOnlyList<PdfExportTarget> targets)
+        // 在任何磁盘操作之前分清主动未选和资格不足，整批中止也保留两者的原始状态。
+        private static void ApplySelection(PdfOutputPlan plan, IReadOnlyList<PdfExportTarget> targets)
         {
             var selected = new HashSet<PdfExportTarget>(plan.Files.SelectMany(file => file.Pages));
             foreach (var target in targets)
-                if (!target.Skipped && !selected.Contains(target)) target.MarkSkipped("本次未勾选。");
+                if (!target.Skipped && !selected.Contains(target))
+                    target.Exclude(PdfPageOutcome.NotSelected, "");
+            foreach (var file in plan.Files)
+                foreach (var page in file.Pages)
+                {
+                    page.FilePath = "";
+                    page.PlannedPath = file.FilePath;
+                }
+        }
+
+        internal static void Abort(PdfOutputPlan plan, IReadOnlyList<PdfExportTarget> targets, string reason)
+        {
+            ApplySelection(plan, targets);
+            foreach (var page in plan.Files.SelectMany(file => file.Pages))
+                page.Exclude(PdfPageOutcome.BatchAborted, reason);
+        }
+
+        /// <summary>在确认后应用页号。已损坏的单个机台目录不妨碍其他机台。</summary>
+        internal static void PrepareTargetPaths(PdfOutputPlan plan, IReadOnlyList<PdfExportTarget> targets)
+        {
+            ApplySelection(plan, targets);
             foreach (var file in plan.Files)
             {
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(file.FilePath));
                     for (int i = 0; i < file.Pages.Count; ++i)
-                    {
-                        file.Pages[i].FilePath = file.FilePath;
                         file.Pages[i].PageNumber = i + 1;
-                    }
                 }
                 catch (Exception ex)
                 {
                     foreach (var page in file.Pages)
-                        page.MarkSkipped("无法准备输出路径：" + ex.Message);
+                        page.Exclude(PdfPageOutcome.Failed, "无法准备输出路径：" + ex.Message);
                 }
             }
         }

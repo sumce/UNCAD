@@ -32,6 +32,7 @@ namespace UNCAD.Features.PdfExport
             if (selected == null || selected.Length == 0)
             {
                 ctx.Write("\n[U1PDF] 未选择图框，未生成 PDF。");
+                ctx.Operation?.Cancel("未选择图框，未生成 PDF");
                 return;
             }
 
@@ -40,18 +41,21 @@ namespace UNCAD.Features.PdfExport
             {
                 foreach (string error in regions.Errors)
                     ctx.Write("\n[U1PDF] 图框识别失败: " + error);
+                ctx.Operation?.Fail("图框识别失败，未生成 PDF：" + string.Join("、", regions.Errors));
                 return;
             }
             if (regions.Groups.Count == 0)
             {
                 ctx.Write("\n[U1PDF] 未找到有效图框（"
                     + FrameRegionCollector.SupportedFrameDescription + "）。");
+                ctx.Operation?.Fail("未找到有效图框，未生成 PDF");
                 return;
             }
 
             if (!PdfExportService.TryGetDeviceError(out string deviceError))
             {
                 ctx.Write("\n[U1PDF] " + deviceError);
+                ctx.Operation?.Fail("打印设备预检失败，未生成 PDF：" + deviceError);
                 return;
             }
 
@@ -60,9 +64,11 @@ namespace UNCAD.Features.PdfExport
             using (ctx.Operation?.BeginStage("解析图框与输出目录"))
             {
                 if (!TryResolveTargets(ctx, regions.Groups, out targets, out regionsByHandle,
-                    out string resolveError))
+                    out bool cancelled, out string resolveError))
                 {
                     ctx.Write("\n[U1PDF] " + resolveError);
+                    if (cancelled) ctx.Operation?.Cancel(resolveError);
+                    else ctx.Operation?.Fail(resolveError);
                     return;
                 }
                 PdfOutputPlanner.CheckIdentities(targets);
@@ -72,6 +78,11 @@ namespace UNCAD.Features.PdfExport
             string initialRoot;
             try { initialRoot = OutputLayout.NormalizeRoot(configured); }
             catch (System.Exception) { initialRoot = configured; } // 允许在窗口中修正无效目录。
+            if (targets.All(t => t.Skipped))
+            {
+                ShowResult(ctx, targets, initialRoot, PdfOutputMode.PerMachine);
+                return;
+            }
             string drawing = Path.GetFileNameWithoutExtension(ctx.Doc.Name);
             string combinedName = string.IsNullOrWhiteSpace(drawing) ? "图框汇总.pdf" : drawing + "_汇总.pdf";
             var review = new PdfExportReviewWindow(targets, initialRoot, combinedName, PdfOutputPlanner.Create);
@@ -79,6 +90,7 @@ namespace UNCAD.Features.PdfExport
             if (review.DialogResult != true || review.OutputPlan == null)
             {
                 ctx.Write("\n[U1PDF] 已取消，未生成 PDF。");
+                ctx.Operation?.Cancel("已取消出图确认，未生成 PDF");
                 return;
             }
 
@@ -90,10 +102,8 @@ namespace UNCAD.Features.PdfExport
             }
             catch (System.Exception ex)
             {
-                ctx.Write("\n[U1PDF] PDF 输出文件被占用或被锁定，已中止（未出图）：" + ex.Message);
-                foreach (var target in targets.Where(t => !t.Skipped))
-                    target.MarkSkipped("整批出图已中止：" + ex.Message);
-                ModalWindowHost.Show(new PdfExportResultWindow(targets, 0, 0, review.OutputRoot, plan.Mode));
+                PdfOutputPlanner.Abort(plan, targets, "PDF 输出文件被占用或被锁定，已中止（未出图）：" + ex.Message);
+                ShowResult(ctx, targets, review.OutputRoot, plan.Mode);
                 return;
             }
 
@@ -103,11 +113,12 @@ namespace UNCAD.Features.PdfExport
                 value => { if (useOriginal) Settings.Set(ConfigKeys.SubmitFolder, value); },
                 out _, out string outputDirectory, out string directoryError))
             {
-                ctx.Write("\n[U1PDF] " + directoryError);
+                PdfOutputPlanner.Abort(plan, targets, directoryError);
+                ShowResult(ctx, targets, review.OutputRoot, plan.Mode);
                 return;
             }
             PdfOutputPlanner.PrepareTargetPaths(plan, targets);
-            foreach (var target in targets.Where(t => t.Skipped))
+            foreach (var target in targets.Where(t => t.Skipped && t.Outcome != PdfPageOutcome.NotSelected))
                 Log.Info("[U1PDF] 跳过图框 " + target.FrameHandle + "：" + target.LastError);
 
             PdfExportRun run;
@@ -136,21 +147,38 @@ namespace UNCAD.Features.PdfExport
             }
             finally { renderProgress.CloseByOwner(); }
 
-            ctx.Operation?.Transaction(OperationTransactionResult.NotApplicable);
-            var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var target in targets.Where(t => !t.Skipped && string.IsNullOrEmpty(t.LastError)))
-            {
-                ctx.Operation?.Machine(target.MachineId, target.CircuitName);
-                if (written.Add(target.FilePath))
-                    ctx.Operation?.Output("PDF", target.FilePath);
-            }
-            ctx.Write("\n[U1PDF] 已输出 " + written.Count + " 个 PDF，成功 " + run.Rendered
-                + " 页，失败 " + run.Failed + " 页，跳过 " + run.Skipped + " 个图框。");
             Log.Info("[U1PDF] 输出目录：" + outputDirectory
                 + (run.Failed > 0 ? "；首失败 " + run.FirstFailureLabel + "："
                     + string.Join(" | ", run.FirstFailureDetails) : ""));
-            ModalWindowHost.Show(new PdfExportResultWindow(targets, run.Rendered,
-                run.Failed, outputDirectory, plan.Mode));
+            ShowResult(ctx, targets, outputDirectory, plan.Mode);
+        }
+
+        private static void ShowResult(CadContext ctx, IReadOnlyList<PdfExportTarget> targets,
+            string outputRoot, PdfOutputMode mode)
+        {
+            var result = new PdfDeliverySummary(targets);
+            RecordResult(ctx.Operation, result);
+            string detail = result.Detail;
+            ctx.Write("\n[U1PDF] " + (detail.Length <= 420 ? detail
+                : detail.Substring(0, 420) + "… 全部原因见结果窗及操作记录。"));
+            ModalWindowHost.Show(new PdfExportResultWindow(result, outputRoot, mode));
+        }
+
+        internal static void RecordResult(OperationLogScope operation, PdfDeliverySummary result)
+        {
+            if (operation == null) return;
+            operation.Transaction(OperationTransactionResult.NotApplicable);
+            foreach (var target in result.Targets)
+            {
+                if (target.Outcome == PdfPageOutcome.NotSelected) continue;
+                if (target.PendingIdentity) operation.PendingFrame(target.MachineId, target.FrameHandle);
+                else if (target.Outcome != PdfPageOutcome.Ineligible)
+                    operation.Machine(target.MachineId, target.CircuitName, target.Upstream);
+                if (target.Outcome == PdfPageOutcome.Saved)
+                    operation.Output("PDF", target.FilePath);
+            }
+            if (result.Issues > 0 || result.FileCount == 0) operation.Fail(result.Detail);
+            else operation.Complete(result.Detail);
         }
 
         /// <summary>
@@ -194,7 +222,7 @@ namespace UNCAD.Features.PdfExport
             IReadOnlyList<FrameRegionGroup> regions,
             out List<PdfExportTarget> targets,
             out Dictionary<string, FrameRegionGroup> regionsByHandle,
-            out string error)
+            out bool cancelled, out string error)
         {
             targets = new List<PdfExportTarget>();
             regionsByHandle = new Dictionary<string, FrameRegionGroup>(StringComparer.OrdinalIgnoreCase);
@@ -202,10 +230,11 @@ namespace UNCAD.Features.PdfExport
 
             FillRuntimeOptions options = FillSettings.Current();
             string path = FrameCircuitResolver.ResolveMachineWorkbookPath(ctx,
-                options.MachineWorkbookPath);
+                options.MachineWorkbookPath, out cancelled);
             if (path == null)
             {
-                error = "未配置机台数据源，无法确定回路名；请先在 U1SET 选择并刷新机台 Excel。";
+                error = cancelled ? "已取消选择机台数据源，未生成 PDF。"
+                    : "机台快照不可用，未生成 PDF。请在 U1SET 检查并刷新机台数据源。";
                 return false;
             }
 
@@ -228,10 +257,15 @@ namespace UNCAD.Features.PdfExport
                 {
                     if (!FrameCircuitResolver.TryResolveFrameCircuit(transaction, region, workbook,
                         definitions, out string machineId, out string circuitName,
-                        out string upstreamId, out string displayUpstream, out string frameError))
+                        out string upstreamId, out string displayUpstream, out bool pendingIdentity,
+                        out string frameError))
                     {
                         var skipped = new PdfExportTarget
                         {
+                            MachineId = machineId,
+                            CircuitName = circuitName,
+                            DisplayUpstream = displayUpstream,
+                            PendingIdentity = pendingIdentity,
                             FrameHandle = region.Handle,
                             FrameWidth = region.Boundary?.Width ?? 0,
                             FrameHeight = region.Boundary?.Height ?? 0

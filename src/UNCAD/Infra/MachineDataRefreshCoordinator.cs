@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UNCAD.Core.Excel;
 
 namespace UNCAD.Infra
@@ -11,85 +15,183 @@ namespace UNCAD.Infra
         AlreadyRunning
     }
 
+    /// <summary>只有成功替换快照才算更新。失败时区分保留旧快照与没有可用数据。</summary>
+    internal sealed class MachineRefreshOutcome
+    {
+        internal MachineWorkbookSnapshotInfo Snapshot { get; }
+        internal bool Updated { get; }
+        internal bool HasWarning { get; }
+        internal string State => Updated ? "已更新" : Snapshot?.RowCount > 0 ? "使用旧快照" : "无可用数据";
+        internal const string EmptyHint = "快照中没有可用回路，请检查机台 ID、回路名称和删除线后重新刷新。";
+        internal string Summary { get; }
+
+        internal MachineRefreshOutcome(string source, MachineWorkbookSourceResult result,
+            MachineWorkbookSnapshotInfo previous = null, string failure = null)
+        {
+            Snapshot = result?.Snapshot ?? previous;
+            Updated = result?.Updated == true && !result.UsedCachedFallback && Snapshot?.RowCount > 0;
+            string details = string.Join(" ", new[] { failure, result?.Warning,
+                Snapshot?.RowCount == 0 ? EmptyHint : null,
+                Snapshot?.MissingMachineIdWarning, Snapshot?.DuplicateCircuitKeyWarning }
+                .Where(text => !string.IsNullOrWhiteSpace(text)));
+            HasWarning = !Updated || details.Length > 0;
+            Summary = SourceLabel(source) + " · " + State
+                + (Snapshot == null ? "" : " · " + Snapshot.RowCount + " 个有效回路")
+                + (details.Length == 0 ? "" : "。" + details);
+        }
+
+        internal static string SourceLabel(string source)
+        {
+            if (MachineWorkbookSource.IsRemote(source)) return new Uri(source).Host;
+            try { return Path.GetFileName(source); }
+            catch (ArgumentException) { return "本地文件"; }
+        }
+
+        internal void FinishOperation(OperationLogScope operation)
+        {
+            if (Updated) operation?.Complete(Summary);
+            else operation?.Fail(Summary);
+        }
+    }
+
     /// <summary>
-    /// Runs a local/UNC **or HTTP/HTTPS (D-041, download-only)** machine-workbook
-    /// refresh away from the AutoCAD thread while commands continue reading the
-    /// last successful SQLite snapshot.
-    ///
-    /// 台账上报、云端上传与"后台提示"通知队列保持移除（D-033）：
-    /// 刷新结果只写日志；U1DATA/U1SET 的界面反馈由命令本身负责。
+    /// U1SET / U1DATA 显式刷新共用入口。按 SQLite 来源键合并下载与导入。
+    /// 仅在用户发起时入队，不建立启动任务、通知队列或任何 CAD 后台回调。
     /// </summary>
     internal sealed class MachineDataRefreshCoordinator
     {
         private readonly Func<string, MachineWorkbookSourceResult> _refresh;
+        private readonly Func<string, MachineWorkbookSnapshotInfo> _readSnapshot;
         private readonly Action<Action> _queue;
-        private int _refreshing;
+        private readonly object _gate = new object();
+        private sealed class Request
+        {
+            internal readonly TaskCompletionSource<MachineRefreshOutcome> Completion =
+                new TaskCompletionSource<MachineRefreshOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal readonly Queue<OperationLogScope> Commands = new Queue<OperationLogScope>();
+        }
+        private readonly Dictionary<string, Request> _running =
+            new Dictionary<string, Request>(StringComparer.Ordinal);
+        // 来回切换来源仍可查阅对应失败原因。限制保留量，避免长期驻留的 CAD 进程无限累积。
+        private readonly LinkedList<KeyValuePair<string, Task<MachineRefreshOutcome>>> _recent =
+            new LinkedList<KeyValuePair<string, Task<MachineRefreshOutcome>>>();
+        private const int RecentLimit = 8;
 
         internal static MachineDataRefreshCoordinator Default { get; } =
             new MachineDataRefreshCoordinator(MachineWorkbookSource.Refresh,
-                work => ThreadPool.QueueUserWorkItem(_ => work()));
+                work => ThreadPool.QueueUserWorkItem(_ => work()),
+                source => MachineWorkbookSource.TryGetSnapshot(source, out var snapshot) ? snapshot : null);
 
         internal MachineDataRefreshCoordinator(
             Func<string, MachineWorkbookSourceResult> refresh,
-            Action<Action> queue)
+            Action<Action> queue,
+            Func<string, MachineWorkbookSnapshotInfo> readSnapshot = null)
         {
             _refresh = refresh ?? throw new ArgumentNullException(nameof(refresh));
             _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+            _readSnapshot = readSnapshot;
+        }
+
+        // 只查询已提交的任务。打开设置或切换来源不会触发刷新。
+        internal Task<MachineRefreshOutcome> Current(string source)
+        {
+            if (string.IsNullOrWhiteSpace(source)) return null;
+            string key = MachineWorkbookSnapshotStore.SourceKey(source);
+            lock (_gate)
+            {
+                if (_running.TryGetValue(key, out var active)) return active.Completion.Task;
+                return _recent.FirstOrDefault(item => item.Key == key).Value;
+            }
         }
 
         internal MachineDataRefreshStartStatus TryStartManualRefresh(string source)
+            => TryStartManualRefresh(source, out _);
+
+        // 多个 CAD 进程共用 SQLite。完成通知只在快照版本仍相符时展示。
+        // 仅读本地快照头，不打开源工作簿。返回进行中的任务供窗口观察。
+        internal Task<MachineRefreshOutcome> ReadStatus(string source,
+            out MachineWorkbookSnapshotInfo snapshot, out MachineRefreshOutcome outcome)
         {
+            var task = Current(source);
+            bool running = task != null && !task.IsCompleted;
+            outcome = running ? null : task?.Result;
+            snapshot = _readSnapshot == null ? outcome?.Snapshot : _readSnapshot(source);
+            if (outcome != null && (snapshot == null
+                ? outcome.Snapshot != null : !snapshot.IsSameSnapshot(outcome.Snapshot)))
+                outcome = null;
+            return running ? task : null;
+        }
+
+        internal MachineDataRefreshStartStatus TryStartManualRefresh(string source,
+            out Task<MachineRefreshOutcome> task, OperationLogScope command = null)
+        {
+            task = null;
             string value = (source ?? "").Trim();
             if (value.Length == 0) return MachineDataRefreshStartStatus.NoSource;
-            if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0)
-                return MachineDataRefreshStartStatus.AlreadyRunning;
-            try
+            string key = MachineWorkbookSnapshotStore.SourceKey(value);
+            Request request;
+            lock (_gate)
             {
-                _queue(() => Refresh(value));
-                return MachineDataRefreshStartStatus.Started;
+                bool started = !_running.TryGetValue(key, out request);
+                if (started) _running.Add(key, request = new Request());
+                if (command != null) request.Commands.Enqueue(command);
+                task = request.Completion.Task;
+                if (!started) return MachineDataRefreshStartStatus.AlreadyRunning;
             }
-            catch
-            {
-                Interlocked.Exchange(ref _refreshing, 0);
-                throw;
-            }
-        }
-
-        private void Refresh(string source)
-        {
-            try
-            {
-                MachineWorkbookSourceResult result = _refresh(source);
-                if (result.UsedCachedFallback)
-                {
-                    Log.Warn("机台数据后台刷新使用旧快照" + Detail(result.Warning));
-                    return;
-                }
-                int rows = result.Snapshot?.RowCount ?? 0;
-                string missingMachineIds = result.Snapshot?.MissingMachineIdWarning;
-                string duplicateKeys = result.Snapshot?.DuplicateCircuitKeyWarning;
-                string summary = "机台数据后台刷新完成: " + rows + " 行"
-                    + Detail(result.Warning)
-                    + Detail(missingMachineIds)
-                    + Detail(duplicateKeys);
-                if (string.IsNullOrWhiteSpace(missingMachineIds)
-                    && string.IsNullOrWhiteSpace(duplicateKeys))
-                    Log.Info(summary);
-                else
-                    Log.Warn(summary);
-            }
+            // 注入的调度器允许同步执行。不要持锁调用外部代码。
+            try { _queue(() => Refresh(value, key, request)); }
             catch (Exception ex)
             {
-                // 解析与 SQLite 替换是原子的：刷新失败时上一份快照仍然可用。
-                Log.Error("机台数据后台刷新失败（原 SQLite 快照未被替换）", ex);
+                Finish(key, request, Failure(value, ex));
             }
-            finally
-            {
-                Interlocked.Exchange(ref _refreshing, 0);
-            }
+            return MachineDataRefreshStartStatus.Started;
         }
 
-        private static string Detail(string value)
-            => string.IsNullOrWhiteSpace(value) ? "" : "（" + value.Trim() + "）";
+        private void Refresh(string source, string key, Request request)
+        {
+            MachineRefreshOutcome outcome;
+            try
+            {
+                outcome = new MachineRefreshOutcome(source, _refresh(source));
+                if (outcome.HasWarning) Log.Warn("机台数据刷新：" + outcome.Summary);
+                else Log.Info("机台数据刷新：" + outcome.Summary);
+            }
+            catch (Exception ex) { outcome = Failure(source, ex); }
+            Finish(key, request, outcome);
+        }
+
+        private MachineRefreshOutcome Failure(string source, Exception ex)
+        {
+            Log.Error("机台数据刷新失败，未替换原快照", ex);
+            MachineWorkbookSnapshotInfo previous = null;
+            try { previous = _readSnapshot?.Invoke(source); }
+            catch (Exception readError) { Log.Warn("无法读取上一次快照：" + readError.Message); }
+            return new MachineRefreshOutcome(source, null, previous, "刷新失败：" + ex.Message);
+        }
+
+        private void Finish(string key, Request request, MachineRefreshOutcome outcome)
+        {
+            // 每次显式 U1DATA 各自收尾。先写记录再唤醒界面，不持锁做文件 IO。
+            while (true)
+            {
+                OperationLogScope operation;
+                lock (_gate)
+                {
+                    if (request.Commands.Count == 0)
+                    {
+                        if (!request.Completion.TrySetResult(outcome)) return;
+                        _running.Remove(key);
+                        var previous = _recent.FirstOrDefault(item => item.Key == key);
+                        if (previous.Value != null) _recent.Remove(previous);
+                        _recent.AddFirst(new KeyValuePair<string, Task<MachineRefreshOutcome>>(key, request.Completion.Task));
+                        if (_recent.Count > RecentLimit) _recent.RemoveLast();
+                        return;
+                    }
+                    operation = request.Commands.Dequeue();
+                }
+                try { using (operation) outcome.FinishOperation(operation); }
+                catch (Exception ex) { Log.Warn("机台数据刷新记录失败：" + ex.Message); }
+            }
+        }
     }
 }

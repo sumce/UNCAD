@@ -1,12 +1,24 @@
 using System;
 using System.IO;
 using System.Linq;
+using UNCAD.Features.Unl;
 using Xunit;
 
 namespace UNCAD.Tests
 {
     public class QuickLineFeatureContractTests
     {
+        [Fact]
+        public void RetainedDimensions_AreNotCountedAsWrites()
+        {
+            Assert.Equal("\n[U1LX] 已填写 0 / 2 段，另有 2 段保留原尺寸。",
+                QuickLineFeature.CompletionMessage(0, 2, 2));
+            Assert.Equal("\n[U1LX] 已填写 2 / 4 段，另有 1 段保留原尺寸。",
+                QuickLineFeature.CompletionMessage(2, 1, 4));
+            Assert.Equal("\n[U1LX] 已填写 1 / 2 段。",
+                QuickLineFeature.CompletionMessage(1, 0, 2));
+        }
+
         [Fact]
         public void FastAnnotate_IsCommandLineOnlyAndTraversalDriven()
         {

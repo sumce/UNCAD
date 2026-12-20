@@ -56,6 +56,14 @@ namespace UNCAD.Features.PdfExport
         public int Rendered { get; set; }
         public int Failed { get; set; }
         public int Skipped { get; set; }
+        public int NotSelected { get; private set; }
+
+        internal void AddExcluded(PdfExportTarget target)
+        {
+            if (target.Outcome == PdfPageOutcome.NotSelected) NotSelected++;
+            else if (target.Outcome == PdfPageOutcome.Failed) AddFailure(target.Label, target.LastError);
+            else Skipped++;
+        }
         public List<string> Failures { get; } = new List<string>();
 
         /// <summary>首个失败图框的名称（用于回显诊断）。</summary>
@@ -91,6 +99,7 @@ namespace UNCAD.Features.PdfExport
             text.Append("出图完成：成功 ").Append(Rendered).Append(" 份 / 失败 ")
                 .Append(Failed).Append(" 份");
             if (Skipped > 0) text.Append(" / 跳过 ").Append(Skipped).Append(" 份");
+            if (NotSelected > 0) text.Append(" / 主动未选 ").Append(NotSelected).Append(" 份");
             text.Append("（共 ").Append(Total).Append(" 份）。");
             if (Rendered > 0 || Total == 0) text.Append("PDF 已保存到输出目录。");
             if (Failures.Count > 0)
@@ -143,8 +152,9 @@ namespace UNCAD.Features.PdfExport
                 progress?.Invoke(index + 1, targets.Count, target.Label);
                 if (target.Skipped)
                 {
-                    run.Skipped++;
-                    _report("跳过图框 " + target.FrameHandle + "：" + target.LastError);
+                    run.AddExcluded(target);
+                    if (target.Outcome != PdfPageOutcome.NotSelected)
+                        _report("未出图 " + target.FrameHandle + "：" + target.LastError);
                     issueProgress?.Invoke(index + 1, run.Failed, run.Skipped);
                     continue;
                 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Input;
@@ -17,23 +18,31 @@ namespace UNCAD.UI
             CircuitName = string.IsNullOrWhiteSpace(target.CircuitName)
                 ? "(未识别回路)" : target.CircuitName;
             FrameHandle = target.FrameHandle ?? "";
-            Page = target.PageNumber > 0 && !target.Skipped && string.IsNullOrEmpty(target.LastError)
-                ? target.PageNumber.ToString() : "—";
-            bool ok = !target.Skipped && string.IsNullOrWhiteSpace(target.LastError);
-            Status = target.Skipped ? "跳过" : ok ? "已出图" : "失败";
-            Error = ok ? "" : target.LastError;
+            Upstream = target.Upstream;
+            bool ok = target.Outcome == PdfPageOutcome.Saved;
+            Page = target.PageNumber > 0 && ok ? target.PageNumber.ToString() : "—";
+            Status = ok ? "已出图"
+                : target.Outcome == PdfPageOutcome.NotSelected ? "主动未选"
+                : target.Outcome == PdfPageOutcome.BatchAborted ? "整批中止"
+                : target.Outcome == PdfPageOutcome.Ineligible ? "资格不足" : "失败";
+            IsIssue = !ok && target.Outcome != PdfPageOutcome.NotSelected;
+            Error = IsIssue ? target.LastError : "";
             FilePath = ok ? target.FilePath : "";
+            string plannedPath = string.IsNullOrEmpty(target.PlannedPath) ? target.FilePath : target.PlannedPath;
+            FileDisplay = ok ? FilePath : IsIssue && !string.IsNullOrEmpty(plannedPath)
+                ? Path.GetFileName(plannedPath) + "（未写出）" : "";
         }
 
         public string FrameHandle { get; }
         public string MachineId { get; }
         public string CircuitName { get; }
+        public string Upstream { get; }
         public string Status { get; }
         public string Page { get; }
         public string Error { get; }
         public string FilePath { get; }
-        /// <summary>失败或跳过 = 需关注行（用于“仅看失败 / 跳过”）。</summary>
-        public bool IsIssue => !string.Equals(Status, "已出图", StringComparison.Ordinal);
+        public string FileDisplay { get; }
+        public bool IsIssue { get; }
     }
 
     /// <summary>
@@ -44,17 +53,17 @@ namespace UNCAD.UI
     {
         private readonly string _outputRoot;
         private readonly IReadOnlyList<PdfExportResultRow> _allRows;
-        private readonly int _issueCount;
-
         private readonly PdfOutputMode _mode;
-        private readonly int _files;
-        private string Unit => _mode == PdfOutputMode.PerFrame ? " 份" : " 页";
-        public string Heading => "出图完成 · 成功 " + _rendered + " / 失败 "
-            + _failed + (_skipped > 0 ? " / 跳过 " + _skipped : "") + "（共 " + _total + Unit + "）"
-            + (_mode == PdfOutputMode.PerFrame ? "" : " · 已保存 " + _files + " 个 PDF");
+        private readonly PdfDeliverySummary _result;
+        public string Heading => (_result.Aborted > 0 ? "整批中止" : _result.Saved == 0 ? "未生成 PDF"
+            : _result.Issues > 0 ? "部分输出" : "出图完成")
+            + $" · 已保存 {_result.FileCount} 个 PDF · 共 {_result.Saved} 页";
 
-        public string NextStep => _failed > 0 || _skipped > 0
-            ? "请查看失败或跳过原因，修复后重跑 U1PDF。重出多页文件时请勾选所需的全部图框。"
+        public string NextStep => _result.Aborted > 0
+            ? "本次未写出任何文件。核对占用、目录和权限后，重跑 U1PDF。"
+            : _result.Issues > 0
+            ? (_result.Saved > 0 ? "成功文件已保留。" : "")
+                + "请查看异常原因，修复后重跑 U1PDF。重出多页文件时请勾齐要保留的页面。"
             : _mode == PdfOutputMode.Combined ? "合并的 PDF 已保存在输出目录。"
             : "PDF 已保存在各机台文件夹，与 BOQ、DWG 同目录。";
 
@@ -62,25 +71,18 @@ namespace UNCAD.UI
             : _mode == PdfOutputMode.PerMachine ? "按机台 ID 输出 · 每台机台一份 PDF"
             : "逐框输出 · 同名回路文件名自动去重。";
 
-        private readonly int _rendered;
-        private readonly int _failed;
-        private readonly int _skipped;
-        private readonly int _total;
-
         /// <summary>复制文本入口（默认写系统剪贴板；测试注入替身）。</summary>
         internal Action<string> CopyText { get; set; }
 
+        /// <summary>保留旧窗口调用签名。状态和文件数统一从实际交付明细计算。</summary>
         public PdfExportResultWindow(IReadOnlyList<PdfExportTarget> targets,
             int rendered, int failed, string outputRoot, PdfOutputMode mode = PdfOutputMode.PerFrame)
+            : this(new PdfDeliverySummary(targets), outputRoot, mode) { }
+
+        internal PdfExportResultWindow(PdfDeliverySummary result, string outputRoot, PdfOutputMode mode)
         {
             _mode = mode;
-            _files = targets?.Where(t => !t.Skipped && string.IsNullOrEmpty(t.LastError)
-                    && !string.IsNullOrEmpty(t.FilePath))
-                .Select(t => t.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() ?? 0;
-            _rendered = rendered;
-            _failed = failed;
-            _total = targets?.Count ?? 0;
-            _skipped = targets?.Count(target => target.Skipped) ?? 0;
+            _result = result;
             _outputRoot = outputRoot ?? "";
             InitializeComponent();
             if (_mode != PdfOutputMode.PerFrame)
@@ -91,24 +93,21 @@ namespace UNCAD.UI
                     Width = 56
                 });
             UiShell.ApplyFluentTheme(this);
+            UiShell.ObserveCompact(this, compact => RowsGrid.RowHeight = compact ? 30 : 34);
             DataContext = this;
-            List<PdfExportResultRow> rows = (targets ?? new List<PdfExportTarget>())
+            List<PdfExportResultRow> rows = result.Targets
                 .Select(target => new PdfExportResultRow(target)).ToList();
             _allRows = rows;
-            _issueCount = rows.Count(row => row.IsIssue);
-            OnlyIssuesCheck.Content = _issueCount > 0
-                ? "仅看失败 / 跳过 (" + _issueCount + ")" : "仅看失败 / 跳过";
+            OnlyIssuesCheck.Content = "仅看异常 (" + result.Issues + ")";
             PreviewKeyDown += OnPreviewKeyDown;
             ApplyFilter();
-            StatusBadgeBar.Build(BadgeBar, new[]
-            {
-                new StatusBadge("成功 " + _rendered + Unit,
-                    _rendered > 0 ? "success" : "neutral"),
-                new StatusBadge("失败 " + _failed + Unit,
-                    _failed > 0 ? "critical" : "neutral"),
-                new StatusBadge("跳过 " + _skipped + Unit, "neutral"),
-                new StatusBadge("合计 " + _total + Unit, "neutral")
-            });
+            var badges = new List<StatusBadge>
+                { new StatusBadge($"成功 {result.Saved} 页", result.Saved > 0 ? "success" : "neutral") };
+            if (result.NotSelected > 0) badges.Add(new StatusBadge($"主动未选 {result.NotSelected} 页", "neutral"));
+            if (result.Ineligible > 0) badges.Add(new StatusBadge($"资格不足 {result.Ineligible} 框", "caution"));
+            if (result.Aborted > 0) badges.Add(new StatusBadge($"整批中止 {result.Aborted} 页", "critical"));
+            badges.Add(new StatusBadge($"失败 {result.Failed} 页", result.Failed > 0 ? "critical" : "neutral"));
+            StatusBadgeBar.Build(BadgeBar, badges);
         }
 
         internal void ApplyFilter()
@@ -121,7 +120,7 @@ namespace UNCAD.UI
                 .Where(row => TableInteraction.RowMatches(RowsGrid, row, query))
                 .ToList();
             RowsGrid.ItemsSource = visible;
-            FilterCountText.Text = "显示 " + visible.Count + " / " + _allRows.Count + Unit
+            FilterCountText.Text = "显示 " + visible.Count + " / " + _allRows.Count + " 框"
                 + (query.Length > 0 || onlyIssues ? "（已筛选）" : "");
             CopyButton.IsEnabled = visible.Count > 0;
         }

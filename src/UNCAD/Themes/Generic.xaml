@@ -18,13 +18,13 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <ui:TitleBar Grid.Row="0"
+                        <ui:TitleBar x:Name="FrameTitle" Grid.Row="0"
                                      Title="{TemplateBinding TitleBarTitle}"
                                      ShowMaximize="{TemplateBinding ShowMaximize}"
                                      ShowMinimize="{TemplateBinding ShowMinimize}" />
 
                         <!-- 页头：命令徽章 + 标题 + 副标题 + 右侧附加内容 -->
-                        <Border Grid.Row="1"
+                        <Border x:Name="HeaderHost" Grid.Row="1"
                                 Background="{DynamicResource UncadHeaderSurfaceBrush}"
                                 BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
                                 BorderThickness="0,0,0,1"
@@ -35,7 +35,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <DockPanel VerticalAlignment="Center">
                                         <Border x:Name="CommandBadge"
                                                 Background="{DynamicResource UncadInkSoftBrush}"
                                                 BorderBrush="{DynamicResource UncadInkBrush}"
@@ -49,8 +49,10 @@
                                         </Border>
                                         <TextBlock Style="{DynamicResource UncadPageTitle}"
                                                    VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                                   ToolTip="{TemplateBinding Heading}"
                                                    Text="{TemplateBinding Heading}" />
-                                    </StackPanel>
+                                    </DockPanel>
                                     <TextBlock x:Name="SubtitleText" Margin="0,4,0,0"
                                                Style="{DynamicResource UncadCaption}"
                                                Text="{TemplateBinding Subtitle}" />
@@ -64,7 +66,7 @@
                         </Border>
 
                         <!-- 主体内容（直接呈现宿主 Window NameScope 里的 Content） -->
-                        <ContentPresenter Grid.Row="2"
+                        <ContentPresenter x:Name="BodyHost" Grid.Row="2"
                                           Margin="{TemplateBinding BodyMargin}"
                                           ContentSource="Content" />
 
@@ -91,6 +93,14 @@
                         </Border>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="IsCompact" Value="True">
+                            <Setter TargetName="FrameTitle" Property="Height" Value="36" />
+                            <Setter TargetName="HeaderHost" Property="Padding" Value="14,4,14,5" />
+                            <Setter TargetName="SubtitleText" Property="Margin" Value="0,1,0,0" />
+                            <Setter TargetName="HeaderSubHost" Property="Margin" Value="0,2,0,0" />
+                            <Setter TargetName="BodyHost" Property="Margin" Value="14,6,14,5" />
+                            <Setter TargetName="FooterHost" Property="Padding" Value="14,5,14,6" />
+                        </Trigger>
                         <Trigger Property="CommandTag" Value="">
                             <Setter TargetName="CommandBadge" Property="Visibility" Value="Collapsed" />
                         </Trigger>

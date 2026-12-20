@@ -17,7 +17,7 @@
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="机台数据" />
             <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
-                       Text="绘图命令只读取本地 SQLite 快照，不读 Excel 也不联网；台账只在点击「刷新」或执行 U1DATA 时更新" />
+                       Text="绘图命令只读取本地快照。点击「保存来源并刷新」会立即保存来源，关闭设置后仍会继续刷新。" />
 
             <controls:SettingGroup Title="台账数据源"
                                    Subtitle="支持本地/共享文件夹 Excel 路径，或 http(s) 只读下载链接（不上传任何内容）"
@@ -44,7 +44,7 @@
                                    Grid.Column="1" Content="浏览…" Margin="8,0,0,0"
                                    Icon="{ui:SymbolIcon FolderOpen24}" />
                         <ui:Button x:Name="RefreshButton" x:FieldModifier="internal"
-                                   Grid.Column="2" Content="刷新" Margin="8,0,0,0" MinWidth="92"
+                                   Grid.Column="2" Content="保存来源并刷新" Margin="8,0,0,0" MinWidth="148"
                                    Appearance="Primary"
                                    Icon="{ui:SymbolIcon ArrowSync24}" />
                     </Grid>
@@ -57,12 +57,12 @@
                                    CardStyle="{DynamicResource UncadCard}">
                 <Border Style="{DynamicResource UncadSunkenPanel}" Margin="4,6,4,4" Padding="16,12">
                     <StackPanel>
-                        <TextBlock x:Name="MachineSnapshotStatus" x:FieldModifier="internal"
+                        <TextBlock x:Name="MachineSnapshotStatus" x:FieldModifier="internal" TextWrapping="Wrap"
                                    FontSize="15" FontWeight="SemiBold"
                                    Foreground="{DynamicResource UncadTextPrimaryBrush}"
                                    Text="未选择数据源" />
                         <TextBlock Margin="0,4,0,0" Style="{DynamicResource UncadCaption}"
-                                   Text="点击上方「刷新快照」或运行 U1DATA 命令，将解析结果写入本机快照并更新回路总数与时间戳。" />
+                                   Text="也可用 U1DATA 刷新已保存的来源。刷新失败时保留该来源上一次成功的快照。" />
                     </StackPanel>
                 </Border>
             </controls:SettingGroup>

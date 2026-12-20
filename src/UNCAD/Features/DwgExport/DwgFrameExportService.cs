@@ -129,17 +129,9 @@ namespace UNCAD.Features.DwgExport
                 {
                     MachineId = machine.Key,
                     FilePath = paths[exportIndex],
-                    // 回路 = 图框的设备名；去重保持顺序，空名不上报。D-056：
-                    // 同名回路按身份键区分计数（老图框无键回退按名）。
+                    // 文件层只知道图框自身的身份，结果窗另用校验时的配对给老图框补齐上游。
                     Frames = machine.Count(),
-                    Circuits = machine
-                        .Where(frame => !string.IsNullOrWhiteSpace(frame.DeviceName))
-                        .GroupBy(frame => frame.CircuitKey.Length > 0
-                            ? "k:" + frame.CircuitKey
-                            : "n:" + IdentityTextNormalizer.Key(frame.DeviceName),
-                            StringComparer.OrdinalIgnoreCase)
-                        .Select(group => group.First().DeviceName.Trim())
-                        .ToList()
+                    Circuits = CircuitLabels(machine)
                 });
             }
             return new DwgExportResult
@@ -150,6 +142,14 @@ namespace UNCAD.Features.DwgExport
                 Machines = exported
             };
         }
+
+        internal static List<string> CircuitLabels(IEnumerable<DwgExportFrame> machine)
+            => machine.Where(frame => frame.CircuitKey.Length > 0)
+                .GroupBy(frame => frame.CircuitKey, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .Select(frame => frame.DeviceName.Trim()
+                    + (frame.UpstreamId.Length == 0 ? "" : "（上游 " + frame.UpstreamId + "）"))
+                .ToList();
 
         /// <summary>
         /// 解析输出根目录与布局开关。根为空时默认 &lt;我的文档&gt;\UNCAD输出 并写回

@@ -149,7 +149,7 @@ namespace UNCAD.Tests
                     },
                     new PdfExportTarget
                     {
-                        MachineId = "M2", CircuitName = "AP9",
+                        MachineId = "M2", CircuitName = "AP9", DisplayUpstream = "DP-09",
                         FilePath = @"C:\out\M2\M2_AP9.pdf",
                         LastError = "出图失败：打印设备不可用"
                     },
@@ -164,12 +164,12 @@ namespace UNCAD.Tests
                 {
                     window.Show();
                     Pump(3);
-                    Assert.Contains("显示 3 / 3 份", window.FilterCountText.Text);
+                    Assert.Contains("显示 3 / 3 框", window.FilterCountText.Text);
                     window.OnlyIssuesCheck.IsChecked = true;
                     Pump(2);
                     Assert.Equal(2, window.RowsGrid.Items.Count);
-                    Assert.Contains("显示 2 / 3 份（已筛选）", window.FilterCountText.Text);
-                    Assert.Contains("成功 1 / 失败 1 / 跳过 1（共 3 份）",
+                    Assert.Contains("显示 2 / 3 框（已筛选）", window.FilterCountText.Text);
+                    Assert.Contains("部分输出 · 已保存 1 个 PDF · 共 1 页",
                         window.Heading, StringComparison.Ordinal);
 
                     string copied = null;
@@ -180,6 +180,8 @@ namespace UNCAD.Tests
                     Assert.Equal(3, lines.Length);
                     Assert.DoesNotContain("M1_AP1.pdf", copied);
                     Assert.Contains("M2", lines[1]);
+                    Assert.Contains("DP-09", lines[1]);
+                    Assert.Contains("M2_AP9.pdf（未写出）", lines[1]);
                     Assert.Contains("打印设备不可用", lines[1]);
                     Assert.Contains("无法识别机台", copied, StringComparison.Ordinal);
                     Assert.Contains("已复制当前页 2 行", window.OutputFeedback.Text);
@@ -188,7 +190,7 @@ namespace UNCAD.Tests
                     window.SearchBox.Text = "AP1";
                     Pump(2);
                     Assert.Equal(1, window.RowsGrid.Items.Count);
-                    Assert.Contains("显示 1 / 3 份（已筛选）", window.FilterCountText.Text);
+                    Assert.Contains("显示 1 / 3 框（已筛选）", window.FilterCountText.Text);
                     Assert.Equal(3, targets.Count);
                     Assert.Equal(Visibility.Visible, window.OutputFeedback.Visibility);
                 }
@@ -235,7 +237,7 @@ namespace UNCAD.Tests
                     string[] lines = copied.Split(new[] { "\r\n" },
                         StringSplitOptions.RemoveEmptyEntries);
                     Assert.Equal(2, lines.Length);
-                    Assert.StartsWith("机台 ID\t图框\t回路数\t回路\tDWG 文件", lines[0]);
+                    Assert.StartsWith("机台 ID\t交付状态\t图框\t已确认回路\t回路 / 上游\t缺项 / 原因\tDWG 文件\t图框明细", lines[0]);
                     Assert.Contains("MEFMA01", lines[1]);
                     Assert.DoesNotContain("MTTSA01", copied);
                     Assert.Contains("已复制当前页 1 行", window.OutputFeedback.Text);
@@ -292,7 +294,7 @@ namespace UNCAD.Tests
             for (int i = 0; i < rounds; i++)
             {
                 var frame = new DispatcherFrame();
-                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Loaded,
+                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,
                     new Action(() => frame.Continue = false));
                 Dispatcher.PushFrame(frame);
                 Thread.Sleep(30);

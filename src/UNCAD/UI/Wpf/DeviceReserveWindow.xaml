@@ -4,7 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:controls="clr-namespace:UNCAD.UI.Controls"
                  Title="U1U 设备内预留"
-                 Width="880" Height="560" MinWidth="720" MinHeight="380" SizeToContent="Height"
+                 Width="880" Height="640" MinWidth="720" MinHeight="380"
                  FontFamily="Microsoft YaHei UI, Segoe UI"
                  WindowBackdropType="None"
                  ExtendsContentIntoTitleBar="True"
@@ -14,44 +14,47 @@
                           Heading="设备内预留"
                           Subtitle="{Binding Heading, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}, Mode=OneWay}"
                           ShowMaximize="False"
-                          BodyMargin="24,12,24,10">
+                          BodyMargin="20,8,20,6">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
             <!-- 统一值快捷行：整批同一个预留一次填完，特殊图框再逐行改 -->
-            <Border Grid.Row="0" Style="{DynamicResource UncadSurfacePanel}" Padding="14,10">
+            <Border Grid.Row="0" Style="{DynamicResource UncadSurfacePanel}" Padding="10,6">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="180" />
+                        <ColumnDefinition Width="*" MinWidth="78" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="统一值 (mm)" VerticalAlignment="Center"
                                Style="{DynamicResource UncadBody}" Margin="0,0,10,0" />
-                    <ui:TextBox x:Name="UniformBox" Grid.Column="1" KeyDown="OnUniformKeyDown" />
-                    <ui:Button x:Name="ApplyAllButton" Grid.Column="2" Content="应用到全部"
-                               Margin="10,0,0,0" Click="OnApplyAll" />
-                    <TextBlock Grid.Column="3" VerticalAlignment="Center"
-                               Style="{DynamicResource UncadCaption}" Margin="14,0,0,0"
-                               Text="应用到全部行后仍可逐行修改；留空按 0。" />
+                    <ui:TextBox x:Name="UniformBox" Grid.Column="1" KeyDown="OnUniformKeyDown"
+                                AutomationProperties.Name="统一设备内预留值（毫米）"
+                                TextChanged="OnUniformChanged" PlaceholderText="输入毫米数" />
+                    <ui:Button x:Name="ApplyZeroButton" Grid.Column="2" Content="只填零值"
+                               Margin="8,0,0,0" Click="OnApplyZero" />
+                    <ui:Button x:Name="ApplyAllButton" Grid.Column="3" Content="应用到全部"
+                               Margin="8,0,0,0" Click="OnApplyAll" />
+                    <ui:Button x:Name="UndoButton" Grid.Column="4" Content="撤销批填"
+                               Margin="8,0,0,0" Click="OnUndo" IsEnabled="False" />
                 </Grid>
             </Border>
 
             <DataGrid x:Name="ReserveGrid" Grid.Row="1" Margin="0,10,0,0"
                       Style="{DynamicResource UncadDataGrid}"
-                      MinHeight="120" MaxHeight="360" RowHeight="34"
+                      RowHeight="32"
                       SelectionUnit="Cell">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="序" Binding="{Binding Index}" Width="48" IsReadOnly="True" />
                     <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="*" IsReadOnly="True" />
                     <DataGridTextColumn Header="设备 / 回路" Binding="{Binding DeviceName}" Width="1.3*" IsReadOnly="True" />
                     <DataGridTextColumn Header="上游编号" Binding="{Binding Upstream}" Width="*" IsReadOnly="True" />
-                    <DataGridTextColumn Header="设备内预留 (mm)" Width="150"
+                    <DataGridTextColumn x:Name="ReserveColumn" Header="设备内预留 (mm)" Width="150"
                                         Binding="{Binding ReserveMm, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
@@ -67,6 +70,16 @@
                         </DataGridTextColumn.ElementStyle>
                         <DataGridTextColumn.EditingElementStyle>
                             <Style TargetType="TextBox">
+                                <Setter Property="AutomationProperties.Name">
+                                    <Setter.Value>
+                                        <MultiBinding StringFormat="第{0}行，机台 {1}，回路 {2}，上游 {3}，设备内预留（毫米）">
+                                            <Binding Path="Index" />
+                                            <Binding Path="MachineId" />
+                                            <Binding Path="DeviceName" />
+                                            <Binding Path="Upstream" />
+                                        </MultiBinding>
+                                    </Setter.Value>
+                                </Setter>
                                 <Setter Property="HorizontalAlignment" Value="Stretch" />
                                 <Setter Property="VerticalAlignment" Value="Center" />
                                 <Setter Property="TextAlignment" Value="Right" />
@@ -77,23 +90,21 @@
                 </DataGrid.Columns>
             </DataGrid>
 
-            <!-- 2026-12-08 用户口径：设备内预留最少 100mm；留空按 0 提示核对。 -->
-            <TextBlock Grid.Row="2" Margin="0,8,0,0"
-                       Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
-                       Text="确认后仍低于现场要求的回路会列在更新结果中。" />
         </Grid>
 
         <controls:DialogFrame.FooterBanner>
             <StackPanel>
-                <ui:InfoBar x:Name="MinReserveBar" Margin="0,0,0,8"
+                <!-- 设备内预留最少 100mm。低于最低值仍可确认，输入错误优先显示。 -->
+                <ui:InfoBar x:Name="MinReserveBar" Margin="0,0,0,4"
                             IsOpen="False" IsClosable="False" Severity="Warning" />
-                <ui:InfoBar x:Name="ErrorBar" Margin="0,0,0,10"
+                <ui:InfoBar x:Name="ErrorBar" Margin="0,0,0,4"
                             IsOpen="False" IsClosable="False" Severity="Error" />
             </StackPanel>
         </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
-            <TextBlock VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
-                       Text="可保留 0，下次 U1U 会再次提醒。" />
+            <TextBlock x:Name="ScopeHint" VerticalAlignment="Center"
+                       Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
+                       Text="单行留空按 0，统一值留空不覆盖。低于 100mm 仍可确认。" />
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">

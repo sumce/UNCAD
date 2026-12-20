@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using UNCAD.Core.QuickLine;
@@ -15,13 +16,17 @@ namespace UNCAD.UI
             string connectivityText = null, string upstreamId = null,
             string facilitySwitch = null, string referenceCableMeters = null,
             string cableLengthDiffText = null, bool cableLengthDiffExceeded = false,
-            string originalDeviceBlockName = null)
+            string originalDeviceBlockName = null, int rowsToClear = 0,
+            string boqPlan = null, string reserveMm = null)
         {
             FrameHandle = frameHandle ?? "";
             MachineId = machineId ?? "";
             DeviceName = deviceName ?? "";
             DeviceState = deviceState ?? "";
             RowCount = rowCount;
+            RowsToClear = rowCount == 0 ? Math.Max(0, rowsToClear) : 0;
+            BoqPlan = boqPlan ?? "";
+            ReserveMm = reserveMm;
             ConnectivityText = string.IsNullOrWhiteSpace(connectivityText)
                 ? "—" : connectivityText;
             UpstreamId = upstreamId ?? "";
@@ -37,6 +42,14 @@ namespace UNCAD.UI
         public string DeviceName { get; }
         public string DeviceState { get; }
         public int RowCount { get; }
+        public int RowsToClear { get; }
+        public bool ClearsExisting => RowsToClear > 0;
+        public string RowsDisplay => ClearsExisting ? $"清空 {RowsToClear} 行" : RowCount.ToString();
+        public string BoqPlan { get; }
+        public string ReserveMm { get; }
+        public string Impact => RowsDisplay + (ClearsExisting ? "" : " 项")
+            + (ReserveMm != null ? " · 设备预留 " + ReserveMm + "mm" : "")
+            + (BoqPlan.Length > 0 ? " · " + BoqPlan : "");
         /// <summary>3.3.0（D-054 特性②）：连通性列文案（✔ N 段一条链 / ⚠ 孤立段…）。</summary>
         public string ConnectivityText { get; }
         /// <summary>D-056：上游编号（同名回路区分）。</summary>
@@ -79,17 +92,22 @@ namespace UNCAD.UI
         public bool Confirmed { get; private set; }
 
         public string Heading => "将按图框边界批量更新 " + _rowCount + " 个已填图框";
-        public string Footer => _rowCount + " 个图框 · 一个事务提交 · 任一失败整批回滚";
+        public string Footer => _rowCount + " 个图框 · 图纸写入失败整批回滚，BOQ 输出失败不回退图纸";
 
         private readonly int _rowCount;
+        private readonly IReadOnlyList<BatchFillConfirmationRow> _rows;
+        private readonly List<BatchFillConfirmationRow> _clearing;
         private readonly Dictionary<string, QuickLineOrbitPreviewModel> _previews;
 
         public BatchFillConfirmationWindow(IReadOnlyList<BatchFillConfirmationRow> rows,
             IReadOnlyDictionary<string, QuickLineOrbitPreviewModel> previewsByFrameHandle = null,
             string layerCorrectionText = null)
         {
-            _rowCount = rows?.Count ?? 0;
+            _rows = rows ?? Array.Empty<BatchFillConfirmationRow>();
+            _rowCount = _rows.Count;
+            _clearing = _rows.Where(row => row.ClearsExisting).ToList();
             InitializeComponent();
+            ReviewStatus.Bind(ConfirmButton, BuildReviewSummary);
             UiShell.ApplyFluentTheme(this);
             // 3.8.0.5：默认 1440×820，但不超过屏幕工作区。
             Width = Math.Min(Width, Math.Max(960.0,
@@ -97,7 +115,17 @@ namespace UNCAD.UI
             Height = Math.Min(Height, Math.Max(600.0,
                 SystemParameters.WorkArea.Height - 32.0));
             DataContext = this;
-            BatchGrid.ItemsSource = rows;
+            BatchGrid.ItemsSource = _rows;
+            if (_clearing.Count > 0)
+            {
+                ClearStrip.Visibility = Visibility.Visible;
+                ClearSummary.Text = $"将清空 {_clearing.Count} 个图框的旧清单，共 {_clearing.Sum(row => row.RowsToClear)} 行";
+                ConfirmButton.IsDefault = false;
+                ConfirmButton.IsEnabled = false;
+                CancelButton.IsDefault = true;
+                ConfirmButton.Content = $"确认更新全部 {_rowCount} 框";
+                BatchGrid.SelectedItem = _clearing[0];
+            }
             _previews = new Dictionary<string, QuickLineOrbitPreviewModel>(
                 StringComparer.OrdinalIgnoreCase);
             if (previewsByFrameHandle != null)
@@ -107,23 +135,63 @@ namespace UNCAD.UI
                     if (pair.Key != null && !_previews.ContainsKey(pair.Key))
                         _previews[pair.Key] = pair.Value;
             }
-            if (_previews.Count > 0)
-            {
-                // 3.3.1（D-054 Amendment）：预览与清单对半分——两个 Star 列 +
-                // GridSplitter 可拖（最小宽度保护），不再固定 320px 窄条。
-                PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
-                PreviewColumn.MinWidth = PreviewMinimumPixels;
-                PreviewHost.Visibility = Visibility.Visible;
-                PreviewSplitter.Visibility = Visibility.Visible;
-                // 默认选中第一行：预览开窗即有内容，点行切换。
-                if (_rowCount > 0) BatchGrid.SelectedIndex = 0;
-                ShowPreviewForSelectedRow();
-            }
+            // 有清空风险时优先选中受影响的图框。预览仅在布局允许或用户切换时构建。
+            if (_rowCount > 0 && BatchGrid.SelectedIndex < 0) BatchGrid.SelectedIndex = 0;
             if (!string.IsNullOrWhiteSpace(layerCorrectionText))
             {
                 LayerGovernorText.Text = layerCorrectionText;
                 LayerGovernorText.Visibility = Visibility.Visible;
             }
+            UiShell.ObserveCompact(this, UpdateLayoutMode);
+        }
+
+        internal string BuildReviewSummary()
+            => string.Join(Environment.NewLine, _rows.Select(row =>
+                $"机台 {row.MachineId} · 回路 {row.DeviceName} · 上游 {row.UpstreamId} · 图框 {row.FrameHandle} · 清单 {row.Impact}"));
+
+        private void OnPreviewToggle(object sender, RoutedEventArgs e)
+            => UpdateLayoutMode(UiShell.IsCompact(this));
+
+        // 按表格自身宽度响应预览分栏和分隔条拖动。隐藏列仍可在选中行详情中核对。
+        private void OnBatchGridSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!e.WidthChanged || e.NewSize.Width <= 0) return;
+            double width = e.NewSize.Width;
+            DeviceColumn.Visibility = width >= 1020 ? Visibility.Visible : Visibility.Collapsed;
+            SwitchColumn.Visibility = width >= 910 ? Visibility.Visible : Visibility.Collapsed;
+            ReferenceColumn.Visibility = width >= 770 ? Visibility.Visible : Visibility.Collapsed;
+            DeviationColumn.Visibility = width >= 650 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void UpdateLayoutMode(bool compact)
+        {
+            if (_previews.Count == 0) return;
+            bool previewOnly = compact && PreviewToggle.IsChecked == true;
+            PreviewToggle.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            PreviewToggle.Content = previewOnly ? "返回清单" : "查看线路预览";
+            PreviewColumn.MinWidth = compact ? 0 : PreviewMinimumPixels;
+            PreviewColumn.Width = compact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            ReviewColumn.Width = new GridLength(1, GridUnitType.Star);
+            PreviewSplitter.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            Grid.SetColumn(PreviewHost, previewOnly ? 2 : 0);
+            PreviewHost.Visibility = !compact || previewOnly ? Visibility.Visible : Visibility.Collapsed;
+            BatchGrid.Visibility = previewOnly ? Visibility.Collapsed : Visibility.Visible;
+            ShowPreviewForSelectedRow();
+        }
+
+        private void OnClearFilter(object sender, RoutedEventArgs e)
+        {
+            bool filtered = ClearOnlyToggle.IsChecked == true;
+            BatchGrid.ItemsSource = filtered ? _clearing : _rows;
+            ClearOnlyToggle.Content = filtered ? "显示全部图框" : "只看将清空的框";
+            BatchGrid.SelectedIndex = 0;
+            PreviewToggle.IsChecked = false;
+        }
+
+        private void OnClearAcknowledged(object sender, RoutedEventArgs e)
+        {
+            ConfirmButton.IsEnabled = ClearAcknowledged.IsChecked == true && !ReviewStatus.RequiresRebuild;
+            CancelButton.IsDefault = !ConfirmButton.IsEnabled;
         }
 
         /// <summary>当前预览展示的场景模型（测试断言用；无预览为 null）。</summary>
@@ -139,12 +207,12 @@ namespace UNCAD.UI
                     + (row.WillUpdateDeviceBlockName
                         ? "（原设备块 " + row.OriginalDeviceBlockName + " 将自动更新）" : "")
                     + " · 上游编号 " + (row.UpstreamId.Length > 0 ? row.UpstreamId : "—")
+                    + (row.DeviceState.Length > 0 ? " · 设备状态 " + row.DeviceState : "")
                     + " · 厂务开关 " + (row.FacilitySwitch.Length > 0 ? row.FacilitySwitch : "—")
                     + (row.ReferenceCableMeters.Length > 0
-                        ? " · 领线 " + row.ReferenceCableMeters + " m"
-                            + (row.CableLengthDiffExceeded ? " (" + row.CableLengthDiffText + ")" : "")
-                        : "")
-                    + " · 图框 " + row.FrameHandle + " · 清单项 " + row.RowCount;
+                        ? " · 领线 " + row.ReferenceCableMeters + " m" : "")
+                    + (row.CableLengthDiffExceeded ? " · 领线偏差 " + row.CableLengthDiffDisplay : "")
+                    + " · 图框 " + row.FrameHandle + " · 清单 " + row.Impact;
         }
 
         private void OnDetailToggle(object sender, RoutedEventArgs e)
@@ -166,6 +234,8 @@ namespace UNCAD.UI
 
         private void OnConfirm(object sender, RoutedEventArgs e)
         {
+            if (!ReviewStatus.CanSubmit()) return;
+            if (_clearing.Count > 0 && ClearAcknowledged.IsChecked != true) return;
             Confirmed = true;
             Close();
         }

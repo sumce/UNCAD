@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using Wpf.Ui.Controls;
@@ -7,27 +8,41 @@ using Wpf.Ui.Controls;
 namespace UNCAD.UI
 {
     /// <summary>
-    /// U1DWG 导出选择的一行机台（D-047，2026-11-04）：回路齐全默认勾选导出；
+    /// U1DWG 导出选择的一行机台（D-047，2026-11-04）：回路齐全固定勾选导出；
     /// 缺回路/未校验（未知机台、读取失败）默认不勾选，用户可勾选强制导出。
     /// Export 由 DataGrid 复选框双向绑定写回，窗口确认后由 Features 读取勾选结果。
     /// #32：<see cref="Complete"/> 只表示"已校验通过"；未校验状态写入
     /// <see cref="StatusText"/> / <see cref="StatusReason"/>，不再伪装成"缺回路"。
     /// </summary>
-    public sealed class DwgExportMachineChoice
+    public sealed class DwgExportMachineChoice : INotifyPropertyChanged
     {
         private string _statusText = "";
+        private bool _forceExport;
 
         public string MachineId { get; set; } = "";
         /// <summary>整机回路校验是否已通过（机台数据里所有回路都在本次选集中）。</summary>
         public bool Complete { get; set; }
-        /// <summary>本次选中的回路（去重后）数量。</summary>
+        /// <summary>本次已确认回路（去重后）数量，待确认图框单独提示。</summary>
         public int CircuitCount { get; set; }
         /// <summary>机台数据里有、本次没选中的回路名。</summary>
         public List<string> MissingNames { get; set; } = new List<string>();
         /// <summary>未校验/读取失败等原因（不冒充缺失回路；显示在"缺失回路/原因"列）。</summary>
         public string StatusReason { get; set; } = "";
         /// <summary>是否导出该机台（复选框）。</summary>
-        public bool Export { get; set; }
+        public bool Export
+        {
+            get => Complete || _forceExport;
+            set
+            {
+                if (Complete || _forceExport == value) return;
+                _forceExport = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Export)));
+            }
+        }
+        public event PropertyChangedEventHandler PropertyChanged;
+        public bool CanToggle => !Complete;
+        public string MissingDetails => MissingNames.Count > 0
+            ? string.Join("、", MissingNames) : MissingText;
 
         /// <summary>
         /// 状态列。未显式设置时保持旧口径（齐全/缺回路）；#32 的未知机台、
@@ -60,7 +75,7 @@ namespace UNCAD.UI
     /// <summary>
     /// U1DWG 导出机台选择窗（D-047，2026-11-04）：存在回路不全的机台时弹出。
     /// 旧行为是"一台缺回路整条命令中止"，完整机台也被扣住不出图；现在按机台
-    /// 勾选：完整机台默认导出，缺回路的默认跳过、可勾选强制。空选择不允许
+    /// 勾选：完整机台固定导出，缺回路的默认跳过、可勾选强制。空选择不允许
     /// 确认；"开始导出"才写盘，取消不生成任何文件。
     /// </summary>
     public sealed partial class DwgExportSelectionWindow : FluentWindow
@@ -86,6 +101,22 @@ namespace UNCAD.UI
             MachineGrid.ItemsSource = _choices;
             HeaderText.Text = "有 " + _choices.Count(choice => !choice.Complete)
                 + " 台机台回路不全或未校验（共 " + _choices.Count + " 台）";
+            foreach (var choice in _choices) choice.PropertyChanged += OnChoiceChanged;
+            Closed += (_, __) =>
+            {
+                foreach (var choice in _choices) choice.PropertyChanged -= OnChoiceChanged;
+            };
+            UpdateAction();
+        }
+
+        private void OnChoiceChanged(object sender, PropertyChangedEventArgs e) => UpdateAction();
+
+        private void UpdateAction()
+        {
+            int count = _choices.Count(choice => choice.Export);
+            ExportButton.Content = count > 0 ? $"导出 {count} 份 DWG" : "请先勾选机台";
+            ExportButton.IsEnabled = count > 0;
+            if (count > 0) WarningBar.IsOpen = false;
         }
 
         /// <summary>勾选导出的机台 ID（树的权威输出：确认校验也用它）。</summary>

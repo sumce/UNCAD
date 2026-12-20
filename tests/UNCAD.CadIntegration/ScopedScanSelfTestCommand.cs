@@ -138,11 +138,61 @@ namespace UNCAD.CadIntegration
                 && scoped.Single(item => item.LineId == contestedId).LabelId.IsNull,
                 "scope preserves unlinked label competition across frame boundary");
             CheckSpatialCandidates(lineIds);
+            CheckMovedTextAndDimensions(ctx);
             string report = "3000 outside routes: full=" + fullMs + "ms; scoped="
                 + scopedMs + "ms; selected=" + scoped.Count + "; ownership identical.";
             string reportPath = Environment.GetEnvironmentVariable("UNCAD_SCOPED_SCAN_REPORT");
             if (!string.IsNullOrEmpty(reportPath)) File.WriteAllText(reportPath, report);
             ctx.Write("\n" + report + "\n");
+        }
+
+        private static void CheckMovedTextAndDimensions(CadContext ctx)
+        {
+            const double origin = 530000000;
+            var start = new Point3d(origin, origin, 0);
+            var end = start + new Vector3d(1500, 0, 0);
+            ObjectId hostId, firstLabel, dimensionId;
+            using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                // 远移的 MTEXT 先于原线创建。局部扫描不能改用后写的另一张同线标签。
+                firstLabel = ctx.AddToCurrentSpace(tr, new MText
+                {
+                    Contents = "1888mm", TextHeight = 50,
+                    Location = start + new Vector3d(700, -50000, 0)
+                });
+                hostId = ctx.AddToCurrentSpace(tr, new Line(start, end));
+                ObjectId laterLabel = ctx.AddToCurrentSpace(tr, new DBText
+                {
+                    TextString = "1777mm", Height = 50,
+                    Position = start + new Vector3d(700, 80, 0)
+                });
+                Require(QuickLineCadService.TryLinkLineAndLabel(ctx, tr, hostId, firstLabel)
+                    && QuickLineCadService.TryLinkLineAndLabel(ctx, tr, hostId, laterLabel),
+                    "link two ordered labels");
+                var other = start + new Vector3d(0, 12000, 0);
+                var dimension = new AlignedDimension(other, other + new Vector3d(1200, 0, 0),
+                    other + new Vector3d(600, 500, 0), "1222mm", ctx.Db.Dimstyle);
+                dimensionId = ctx.AddToCurrentSpace(tr, dimension);
+                dimension.TextPosition = other + new Vector3d(600, 50000, 0);
+                tr.Commit();
+            }
+            var region = new FrameRectangle("moved",
+                origin - 10, origin - 10, origin + 2000, origin + 13000);
+            foreach (bool scoped in new[] { false, true })
+            {
+                var found = QuickLineCadService.Scan(ctx, new QuickLineScanOptions
+                {
+                    IncludeDimensionSegments = true,
+                    FrameBoundaries = scoped ? new[] { region } : null
+                });
+                var host = found.Single(item => item.LineId == hostId);
+                Require(host.LabelId == firstLabel && host.LabelMillimetres == 1888,
+                    "first associated MTEXT outside frame, scoped=" + scoped);
+                Require(found.Any(item => item.LineId == dimensionId
+                        && item.LabelId == dimensionId && item.LabelMillimetres == 1222),
+                    "dimension with text outside and witnesses inside, scoped=" + scoped);
+                Require(!scoped || found.Count == 2, "no unrelated segments in scope");
+            }
         }
 
         private static void CheckSpatialCandidates(IReadOnlyList<ObjectId> ids)
@@ -161,7 +211,7 @@ namespace UNCAD.CadIntegration
                 var start = new Point3d(random.Next(-5000, 5000), random.Next(-5000, 5000), i % 3 * 50);
                 var end = start + new Vector3d(random.Next(1, 5000), random.Next(-5000, 5000), i % 2 * 800);
                 lines.Add(Activator.CreateInstance(lineType, ids[i], start, end,
-                    i, "", false, false, new[] { start, end }));
+                    i, "", false, false, new[] { start, end }, false, 0));
                 Point3d middle = start + (end - start) * 0.5;
                 double height = i % 9 == 0 ? 800 : 20;
                 bool dimension = i % 3 == 0;

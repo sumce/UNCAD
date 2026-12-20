@@ -58,6 +58,8 @@ namespace UNCAD.Tests
             PdfOutputPlanner.PrepareTargetPaths(plan, pages);
             string old = plan.Files[0].FilePath;
             File.WriteAllText(old, "first edition");
+            Assert.Equal(0, new PdfDeliverySummary(pages).FileCount);
+            Assert.Equal(old, pages[0].PlannedPath);
             var staging = new List<string>();
             bool mergeAttempted = false;
             var runner = new PdfBatchRunner((page, path) =>
@@ -70,13 +72,17 @@ namespace UNCAD.Tests
             Assert.False(mergeAttempted);
             Assert.Equal(1, run.Rendered);
             Assert.Equal(2, run.Failed);
-            Assert.Equal(1, run.Skipped);
+            Assert.Equal(0, run.Skipped);
+            Assert.Equal(1, run.NotSelected);
             Assert.Equal("first edition", File.ReadAllText(old));
+            Assert.Empty(pages[0].FilePath);
+            Assert.Equal(1, new PdfDeliverySummary(pages).FileCount);
             Assert.Equal("B", File.ReadAllText(pages[1].FilePath));
             Assert.Contains("比例超界", pages[0].LastError);
             Assert.Contains("比例超界", pages[2].LastError);
             Assert.Equal(2, pages[2].PageNumber);
             Assert.True(pages[3].Skipped);
+            Assert.Equal(PdfPageOutcome.NotSelected, pages[3].Outcome);
             Assert.All(staging, path => Assert.False(File.Exists(path)));
         }
 
@@ -109,6 +115,7 @@ namespace UNCAD.Tests
             Assert.Equal(publishOk ? 3 : 0, run.Rendered);
             Assert.Equal(publishOk ? 0 : 3, run.Failed);
             Assert.Equal(publishOk, File.Exists(plan.Files[0].FilePath));
+            Assert.Equal(publishOk ? 1 : 0, new PdfDeliverySummary(pages).FileCount);
             Assert.All(pages, page => Assert.Equal(publishOk, page.LastError.Length == 0));
             Assert.All(staging, path => Assert.False(File.Exists(path)));
         }

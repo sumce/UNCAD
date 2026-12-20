@@ -68,11 +68,17 @@ namespace UNCAD.CadIntegration
                 Require(selection.RuanguanBlockIds.Length == 2,
                     "软管块数量应为 2，实际 " + selection.RuanguanBlockIds.Length + "。");
 
+                // 两个不同实体各 2m，不应因属性内容相同而少算一块；同一实体重复选择只计一次。
+                foreach (ObjectId id in selection.RuanguanBlockIds)
+                    Require(FillSelectionCollector.ReadRuanguanLengthMeters(ctx, new[] { id }) == "2",
+                        "单个软管块 " + id.Handle + " 应为 2 米。");
                 string meters = FillSelectionCollector.ReadRuanguanLengthMeters(ctx,
                     selection.RuanguanBlockIds);
                 Info("读取到的软管长度：" + meters + "M");
-                Require(meters == "2", "软管长度应为 2（" + LengthValue + "），实际 '"
+                Require(meters == "4", "两个软管块合计应为 4（各 " + LengthValue + "），实际 '"
                     + meters + "'。");
+                Require(FillSelectionCollector.ReadRuanguanLengthMeters(ctx,
+                    new[] { familyId, variantId, familyId }) == "4", "重复软管块不应重复计数。");
 
                 FillWriteResult written;
                 using (Transaction transaction = document.Database.TransactionManager

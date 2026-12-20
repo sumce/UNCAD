@@ -16,7 +16,7 @@ namespace UNCAD.Features.Unl
     /// D-058：U1UL 毫米标归位。把毫米标「离线的距离」和「角度」按 U1SET 的偏移
     /// 归到线段上：距离＝偏移值，角度＝与线段平行；毫米标现在在哪一侧就留在
     /// 哪一侧（用户手动挪到另一侧的不挪回去），沿线方向的位置也保持。
-    /// 只处理识别得出绑定关系的毫米标（带 U1L/U1LX 关联元数据）。
+    /// D-059：带关联的毫米标直接处理。按位置匹配的旧标通过线段或图框选择，不补写关联。
     /// 选图框＝处理整框；选线段或毫米标＝只处理它们。一个事务，一次 U 整体撤销。
     /// </summary>
     [Feature("unl-label-align", "毫米标归位",
@@ -37,11 +37,12 @@ namespace UNCAD.Features.Unl
             FillDrawingStyleSettings settings = FillDrawingStyleSettings.Capture();
             bool centered = settings.CableTextPosition == "0";
             bool defaultAbove = settings.CableTextPosition == "2";
+            ctx.Write("\n[U1UL] 无关联旧标请选相邻线段或图框。符合位置条件的旧标也会归位，不补写关联。");
             ObjectId[] selected;
             try
             {
                 selected = SelectionService.PickFirstOrPrompt(ctx,
-                    "\n[U1UL] 选择线段、毫米标或图框（选图框＝处理整框）: ",
+                    "\n[U1UL] 选择线段、已关联毫米标或图框（选图框将处理整框）: ",
                     new TypedValue(0, "LINE,LWPOLYLINE,TEXT,MTEXT,INSERT"));
             }
             catch (Autodesk.AutoCAD.Runtime.Exception ex)
@@ -101,7 +102,7 @@ namespace UNCAD.Features.Unl
                     item.LineId.Handle.ToString())).ToList();
             if (targets.Count == 0)
             {
-                ctx.Write("\n[U1UL] 选中的对象里没有可归位的 U1L 线段，图纸未修改。");
+                ctx.Write("\n[U1UL] 未找到可归位的线段，图纸未修改。旧标请改选相邻线段或所在图框。");
                 return;
             }
 
@@ -126,7 +127,7 @@ namespace UNCAD.Features.Unl
             if (result.PositionRejected > 0)
                 ctx.Write("\n[U1UL] " + result.PositionRejected
                     + " 个毫米标只靠位置匹配、而且离线段太远或角度差太多，未动"
-                    + "（沿线范围内、离线不超过 4 倍字高、夹角 10° 以内才算它的毫米标）。");
+                    + "（须在沿线范围内，离线距离不超过 4 倍字高与 300 图形单位两者中的较大值，夹角不超过 10°）。");
             if (result.SkippedHandles.Count > 0)
             {
                 ctx.Write("\n[U1UL] " + result.WithoutLabel + " 段线段没有毫米标，未处理：句柄 "

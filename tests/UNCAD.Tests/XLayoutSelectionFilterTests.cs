@@ -1,3 +1,4 @@
+using System.Linq;
 using UNCAD.Core.Dwg;
 using Xunit;
 
@@ -110,5 +111,91 @@ namespace UNCAD.Tests
             Assert.False(XLayoutSelectionFilter.MatchesCircuit("M651", "备用电脑", "", terms, known, XLayoutFilterMode.Smart));
             Assert.False(XLayoutSelectionFilter.MatchesCircuit("PSPM651", "电脑", "", terms, known, XLayoutFilterMode.Smart));
         }
+
+        [Theory]
+        [InlineData("\"AC Rack 2-1\"")]
+        [InlineData("“AC Rack 2-1”")]
+        public void QuotedPhrasesCombineWithRangesExclusionsAndUpstream(string phrase)
+        {
+            var terms = XLayoutSelectionFilter.SplitTerms(
+                "M01-M03，+" + phrase + " +\"DP 03\" !“备用，插座”");
+            Assert.Equal(4, terms.Count);
+            var matches = XLayoutSelectionFilter.PrepareCircuitFilter(terms,
+                new[] { "M01", "M02", "M03" }, XLayoutFilterMode.Smart);
+            Assert.True(matches("M02", "AC Rack 2-1", "DP 03"));
+            Assert.False(matches("M02", "AC Rack 2-10", "DP 03"));
+            Assert.False(matches("M04", "AC Rack 2-1", "DP 03"));
+            Assert.False(matches("M02", "AC Rack 2-1", "DP 04"));
+            var exclude = XLayoutSelectionFilter.PrepareCircuitFilter(
+                XLayoutSelectionFilter.SplitTerms("！" + phrase), null, XLayoutFilterMode.Smart);
+            Assert.False(exclude("M01", "AC Rack 2-1", ""));
+            Assert.True(exclude("M01", "AC Rack 2-10", ""));
+        }
+
+        [Theory]
+        [InlineData("603-612", "M1603", false)]
+        [InlineData("603-612", "M1603/605", true)]
+        [InlineData("603~612", "M1604/1603", false)]
+        [InlineData("603-612", "M12345678901234603", false)]
+        [InlineData("603-612", "M12345678901234603/612", true)]
+        [InlineData("603-612", "M0605", true)]
+        [InlineData("M603-M612", "M1603/605", false)]
+        [InlineData("M603-M612", "M1603/M605", true)]
+        [InlineData("M603-M612", "M6050", false)]
+        [InlineData("M603-M612", "M0605", true)]
+        [InlineData("603", "M1603", true)]
+        [InlineData("!603-612", "M1603", true)]
+        [InlineData("!603-612", "M1603/605", false)]
+        public void RangesEvaluateCompleteDigitRunsAndKeepLookingPastSeparators(
+            string query, string machine, bool expected)
+        {
+            var terms = XLayoutSelectionFilter.SplitTerms(query);
+            Assert.Equal(expected, XLayoutSelectionFilter.MatchesMachine(machine, terms));
+            var matches = XLayoutSelectionFilter.PrepareCircuitFilter(terms,
+                new[] { machine }, XLayoutFilterMode.Smart);
+            Assert.Equal(expected, matches(machine, "照明", "DP-01"));
+        }
+
+        [Theory]
+        [InlineData("C00*", 99)]
+        [InlineData("M0* +C0 !M002", 979)]
+        [InlineData("C0001", 1)]
+        [InlineData("M001", 20)]
+        [InlineData("", 1000)]
+        [InlineData("UP000?", 9)]
+        [InlineData("*?*", 0)]
+        public void PreparedFilter_PreservesThousandFrameHitSets(string query, int count)
+        {
+            string[] known = Enumerable.Range(1, 50).Select(i => "M" + i.ToString("000")).ToArray();
+            var matches = XLayoutSelectionFilter.PrepareCircuitFilter(
+                XLayoutSelectionFilter.SplitTerms(query), known, XLayoutFilterMode.Smart);
+            int hits = 0;
+            for (int i = 1; i <= 1000; i++)
+            {
+                string machine = known[(i - 1) % known.Length];
+                string suffix = i.ToString("0000");
+                bool hit = matches(machine, "C" + suffix, "UP" + suffix);
+                bool expected = query == "C00*" ? i <= 99
+                    : query == "M0* +C0 !M002" ? i < 1000 && machine != "M002"
+                    : query == "C0001" ? i == 1
+                    : query == "M001" ? machine == "M001"
+                    : query == "UP000?" ? i <= 9 : query == "";
+                Assert.Equal(expected, hit);
+                if (hit) hits++;
+            }
+            Assert.Equal(count, hits);
+        }
+
+        [Theory]
+        [InlineData("A*B?C*", "aBBxxB5C6", true)]
+        [InlineData("A*B?C*", "aBBxxB56C", false)]
+        [InlineData("A**B*", "A B C", true)]
+        [InlineData("A*B*", "XB", false)]
+        [InlineData("A.*", "A123", false)]
+        [InlineData("A.*", "A.1", true)]
+        public void WildcardsUseWholeFieldsAndTreatOtherSymbolsLiterally(
+            string pattern, string value, bool expected)
+            => Assert.Equal(expected, XLayoutSelectionFilter.MatchesAny(value,
+                XLayoutSelectionFilter.SplitTerms(pattern)));
     }
 }

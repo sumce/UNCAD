@@ -415,12 +415,14 @@ namespace UNCAD.Core.Fill
         public void SyncCableReserveMeters()
         {
             if (!CableReserveEditable) return;
-            if (!TryParse(MeasuredCableMeters, out double measured)
+            string input = EffectiveDeviceReserveMm;
+            if (string.IsNullOrWhiteSpace(input)
+                || !(DeviceReserveMinimum.TryParseReserve(input) is double device)
+                || !TryParse(MeasuredCableMeters, out double measured)
                 || !TryParse(PanelReserveMm, out double panel)
-                || !TryParse(EffectiveDeviceReserveMm, out double device)
                 || !TryParse(OwnerReserveMm, out double owner)) return;
             double total = measured + (panel + device + owner) / 1000d;
-            if (total < 0d) return;
+            if (total < 0d || double.IsNaN(total) || double.IsInfinity(total)) return;
             SetCableMeters(TextFormatter.FormatNum(total));
         }
 

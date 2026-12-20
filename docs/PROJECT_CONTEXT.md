@@ -5,13 +5,13 @@ shorter than the historical release notes.
 
 ## Status
 
-- [UNCAD Pro 3.10.1](RELEASE-3.10.1.md) is in local release preparation
-  (`3.10.1.0`, tag `v3.10.1`). It includes the U1PDF changes from the
-  December 17–18 development builds, XLAYOUT row history, U1U zero-reserve
-  reminders and the hosted Git operator lookup fix. The local build uses
-  `release.ps1 -NoRestore`. Its ZIP hash and test evidence belong to
-  `artifacts/Pro/UNCAD-Pro-v3.10.1.0.manifest.json`. The public version and
-  installed copy remain unchanged during preparation.
+- [UNCAD Pro 3.10.1](RELEASE-3.10.1.md) targets tag `v3.10.1`, package
+  `3.10.1.1`. It combines grouped U1PDF output, XLAYOUT row history and
+  U1U zero-reserve reminders with the [18 product and workflow fixes](PRODUCT-UX-FIXES-2026-12-20.md).
+  The earlier local `3.10.1.0` candidate predates these fixes. Release
+  evidence for the final package belongs to
+  `artifacts/Pro/UNCAD-Pro-v3.10.1.1.manifest.json`. Building the package
+  does not update the installed copy.
 - Published [UNCAD Pro 3.10.0.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.0)
   (tag `v3.10.0`, commit `bbd298e`) combines the workbench, modeless
   review, XLAYOUT safety, output protection and regression fixes. On 2026-12-17
@@ -159,10 +159,10 @@ shorter than the historical release notes.
   plot fix), `3.8.0.9` (tag `v3.8.0.9`; structure/CI cleanup), `3.8.0.0`
   (tag `v3.8.0`, commit `7157aa1`; D-059 preview redesign), then `3.7.0.0`
   (tag `v3.7.0`, commit `5a9b81a`).
-  The latest GitHub Release is `3.9.0` (tag `v3.9.0`; CI asset
+  The earlier GitHub Release `3.9.0` (tag `v3.9.0`, CI asset
   `UNCAD-Pro-v3.9.0.0.zip`, 10,449,296 bytes, SHA-256
-  `C489EFAA13E339C017B64DCA622ECEBA7E088DB2E4C2DD4F84FA736E22C06DF5`);
-  the latest site release is `3.9.0.0`
+  `C489EFAA13E339C017B64DCA622ECEBA7E088DB2E4C2DD4F84FA736E22C06DF5`) used the hosted build.
+  The latest site release is `3.9.0.0`
   (2026-12-08, tag `v3.9.0`; D-062 embedded LA batch plot / `U1BP`),
   `UNCAD-Pro-v3.9.0.0.zip` (10,449,337 bytes, SHA-256
   `FCC00D136DD61570B2BB33D71734F4DD6942167A3A99086BDE7BA6A1A1067AFD`),
@@ -227,12 +227,14 @@ U1SET / U1DATA refresh
 U1F/U1U/U1S/U1DWG output gate
   before any CAD/BOQ write, check every circuit of each selected machine against
   the selection (UNC_FILL_REQUIRE_ALL_CIRCUITS) -> U1S aborts with the missing
-  circuit list; U1DWG (D-047) filters per machine — incomplete machines are
-  skipped by default with a selection GUI to force-export them; U1U/U1F (D-034,
+  circuit list. U1DWG (D-047) includes all verified machines on confirmation
+  and allows explicit opt-in for incomplete machines. U1U/U1F (D-034,
   D-044) keep updating the selected frames and only skip that machine's BOQ,
   and U1U adds a confirmation GUI (D-048) to force BOQ generation for
   incomplete machines from the circuits actually drawn
-  -> the drawing is refreshed either way
+  -> the drawing is refreshed either way. An empty BOQ target list does not
+  require an output folder. Clearing occupied rows in batch U1U requires
+  separate acknowledgement in the review window.
 
 U1L/U1LX
   select or create lines -> build endpoint graph -> read/write millimeter labels
@@ -276,8 +278,10 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
   circuit row with strikethrough on `回路名称` is excluded.
 - Optional `U_批次` and `U_序号` values are retained in the workbook snapshot;
   XSTS presents one batch and one sequence field per machine.
-- Workbook refresh is explicit in `U1SET` or `U1DATA`; the source may be a
-  local/UNC file or an HTTP/HTTPS URL (download-only, D-041). Drawing commands
+- Workbook refresh is explicit in `U1SET` or `U1DATA`. Both join the same
+  in-flight request for a given snapshot key. The U1SET refresh button saves
+  the source independently of other edits. The source may be a local/UNC
+  file or an HTTP/HTTPS URL (download-only, D-041). Drawing commands
   never touch the network and nothing is uploaded — account/licence validation
   is the only other network feature.
 - Outputs: one folder per machine — `<root>\<machine>\` holds that

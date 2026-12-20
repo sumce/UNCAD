@@ -106,8 +106,9 @@ namespace UNCAD.Infra
                 text.AppendLine("摘要: " + Sanitize(entry.Summary, knownAccount));
                 text.AppendLine("事务: " + DescribeTransaction(entry.TransactionResult));
                 text.AppendLine("阶段: " + DescribeStages(entry.Stages));
-                text.AppendLine("机台/回路数: " + entry.MachineCount.ToString(
-                    CultureInfo.InvariantCulture));
+                text.AppendLine(entry.HasSeparateCounts
+                    ? $"机台 {entry.MachineCount} · 已确认回路 {entry.CircuitCount} · 待确认图框 {entry.PendingFrameCount} · 文件 {entry.OutputPaths.Count}"
+                    : "机台/回路数: " + entry.MachineCount.ToString(CultureInfo.InvariantCulture));
                 text.AppendLine("输出: " + DescribeOutputs(entry.OutputPaths));
                 if (!string.IsNullOrWhiteSpace(entry.Detail))
                     text.AppendLine("明细: " + Sanitize(entry.Detail, knownAccount));

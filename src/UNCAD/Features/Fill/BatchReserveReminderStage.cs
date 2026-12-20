@@ -1,7 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using Autodesk.AutoCAD.Geometry;
+using UNCAD.Cad;
+using UNCAD.Cad.QuickLine;
 using UNCAD.Core.Fill;
 using UNCAD.Infra;
+using UNCAD.UI;
 
 namespace UNCAD.Features.Fill
 {
@@ -13,6 +18,21 @@ namespace UNCAD.Features.Fill
     /// </summary>
     internal static class BatchReserveReminderStage
     {
+        // 只用本批图框的已知边界定位，不能靠机台或同名回路猜测目标。
+        internal static bool TryLocate(CadContext ctx, IEnumerable<BatchFillUpdatePlan> plans, string handle)
+        {
+            if (ctx?.Doc == null || string.IsNullOrWhiteSpace(handle)
+                || ctx.Doc != Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument)
+                return false;
+            FrameRegionGroup region = plans.FirstOrDefault(plan => string.Equals(
+                plan.ReserveIssue?.FrameHandle, handle, StringComparison.OrdinalIgnoreCase))?.Region;
+            var box = region?.Boundary;
+            if (box == null || region.FrameId.IsNull || !region.FrameId.IsValid || region.FrameId.IsErased)
+                return false;
+            return QuickLineCadService.TryCenterView(ctx, new Point3d(
+                (box.MinX + box.MaxX) / 2, (box.MinY + box.MaxY) / 2, region.Elevation));
+        }
+
         internal static void Append(IEnumerable<BatchFillUpdatePlan> plans)
         {
             foreach (BatchFillUpdatePlan plan in plans
@@ -20,13 +40,22 @@ namespace UNCAD.Features.Fill
             {
                 if (plan?.Reserve == null || plan.Review == null
                     || !plan.Review.RequireDeviceReserveMinimum) continue;
-                string reminder = DeviceReserveMinimum.BuildReminderFromText(
-                    plan.Review.DeviceReserveMm);
-                if (reminder.Length == 0) continue;
-                plan.Notes.Add(reminder);
-                Log.Info("[U1U] " + (plan.Machine?.MachineId ?? "") + " "
-                    + (plan.Machine?.CircuitName ?? "") + "：" + reminder);
+                plan.ReserveIssue = Create(plan.Machine?.MachineId, plan.Machine?.CircuitName,
+                    plan.Machine?.Fr, plan.Region?.Handle, plan.Review.DeviceReserveMm);
+                if (plan.ReserveIssue != null)
+                    Log.Info("[U1U] " + plan.ReserveIssue.Detail);
             }
+        }
+
+        internal static BatchReserveIssue Create(string machine, string circuit, string upstream,
+            string handle, string text)
+        {
+            if (!(DeviceReserveMinimum.TryParseReserve(text) is double value))
+                return new BatchReserveIssue(machine, circuit, CircuitIdentityKey.UpstreamDisplay(upstream),
+                    handle, null, "设备内预留无效，请核对 0 至 100000 mm 的预留值。");
+            if (!DeviceReserveMinimum.IsBelowMinimum(value)) return null;
+            return new BatchReserveIssue(machine, circuit, CircuitIdentityKey.UpstreamDisplay(upstream), handle, value,
+                DeviceReserveMinimum.BuildReminder(value));
         }
     }
 }

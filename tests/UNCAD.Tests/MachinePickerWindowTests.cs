@@ -65,6 +65,8 @@ namespace UNCAD.Tests
                     Pump(2);
                     window.MachineInput.Text = "MEDPC01";
                     Pump(2);
+                    Assert.Equal("选中回路详情",
+                        System.Windows.Automation.AutomationProperties.GetName(window.CircuitDetailBox));
 
                     Assert.Equal(5, window.CircuitGrid.Columns.Count);
                     Assert.Equal(26, window.CircuitGrid.RowHeight);
@@ -188,6 +190,35 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void CompactPicker_ShowsThirdCircuitAndPreviewAboveFooter()
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var rows = Rows();
+                rows.Add(new MachineRow { MachineId = "M100", CircuitName = "设备C" });
+                var window = Window(id => rows, row => row.CircuitName);
+                try
+                {
+                    ReviewUiTest.Show(window, 1.5);
+                    window.MachineInput.Text = "M100";
+                    window.CircuitGrid.SelectedIndex = 2;
+                    window.LowerTabs.SelectedIndex = 1;
+                    ReviewUiTest.Settle(window);
+                    var row = Assert.IsType<System.Windows.Controls.DataGridRow>(
+                        window.CircuitGrid.ItemContainerGenerator.ContainerFromIndex(2));
+                    Assert.True(row.TranslatePoint(new System.Windows.Point(0, row.ActualHeight),
+                        window.CircuitGrid).Y <= window.CircuitGrid.ActualHeight + 1);
+                    Assert.True(window.PreviewBox.IsVisible);
+                    Assert.True(window.PreviewBox.ActualHeight >= 46);
+                    Assert.Contains("设备C", window.PreviewBox.Text);
+                    Assert.True(window.PreviewBox.TranslatePoint(new System.Windows.Point(0,
+                        window.PreviewBox.ActualHeight), window.ConfirmButton).Y <= 0);
+                }
+                finally { window.Close(); }
+            });
+        }
+
+        [Fact]
         public void UnknownMachine_ShowsNotFoundSummary_AndKeepsConfirmDisabled()
         {
             Exception failure = null;
@@ -195,16 +226,20 @@ namespace UNCAD.Tests
             {
                 try
                 {
-                    var window = Window();
+                    int lookups = 0;
+                    var window = Window(id => { lookups++; return new List<MachineRow>(); });
                     window.Show();
                     Pump(3);
 
-                    // 与旧窗体一致：输入不匹配文本不触发查找；回车提交后才提示未找到。
+                    // 机台索引即可即时提示未命中，显式提交前不读取快照回路。
                     window.MachineInput.Text = "ZZZ9";
                     Pump(2);
-                    Assert.Equal("请输入机台 ID", window.MachineSummary.Text);
+                    Assert.Contains("未找到机台 ZZZ9", window.MachineSummary.Text);
+                    Assert.Equal(0, lookups);
+                    Assert.False(window.ConfirmButton.IsEnabled);
                     window.CommitMachineForTest("ZZZ9");
                     Pump(2);
+                    Assert.Equal(1, lookups);
                     Assert.Contains("未找到机台 ZZZ9", window.MachineSummary.Text);
                     Assert.Empty(window.CircuitGrid.Items);
                     Assert.False(window.ConfirmButton.IsEnabled);
@@ -281,6 +316,48 @@ namespace UNCAD.Tests
             thread.Start();
             thread.Join();
             if (failure != null) throw failure;
+        }
+
+        [Fact]
+        public void ChangedMachine_ClearsOldSelectionAndPreview_UntilTheNextExactMatch()
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var window = Window(id => id == "M101"
+                    ? new List<MachineRow> { new MachineRow { MachineId = id, CircuitName = "新回路" } }
+                    : Rows(), row => row.MachineId + row.CircuitName);
+                try
+                {
+                    ReviewUiTest.Show(window);
+                    foreach (string invalid in new[] { "M999", "", "M10" })
+                    {
+                        window.MachineInput.Text = "M100";
+                        window.CircuitGrid.SelectedIndex = 1;
+                        Assert.Equal("设备B", window.Selected.CircuitName);
+                        window.MachineInput.Text = "m 100";
+                        Assert.Equal("设备B", window.Selected.CircuitName);
+                        window.MachineInput.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                            System.Windows.Input.Keyboard.PrimaryDevice,
+                            System.Windows.PresentationSource.FromVisual(window), 0, System.Windows.Input.Key.Enter)
+                        { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+                        Assert.Equal("设备B", window.Selected.CircuitName);
+                        window.MachineInput.Text = invalid;
+                        Assert.False(window.ConfirmButton.IsEnabled);
+                        Assert.Null(window.Selected);
+                        Assert.Empty(window.CircuitGrid.Items);
+                        Assert.DoesNotContain("M100", window.MachineSummary.Text);
+                        Assert.DoesNotContain("M100", window.PreviewBox.Text);
+                        Click(window.ConfirmButton);
+                        Assert.False(window.Confirmed);
+                    }
+                    window.MachineInput.Text = "M101";
+                    Assert.Equal("M101", window.Selected.MachineId);
+                    Assert.True(window.ConfirmButton.IsEnabled);
+                    Click(window.ConfirmButton);
+                    Assert.True(window.Confirmed);
+                }
+                finally { if (window.IsVisible) window.Close(); }
+            });
         }
 
         [Fact]

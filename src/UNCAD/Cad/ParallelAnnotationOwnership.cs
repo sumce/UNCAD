@@ -22,6 +22,8 @@ namespace UNCAD.Cad
         public string SourceHandle { get; set; } = "";
         /// <summary>全部宿主句柄（SOURCE + RUN 去重，顺序稳定）。</summary>
         public List<string> HostHandles { get; } = new List<string>();
+        // 归属查询仍保留去重后的宿主，整趟替换还需识别缺首项、空成员和重复成员。
+        internal bool InvalidRun { get; set; }
     }
 
     /// <summary>
@@ -39,6 +41,12 @@ namespace UNCAD.Cad
             CadContext ctx, Transaction transaction,
             ICollection<ObjectId> scopeEntityIds = null,
             IReadOnlyList<FrameRectangle> filterBoundaries = null)
+            => Collect(ctx, transaction, scopeEntityIds, filterBoundaries, false);
+
+        // 仅替换路径保留残缺的归属以否决局部重做。普通扫描和图层治理仍只读有效记录。
+        internal static List<ParallelAnnotationOwnershipEntry> Collect(
+            CadContext ctx, Transaction transaction, ICollection<ObjectId> scopeEntityIds,
+            IReadOnlyList<FrameRectangle> filterBoundaries, bool includeIncomplete)
         {
             var result = new List<ParallelAnnotationOwnershipEntry>();
             if (ctx == null || transaction == null) return result;
@@ -71,9 +79,10 @@ namespace UNCAD.Cad
                 if (spatialFilter != null && !spatialFilter.MayOverlap(entity)) continue;
                 try
                 {
-                    if (!ParallelAnnotationMetadata.TryRead(entity,
-                            out string kind, out string sourceHandle,
-                            out string runHandles)) continue;
+                    bool complete = ParallelAnnotationMetadata.TryRead(entity,
+                        out string kind, out string sourceHandle, out string runHandles);
+                    if (!complete && (!includeIncomplete || string.IsNullOrEmpty(kind)
+                            || string.IsNullOrWhiteSpace(runHandles))) continue;
                     var entry = new ParallelAnnotationOwnershipEntry
                     {
                         EntityId = id,
@@ -81,10 +90,17 @@ namespace UNCAD.Cad
                         SourceHandle = sourceHandle ?? ""
                     };
                     AddHandle(entry.HostHandles, entry.SourceHandle);
-                    foreach (string runHandle in runHandles
-                        .Split(new[] { ParallelAnnotationMetadata.RunHandleSeparator },
-                            StringSplitOptions.RemoveEmptyEntries))
-                        AddHandle(entry.HostHandles, runHandle);
+                    if (!string.IsNullOrWhiteSpace(runHandles))
+                    {
+                        string[] recorded = runHandles.Split(
+                            new[] { ParallelAnnotationMetadata.RunHandleSeparator },
+                            StringSplitOptions.None);
+                        foreach (string runHandle in recorded)
+                            AddHandle(entry.HostHandles, runHandle);
+                        entry.InvalidRun = !complete || !string.Equals(recorded[0].Trim(),
+                            entry.SourceHandle, StringComparison.OrdinalIgnoreCase)
+                            || entry.HostHandles.Count != recorded.Length;
+                    }
                     result.Add(entry);
                 }
                 catch { continue; }

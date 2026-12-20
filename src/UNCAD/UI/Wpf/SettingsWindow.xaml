@@ -152,7 +152,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" VerticalAlignment="Center"
                                Style="{DynamicResource UncadCaption}" Margin="0,0,16,0"
-                               Text="保存后立即生效；绘图命令只读快照、不联网；网络数据源仅在刷新时下载。" />
+                               Text="保存后立即生效。机台数据单独刷新时会立即保存来源。" TextWrapping="Wrap" />
                     <Border x:Name="DirtyBadge" Grid.Column="1" Visibility="Collapsed"
                             Margin="0,0,12,0" Padding="10,4" CornerRadius="12"
                             Background="{DynamicResource UncadWarningBgBrush}"

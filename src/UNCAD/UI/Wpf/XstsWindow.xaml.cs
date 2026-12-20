@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -28,20 +29,31 @@ namespace UNCAD.UI
             + _report.FrameCount + " 个图框";
 
         /// <summary>下一步指引：统计是工序核对，缺什么、下一步干什么要说清。</summary>
-        public string NextStep => !_report.ExpectedDataAvailable
-            ? "下一步：先在 U1SET 刷新机台数据（" + _report.ExpectedDataDetail + "），再重跑 XSTS。"
-            : _report.MissingCircuitCount > 0
-                ? "下一步：把缺少的回路补画进图纸后重跑 XSTS 核对；全部机台齐全后执行 U1U 生成清单。"
-                : _report.UnresolvedCircuitCount > 0
-                    ? "下一步：有待确认的同名回路图框（未记录上游编号）——对其执行 U1F 或 U1U 指认后重跑 XSTS。"
-                    : _report.Issues.Count > 0 || _report.UnexpectedCircuitCount > 0
-                        || _report.HasUnknownMachineBaseline
-                        ? "下一步：先核对图框明细和异常图框中的问题，再重跑 XSTS。"
-                        : "下一步：回路齐全，执行 U1U 生成清单。";
+        public string NextStep
+        {
+            get
+            {
+                if (!_report.ExpectedDataAvailable)
+                    return "请先在 U1SET 刷新机台数据，再重跑 XSTS。";
+                if (_report.HasUnknownMachineBaseline)
+                    return "部分机台没有台账基准，请核对图框明细中的机台 ID 和台账来源，再重跑 XSTS。";
+                if (_report.UnresolvedCircuitCount > 0)
+                    return "先定位待确认图框 " + (_firstPending?.FrameHandle ?? "")
+                        + "，核实同名回路的上游编号，用 U1F 或 U1U 指认后重跑 XSTS。";
+                if (_report.MissingCircuitCount > 0)
+                    return "先扩大选集，补选已有图框并重跑 XSTS。确认未绘制后再补画，核对齐全后用 U1U 生成清单。";
+                if (_report.DuplicateFrameCount > 0)
+                    return (_report.UnexpectedCircuitCount == 0 ? "覆盖已齐 · " : "")
+                        + "重复 " + _report.DuplicateFrameCount + " 框待核对，请在「异常图框」中逐一定位。";
+                return _report.Issues.Count > 0 || _report.UnexpectedCircuitCount > 0
+                    ? "请先核对图框明细和异常图框中的问题，再重跑 XSTS。"
+                    : "回路齐全，可执行 U1U 生成清单。";
+            }
+        }
 
         /// <summary>覆盖率摘要：数据可用时给出 缺少/多出/待确认/异常 的确切数字。</summary>
         public string Coverage => _report.ExpectedDataAvailable && !_report.HasUnknownMachineBaseline
-            ? "有效回路 " + _report.SelectedCircuitCount + " / 应有 "
+            ? "已选回路 " + _report.SelectedCircuitCount + " / 应有 "
                 + _report.ExpectedCircuitCount + " · 缺少 " + _report.MissingCircuitCount
                 + " · 多出 " + _report.UnexpectedCircuitCount
                 + (_report.UnresolvedCircuitCount > 0
@@ -49,7 +61,7 @@ namespace UNCAD.UI
                 + (_report.DuplicateFrameCount > 0
                     ? " · 重复图框 " + _report.DuplicateFrameCount : "")
                 + " · 异常 " + _report.Issues.Count
-            : "有效回路 " + _report.SelectedCircuitCount
+            : "已选回路 " + _report.SelectedCircuitCount
                 + " · 应有/缺少/多出 "
                 + (_report.ExpectedDataAvailable ? "部分无法判断" : "无法判断")
                 + " · " + _report.ExpectedDataDetail
@@ -67,6 +79,10 @@ namespace UNCAD.UI
         private readonly List<XstsMachineSummary> _allMachines;
         private readonly List<XstsFrameDetail> _allFrames;
         private readonly List<XstsFrameIssue> _allIssues;
+        private readonly XstsFrameIssue _firstPending;
+        private bool _compact;
+        // 统计报告在本窗口内只读。每个命中候选至多生成一次文本，关闭时随窗口释放。
+        private readonly Dictionary<object, string> _searchText = new Dictionary<object, string>();
         private readonly HashSet<string> _issueHandles =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private List<KeyValuePair<string, string>> _detailRows =
@@ -89,6 +105,8 @@ namespace UNCAD.UI
             _allMachines = report.Machines;
             _allFrames = report.Frames;
             _allIssues = report.Issues;
+            _firstPending = _allIssues.FirstOrDefault(issue => issue.PendingIdentity
+                && !string.IsNullOrWhiteSpace(issue.FrameHandle));
             foreach (XstsFrameIssue issue in report.Issues)
                 if (!string.IsNullOrWhiteSpace(issue.FrameHandle))
                     _issueHandles.Add(issue.FrameHandle.Trim());
@@ -123,7 +141,30 @@ namespace UNCAD.UI
             BuildBadges();
             PreviewKeyDown += OnWindowPreviewKeyDown;
             ApplyFilter();
-            Loaded += (sender, args) => CloseButton.Focus();
+            if (_firstPending != null)
+                MachineGrid.SelectedItem = _allMachines.FirstOrDefault(row =>
+                    Core.Text.IdentityTextNormalizer.Equals(row.MachineId, _firstPending.MachineId));
+            UiShell.ObserveCompact(this, compact =>
+            {
+                _compact = compact;
+                SearchBox.Width = compact ? 164 : 260;
+                SearchBox.PlaceholderText = compact ? "搜索统计结果" : "搜索机台 / 回路 / 图框 / 原因…";
+                BadgeBar.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                PreviousIssueButton.Content = compact ? "上一异常" : "上一个异常";
+                NextIssueButton.Content = compact ? "下一异常" : "下一个异常";
+                PreviousIssueButton.MinWidth = NextIssueButton.MinWidth = compact ? 74 : 92;
+                UpdateFilterCount();
+                DetailScroll.MaxHeight = compact ? 72 : 170;
+                DetailStrip.Padding = compact ? new Thickness(8, 3, 8, 3) : new Thickness(12, 8, 12, 8);
+                SetDetailCollapsed(compact);
+            });
+            Loaded += (sender, args) =>
+            {
+                if (MachineGrid.SelectedItem != null)
+                    MachineGrid.ScrollIntoView(MachineGrid.SelectedItem);
+                UpdateLocateState();
+                CloseButton.Focus();
+            };
         }
 
         /// <summary>机台状态徽章：全局分布一眼可见（口径与命令行摘要一致）。</summary>
@@ -131,7 +172,8 @@ namespace UNCAD.UI
         {
             var badges = new List<StatusBadge>
             {
-                new StatusBadge("完整 " + _report.CompleteMachineCount + " 台", "success"),
+                new StatusBadge("覆盖完整 " + _report.CompleteMachineCount + " 台",
+                    _report.DuplicateFrameCount > 0 ? "neutral" : "success"),
                 new StatusBadge("缺回路 " + _report.MachinesWithMissingCount + " 台",
                     _report.MachinesWithMissingCount > 0 ? "critical" : "neutral"),
                 new StatusBadge("多出 " + _report.MachinesWithExtraOnlyCount + " 台",
@@ -155,17 +197,18 @@ namespace UNCAD.UI
             if (MachineGrid == null || FrameGrid == null || IssueGrid == null
                 || SearchBox == null || OnlyIssuesCheck == null) return;
             string query = (SearchBox.Text ?? "").Trim();
+            string[] terms = TableInteraction.Terms(query);
             bool onlyIssues = OnlyIssuesCheck.IsChecked == true;
             List<XstsMachineSummary> machines = _allMachines
                 .Where(row => !onlyIssues || IsAnomalyMachine(row))
-                .Where(row => TableInteraction.RowMatches(MachineGrid, row, query))
+                .Where(row => Matches(MachineGrid, row, terms))
                 .ToList();
             List<XstsFrameDetail> frames = _allFrames
                 .Where(row => !onlyIssues || IsAnomalyFrame(row))
-                .Where(row => TableInteraction.RowMatches(FrameGrid, row, query))
+                .Where(row => Matches(FrameGrid, row, terms))
                 .ToList();
             List<XstsFrameIssue> issues = _allIssues
-                .Where(row => TableInteraction.RowMatches(IssueGrid, row, query))
+                .Where(row => Matches(IssueGrid, row, terms))
                 .ToList();
             RestoreSelection(MachineGrid, machines, true);
             RestoreSelection(FrameGrid, frames, false);
@@ -181,6 +224,34 @@ namespace UNCAD.UI
             NextIssueButton.IsEnabled = issues.Count > 0;
             UpdateFilterCount();
             UpdateLocateState();
+        }
+
+        private bool Matches(DataGrid grid, object row, string[] terms)
+        {
+            if (terms.Length == 0) return true;
+            if (row == null) return false;
+            if (!_searchText.TryGetValue(row, out string text))
+            {
+                text = row is XstsFrameDetail frame
+                    ? FrameSearchText(frame) : TableInteraction.SearchText(grid, row);
+                _searchText.Add(row, text);
+            }
+            return TableInteraction.MatchesAll(text, terms);
+        }
+
+        // 与 FrameGrid 的四个固定列和动态材料列一一对应，避免为每个 Cells[i] 反复反射。
+        private string FrameSearchText(XstsFrameDetail frame)
+        {
+            const char separator = '\u001f';
+            var text = new StringBuilder().Append(frame.MachineId).Append(separator)
+                .Append(frame.CircuitName).Append(separator).Append(frame.UpstreamId)
+                .Append(separator).Append(frame.FrameHandle);
+            for (int i = 0; i < _report.MaterialColumns.Count; i++)
+            {
+                var cell = i < frame.Cells.Count ? frame.Cells[i] : null;
+                text.Append(separator).Append(cell?.Model).Append(separator).Append(cell?.Quantity);
+            }
+            return text.ToString();
         }
 
         private static void RestoreSelection<T>(DataGrid grid, List<T> rows,
@@ -235,7 +306,8 @@ namespace UNCAD.UI
                 : _allMachines.Count;
             bool filtered = (SearchBox?.Text ?? "").Trim().Length > 0
                 || OnlyIssuesCheck?.IsChecked == true;
-            FilterCountText.Text = "当前页：显示 " + grid.Items.Count + " / " + total + " 条"
+            FilterCountText.Text = _compact ? grid.Items.Count + " / " + total + " 条"
+                : "当前页：显示 " + grid.Items.Count + " / " + total + " 条"
                 + (filtered ? "（已筛选）" : "");
         }
 
@@ -330,6 +402,13 @@ namespace UNCAD.UI
                 return (IssueGrid.SelectedItem as XstsFrameIssue)?.FrameHandle ?? "";
             if (MachineGrid.SelectedItem is XstsMachineSummary machine)
             {
+                if (machine.UnresolvedCircuitCount > 0)
+                {
+                    var pending = _allIssues.FirstOrDefault(item => item.PendingIdentity
+                        && Core.Text.IdentityTextNormalizer.Equals(item.MachineId, machine.MachineId)
+                        && !string.IsNullOrWhiteSpace(item.FrameHandle));
+                    if (pending != null) return pending.FrameHandle;
+                }
                 XstsFrameDetail frame = _allFrames.FirstOrDefault(item =>
                     string.Equals(item.MachineId, machine.MachineId,
                         StringComparison.OrdinalIgnoreCase)
@@ -450,9 +529,18 @@ namespace UNCAD.UI
                 + (machine.DuplicateFrameCount > 0 ? " · 重复图框 " + machine.DuplicateFrameCount : "")
                 + (machine.UnresolvedCircuitCount > 0 ? " · 待确认 " + machine.UnresolvedCircuitCount : "");
             bool known = machine.ExpectedDataAvailable;
+            var pending = new HashSet<string>(machine.UnresolvedCircuits, StringComparer.Ordinal);
+            // 同名回路在已选、缺少列表里共享同一句组级提示。原计数及导出保持不变。
+            KeyValuePair<string, string> WithoutPending(string label, List<string> values)
+            {
+                var other = values.Where(item => !pending.Contains(item)).ToList();
+                if (other.Count == values.Count) return Row(label, values);
+                return new KeyValuePair<string, string>(label, other.Count == 0
+                    ? "见待确认" : string.Join("、", other) + "（另见待确认）");
+            }
             ShowDetail(title,
-                Row("已选回路", machine.SelectedCircuits),
-                Row("缺少回路", known ? machine.MissingCircuits : null),
+                WithoutPending("已选回路", machine.SelectedCircuits),
+                known ? WithoutPending("缺少回路", machine.MissingCircuits) : Row("缺少回路", null),
                 Row("多出回路", known ? machine.UnexpectedCircuits : null),
                 Row("待确认", machine.UnresolvedCircuits));
         }
@@ -502,7 +590,7 @@ namespace UNCAD.UI
             Brush primary = BrushOf("TextFillColorPrimaryBrush", Brushes.Black);
             foreach (KeyValuePair<string, string> row in rows)
             {
-                var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1, 0, 1) };
+                var line = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
                 line.Children.Add(new TextBlock
                 {
                     Text = row.Key,
@@ -515,7 +603,6 @@ namespace UNCAD.UI
                 {
                     Text = row.Value,
                     FontSize = 12,
-                    MaxWidth = 1040,
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = primary
                 });
@@ -538,8 +625,11 @@ namespace UNCAD.UI
         private bool _detailCollapsed;
 
         private void OnDetailToggle(object sender, RoutedEventArgs e)
+            => SetDetailCollapsed(!_detailCollapsed);
+
+        private void SetDetailCollapsed(bool collapsed)
         {
-            _detailCollapsed = !_detailCollapsed;
+            _detailCollapsed = collapsed;
             DetailScroll.Visibility = _detailCollapsed
                 ? Visibility.Collapsed : Visibility.Visible;
             DetailToggle.Content = _detailCollapsed ? "展开" : "收起";

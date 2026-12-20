@@ -16,20 +16,24 @@
                           Subtitle="输入机台 ID（回车/点击相似建议选择）；选中后可用筛选框快速定位回路。"
                           BodyMargin="24,12,24,10">
         <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" />
+                <ColumnDefinition Width="3*" />
+            </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <!-- 列表:预览 = 2:1 弹性分配，窗口拉伸时两块一起伸缩 -->
-                <RowDefinition Height="2*" MinHeight="150" />
-                <RowDefinition Height="*" MinHeight="110" />
+                <RowDefinition x:Name="CircuitRowLayout" Height="2*" MinHeight="150" />
+                <RowDefinition x:Name="PreviewRowLayout" Height="*" MinHeight="110" />
             </Grid.RowDefinitions>
 
             <!-- ① 机台ID 输入；相似建议挂在 Popup 浮层里，不把下方内容顶下去 -->
-            <Border Grid.Row="0" Style="{DynamicResource UncadSurfacePanel}" Padding="14,10">
+            <Border x:Name="IdPanel" Grid.Row="0" Grid.ColumnSpan="2" Style="{DynamicResource UncadSurfacePanel}" Padding="14,10">
                 <StackPanel>
-                    <TextBlock Style="{DynamicResource UncadFieldLabel}" Text="机台 ID" />
-                    <ui:TextBox x:Name="MachineInput" FontSize="14"
+                    <TextBlock x:Name="IdLabel" Style="{DynamicResource UncadFieldLabel}" Text="机台 ID" />
+                    <ui:TextBox x:Name="MachineInput" FontSize="14" AutomationProperties.Name="机台 ID"
                                 PlaceholderText="输入机台 ID，如 MECTT03"
                                 TextChanged="OnMachineInputTextChanged"
                                 KeyDown="OnMachineInputKeyDown" />
@@ -56,7 +60,7 @@
             </Popup>
 
             <!-- 机台摘要 + 回路计数 -->
-            <Grid Grid.Row="1" Margin="2,10,2,0">
+            <Grid x:Name="MachineInfo" Grid.Row="1" Grid.ColumnSpan="2" Margin="2,10,2,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -64,34 +68,36 @@
                 <TextBlock x:Name="MachineSummary" Grid.Column="0"
                            FontSize="13" FontWeight="SemiBold"
                            Foreground="{DynamicResource UncadInkBrush}"
-                           Text="请输入机台 ID" />
+                           Text="请输入机台 ID" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                 <TextBlock x:Name="CircuitCountText" x:FieldModifier="internal" Grid.Column="1"
                            VerticalAlignment="Center" FontSize="12"
                            Foreground="{DynamicResource UncadTextSecondaryBrush}" />
             </Grid>
 
             <!-- 回路筛选（机台回路多时快速定位） -->
-            <Border Grid.Row="2" Style="{DynamicResource UncadSunkenPanel}" Padding="10,7" Margin="0,8,0,0">
+            <Border x:Name="FilterPanel" Grid.Row="2" Grid.ColumnSpan="2" Style="{DynamicResource UncadSunkenPanel}" Padding="10,7" Margin="0,8,0,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" MaxWidth="360" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition x:Name="FilterHintColumn" Width="*" />
                     </Grid.ColumnDefinitions>
                     <ui:SymbolIcon Grid.Column="0" Symbol="Search24" FontSize="15" Margin="2,0,8,0"
                                    VerticalAlignment="Center"
                                    Foreground="{DynamicResource UncadTextSecondaryBrush}" />
                     <ui:TextBox x:Name="CircuitFilterBox" x:FieldModifier="internal" Grid.Column="1"
+                                AutomationProperties.Name="筛选回路或上游编号"
                                 PlaceholderText="筛选回路 / 上游编号 / 厂务开关 / 盘柜 / 配电详情"
                                 TextChanged="OnCircuitFilterTextChanged" />
-                    <TextBlock Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0"
+                    <TextBlock x:Name="FilterHint" Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0"
                                Style="{DynamicResource UncadCaption}" TextTrimming="CharacterEllipsis"
                                Text="命中任一关键词即可；同名回路看「上游编号」列区分" />
                 </Grid>
             </Border>
 
             <!-- ② 回路列表（D-057：加上游编号/厂务开关列，行高 26） -->
-            <DataGrid x:Name="CircuitGrid" Grid.Row="3" Margin="0,8,0,8"
+            <DataGrid x:Name="CircuitGrid" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,8,0,8"
                       Style="{DynamicResource UncadDenseDataGrid}"
                       IsReadOnly="True"
                       SelectionChanged="OnCircuitSelectionChanged"
@@ -160,10 +166,11 @@
             </DataGrid>
 
             <!-- ③ 回路详情 / 写入预览（随窗口拉伸） -->
-            <TabControl x:Name="LowerTabs" Grid.Row="4" Margin="0"
+            <TabControl x:Name="LowerTabs" Grid.Row="4" Grid.ColumnSpan="2" Margin="0"
                         Style="{DynamicResource UncadTabControl}">
                 <TabItem Header="回路详情">
                     <ui:TextBox x:Name="CircuitDetailBox" Margin="0,2,0,0"
+                                AutomationProperties.Name="选中回路详情"
                                 IsReadOnly="True" TextWrapping="Wrap"
                                 VerticalScrollBarVisibility="Auto"
                                 VerticalContentAlignment="Top" />
@@ -182,14 +189,16 @@
                         IsOpen="False" IsClosable="True" Severity="Warning" />
         </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
-            <TextBlock VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
-                       Text="双击回路 = 确定并进入清单评审。" />
+            <TextBlock x:Name="SelectionHint" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                       Style="{DynamicResource UncadCaption}" />
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">
                 <ui:Button x:Name="CancelButton" Content="取消" MinWidth="100"
                            Margin="0,0,10,0" IsCancel="True" Click="OnCancel" />
-                <ui:Button x:Name="ConfirmButton" Content="确定" MinWidth="100"
+                <ui:Button x:Name="ConfirmButton" Content="进入评审" MinWidth="100"
                            IsDefault="True" Appearance="Primary"
                            Icon="{ui:SymbolIcon Checkmark24}" Click="OnConfirm" />
             </StackPanel>
