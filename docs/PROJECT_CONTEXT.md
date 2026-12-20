@@ -5,20 +5,35 @@ shorter than the historical release notes.
 
 ## Status
 
-- [UNCAD Pro 3.10.1](RELEASE-3.10.1.md) targets tag `v3.10.1`, package
-  `3.10.1.1`. It combines grouped U1PDF output, XLAYOUT row history and
-  U1U zero-reserve reminders with the [18 product and workflow fixes](PRODUCT-UX-FIXES-2026-12-20.md).
-  The earlier local `3.10.1.0` candidate predates these fixes. Release
-  evidence for the final package belongs to
-  `artifacts/Pro/UNCAD-Pro-v3.10.1.1.manifest.json`. Building the package
-  does not update the installed copy.
+- Published [UNCAD Pro 3.10.1.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.1)
+  on 2026-12-20 (tag `v3.10.1`, commit `9959dc8`,
+  [PR #67](https://github.com/sumce/UNCAD/pull/67)). See the
+  [release notes](RELEASE-3.10.1.md) and the
+  [18 product and workflow fixes](PRODUCT-UX-FIXES-2026-12-20.md).
+  - [GitHub download](https://github.com/sumce/UNCAD/releases/download/v3.10.1/UNCAD-Pro-v3.10.1.1.zip)
+    from the [tag build](https://github.com/sumce/UNCAD/actions/runs/50619078177)
+    with Autodesk NuGet reference assemblies. The anonymous download matched
+    all 10,561,464 bytes and SHA-256
+    `C4BC16019CC1EEA217E9A5811CBE32041A9B3C714C46CAC1B2CA9FB6C855A954`.
+    VerifyPackage passed on Windows PowerShell 5.1 and PowerShell 7.
+    The downloaded binaries passed 28 AutoCAD 2022 Core Console checks,
+    including migration, performance, XLAYOUT geometry, DWG and PDF output.
+  - The local `release.ps1 -NoRestore` build at the same commit passed
+    all 2,615 Release tests, PERF_SMOKE, MIGRATION_SELFTEST and both
+    VerifyPackage checks before the tag was pushed. Debug passed the
+    same 2,615 cases. The local ZIP is 10,758,667 bytes, SHA-256
+    `DDA01C21EAA6ADEA1C0F6AFEE402602213998A8D47B9359D5575B9C9B029EE6A`,
+    recorded in `artifacts/Pro/UNCAD-Pro-v3.10.1.1.manifest.json`.
+  - The website still offers `3.9.0.0`. The development machine retains its
+    current-user `3.10.0.0` installation. The earlier `3.10.1.0` ZIP was a
+    local candidate only.
 - Published [UNCAD Pro 3.10.0.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.0)
   (tag `v3.10.0`, commit `bbd298e`) combines the workbench, modeless
   review, XLAYOUT safety, output protection and regression fixes. On 2026-12-17
   the maintainer retained the automated release gates and opted for user
   feedback in place of a full desktop walkthrough for this release.
-  The development machine still has the earlier #7 candidate with the same
-  version number. Reinstall the published package to use the integrated build.
+  The earlier #7 candidate and the published build share the same version
+  number. Reinstall the published package to use the integrated build.
   The hosted job returned exit code 1 after packaging. The published ZIP
   is the local full-gate build (2,380/2,380 tests, PERF_SMOKE, MIGRATION_SELFTEST,
   VerifyPackage). The downloaded ZIP matched all 10,703,495 bytes by SHA-256
