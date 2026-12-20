@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet("All", "Fill", "QuickLine", "Layout", "Stats", "Settings", "Submit")]
+    [ValidateSet("All", "Fill", "QuickLine", "Layout", "Stats", "Search", "Settings", "Submit")]
     [string]$Area = "All",
     [switch]$IncludeTests,
     [string]$OutputFile = ""
@@ -102,6 +102,15 @@ switch ($Area) {
         Add-SourceDirectory "src\UNCAD\Core\Text"
         Add-RelativeFile "src\UNCAD\UI\XstsForm.cs"
     }
+    "Search" {
+        Add-SourceDirectory "src\UNCAD\Core\Search"
+        Add-SourceDirectory "src\UNCAD\Cad\Search"
+        Add-SourceDirectory "src\UNCAD\Features\Search"
+        Add-RelativeFile "src\UNCAD\Features\Shared\ModelessWindowHost.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\SearchResultPreview.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XSearchWindow.xaml"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XSearchWindow.xaml.cs"
+    }
     "Settings" {
         Add-SourceDirectory "src\UNCAD\Features\ConfigCenter"
         Add-SourceDirectory "src\UNCAD\UI\Wpf\Settings"
@@ -127,6 +136,10 @@ if ($IncludeTests) {
         }
         "Layout" { Add-TestMatches @("*Layout*Tests.cs", "*Dwg*Tests.cs", "*Frame*Tests.cs") }
         "Stats" { Add-TestMatches @("*Stat*Tests.cs", "*Xsts*Tests.cs", "*Summation*Tests.cs") }
+        "Search" {
+            Add-TestMatches @("DrawingSearch*Tests.cs", "XSearch*Tests.cs", "CommandRegistrationTests.cs")
+            Add-RelativeFile "tests\UNCAD.CadIntegration\XSearchSelfTestCommand.cs"
+        }
         "Settings" { Add-TestMatches @("*Config*Tests.cs", "*Settings*Tests.cs") }
         "Submit" { Add-TestMatches @("*Submission*Tests.cs", "*Submit*Tests.cs") }
     }

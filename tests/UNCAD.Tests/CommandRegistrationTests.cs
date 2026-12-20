@@ -16,7 +16,7 @@ namespace UNCAD.Tests
             Assert.Equal(new[]
             {
                 "U1L", "U1LX", "U1UL", "U13D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U",
-                "U1S", "U1C", "U1A", "U1SET", "U1DATA", "U1DWG", "XLAYOUT", "XSTS", "Xmerge", "Xauto", "U1HELP",
+                "U1S", "U1C", "U1A", "U1SET", "U1DATA", "U1DWG", "XLAYOUT", "XSEARCH", "XSTS", "Xmerge", "Xauto", "U1HELP",
                 "U1BP"
             }, CommandIds.Canonical);
             Assert.Equal(new[] { "U1D" }, CommandIds.Aliases);
@@ -32,8 +32,9 @@ namespace UNCAD.Tests
             Assert.Equal("U1PDF", CommandIds.PdfExportFeatureCommands);
             Assert.Equal("U1BP", CommandIds.BatchPlotFeatureCommands);
             Assert.Equal("U1B", CommandIds.HoseFeatureCommands);
-            Assert.Equal(38, CommandIds.Registered.Count);
-            Assert.Equal(38, CommandIds.Registered.Distinct(
+            Assert.Equal("XSEARCH", CommandIds.SearchFeatureCommands);
+            Assert.Equal(39, CommandIds.Registered.Count);
+            Assert.Equal(39, CommandIds.Registered.Distinct(
                 System.StringComparer.OrdinalIgnoreCase).Count());
             // UNC_ 前缀只允许在线登录命令使用（它是在线授权的恢复入口）。
             Assert.Equal(new[] { CommandIds.ClientLogin }, CommandIds.Registered.Where(

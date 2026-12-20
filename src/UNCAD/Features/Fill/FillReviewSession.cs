@@ -10,6 +10,7 @@ using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Cad;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
+using UNCAD.Features.Shared;
 using UNCAD.Infra;
 using UNCAD.UI;
 using UNCAD.UI.Controls;

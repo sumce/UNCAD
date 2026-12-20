@@ -1,10 +1,10 @@
 ﻿# UNCAD 命令审计矩阵
 
-> 口径版本：当前 **3.3.3**。矩阵全量审计于 **2.10.0** 时点完成，下文“本轮”均指该轮；
+> 注册矩阵更新至 **3.10.2**。矩阵全量审计于 **2.10.0** 时点完成，下文“本轮”均指该轮。
 > 3.0 起的行为变更以各命令行内 D-0xx 标注补充，不重写 2.10.0 审计结论。
-> 审计对象：`CommandIds.Registered` 全部 **37 条**公开命令（23 条正式命令 + 1 条别名 + 6 条命令族/扩展命令 + 7 条兼容旧名；3.2.0 新增 `Xauto` D-053；3.3.3 新增 `U1B` D-054 Amendment）。
+> `CommandIds.Registered` 共 **39 条**公开命令（25 条主命令、1 条别名、6 条命令族或扩展命令、7 条兼容旧名）。
 > 依据：`AGENTS.md`、`docs/PROJECT_CONTEXT.md`、`docs/DECISIONS.md`、`docs/DEVELOPMENT.md`；以源码与测试作为观察实现。
-> 结论：**37/37** 唯一注册、**37/37** 有帮助条目、Ribbon 覆盖全部正式命令（兼容旧名按设计不设 Ribbon 按钮）。
+> 注册、帮助和 Ribbon 覆盖情况由下表列出的自动化测试校验。
 > 本轮发现并修复 9 项（均在 2.10.0-C 的写 scope 内），上报其它 scope 1 项，明确“不是缺陷”的既有行为 7 项。
 
 ## 1. 审计口径
@@ -21,7 +21,7 @@
 
 2.10.0 起命令入口统一由 `Cad/CommandBase.Run` 包裹：`Log.Command(命令名)`（文件日志行带命令标签）+ `OperationLog.Begin(命令名, 摘要)`（成功 `Complete`、ESC `Cancel`、异常 `Fail` 后继续抛出）；异常统一打印到命令行并写日志，`finally` 清理隐式选择集，避免下一条 `UsePickSet` 命令复用失效 ID。
 
-## 2. 注册 / 文档 / Ribbon 矩阵（36 条）
+## 2. 注册 / 文档 / Ribbon 矩阵（39 条）
 
 > 源码行号随版本漂移，已从矩阵移除；定位命令入口以 `rg` / `Infra/CommandIds.cs` 为准。
 
@@ -30,7 +30,6 @@
 | `U1L` | 正式 | `Features/Unl/UnlFeature.cs` | ✓ | 绘制线条 | 已审计 |
 | `U1LX` | 正式 | `Features/Unl/QuickLineFeature.cs` | ✓ | 快速标注距离 | 已审计 |
 | `U1UL` | 正式 | `Features/Unl/QuickLineLabelAlignFeature.cs` | ✓ | 毫米标归位 | 已审计（3.7.0 / D-058 引入；3.8.0 / D-059 起只靠位置匹配的毫米标也归位，认领框在 `QuickLineLabelPlacementPlanner.SitsBesideLine`。契约：`RoutePreviewRecognitionTests.U1UL_*` + `RouteFloorAndRecoveryTests.Align_*`；真机：`UNCAD_LABEL_ALIGN_SELFTEST`。只读命令外的事务边界在 `Cad/QuickLine/QuickLineLabelAlignService.cs`） |
-| `U1L3D` | 正式 | `Features/Unl/QuickLine3dPreviewFeature.cs` | ✓ | U1L 三维预览 | 已审计 |
 | `U13D` | 正式 | `Features/Unl/QuickLine3dPreviewFeature.cs` | ✓ | U13D 多图框预览 | 已审计 |
 | `U1DT` | 正式 | `Features/Dimension/DimensionTextFeature.cs` | ✓ | 标注转文字 | 已审计 |
 | `U1R` | 正式 | `Features/Unr/UnrFeature.cs` | ✓ | 开拱桥 | 已审计 |
@@ -53,6 +52,7 @@
 | `U1DWG` | 正式 | `Features/DwgExport/DwgExportFeature.cs` | ✓ | U1DWG 导出 | 已审计（A 范围） |
 | `XLAYOUT` | 正式 | `Features/XLayout/XLayoutFeature.cs` | ✓ | XLAYOUT 排版 | 已审计 |
 | `XSTS` | 正式 | `Features/Stat/XstsFeature.cs` | ✓ | XSTS 回路统计 | 已审计 |
+| `XSEARCH` | 正式 | `Features/Search/XSearchFeature.cs` | ✓ | XSEARCH 图内搜索 | 3.10.2 新增 |
 | `Xmerge` | 正式 | `Features/XLayout/XmergeFeature.cs` | ✓ | Xmerge 合并 DWG | 已审计 |
 | `U1HELP` | 正式 | `Features/Help/HelpFeature.cs` | ✓ | U1HELP 命令帮助 | 已审计 |
 | `UNC_LOGIN` | 正式 | `Features/About/ClientLoginFeature.cs` | ✓ | 在线登录 | 已审计 |
@@ -67,12 +67,13 @@
 | `UNQ4` | 兼容旧名 | `Features/Unq/UnqFeature.cs` | ✓ | 无（转发 U1Q4） | 已审计 |
 | `UNADD` | 兼容旧名 | `Features/Unadd/UnaddFeature.cs` | ✓ | 图纸统计 | 已审计 |
 
-Ribbon 覆盖 29/36：全部 22 条 `CommandIds.Canonical`（3.2.0 起 `Xauto` 也在“标注”面板）、命令族 `U1C20/25/38/51`、`U1PDF`、`UNC_LOGIN`、`UNADD`（“图纸统计”按钮）；未覆盖的 7 条（`U1D` + 7 条兼容旧名中的 6 条转发入口）——即 `U1D`、`UNL`、`UNLX`、`UNR`、`UNQ1`、`UNQ2`、`UNQ4`，都是转发入口，按设计不增加重复按钮。
+Ribbon 覆盖全部 25 条 `CommandIds.Canonical`、命令族 `U1C20/25/38/51`、`U1PDF`、`UNC_LOGIN` 和 `UNADD`。其余 7 条为转发入口，不增加重复按钮。
 
 ## 3. 事务 / 失败路径 / 配置 / 测试矩阵
 
 | 命令 | CAD 写入与事务边界 | 取消 / 失败路径 | 读取配置（`ConfigKeys`） | 回归测试 |
 | --- | --- | --- | --- | --- |
+| `XSEARCH` | 只读事务生成快照。显式定位和选中仅改变视图和选择集 | 取消选区保留原范围。修改图纸后需刷新，切图后禁用旧结果 | 无 | `DrawingSearchTests`、`XSearchWindowTests`、`UNCAD_XSEARCH_SELFTEST` |
 | `U1F` | 写入阶段**一个**事务提交表格、块属性与 `frameinfo_json`；BOQ xlsx 在 CAD 提交后单独写，失败不回滚图纸并提示重跑 `U1S` | 未匹配清单行在写事务前中止（D-016）；模块失败由 `ModuleRunner` 带模块 ID/阶段编号；BOQ 写失败只提示；缺回路机台照常填图、仅跳过该机 BOQ（D-044） | `FillSettings` 整组（Excel 路径、表行/清空行、文字高度、预留、类别开关、Downstream 开关等） | `BatchFillUpdateContractTests`、`FillFeatureWorkbookSourceContractTests`、`TableGenerationModuleTests`、`CableReserveNewFillTests` |
 | `U1U` | 多图框统一预检后一个批量写事务；替换型号/插座数量按 D-005/D-008/D-015 处理 | 预检失败整批不写；未匹配项先集中选择；取消不写图；缺回路机台照常填图、仅跳过该机 BOQ（D-044），确认窗可按已画回路强制出 BOQ（D-048） | 同 `U1F` | `BatchFillUpdateContractTests`、`BatchCatalogSelectionFormTests`、`FillUpdateRowMergerTests`、`RuanguanUpdatePolicyTests` |
 | `U1S` | 无 CAD 写入；只读图框清单后写 BOQ xlsx（输出目录占用预检在写盘前）；输出一机台一文件夹（D-042） | 图框识别失败/无清单项 → 中文提示且不写文件；写盘异常中止并提示图纸未修改；缺任一回路整单中止并列缺失清单（D-034 硬门禁，纯本地写盘） | `SubmitFolder`（按图纸/分类型两键已随 D-042 删除） | `SubmitFeatureContractTests`、`SubmissionRecordExtractorTests`、`BoqWorkbookWriterTests` |

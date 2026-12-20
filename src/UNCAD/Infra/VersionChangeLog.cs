@@ -31,6 +31,8 @@ namespace UNCAD.Infra
         public static readonly IReadOnlyList<VersionChangeLogEntry> Entries =
                 new List<VersionChangeLogEntry>
             {
+                new VersionChangeLogEntry("3.10.2", "2026-12-20",
+                    "新增 XSEARCH 图内搜索。可先框选再搜索，也可查当前空间的文字、块属性、表格、标注、块名和图层。双击结果或按 Enter 连续定位，查完可返回原视图。"),
                 new VersionChangeLogEntry("3.10.1", "2026-12-20",
                     "框选图框后执行 U1PDF，在确认窗口核对页码、机台、回路、纸张及比例。默认每台一份 PDF，也可合并全部或逐框输出。重出同名文件时，请勾选要保留的全部页面。",
                     "U1PDF 修复视图偏移或旋转时出空白页的问题。自动适配优先使用满版纸，最窄边约 2 毫米。手填比例保持不变。发现空白页时保留原文件。",
