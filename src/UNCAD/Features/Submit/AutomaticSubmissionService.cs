@@ -14,16 +14,6 @@ using UNCAD.Infra;
 namespace UNCAD.Features.Submit
 {
 #pragma warning disable 618 // AutoCAD 2022 direct table reads avoid stale Cell wrappers.
-    /// <summary>Result printed after U1F/U1U automatic sync or explicit U1S submission.</summary>
-    internal sealed class AutomaticSubmissionWriteResult
-    {
-        public string FilePath { get; set; }
-        public int RecordCount { get; set; }
-        public int AddedCount { get; set; }
-        public int ReplacedCount { get; set; }
-        public int MaterialCount { get; set; }
-    }
-
     /// <summary>多机台 BOQ 批次写入的计数（#34 可测试的批处理接缝返回值）。</summary>
     internal sealed class BoqBatchWriteCounts
     {
