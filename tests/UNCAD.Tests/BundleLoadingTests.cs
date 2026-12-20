@@ -10,8 +10,7 @@ namespace UNCAD.Tests
 {
     public class BundleLoadingTests
     {
-        private const string PreviousProductCode =
-            "{414BF7AA-041D-482C-8869-D2C0FC970DCD}";
+        private const string UpgradeIdentity = "{41F7BA86-67B4-4C2C-BE9C-13FAF437F264}";
 
         [Fact]
         public void Manifest_HasVersionSpecificProductAndStableUpgradeIdentity()
@@ -35,12 +34,13 @@ namespace UNCAD.Tests
             Assert.Equal("https://www.unsiao.com", (string)package.Element("CompanyDetails")?.Attribute("Website"));
             string productCode = (string)package.Attribute("ProductCode");
             string upgradeCode = (string)package.Attribute("UpgradeCode");
-            Assert.True(Guid.TryParse(productCode, out _));
-            Assert.True(Guid.TryParse(upgradeCode, out _));
-            Assert.False(string.Equals(PreviousProductCode, productCode,
-                StringComparison.OrdinalIgnoreCase));
-            Assert.False(string.Equals(productCode, upgradeCode,
-                StringComparison.OrdinalIgnoreCase));
+            Assert.True(Guid.TryParse(productCode, out Guid productId));
+            Assert.Equal(Guid.Parse(UpgradeIdentity), Guid.Parse(upgradeCode));
+            Assert.NotEqual(Guid.Empty, productId);
+            Assert.NotEqual(Guid.Parse(UpgradeIdentity), productId);
+            Assert.NotEqual(Guid.Parse("{414BF7AA-041D-482C-8869-D2C0FC970DCD}"), productId);
+            Assert.NotEqual(Guid.Parse("{ED3A8883-ED40-4CB7-A915-A1F092B4C355}"), productId); // 3.10.0
+            Assert.NotEqual(Guid.Parse("{18E62BEF-1561-4484-B66B-8899FA2B56D6}"), productId); // 3.10.1
         }
 
         [Fact]

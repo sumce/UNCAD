@@ -1,0 +1,72 @@
+# Test the real installer command contract without running the menu or touching any installation.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$tokens = $null
+$parseErrors = $null
+$tree = [Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $root 'installer.ps1'), [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count) { throw ($parseErrors -join [Environment]::NewLine) }
+$commandCheck = $tree.Find({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-PackageCommands'
+}, $false).Body.GetScriptBlock()
+[xml]$manifest = Get-Content -LiteralPath (Join-Path $root 'bundle\UNCAD.bundle\PackageContents.xml') -Encoding UTF8 -Raw
+$all = @($manifest.ApplicationPackage.Components.ComponentEntry |
+    Where-Object { $_.ModuleName -match '(^|[\\/])UNCAD\.dll$' } |
+    ForEach-Object { $_.Commands.Command } | ForEach-Object { [string]$_.Global })
+if ($all -notcontains 'XSEARCH') { throw 'Missing XSEARCH in current manifest.' }
+$previous = @($all | Where-Object { $_ -ne 'XSEARCH' })
+
+function Assert-RejectedManifest {
+    param([string[]]$Commands, [string]$Version, [bool]$Installed, [string]$Detail)
+    try { & $commandCheck -DeclaredCommands $Commands -AppVersion $Version -ExistingInstallation:$Installed }
+    catch {
+        if ($_.Exception.Message.Contains($Detail)) { return }
+        throw
+    }
+    throw "Accepted invalid manifest $Version (installed=$Installed), expected $Detail"
+}
+
+& $commandCheck -DeclaredCommands $all -AppVersion $manifest.ApplicationPackage.AppVersion
+foreach ($version in '3.10.0.0', '3.10.1-dev', '3.10.1.1') {
+    & $commandCheck -DeclaredCommands $previous -AppVersion $version -ExistingInstallation
+    Assert-RejectedManifest $previous $version $false 'missing: XSEARCH'
+}
+foreach ($version in '3.10.2', '3.10.2-dev', '3.10.2.0', '3.11.0.0', 'invalid') {
+    Assert-RejectedManifest $previous $version $true 'missing: XSEARCH'
+}
+Assert-RejectedManifest $previous '3.10.2.0' $false 'missing: XSEARCH'
+Assert-RejectedManifest @($previous | Where-Object { $_ -ne 'XSTS' }) '3.10.1.1' $true 'missing: XSTS'
+Assert-RejectedManifest ($all + 'XSEARCH') '3.10.2.0' $false 'duplicate public commands'
+Assert-RejectedManifest ($all + 'UNSUPPORTED') '3.10.2.0' $false 'unsupported public commands'
+
+# A healthy old installation is still different from the package being verified.
+# Exercise Verify-Bundle without reading a real installation or any user profile.
+& {
+    $verify = $tree.Find({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Verify-Bundle'
+    }, $false).Body.GetScriptBlock()
+    $SourceBundle = 'package'
+    $UserBundle = 'user'
+    $MachineBundle = 'machine'
+    function Get-PackageInfo {
+        param([string]$BundlePath, [switch]$ExistingInstallation)
+        if ($BundlePath -eq $SourceBundle -and !$ExistingInstallation) {
+            return [pscustomobject]@{ FileVersion = '3.10.2.0' }
+        }
+        if ($BundlePath -in @($UserBundle, $MachineBundle) -and $ExistingInstallation) {
+            return [pscustomobject]@{ FileVersion = '3.10.0.0' }
+        }
+        throw "Wrong validation mode for $BundlePath"
+    }
+    foreach ($scope in 'User', 'Machine') {
+        try { & $verify -Scope $scope }
+        catch {
+            if ($_.Exception.Message -eq 'Installed version 3.10.0.0 differs from package version 3.10.2.0.') { continue }
+            throw
+        }
+        throw "Accepted mismatched $scope version"
+    }
+}
+Write-Host 'Installer command validation passed for current packages, upgrades and rollback.'

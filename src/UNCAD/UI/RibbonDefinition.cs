@@ -108,6 +108,8 @@ namespace UNCAD.UI
                     RibbonItemDefinition.Button("自动优化", CommandIds.XAuto,
                         "选择图框或线路，确认前查看提示，按毫米标重排草图并开拱桥")),
                 new RibbonPanelDefinition("统计",
+                    RibbonItemDefinition.Button("XSEARCH 图内搜索", CommandIds.Search,
+                        "查找当前空间或选区中的文字、块属性、表格、标注、块名和图层，按 Enter 连续定位"),
                     RibbonItemDefinition.Button("图纸统计", CommandIds.LegacyStatistics,
                         "统计所选对象并生成汇总文字"),
                     RibbonItemDefinition.Button("XSTS 回路统计", CommandIds.Statistics,

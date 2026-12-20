@@ -17,7 +17,7 @@ namespace UNCAD.Tests
         {
             "fill", "submit", "dwg", "pdf", "layout", "merge", "settings",
             "data", "login", "about", "help", "conduit", "tray", "line3d",
-            "line", "arch", "stat", "excel", "tool"
+            "line", "arch", "stat", "search", "excel", "tool"
         };
 
         [Fact]
@@ -35,6 +35,8 @@ namespace UNCAD.Tests
             Assert.NotNull(RibbonIconFactory.Create("fill", 32));
             Assert.NotNull(RibbonIconFactory.Create("submit", 16));
             Assert.NotNull(RibbonIconFactory.Create("tool", 32));
+            Assert.NotNull(RibbonIconFactory.Create(Infra.CommandIds.Search, 16));
+            Assert.NotSame(RibbonIconFactory.Create("tool", 32), RibbonIconFactory.Create(Infra.CommandIds.Search, 32));
         }
     }
 }

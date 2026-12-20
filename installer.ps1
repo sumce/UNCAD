@@ -9,6 +9,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 may inherit a PowerShell 7 module path from the launcher.
+# Load its own hash cmdlet so a missing module cannot mislabel a valid installation.
+if ($PSVersionTable.PSEdition -eq "Desktop") {
+    Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1") -ErrorAction Stop
+}
 $ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $SourceBundle = Join-Path $ScriptRoot "bundle\UNCAD.bundle"
 $UserBundle = Join-Path $env:APPDATA "Autodesk\ApplicationPlugins\UNCAD.bundle"
@@ -93,8 +98,37 @@ function Get-AutoCAD2022Path {
     return $null
 }
 
+function Assert-PackageCommands {
+    param([string[]]$DeclaredCommands, [string]$AppVersion, [switch]$ExistingInstallation)
+    $duplicateCommands = @($DeclaredCommands | Group-Object |
+        Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+    if ($duplicateCommands.Count -gt 0) {
+        throw "Package declares duplicate public commands: $($duplicateCommands -join ', ')"
+    }
+    # Only an installed copy or its backup can predate XSEARCH. The package,
+    # new stage and replacement still require the full CommandIds.Registered set.
+    $priorVersion = $null
+    $beforeSearch = $ExistingInstallation -and
+        [Version]::TryParse(($AppVersion -replace '-dev$', ''), [ref]$priorVersion) -and
+        $priorVersion -lt [Version]'3.10.2'
+    $expectedCommands = @(
+        "U1L", "U1LX", "U1UL", "U13D", "U1D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U", "U1S", "U1C", "U1C20", "U1C25", "U1C38", "U1C51", "U1A", "U1SET", "U1DATA", "U1DWG", "U1PDF", "U1BP", "XLAYOUT", "XSEARCH", "XSTS", "Xmerge", "Xauto", "U1HELP", "UNC_LOGIN",
+        "UNL", "UNLX", "UNR", "UNQ1", "UNQ2", "UNQ4", "UNADD")
+    foreach ($requiredCommand in $expectedCommands) {
+        if ($beforeSearch -and $requiredCommand -eq "XSEARCH") { continue }
+        if ($DeclaredCommands -notcontains $requiredCommand) {
+            throw "Package command-triggered loading is missing: $requiredCommand"
+        }
+    }
+    $unexpectedCommands = @($DeclaredCommands | Where-Object { $expectedCommands -notcontains $_ })
+    if ($unexpectedCommands.Count -gt 0) {
+        $commandList = $unexpectedCommands -join ', '
+        throw "Package declares unsupported public commands: $commandList"
+    }
+}
+
 function Get-PackageInfo {
-    param([string]$BundlePath, [switch]$AllowMissingChecksums)
+    param([string]$BundlePath, [switch]$AllowMissingChecksums, [switch]$ExistingInstallation)
     if (-not (Test-Path $BundlePath -PathType Container)) { throw "Bundle folder not found: $BundlePath" }
     $manifestPath = Join-Path $BundlePath "PackageContents.xml"
     if (-not (Test-Path $manifestPath -PathType Leaf)) { throw "PackageContents.xml is missing." }
@@ -123,27 +157,8 @@ function Get-PackageInfo {
         throw "Package must support both startup and command-triggered loading."
     }
     $declaredCommands = @($entry.Commands.Command | ForEach-Object { [string]$_.Global })
-    $duplicateCommands = @($declaredCommands | Group-Object |
-        Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
-    if ($duplicateCommands.Count -gt 0) {
-        throw "Package declares duplicate public commands: $($duplicateCommands -join ', ')"
-    }
-    # The manifest is an explicit public API: only the current U1 family and seven retained
-    # keyboard compatibility commands may trigger package loading. Keep this list in exact
-    # sync with CommandIds.Registered; BundleLoadingTests enforces that contract.
-    $expectedCommands = @(
-        "U1L", "U1LX", "U1UL", "U13D", "U1D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U", "U1S", "U1C", "U1C20", "U1C25", "U1C38", "U1C51", "U1A", "U1SET", "U1DATA", "U1DWG", "U1PDF", "U1BP", "XLAYOUT", "XSTS", "Xmerge", "Xauto", "U1HELP", "UNC_LOGIN",
-        "UNL", "UNLX", "UNR", "UNQ1", "UNQ2", "UNQ4", "UNADD")
-    foreach ($requiredCommand in $expectedCommands) {
-        if ($declaredCommands -notcontains $requiredCommand) {
-            throw "Package command-triggered loading is missing: $requiredCommand"
-        }
-    }
-    $unexpectedCommands = @($declaredCommands | Where-Object { $expectedCommands -notcontains $_ })
-    if ($unexpectedCommands.Count -gt 0) {
-        $commandList = $unexpectedCommands -join ', '
-        throw "Package declares unsupported public commands: $commandList"
-    }
+    Assert-PackageCommands -DeclaredCommands $declaredCommands -AppVersion $package.AppVersion `
+        -ExistingInstallation:$ExistingInstallation
     $moduleRelative = ([string]$entry.ModuleName).Replace("/", "\").TrimStart([char[]]".\")
     $modulePath = Join-Path $BundlePath $moduleRelative
     if (-not (Test-Path $modulePath -PathType Leaf)) { throw "Plugin module is missing: $moduleRelative" }
@@ -317,7 +332,7 @@ function Recover-InterruptedInstall {
     $destinationValid = $false
     if (Test-Path $Destination) {
         try {
-            Get-PackageInfo $Destination -AllowMissingChecksums | Out-Null
+            Get-PackageInfo $Destination -AllowMissingChecksums -ExistingInstallation | Out-Null
             $destinationValid = $true
         }
         catch { }
@@ -327,14 +342,14 @@ function Recover-InterruptedInstall {
             try {
                 $allowMissing = $candidate.Name -like "UNCAD.bundle.backup.*"
                 Get-PackageInfo $candidate.FullName `
-                    -AllowMissingChecksums:$allowMissing | Out-Null
+                    -AllowMissingChecksums:$allowMissing -ExistingInstallation:$allowMissing | Out-Null
                 if (Test-Path $Destination) {
                     Assert-TargetUnlocked $Destination 60
                     Remove-Item -LiteralPath $Destination -Recurse -Force
                 }
                 Move-Item -LiteralPath $candidate.FullName -Destination $Destination
                 Get-PackageInfo $Destination `
-                    -AllowMissingChecksums:$allowMissing | Out-Null
+                    -AllowMissingChecksums:$allowMissing -ExistingInstallation:$allowMissing | Out-Null
                 Write-SetupLog "Recovered interrupted installation from $($candidate.Name)." Yellow
                 $destinationValid = $true
                 break
@@ -461,7 +476,7 @@ function Install-Bundle {
                     Remove-Item -LiteralPath $destination -Recurse -Force -ErrorAction Stop
                 }
                 Move-Item -LiteralPath $backup -Destination $destination -ErrorAction Stop
-                Get-PackageInfo $destination -AllowMissingChecksums | Out-Null
+                Get-PackageInfo $destination -AllowMissingChecksums -ExistingInstallation | Out-Null
                 Write-SetupLog "Previous installation was restored and verified." Yellow
             }
             catch { $rollbackErrors.Add("回滚失败：$($_.Exception.Message)") }
@@ -478,8 +493,14 @@ function Install-Bundle {
 function Verify-Bundle {
     param([ValidateSet("User", "Machine", "Package")][string]$Scope)
     $path = if ($Scope -eq "User") { $UserBundle } elseif ($Scope -eq "Machine") { $MachineBundle } else { $SourceBundle }
-    $info = Get-PackageInfo $path
-    if ($Scope -ne "Package") { Compare-BundleFiles $SourceBundle $path }
+    $info = Get-PackageInfo $path -ExistingInstallation:($Scope -ne "Package")
+    if ($Scope -ne "Package") {
+        $source = Get-PackageInfo $SourceBundle
+        if ($info.FileVersion -ne $source.FileVersion) {
+            throw "Installed version $($info.FileVersion) differs from package version $($source.FileVersion)."
+        }
+        Compare-BundleFiles $SourceBundle $path
+    }
     $cadPath = Get-AutoCAD2022Path
     if (-not $cadPath -and -not $SkipAutoCadCheck) {
         throw "Bundle is valid, but AutoCAD 2022 was not detected."
@@ -520,7 +541,7 @@ function Get-InstalledLabel {
     param([string]$Path)
     if (-not (Test-Path $Path)) { return "Not installed" }
     try {
-        return "Installed " + (Get-PackageInfo $Path -AllowMissingChecksums).Version
+        return "Installed " + (Get-PackageInfo $Path -AllowMissingChecksums -ExistingInstallation).Version
     }
     catch { return "Invalid installation" }
 }

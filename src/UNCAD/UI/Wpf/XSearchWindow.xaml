@@ -1,0 +1,168 @@
+<ui:FluentWindow x:Class="UNCAD.UI.XSearchWindow" x:ClassModifier="internal"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:local="clr-namespace:UNCAD.UI"
+                 Title="图内搜索 · XSEARCH" ShowInTaskbar="False"
+                 Width="458" Height="610" MinWidth="400" MinHeight="378"
+                 ResizeMode="CanResize" WindowBackdropType="None" ExtendsContentIntoTitleBar="True"
+                 FontFamily="Microsoft YaHei UI, Segoe UI" UseLayoutRounding="True"
+                 Background="{DynamicResource UncadCanvasBrush}" PreviewKeyDown="OnKey">
+    <ui:FluentWindow.Resources>
+        <local:SearchResultPreview x:Key="Preview" />
+        <Style x:Key="ResultRow" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Row" Background="Transparent" CornerRadius="5" Margin="3,1" Padding="0,7,10,7">
+                            <Grid>
+                                <Border x:Name="Indicator" Width="3" HorizontalAlignment="Left" CornerRadius="2" />
+                                <ContentPresenter Margin="12,0,0,0" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource UncadSurfaceHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource UncadInkSoftBrush}" />
+                                <Setter TargetName="Indicator" Property="Background" Value="{DynamicResource UncadInkBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </ui:FluentWindow.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="36" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ui:TitleBar Title="图内搜索  ·  XSEARCH" Height="36" ShowMaximize="False" />
+        <StackPanel Grid.Row="1" Margin="14,5,14,0">
+            <ui:TextBox x:Name="SearchBox" Icon="{ui:SymbolIcon Search24}" ClearButtonEnabled="True"
+                        FontSize="16" Height="40" VerticalContentAlignment="Center"
+                        PlaceholderText="查找文字、属性、表格、标注、块名或图层"
+                        AutomationProperties.Name="图内搜索关键词" ToolTip="Ctrl+F 输入关键词，空格分隔多个条件"
+                        TextChanged="OnQueryChanged" />
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="FieldBox" SelectionChanged="OnQueryChanged"
+                          AutomationProperties.Name="查找类型" HorizontalAlignment="Stretch" />
+                <CheckBox x:Name="WholeBox" Grid.Column="1" Margin="14,0,0,0" Content="整条匹配"
+                          VerticalAlignment="Center" ToolTip="整条内容与输入完全一致，忽略多余空格和全半角差异"
+                          Checked="OnQueryChanged" Unchecked="OnQueryChanged" />
+                <CheckBox x:Name="CaseBox" Grid.Column="2" Margin="12,0,0,0" Content="区分大小写"
+                          VerticalAlignment="Center" Checked="OnQueryChanged" Unchecked="OnQueryChanged" />
+            </Grid>
+        </StackPanel>
+        <Grid Grid.Row="2" Margin="14,8,14,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="ScopeText" Style="{DynamicResource UncadCaption}" Margin="0,0,6,0"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <ui:Button x:Name="SpaceButton" Grid.Column="1" Content="当前空间" Visibility="Collapsed"
+                       ToolTip="取消选区限制，在当前空间重新搜索" Click="OnSpace" Padding="8,3" Margin="0,0,5,0" />
+            <ui:Button x:Name="PickButton" Grid.Column="2" Content="选择范围" Padding="8,3"
+                       ToolTip="使用 CAD 当前选区。没有预选时可在图上框选，回车确认" Click="OnPick" />
+            <ui:Button x:Name="RefreshButton" Grid.Column="3" Icon="{ui:SymbolIcon ArrowClockwise20}"
+                       ToolTip="重新读取图纸 (F5)" AutomationProperties.Name="刷新图纸" Click="OnRefresh"
+                       Width="32" Height="30" Margin="5,0,0,0" Padding="0" />
+        </Grid>
+        <Border Grid.Row="3" Background="{DynamicResource UncadSurfaceBrush}"
+                BorderBrush="{DynamicResource UncadBorderSubtleBrush}" BorderThickness="0,1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Margin="14,6,14,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="CountText" Style="{DynamicResource UncadBodyStrong}" VerticalAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis" />
+                    <ui:Button x:Name="CopyButton" Grid.Column="1" Content="复制" Icon="{ui:SymbolIcon Copy16}"
+                               IsEnabled="False" ToolTip="复制当前结果的完整内容 (Ctrl+C)"
+                               Padding="8,3" Margin="0,0,5,0" Click="OnCopy" />
+                    <ui:Button x:Name="SelectButton" Grid.Column="2" Content="选中匹配对象" IsEnabled="False"
+                               ToolTip="在 CAD 中选中所有匹配对象，同一个块或表格只选一次" Padding="8,3" Click="OnSelect" />
+                </Grid>
+                <ListBox Grid.Row="1" x:Name="Results" Background="Transparent" BorderThickness="0"
+                         AutomationProperties.Name="搜索结果" ItemContainerStyle="{StaticResource ResultRow}"
+                         SelectionChanged="OnSelection" MouseDoubleClick="OnDoubleClick" Padding="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid DataContext="{Binding Converter={StaticResource Preview}}"
+                                  AutomationProperties.Name="{Binding Description}" ToolTip="{Binding Description}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="54" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border VerticalAlignment="Top" HorizontalAlignment="Left" CornerRadius="4"
+                                        Background="{DynamicResource UncadSurfaceHoverBrush}" Padding="5,2">
+                                    <TextBlock Text="{Binding Label}" FontSize="12"
+                                               Foreground="{DynamicResource UncadTextSecondaryBrush}" />
+                                </Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Foreground="{DynamicResource UncadTextPrimaryBrush}" FontSize="15"
+                                               TextTrimming="CharacterEllipsis"><Run Text="{Binding Prefix, Mode=OneWay}" /><Run Text="{Binding Match, Mode=OneWay}" FontWeight="Bold" Foreground="{DynamicResource UncadInfoFgBrush}" Background="{DynamicResource UncadInfoBgBrush}" /><Run Text="{Binding Suffix, Mode=OneWay}" /></TextBlock>
+                                    <TextBlock Margin="0,3,0,0" Style="{DynamicResource UncadCaption}" Text="{Binding Detail}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="2" Text="{Binding Id}" VerticalAlignment="Top" Margin="6,2,0,0"
+                                           FontFamily="Consolas" FontSize="12" Foreground="{DynamicResource UncadTextSecondaryBrush}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel x:Name="EmptyPanel" Grid.Row="1" Margin="14,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <ui:SymbolIcon Symbol="Search24" FontSize="24" Foreground="{DynamicResource UncadInkBrush}" Margin="0,0,0,7" />
+                    <TextBlock x:Name="EmptyHeading" Style="{DynamicResource UncadBodyStrong}" TextAlignment="Center" />
+                    <TextBlock x:Name="EmptyHint" Style="{DynamicResource UncadCaption}" TextAlignment="Center"
+                               TextWrapping="Wrap" Margin="0,4,0,0" />
+                </StackPanel>
+            </Grid>
+        </Border>
+        <StackPanel Grid.Row="4" Margin="14,7,14,12">
+            <TextBlock x:Name="Feedback" Style="{DynamicResource UncadCaption}" AutomationProperties.LiveSetting="Polite"
+                       TextWrapping="Wrap" Margin="0,0,0,7" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ui:Button x:Name="RestoreButton" Content="返回原视图" ToolTip="回到第一次定位前的视图 (Alt+←)"
+                           IsEnabled="False" Padding="10,5" HorizontalAlignment="Left" Click="OnRestore" />
+                <ui:Button Grid.Column="1" x:Name="PreviousButton" Content="上一处" IsEnabled="False"
+                           ToolTip="上一处 (Shift+Enter / Shift+F3)" Padding="15,5" Margin="0,0,6,0" Click="OnPrevious" />
+                <ui:Button Grid.Column="2" x:Name="NextButton" Content="定位" IsEnabled="False" MinWidth="90"
+                           Icon="{ui:SymbolIcon Target20}" Appearance="Primary" Padding="12,5"
+                           ToolTip="定位当前结果，再按一次到下一处 (Enter / F3)" Click="OnNext" />
+            </Grid>
+        </StackPanel>
+    </Grid>
+</ui:FluentWindow>

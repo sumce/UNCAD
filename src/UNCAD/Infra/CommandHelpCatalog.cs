@@ -30,6 +30,7 @@ namespace UNCAD.Infra
         private static readonly IReadOnlyList<CommandHelpEntry> Entries =
             new List<CommandHelpEntry>
             {
+                E(CommandIds.Search, "图内搜索", "XSEARCH", "查找当前空间或预选对象中的文字、块属性、表格、标注、块名和图层", "空格分隔多个关键词，同一条内容需全部匹配。双击或按 Enter 定位，重复按 Enter 查找下一处，Shift+Enter 返回上一处。Ctrl+F 重新输入，Ctrl+C 复制结果，F5 刷新。可返回首次定位前的视图。只读，不打开外部参照。"),
                 E(CommandIds.Line, "带标注线段", "U1L", "连续绘制独立 Line 并生成长度文字", "正式命令；长度设置必须为正数毫米，非法值回退 2000mm。新生成的线+毫米标落在法定图层 U_CABLE（缺层自动按色号 7 创建）。"),
                 E(CommandIds.Line3dBatchPreview, "U13D 多图框三维预览", "U13D", "框选多个完整图框，按工作簿轴位统一对齐并展示 U1L 路由、电缆米数和桥架米数", "桥架仅在 U1Q 元数据能唯一关联到源线时绑定；旧图纸无法确认时显示未关联，不猜测。"),
                 E(CommandIds.LineQuick, "快速标注距离", "U1LX", "从点选的 LINE 端点开始，沿连通路线逐段填写毫米标注", "有标时回车保留原值，无标时回车按图长新建。输入后立即写入，Esc 结束，已填写段保留。旧标无法写入时可跳过或重新输入。点击线段中部可选择起点端或终点端。"),

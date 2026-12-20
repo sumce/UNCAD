@@ -5,6 +5,8 @@ shorter than the historical release notes.
 
 ## Status
 
+- Release candidate [3.10.2.0](RELEASE-3.10.2.md) adds `XSEARCH` for the current
+  drawing space or selection. The release and installation status below is unchanged.
 - Published [UNCAD Pro 3.10.1.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.1)
   on 2026-12-20 (tag `v3.10.1`, commit `9959dc8`,
   [PR #67](https://github.com/sumce/UNCAD/pull/67)). See the

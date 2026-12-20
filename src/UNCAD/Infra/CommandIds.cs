@@ -17,6 +17,7 @@ namespace UNCAD.Infra
         /// <summary>批量打印（D-062：内嵌 LA 批量打印，图框库/矩形框/单张，PDF/PNG/JPG/DWF/DWG）。</summary>
         public const string BatchPlot = "U1BP";
         public const string XLayout = "XLAYOUT";
+        public const string Search = "XSEARCH";
         public const string Statistics = "XSTS";
         public const string Merge = "Xmerge";
         /// <summary>Xauto：框选图框，按毫米标注自动重排等测草图比例并自动开拱桥。</summary>
@@ -76,6 +77,7 @@ namespace UNCAD.Infra
         public const string HoseFeatureCommands = Hose;
         public const string StatisticsFeatureCommands = LegacyStatistics;
         public const string XLayoutFeatureCommands = XLayout;
+        public const string SearchFeatureCommands = Search;
         public const string XstsFeatureCommands = Statistics;
         public const string MergeFeatureCommands = Merge;
         public const string XAutoFeatureCommands = XAuto;
@@ -85,7 +87,7 @@ namespace UNCAD.Infra
         public static IReadOnlyList<string> Canonical { get; } = new[]
         {
             Line, LineQuick, LineLabelAlign, Line3dBatchPreview, DimensionText, Arch, Hose, Tray100, Tray200, Tray400, Fill, FillUpdate, Submit,
-            Conduit, About, Settings, DataRefresh, DwgExport, XLayout, Statistics, Merge, XAuto, Help, BatchPlot
+            Conduit, About, Settings, DataRefresh, DwgExport, XLayout, Search, Statistics, Merge, XAuto, Help, BatchPlot
         };
 
         public static IReadOnlyList<string> Aliases { get; } = new[]
@@ -103,7 +105,7 @@ namespace UNCAD.Infra
         {
             Line, LineQuick, LineLabelAlign, Line3dBatchPreview, DimensionText, Arch, Hose, Tray100, Tray200, Tray400, Fill, FillUpdate, Submit,
             Conduit, Conduit20, Conduit25, Conduit38, Conduit51,
-            About, Settings, DataRefresh, DwgExport, XLayout, Statistics, Merge, XAuto,
+            About, Settings, DataRefresh, DwgExport, XLayout, Search, Statistics, Merge, XAuto,
             Help, ClientLogin,
             BatchPlot,
             PdfExport,
