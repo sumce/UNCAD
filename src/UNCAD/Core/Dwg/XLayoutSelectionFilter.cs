@@ -1,9 +1,7 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text.RegularExpressions;
 using UNCAD.Core.Text;
 
 namespace UNCAD.Core.Dwg
@@ -41,16 +39,32 @@ namespace UNCAD.Core.Dwg
         /// <summary>区间词允许展开的最大编号数（防 "M1-M999999" 之类病态输入）。</summary>
         private const int MaxRangeExpansion = 500;
 
-        private static readonly ConcurrentDictionary<string, Regex> WildcardCache =
-            new ConcurrentDictionary<string, Regex>(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>把筛选框文本拆成关键词（去空、去首尾空白；保留双引号整段词）。</summary>
+        /// <summary>保留中英文成对引号里的空格、标点及前缀，未闭合的引号不吞掉后续筛选词。</summary>
         public static IReadOnlyList<string> SplitTerms(string text)
-            => (text ?? "")
-                .Split(Separators, StringSplitOptions.RemoveEmptyEntries)
-                .Select(term => term.Trim())
-                .Where(term => term.Length > 0)
-                .ToArray();
+        {
+            if (string.IsNullOrWhiteSpace(text)) return Array.Empty<string>();
+            var terms = new List<string>();
+            int start = 0;
+            for (int i = 0; i <= text.Length; i++)
+            {
+                if (i < text.Length && (text[i] == '"' || text[i] == '“')
+                    && (i == start || (i == start + 1 && "!！+".IndexOf(text[start]) >= 0)))
+                {
+                    int end = text.IndexOf(text[i] == '“' ? '”' : '"', i + 1);
+                    if (end >= 0 && (end == text.Length - 1
+                        || Array.IndexOf(Separators, text[end + 1]) >= 0))
+                    {
+                        i = end;
+                        continue;
+                    }
+                }
+                if (i < text.Length && Array.IndexOf(Separators, text[i]) < 0) continue;
+                string term = text.Substring(start, i - start).Trim();
+                if (term.Length > 0) terms.Add(term);
+                start = i + 1;
+            }
+            return terms;
+        }
 
         /// <summary>机台ID 是否命中关键词。</summary>
         public static bool MatchesMachine(string machineId, IReadOnlyList<string> terms)
@@ -63,13 +77,7 @@ namespace UNCAD.Core.Dwg
         public static bool MatchesMachine(string machineId, IReadOnlyList<string> terms,
             IReadOnlyList<string> knownMachineIds, XLayoutFilterMode mode)
         {
-            ParsedTerms parsed = ParseTerms(terms, knownMachineIds);
-            string[] fields = { machineId ?? "" };
-            if (AnyTermMatches(fields, parsed.Exclusions, parsed.KnownKeys, machineOnlyOnExact: true))
-                return false;
-            if (!AllTermsMatch(fields, parsed.Required, parsed.KnownKeys))
-                return false;
-            return EvaluatePositive(fields, parsed, mode, singleMachineTarget: true);
+            return new ParsedTerms(terms, knownMachineIds, mode).Matches(machineId);
         }
 
         /// <summary>回路是否命中关键词（机台ID、回路名称与上游编号逐字段独立匹配）。</summary>
@@ -93,19 +101,18 @@ namespace UNCAD.Core.Dwg
             string upstreamId, IReadOnlyList<string> terms,
             IReadOnlyList<string> knownMachineIds, XLayoutFilterMode mode)
         {
-            ParsedTerms parsed = ParseTerms(terms, knownMachineIds);
-            string[] fields = { machineId ?? "", deviceName ?? "", upstreamId ?? "" };
+            return new ParsedTerms(terms, knownMachineIds, mode)
+                .Matches(machineId, deviceName, upstreamId);
+        }
 
-            // 1. 排除词一票否决（对已知完整机台号仅精确排除该机台，不误伤 PSPM651 等双胞胎）。
-            if (AnyTermMatches(fields, parsed.Exclusions, parsed.KnownKeys, machineOnlyOnExact: true))
-                return false;
-
-            // 2. "+必含词" 在任意模式下均须同时满足。
-            if (!AllTermsMatch(fields, parsed.Required, parsed.KnownKeys))
-                return false;
-
-            // 3. 普通正向词按 mode 判定。
-            return EvaluatePositive(fields, parsed, mode, singleMachineTarget: false);
+        /// <summary>批量筛选入口。只为本次查询解析和分类一次，不跨查询缓存用户输入。</summary>
+        internal static Func<string, string, string, bool> PrepareCircuitFilter(
+            IReadOnlyList<string> terms, IReadOnlyList<string> knownMachineIds,
+            XLayoutFilterMode mode)
+        {
+            if (terms == null || terms.Count == 0) return (_, __, ___) => true;
+            var parsed = new ParsedTerms(terms, knownMachineIds, mode);
+            return (machine, device, upstream) => parsed.Matches(machine, device, upstream);
         }
 
         public static bool MatchesCircuit(string machineId, string deviceName, string filterText)
@@ -113,164 +120,143 @@ namespace UNCAD.Core.Dwg
 
         /// <summary>单值匹配（主要供历史单字段/测试调用）。</summary>
         public static bool MatchesAny(string value, IReadOnlyList<string> terms)
-        {
-            if (terms == null || terms.Count == 0) return true;
-            ParsedTerms parsed = ParseTerms(terms, null);
-            string[] fields = { value ?? "" };
-            if (AnyTermMatches(fields, parsed.Exclusions, parsed.KnownKeys, machineOnlyOnExact: false))
-                return false;
-            if (!AllTermsMatch(fields, parsed.Required, parsed.KnownKeys))
-                return false;
-            return EvaluatePositive(fields, parsed, XLayoutFilterMode.AnyTerm, singleMachineTarget: false);
-        }
+            => new ParsedTerms(terms, null, XLayoutFilterMode.AnyTerm).Matches(value);
 
-        private static bool EvaluatePositive(string[] fields, ParsedTerms parsed,
-            XLayoutFilterMode mode, bool singleMachineTarget)
+        private sealed class ParsedTerms
         {
-            if (parsed.Positive.Count == 0) return true;
-            if (mode == XLayoutFilterMode.AnyTerm)
-                return AnyTermMatches(fields, parsed.Positive, parsed.KnownKeys, machineOnlyOnExact: true);
-            if (mode == XLayoutFilterMode.AllTerms)
-                return AllTermsMatch(fields, parsed.Positive, parsed.KnownKeys);
+            private readonly List<Term> _excluded = new List<Term>();
+            private readonly List<Term> _required = new List<Term>();
+            private readonly List<Term> _alternatives = new List<Term>();
+            private readonly XLayoutFilterMode _mode;
 
-            // Smart 模式：已知机台词 / 区间词 / 仅机台命中的通配词归入机台组（内部 OR）；
-            // 其余词归入限定条件组（内部 AND）；两组之间取 AND。
-            if (parsed.MachineScoped.Count > 0)
+            internal ParsedTerms(IReadOnlyList<string> terms,
+                IReadOnlyList<string> knownMachineIds, XLayoutFilterMode mode)
             {
-                bool machineGroupHit = AnyTermMatches(fields, parsed.MachineScoped,
-                    parsed.KnownKeys, machineOnlyOnExact: true,
-                    preferMachineFieldForRanges: true);
-                if (!machineGroupHit) return false;
-            }
-            if (parsed.Qualifiers.Count > 0)
-                return AllTermsMatch(fields, parsed.Qualifiers, parsed.KnownKeys);
-            return true;
-        }
-
-        private static bool AnyTermMatches(string[] fields, List<string> terms,
-            HashSet<string> knownKeys, bool machineOnlyOnExact,
-            bool preferMachineFieldForRanges = false)
-        {
-            for (int i = 0; i < terms.Count; i++)
-            {
-                if (TermMatchesAnyField(fields, terms[i], knownKeys,
-                    machineOnlyOnExact, preferMachineFieldForRanges))
-                    return true;
-            }
-            return false;
-        }
-
-        private static bool AllTermsMatch(string[] fields, List<string> terms,
-            HashSet<string> knownKeys)
-        {
-            for (int i = 0; i < terms.Count; i++)
-            {
-                if (!TermMatchesAnyField(fields, terms[i], knownKeys,
-                    machineOnlyOnExact: true, preferMachineFieldForRanges: false))
-                    return false;
-            }
-            return true;
-        }
-
-        private static bool TermMatchesAnyField(string[] fields, string term,
-            HashSet<string> knownKeys, bool machineOnlyOnExact,
-            bool preferMachineFieldForRanges)
-        {
-            if (string.IsNullOrWhiteSpace(term)) return false;
-            string trimmed = term.Trim();
-
-            // 引号精确匹配："M651" / “M651”
-            if (TryUnquote(trimmed, out string exactInner))
-            {
-                for (int i = 0; i < fields.Length; i++)
+                _mode = mode;
+                if (terms == null || terms.Count == 0) return;
+                var keys = new HashSet<string>((knownMachineIds ?? Array.Empty<string>())
+                    .Where(id => !string.IsNullOrWhiteSpace(id))
+                    .Select(IdentityTextNormalizer.Key), StringComparer.OrdinalIgnoreCase);
+                foreach (string value in terms)
                 {
-                    string raw = (fields[i] ?? "").Trim();
-                    if (raw.Length > 0 && (string.Equals(raw, exactInner, StringComparison.OrdinalIgnoreCase)
-                        || IdentityTextNormalizer.Equals(raw, exactInner)))
-                        return true;
+                    string raw = (value ?? "").Trim();
+                    if (raw.Length == 0) continue;
+                    bool exclude = raw[0] == '!' || raw[0] == '！';
+                    bool required = raw[0] == '+';
+                    if (exclude || required) raw = raw.Substring(1).Trim();
+                    if (raw.Length == 0) continue;
+                    var term = new Term(raw, keys);
+                    // 智能组合只对已知机台、区间、能匹配机台的通配词取并集。
+                    // 其余普通词与 +必含均逐一满足，排除词始终优先。
+                    if (exclude) _excluded.Add(term);
+                    else if (required || mode == XLayoutFilterMode.AllTerms
+                        || (mode == XLayoutFilterMode.Smart && !term.IsMachineTerm(knownMachineIds)))
+                        _required.Add(term);
+                    else _alternatives.Add(term);
                 }
-                return false;
             }
 
-            // 完整机台号精确语义（无通配符）
-            bool isWildcard = HasWildcard(trimmed);
-            bool isExactKnownMachine = !isWildcard && knownKeys != null
-                && knownKeys.Contains(IdentityTextNormalizer.Key(trimmed));
-            if (isExactKnownMachine && machineOnlyOnExact)
+            internal bool Matches(params string[] fields)
             {
-                string machineField = fields.Length > 0 ? fields[0] : "";
-                return IdentityTextNormalizer.Equals(trimmed, machineField);
+                foreach (Term term in _excluded)
+                    if (term.Matches(fields, false)) return false;
+                foreach (Term term in _required)
+                    if (!term.Matches(fields, false)) return false;
+                foreach (Term term in _alternatives)
+                    if (term.Matches(fields, _mode == XLayoutFilterMode.Smart)) return true;
+                return _alternatives.Count == 0;
+            }
+        }
+
+        /// <summary>查询内复用已归一化的词、机台身份、区间边界和通配模式。</summary>
+        private sealed class Term
+        {
+            private readonly string _text;
+            private readonly string _key;
+            private readonly bool _exact;
+            private readonly bool _wildcard;
+            private readonly bool _matchNothing;
+            private readonly bool _knownMachine;
+            private readonly string _prefix;
+            private readonly int _start;
+            private readonly int _count;
+
+            internal Term(string raw, HashSet<string> knownKeys)
+            {
+                _exact = TryUnquote(raw, out string inner);
+                _text = _exact ? inner : raw;
+                _key = IdentityTextNormalizer.Key(_text);
+                if (_exact) return;
+                _wildcard = _text.IndexOf('*') >= 0 || _text.IndexOf('?') >= 0;
+                if (_wildcard)
+                {
+                    // 纯通配符仍不命中，防止误选全部。
+                    _matchNothing = _text.All(ch => ch == '*' || ch == '?');
+                    return;
+                }
+                _knownMachine = knownKeys.Contains(_key);
+                if (!_knownMachine) TryParseRange(raw, out _prefix, out _start, out _count);
             }
 
-            // 区间词 M603-M612
-            if (TryParseRange(trimmed, out string prefix, out int start, out int count))
+            internal bool IsMachineTerm(IReadOnlyList<string> knownMachineIds)
+                => _knownMachine || _count > 0 || (_wildcard && knownMachineIds != null
+                    && knownMachineIds.Any(MatchesField));
+
+            internal bool Matches(string[] fields, bool machineOnlyRange)
             {
-                int limit = preferMachineFieldForRanges && fields.Length > 0 ? 1 : fields.Length;
+                if (_knownMachine)
+                    return string.Equals(_key, IdentityTextNormalizer.Key(fields[0]),
+                        StringComparison.OrdinalIgnoreCase);
+                int limit = _count > 0 && machineOnlyRange ? 1 : fields.Length;
                 for (int i = 0; i < limit; i++)
-                {
-                    if (FieldMatchesRange(fields[i], prefix, start, count))
-                        return true;
-                }
+                    if (MatchesField(fields[i])) return true;
                 return false;
             }
 
-            // 逐字段独立匹配（不再把多字段去空格拼接造成 PUMP* 失效或跨界误命中）
-            for (int i = 0; i < fields.Length; i++)
+            private bool MatchesField(string field)
             {
-                if (TermMatchesSingleField(fields[i], trimmed, isWildcard))
-                    return true;
+                if (_matchNothing || string.IsNullOrWhiteSpace(field)) return false;
+                if (_count > 0) return FieldMatchesRange(field, _prefix, _start, _count);
+                string raw = field.Trim();
+                if (_exact)
+                    return string.Equals(IdentityTextNormalizer.Key(raw), _key,
+                        StringComparison.OrdinalIgnoreCase);
+                if (_wildcard)
+                    return WildcardMatches(raw, _text)
+                        || WildcardMatches(IdentityTextNormalizer.Key(raw), _key);
+                return raw.IndexOf(_text, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (_key.Length > 0 && IdentityTextNormalizer.Key(raw)
+                        .IndexOf(_key, StringComparison.OrdinalIgnoreCase) >= 0);
             }
-            return false;
         }
 
-        private static bool TermMatchesSingleField(string rawField, string term, bool isWildcard)
+        // 只有 * 与 ? 两种通配符，逐字符匹配即可。记住最后一个 * 吸收的位置，
+        // 失配时只需让它多吸收一个字符，不逐行编译正则，也无需常驻任意输入缓存。
+        private static bool WildcardMatches(string field, string pattern)
         {
-            if (string.IsNullOrWhiteSpace(rawField)) return false;
-            string raw = rawField.Trim();
-            string normField = IdentityTextNormalizer.Key(raw);
-
-            if (isWildcard)
-                return WildcardMatches(raw, normField, term);
-
-            string normTerm = IdentityTextNormalizer.Key(term);
-            if (raw.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0) return true;
-            return normTerm.Length > 0
-                && normField.IndexOf(normTerm, StringComparison.OrdinalIgnoreCase) >= 0;
-        }
-
-        private static bool WildcardMatches(string rawField, string normField, string pattern)
-        {
-            // 纯 * 视作无效通配（防止 "*" 空前缀误放行一切，保持历史行为）。
-            if (pattern.All(ch => ch == '*' || ch == '?')) return false;
-
-            Regex rawRegex = WildcardCache.GetOrAdd("raw:" + pattern, BuildWildcardRegex(pattern));
-            if (rawRegex.IsMatch(rawField)) return true;
-
-            // 若含中文标点/连字符差异，再在归一化键上尝试匹配（保留通配符 * 与 ?）。
-            string normPattern = NormalizeWildcardPattern(pattern);
-            if (normPattern.Length == 0 || normPattern.All(ch => ch == '*' || ch == '?')) return false;
-            Regex normRegex = WildcardCache.GetOrAdd("norm:" + normPattern, BuildWildcardRegex(normPattern));
-            return normRegex.IsMatch(normField);
-        }
-
-        private static Regex BuildWildcardRegex(string glob)
-        {
-            string escaped = Regex.Escape(glob)
-                .Replace(@"\*", ".*")
-                .Replace(@"\?", ".");
-            return new Regex("^" + escaped + "$",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
-        }
-
-        private static string NormalizeWildcardPattern(string pattern)
-        {
-            var sb = new System.Text.StringBuilder(pattern.Length);
-            foreach (char ch in pattern)
+            int position = 0, token = 0, star = -1, retry = 0;
+            while (position < field.Length)
             {
-                if (ch == '*' || ch == '?') sb.Append(ch);
-                else sb.Append(IdentityTextNormalizer.Key(ch.ToString()));
+                if (token < pattern.Length && pattern[token] == '*')
+                {
+                    star = token++;
+                    retry = position;
+                }
+                else if (token < pattern.Length && (pattern[token] == '?'
+                    || char.ToUpperInvariant(pattern[token]) == char.ToUpperInvariant(field[position])))
+                {
+                    token++;
+                    position++;
+                }
+                else if (star >= 0)
+                {
+                    token = star + 1;
+                    position = ++retry;
+                }
+                else return false;
             }
-            return sb.ToString();
+            while (token < pattern.Length && pattern[token] == '*') token++;
+            return token == pattern.Length;
         }
 
         private static bool FieldMatchesRange(string rawField, string prefix, int start, int count)
@@ -288,71 +274,6 @@ namespace UNCAD.Core.Dwg
             return false;
         }
 
-        private static ParsedTerms ParseTerms(IReadOnlyList<string> terms,
-            IReadOnlyList<string> knownMachineIds)
-        {
-            HashSet<string> knownKeys = null;
-            if (knownMachineIds != null)
-            {
-                knownKeys = new HashSet<string>(
-                    knownMachineIds.Where(id => !string.IsNullOrWhiteSpace(id))
-                        .Select(IdentityTextNormalizer.Key),
-                    StringComparer.OrdinalIgnoreCase);
-            }
-
-            var exclusions = new List<string>();
-            var required = new List<string>();
-            var positive = new List<string>();
-            var machineScoped = new List<string>();
-            var qualifiers = new List<string>();
-
-            if (terms != null)
-            {
-                for (int i = 0; i < terms.Count; i++)
-                {
-                    string raw = (terms[i] ?? "").Trim();
-                    if (raw.Length == 0) continue;
-                    if (raw[0] == '!' || raw[0] == '！')
-                    {
-                        string inner = raw.Substring(1).Trim();
-                        if (inner.Length > 0) exclusions.Add(inner);
-                        continue;
-                    }
-                    if (raw[0] == '+')
-                    {
-                        string inner = raw.Substring(1).Trim();
-                        if (inner.Length > 0) required.Add(inner);
-                        continue;
-                    }
-                    positive.Add(raw);
-                    if (IsMachineScopedTerm(raw, knownMachineIds, knownKeys))
-                        machineScoped.Add(raw);
-                    else
-                        qualifiers.Add(raw);
-                }
-            }
-
-            return new ParsedTerms(knownKeys, exclusions, required, positive,
-                machineScoped, qualifiers);
-        }
-
-        private static bool IsMachineScopedTerm(string term, IReadOnlyList<string> knownMachineIds,
-            HashSet<string> knownKeys)
-        {
-            if (knownKeys != null && !HasWildcard(term)
-                && knownKeys.Contains(IdentityTextNormalizer.Key(term)))
-                return true;
-            if (TryParseRange(term, out _, out _, out _))
-                return true;
-            if (HasWildcard(term) && knownMachineIds != null
-                && knownMachineIds.Any(id => TermMatchesSingleField(id, term, true)))
-                return true;
-            return false;
-        }
-
-        private static bool HasWildcard(string term)
-            => term.IndexOf('*') >= 0 || term.IndexOf('?') >= 0;
-
         private static bool TryUnquote(string term, out string inner)
         {
             inner = "";
@@ -364,28 +285,6 @@ namespace UNCAD.Core.Dwg
             if (!quoted) return false;
             inner = term.Substring(1, term.Length - 2).Trim();
             return inner.Length > 0;
-        }
-
-        private sealed class ParsedTerms
-        {
-            public ParsedTerms(HashSet<string> knownKeys, List<string> exclusions,
-                List<string> required, List<string> positive,
-                List<string> machineScoped, List<string> qualifiers)
-            {
-                KnownKeys = knownKeys;
-                Exclusions = exclusions;
-                Required = required;
-                Positive = positive;
-                MachineScoped = machineScoped;
-                Qualifiers = qualifiers;
-            }
-
-            public HashSet<string> KnownKeys { get; }
-            public List<string> Exclusions { get; }
-            public List<string> Required { get; }
-            public List<string> Positive { get; }
-            public List<string> MachineScoped { get; }
-            public List<string> Qualifiers { get; }
         }
 
         /// <summary>区间词命中：在文本里找"前缀+完整数字串"的词元，数字落在区间内即命中。</summary>
@@ -416,7 +315,9 @@ namespace UNCAD.Core.Dwg
                         NumberStyles.None, CultureInfo.InvariantCulture, out int value)
                     && value >= start && value < end)
                     return true;
-                searchFrom = digitStart + 1;
+                // 完整数字串只能试一次。无前缀范围若从下一位重试，1603 会被
+                // 当成 603；溢出长串也会被截短。保留分隔符后的下一段匹配。
+                searchFrom = digitEnd > digitStart ? digitEnd : digitStart + 1;
             }
             return false;
         }

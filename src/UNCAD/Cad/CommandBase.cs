@@ -60,7 +60,7 @@ namespace UNCAD.Cad
                     try { SelectionService.ClearPickFirst(ctx); } catch { }
                     if (!ctx.OperationDeferred) operation.Dispose();
                     stopwatch.Stop();
-                    Log.Info(command + (ctx.OperationDeferred ? " preflight completed; review pending in "
+                    Log.Info(command + (ctx.OperationDeferred ? " deferred after "
                         : " finished in ") + stopwatch.ElapsedMilliseconds + "ms");
                 }
             }

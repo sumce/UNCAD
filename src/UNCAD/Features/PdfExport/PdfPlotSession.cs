@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UNCAD.Core.Submission;
 
 namespace UNCAD.Features.PdfExport
 {
@@ -38,6 +39,7 @@ namespace UNCAD.Features.PdfExport
         void SetPlotCentered(bool centered);
         void SetUseStandardScale(bool useStandardScale);
         void SetStdScaleTypeFit();
+        void SetCustomPrintScale(double denominator);
         /// <summary>彩色：不套用打印样式表（否则 monochrome.ctb 会吃掉图层颜色）。</summary>
         void SetColorPreserving();
         /// <summary>PlotInfoValidator.Validate（AutoCAD 中返回 void，非法时抛 eInvalidInput）。</summary>
@@ -46,6 +48,7 @@ namespace UNCAD.Features.PdfExport
         bool IsValidated { get; }
         /// <summary>校验后 AutoCAD 实际采用的介质（诊断用；取不到为空串）。</summary>
         string ValidatedMediaName { get; }
+        PdfValidatedPage ReadValidatedPage(bool fixedScale);
         void BeginPlot();
         void BeginDocument(string documentName, string fileName);
         void BeginPage();
@@ -116,7 +119,7 @@ namespace UNCAD.Features.PdfExport
     ///
     /// 顺序固定：① 布局 → ② 打印设备（并确认真的生效）→ ③ 纸张单位 →
     /// ④ 规范介质（显式选择，绝不放任默认）→ ⑤ 方向/窗口/居中 →
-    /// ⑥ 比例（**先 UseStandardScale 再 StdScaleType**）→ ⑦ 彩色 + 单份 →
+    /// ⑥ 比例（自动适配或固定比例）→ ⑦ 彩色 + 单份 →
     /// ⑧ PlotInfoValidator.Validate → ⑨ 打印引擎序列。
     ///
     /// 任何一步失败都**立即停止**，绝不带着半套设置去启动打印引擎 —— 那正是用户真机上
@@ -125,11 +128,17 @@ namespace UNCAD.Features.PdfExport
     internal static class PdfPlotPipeline
     {
         internal static bool Run(IPlotSession session, string documentName, string filePath,
-            PdfPlotWindow window, PdfPlotDiagnostics diagnostics)
+            PdfPlotWindow window, PdfPlotDiagnostics diagnostics, PdfPageOptions options = null)
         {
             if (diagnostics == null) throw new ArgumentNullException(nameof(diagnostics));
             if (session == null) return diagnostics.Fail("① 取 Layout", "缺少打印会话。");
             if (window == null) return diagnostics.Fail("① 取 Layout", "缺少图框窗口。");
+            string paper = options?.Paper ?? "Auto";
+            bool autoPaper = string.Equals(paper, "Auto", StringComparison.OrdinalIgnoreCase);
+            double denominator = options?.ScaleDenominator ?? 0d;
+            if (denominator < 0d || double.IsNaN(denominator) || double.IsInfinity(denominator))
+                return diagnostics.Fail("⑥ 打印比例", "请使用自动适配或输入正数作为打印比例分母。");
+            bool autoFit = denominator == 0d;
 
             // ① 布局
             diagnostics.State("布局=" + session.LayoutName + "  模型空间=" + session.IsModelLayout);
@@ -170,10 +179,10 @@ namespace UNCAD.Features.PdfExport
             string[] media;
             if (!Step(() => session.GetCanonicalMediaNames(), out media,
                 "④ 读取规范介质列表", diagnostics)) return false;
-            PdfPlotMediaChoice choice = PdfPlotPolicy.SelectMedia(media, window);
+            PdfPlotMediaChoice choice = PdfPlotPolicy.SelectMedia(media, window, paper, autoFit);
             if (choice == null)
-                return diagnostics.Fail("④ 选择规范介质",
-                    "设备“" + PdfExportNaming.DeviceName + "”没有可用规范介质（列表为空）");
+                return diagnostics.Fail("④ 选择规范介质", "设备“" + PdfExportNaming.DeviceName
+                    + (autoPaper ? "”没有可用规范介质（列表为空）" : "”没有可用的 " + paper + " 纸张。"));
             if (!Step(() => session.SetCanonicalMediaName(choice.MediaName),
                 "④ SetCanonicalMediaName", diagnostics, "介质=" + choice.MediaName)) return false;
             if (!string.Equals(session.ConfiguredMediaName, choice.MediaName,
@@ -181,6 +190,13 @@ namespace UNCAD.Features.PdfExport
                 return diagnostics.Fail("④ SetCanonicalMediaName",
                     "设置后生效的介质与请求不一致（请求：" + choice.MediaName
                     + "，实际：" + session.ConfiguredMediaName + "）");
+
+            if (autoFit)
+            {
+                denominator = PdfPlotPolicy.FitDenominator(choice, window);
+                if (denominator > 0d)
+                    window = PdfPlotPolicy.IncludeBorderStroke(window, denominator);
+            }
 
             // ⑤ 纸张方向 + 窗口 + 打印范围 + 居中
             //
@@ -201,14 +217,25 @@ namespace UNCAD.Features.PdfExport
             if (!Step(() => session.SetPlotCentered(true), "⑤ SetPlotCentered",
                 diagnostics)) return false;
 
-            // ⑥ 比例：必须先 UseStandardScale(true)，否则 SetStdScaleType 会抛 eInvalidInput
-            if (!Step(() => session.SetUseStandardScale(true), "⑥ SetUseStandardScale",
+            // ⑥ 窄边距适配用上面算出的比例，手填 1:N 保持原值，普通纸仍由设备适配。
+            bool customScale = denominator > 0d;
+            if (!Step(() => session.SetUseStandardScale(!customScale), "⑥ SetUseStandardScale",
                 diagnostics)) return false;
-            if (!Step(() => session.SetStdScaleTypeFit(), "⑥ SetStdScaleType(ScaleToFit)",
-                diagnostics)) return false;
-            if (!session.UseStandardScale)
-                return diagnostics.Fail("⑥ SetUseStandardScale",
-                    "标准比例未生效，SetStdScaleType(ScaleToFit) 会被忽略。");
+            if (customScale)
+            {
+                if (!Step(() => session.SetCustomPrintScale(denominator), "⑥ SetCustomPrintScale",
+                    diagnostics, "比例=1:" + denominator)) return false;
+                if (session.UseStandardScale)
+                    return diagnostics.Fail("⑥ SetUseStandardScale", "自定义比例未生效。");
+            }
+            else
+            {
+                if (!Step(() => session.SetStdScaleTypeFit(), "⑥ SetStdScaleType(ScaleToFit)",
+                    diagnostics)) return false;
+                if (!session.UseStandardScale)
+                    return diagnostics.Fail("⑥ SetUseStandardScale",
+                        "标准比例未生效，SetStdScaleType(ScaleToFit) 会被忽略。");
+            }
 
             // ⑦ 彩色（不套用打印样式表，保留图层颜色）；份数由 BeginDocument 固定为 1
             if (!Step(() => session.SetColorPreserving(), "⑦ 彩色（不套用打印样式表）",
@@ -221,9 +248,20 @@ namespace UNCAD.Features.PdfExport
                 return diagnostics.Fail("⑧ PlotInfoValidator.Validate",
                     "校验没有通过（PlotInfo.IsValidated=false），已停止出图",
                     session.Describe());
+            string actualMedia = session.ValidatedMediaName;
+            if (!autoPaper && !string.Equals(actualMedia, choice.MediaName,
+                StringComparison.OrdinalIgnoreCase))
+                return diagnostics.Fail("⑧ 核对纸张", "无法确认指定的 " + paper
+                    + " 纸张生效。请求介质=" + choice.MediaName + "，校验后介质=" + actualMedia);
+            if (customScale || !autoPaper)
+            {
+                if (!Step(() => session.ReadValidatedPage(customScale), out PdfValidatedPage page,
+                    "⑧ 读取纸张和可打印范围", diagnostics)) return false;
+                if (!PdfPlotPolicy.TryValidatePage(page, window, paper, denominator, out string pageError))
+                    return diagnostics.Fail("⑧ 核对纸张和打印比例", pageError);
+            }
             diagnostics.Info("⑧ PlotInfoValidator.Validate 通过  生效介质="
-                + (string.IsNullOrWhiteSpace(session.ValidatedMediaName)
-                    ? choice.MediaName : session.ValidatedMediaName));
+                + (string.IsNullOrWhiteSpace(actualMedia) ? choice.MediaName : actualMedia));
 
             // ⑨ 打印引擎序列：每一步单独包装，失败时能指出具体调用
             bool plotBegun = false;

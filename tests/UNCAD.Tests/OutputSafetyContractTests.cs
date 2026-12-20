@@ -62,7 +62,10 @@ namespace UNCAD.Tests
 
             string pdf = File.ReadAllText(Repo("src", "UNCAD", "Features", "PdfExport",
                 "PdfExportFeature.cs"));
-            Assert.Contains("OutputLayout.ComposePdfPath(", pdf);
+            string planner = File.ReadAllText(Repo("src", "UNCAD", "Features", "PdfExport",
+                "PdfOutputPlanner.cs"));
+            Assert.Contains("OutputLayout.ComposePdfPath(", planner);
+            Assert.Contains("OutputLayout.ComposeCombinedPdfPath(", planner);
             Assert.Contains("OutputLayout.ValidateNotLocked(", pdf);
         }
 
@@ -115,18 +118,22 @@ namespace UNCAD.Tests
             string submit = File.ReadAllText(Repo("src", "UNCAD", "Features", "Submit",
                 "SubmitFeature.cs"));
             // D-056：identities 换 CircuitSelection（带回路身份键），取值随之改名。
-            Assert.Contains(
-                "Operation?.Machine(identity.MachineId, identity.CircuitName)", submit);
+            Assert.Contains("CircuitCoverageGuard.RecordSelection(ctx.Operation, identities, coverage)", submit);
             Assert.Contains("Operation?.Output(\"BOQ\"", submit);
 
             string dwg = File.ReadAllText(Repo("src", "UNCAD", "Features", "DwgExport",
                 "DwgExportFeature.cs"));
-            Assert.Contains("Operation?.Machine(machine.MachineId)", dwg);
+            Assert.Contains("CircuitCoverageGuard.RecordSelection(ctx.Operation, identities, coverage)", dwg);
             Assert.Contains("Operation?.Output(\"DWG\"", dwg);
 
             string pdf = File.ReadAllText(Repo("src", "UNCAD", "Features", "PdfExport",
                 "PdfExportFeature.cs"));
-            Assert.Contains("Operation?.Output(\"PDF\"", pdf);
+            Assert.Contains("RecordResult(ctx.Operation, result)", pdf);
+            Assert.Contains("operation.Output(\"PDF\"", pdf);
+            Assert.Contains("Operation?.Cancel(\"已取消出图确认", pdf);
+            Assert.Contains("Operation?.Fail(\"打印设备预检失败", pdf);
+            Assert.Contains("Operation?.Cancel(\"未选择图框", dwg);
+            Assert.Contains("Operation?.Fail(\"图框识别失败", dwg);
         }
 
         [Fact]

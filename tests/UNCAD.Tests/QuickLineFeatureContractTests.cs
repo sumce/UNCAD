@@ -1,12 +1,24 @@
 using System;
 using System.IO;
 using System.Linq;
+using UNCAD.Features.Unl;
 using Xunit;
 
 namespace UNCAD.Tests
 {
     public class QuickLineFeatureContractTests
     {
+        [Fact]
+        public void RetainedDimensions_AreNotCountedAsWrites()
+        {
+            Assert.Equal("\n[U1LX] 已填写 0 / 2 段，另有 2 段保留原尺寸。",
+                QuickLineFeature.CompletionMessage(0, 2, 2));
+            Assert.Equal("\n[U1LX] 已填写 2 / 4 段，另有 1 段保留原尺寸。",
+                QuickLineFeature.CompletionMessage(2, 1, 4));
+            Assert.Equal("\n[U1LX] 已填写 1 / 2 段。",
+                QuickLineFeature.CompletionMessage(1, 0, 2));
+        }
+
         [Fact]
         public void FastAnnotate_IsCommandLineOnlyAndTraversalDriven()
         {
@@ -63,13 +75,9 @@ namespace UNCAD.Tests
         {
             string source = File.ReadAllText(RepoFile("src", "UNCAD", "Cad",
                 "QuickLine", "QuickLineCadService.cs"));
-            int methodStart = source.IndexOf(
-                "private static Point3d ToDisplayCoordinates(",
-                StringComparison.Ordinal);
-            Assert.True(methodStart >= 0,
-                "The WCS-to-DCS view conversion helper was not found.");
-
-            string method = source.Substring(methodStart);
+            Assert.Contains("center.TransformBy(CadDisplayCoordinates.WorldToDisplay(view))", source);
+            string method = File.ReadAllText(RepoFile("src", "UNCAD", "Cad",
+                "CadDisplayCoordinates.cs"));
             int targetTranslation = method.IndexOf(
                 "Matrix3d.Displacement(target - Point3d.Origin)",
                 StringComparison.Ordinal);

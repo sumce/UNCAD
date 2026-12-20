@@ -263,7 +263,8 @@ namespace UNCAD.Tests
         {
             string source = File.ReadAllText(RepoFile("src", "UNCAD", "Features",
                 "DwgExport", "DwgExportFeature.cs"));
-            Assert.Contains("\"k:\" + frame.CircuitKey", source);
+            Assert.Contains("machineResult?.Match?.Pairs.Count", source);
+            Assert.Contains(".Select(frame => frame.CircuitKey).Distinct(", source);
             Assert.DoesNotContain(".Select(frame => (frame.DeviceName ?? \"\").Trim())\r\n"
                 + "                            .Distinct(StringComparer.OrdinalIgnoreCase).Count()",
                 source);

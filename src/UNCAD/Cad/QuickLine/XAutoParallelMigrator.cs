@@ -27,15 +27,12 @@ namespace UNCAD.Cad.QuickLine
         {
             public string Kind;
             public List<string> HostHandles = new List<string>();
-            public List<ParallelAnnotationOwnershipEntry> OldEntries
-                = new List<ParallelAnnotationOwnershipEntry>();
             public List<ObjectId> OldEntityIds = new List<ObjectId>();
             public string LabelText = string.Empty;
             public double MeasuredTextHeight;
             public string StyleStamp = string.Empty;
             public short CurveColorIndex;
             public ObjectId CurveLayerId = ObjectId.Null;
-            public bool UsedRecoveredHosts;
         }
 
         internal sealed class LegacyRunExecution
@@ -148,7 +145,7 @@ namespace UNCAD.Cad.QuickLine
             {
                 List<ParallelAnnotationOwnershipEntry> taggedEntries =
                     ParallelAnnotationOwnership.Collect(ctx, tr, null, regionBounds);
-                PrepareTaggedRuns(migrator, tr, scopes, taggedEntries,
+                PrepareTaggedRuns(migrator, tr, taggedEntries,
                     scannedByHandle, labelledByScope);
 
                 List<RouteAnnotationTextEntity> freeTexts =
@@ -166,7 +163,7 @@ namespace UNCAD.Cad.QuickLine
         }
 
         private static void PrepareTaggedRuns(XAutoParallelMigrator migrator,
-            Transaction tr, IReadOnlyList<XAutoScopeDescriptor> scopes,
+            Transaction tr,
             List<ParallelAnnotationOwnershipEntry> entries,
             Dictionary<string, QuickLineCadSegment> scannedByHandle,
             List<QuickLineCadSegment>[] labelledByFrame)
@@ -196,7 +193,6 @@ namespace UNCAD.Cad.QuickLine
 
                 foreach (ParallelAnnotationOwnershipEntry entry in group)
                 {
-                    run.OldEntries.Add(entry);
                     run.OldEntityIds.Add(entry.EntityId);
                     foreach (string host in entry.HostHandles)
                     {
@@ -247,32 +243,30 @@ namespace UNCAD.Cad.QuickLine
                 // 若文字缺失（例如手工删掉了文字），不做盲目重写，留给原平移兜底。
                 if (run.LabelText.Length == 0) continue;
 
-                // 若元数据宿主手柄全部还在且全部在本批选中图框范围内，直接采用；
-                // 若有宿主句柄缺失（历史改线/合线造成的断链），用 D-058 红线几何恢复一次。
+                // 只有全趟扫描到才直接重建。部分缺失时，偏移线本身落在框内
+                // 并不能证明其余源线也在范围内，保留原平移和改挂兜底。
                 List<string> liveInSelection = orderedHosts
                     .Where(scannedByHandle.ContainsKey)
                     .ToList();
+                if (liveInSelection.Count > 0 && liveInSelection.Count < orderedHosts.Count)
+                {
+                    string missing = string.Join("、", orderedHosts
+                        .Where(h => !scannedByHandle.ContainsKey(h)));
+                    migrator.PrepareWarnings.Add("桥架/线管「" + FirstLine(run.LabelText)
+                        + "」未扫描到原趟源线 " + missing
+                        + "，将保留原标注并跳过重建。请检查源线及选区。");
+                    continue;
+                }
+                // 全部断链（例如历史合线）仍按 D-058 从红线几何恢复一次。
                 if (liveInSelection.Count == 0 && curvePieces.Count > 0)
                 {
                     IReadOnlyList<string> recovered =
                         RouteAnnotationHostRecovery.ResolveHosts(curvePieces, allLabelledCore);
                     if (recovered.Count > 0)
-                    {
                         liveInSelection = recovered.ToList();
-                        run.UsedRecoveredHosts = true;
-                    }
                 }
 
                 if (liveInSelection.Count == 0) continue;
-                // 只整趟都在本批选中范围内的才交给重建；跨出选中边界的留给兜底平移+改挂。
-                if (liveInSelection.Count < orderedHosts.Count
-                    && orderedHosts.Any(h => !scannedByHandle.ContainsKey(h)))
-                {
-                    bool allInBounds = orderedHosts.All(h =>
-                        scannedByHandle.ContainsKey(h) || scopes.Any(s => s?.SearchBoundary != null
-                            && curvePieces.Any(p => p.Any(pt => s.SearchBoundary.Contains(pt.X, pt.Y)))));
-                    if (!allInBounds) continue;
-                }
 
                 run.HostHandles.AddRange(liveInSelection);
                 migrator._taggedRuns.Add(run);
@@ -368,7 +362,7 @@ namespace UNCAD.Cad.QuickLine
                 foreach (string claimed in framePlan.ClaimedCurveEntityIds)
                     migrator.ClaimedLegacyCurveHandles.Add(claimed);
                 foreach (string unresolved in framePlan.UnresolvedTextSummaries)
-                    migrator.PrepareWarnings.Add("旧标注「" + unresolved + "」旁有离线段但找不到宿主电缆，已保持原位。");
+                    migrator.PrepareWarnings.Add("旧标注「" + unresolved + "」旁有偏移线，但找不到宿主电缆，将保持原位。");
 
                 foreach (LegacyAnnotationRunPlan runPlan in framePlan.Runs)
                 {
@@ -488,7 +482,7 @@ namespace UNCAD.Cad.QuickLine
                 }
                 List<ObjectId> hostIds = ResolveLiveHostIds(ctx.Db, tr,
                     run.HostHandles, hopHandleMap);
-                if (hostIds.Count == 0)
+                if (hostIds.Count != run.HostHandles.Count)
                 {
                     FallbackRetargetTaggedRun(tr, run, hopHandleMap);
                     stats.Warnings.Add("桥架/线管「" + FirstLine(run.LabelText)
@@ -498,16 +492,10 @@ namespace UNCAD.Cad.QuickLine
 
                 ParallelAnnotationOptions options = BuildOptionsForTaggedRun(
                     ctx, tr, run, styleSettings);
-                int created = ParallelCurveAnnotator.AddRunsForSettingsCorrection(
-                    ctx, tr, hostIds.ToArray(), options, _ => run.LabelText,
-                    run.UsedRecoveredHosts
-                        ? Array.Empty<ParallelAnnotationOwnershipEntry>()
-                        : (IReadOnlyList<ParallelAnnotationOwnershipEntry>)run.OldEntries,
-                    liveMillimetres);
-                if (created > 0)
+                if (ParallelCurveAnnotator.ReplaceMigratedRun(ctx, tr,
+                        hostIds.ToArray(), options, run.LabelText, run.OldEntityIds,
+                        liveMillimetres))
                 {
-                    if (run.UsedRecoveredHosts)
-                        EraseEntities(tr, run.OldEntityIds);
                     stats.TaggedRunsMigrated++;
                 }
                 else

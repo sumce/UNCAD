@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Web.Script.Serialization;
+using UNCAD.Core.Fill;
+using UNCAD.Core.Text;
 
 namespace UNCAD.Infra
 {
@@ -72,8 +74,12 @@ namespace UNCAD.Infra
         public string Result { get; internal set; }
         /// <summary>完成/失败细节；失败时包含异常类型与消息。</summary>
         public string Detail { get; internal set; }
-        /// <summary>本次操作涉及的机台/回路去重计数。</summary>
+        /// <summary>旧记录只有混合计数，不可将其解释为独立机台数。</summary>
+        public bool HasSeparateCounts { get; internal set; }
         public int MachineCount { get; internal set; }
+        public int CircuitCount { get; internal set; }
+        public IReadOnlyList<string> PendingFrameHandles { get; internal set; } = Array.Empty<string>();
+        public int PendingFrameCount => PendingFrameHandles.Count;
         /// <summary>输出文件（kind: path 形式，去重）。</summary>
         public IReadOnlyList<string> OutputPaths { get; internal set; }
         /// <summary>耗时（毫秒）。</summary>
@@ -113,7 +119,7 @@ namespace UNCAD.Infra
             }
         }
 
-        /// <summary>开始一次操作记录；using 结束仍未 Complete/Fail 时按 CANCELLED 落盘。</summary>
+        /// <summary>开始一次操作记录。未成功的分支应在返回前显式调用 Cancel 或 Fail。</summary>
         public static OperationLogScope Begin(string command, string summary = null)
             => new OperationLogScope(command, summary);
 
@@ -327,6 +333,8 @@ namespace UNCAD.Infra
                 ["result"] = entry.Result ?? "",
                 ["detail"] = entry.Detail ?? "",
                 ["machineCount"] = entry.MachineCount,
+                ["circuitCount"] = entry.CircuitCount,
+                ["pendingFrameHandles"] = entry.PendingFrameHandles.ToArray(),
                 ["outputPaths"] = entry.OutputPaths?.ToArray() ?? Array.Empty<string>(),
                 ["durationMs"] = entry.DurationMs,
                 ["threadId"] = entry.ThreadId,
@@ -382,6 +390,9 @@ namespace UNCAD.Infra
                     Detail = Convert.ToString(payload["detail"], CultureInfo.InvariantCulture)
                         ?? "",
                     MachineCount = ReadInt(payload, "machineCount"),
+                    HasSeparateCounts = payload.ContainsKey("circuitCount"),
+                    CircuitCount = ReadInt(payload, "circuitCount"),
+                    PendingFrameHandles = ReadStrings(payload, "pendingFrameHandles"),
                     OutputPaths = ReadStrings(payload, "outputPaths"),
                     DurationMs = ReadLong(payload, "durationMs"),
                     ThreadId = ReadInt(payload, "threadId"),
@@ -487,12 +498,17 @@ namespace UNCAD.Infra
         private readonly string _operationId = Guid.NewGuid().ToString("N");
         private readonly List<StageState> _stages = new List<StageState>();
         private readonly HashSet<string> _machines =
+            new HashSet<string>(IdentityTextNormalizer.Comparer);
+        private readonly HashSet<string> _circuits = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _pendingFrameHandles =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _outputPaths = new List<string>();
+        private readonly HashSet<string> _uniqueOutputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly string _command;
         private readonly string _summary;
         private readonly int _threadId;
         private string _result;
+        internal bool WasCancelled { get { lock (_lock) return _result == "CANCELLED"; } }
         private string _detail;
         private string _transactionResult = "";
         private bool _written;
@@ -547,13 +563,40 @@ namespace UNCAD.Infra
             }
         }
 
-        /// <summary>登记本次操作涉及的机台/回路（去重）。</summary>
+        /// <summary>保留旧调用签名。已知回路上游时使用三参数重载。</summary>
         public void Machine(string machineId, string circuit = null)
+            => Machine(machineId, circuit, null);
+
+        /// <summary>独立登记机台、已确认回路。D-056 的键只在本次内存中去重。</summary>
+        public void Machine(string machineId, string circuit, string upstreamId)
         {
             string machine = (machineId ?? "").Trim();
-            string circuitName = (circuit ?? "").Trim();
-            if (machine.Length == 0 && circuitName.Length == 0) return;
-            lock (_lock) _machines.Add(machine + "\u001f" + circuitName);
+            if (machine.Length == 0) return;
+            string key = null;
+            if (!string.IsNullOrWhiteSpace(circuit))
+            {
+                try { key = CircuitIdentityKey.Of(machine, circuit, upstreamId); }
+                catch (Exception ex)
+                {
+                    // 即使旧图的身份文本无法规范化，记录失败也不能改变已经完成的出图。
+                    Log.Warn("操作记录无法统计回路：" + ex.Message);
+                }
+            }
+            lock (_lock)
+            {
+                _machines.Add(machine);
+                if (key != null) _circuits.Add(key);
+            }
+        }
+
+        /// <summary>同名且身份未确认的图框按句柄回查，不把它当成已确认回路。</summary>
+        public void PendingFrame(string machineId, string frameHandle)
+        {
+            lock (_lock)
+            {
+                if (!string.IsNullOrWhiteSpace(machineId)) _machines.Add(machineId.Trim());
+                if (!string.IsNullOrWhiteSpace(frameHandle)) _pendingFrameHandles.Add(frameHandle.Trim());
+            }
         }
 
         /// <summary>登记一个输出文件；同一路径只记一次。</summary>
@@ -566,7 +609,7 @@ namespace UNCAD.Infra
                 : kind.Trim() + ": " + normalizedPath;
             lock (_lock)
             {
-                if (!_outputPaths.Contains(label)) _outputPaths.Add(label);
+                if (_uniqueOutputs.Add(normalizedPath)) _outputPaths.Add(label);
             }
         }
 
@@ -630,6 +673,9 @@ namespace UNCAD.Infra
                     Result = _result,
                     Detail = _detail,
                     MachineCount = _machines.Count,
+                    HasSeparateCounts = true,
+                    CircuitCount = _circuits.Count,
+                    PendingFrameHandles = _pendingFrameHandles.OrderBy(h => h, StringComparer.OrdinalIgnoreCase).ToArray(),
                     OutputPaths = _outputPaths.ToArray(),
                     DurationMs = _stopwatch.ElapsedMilliseconds,
                     ThreadId = _threadId,

@@ -14,6 +14,7 @@ if ([string]::IsNullOrWhiteSpace($InputDrawing)) {
     # 图框迁移/夹具自检（#38）自带合成旧图框与表格，只需要模板图纸作底图，
     # 不依赖客户图纸 UNCAD.dwg。
     if ($Command -eq 'UNCAD_TABLE_FILL_SELFTEST' -or
+        $Command -eq 'UNCAD_RESERVE_LOCATE_SELFTEST' -or
         $Command -eq 'UNCAD_XFRAME_SELFTEST' -or
         $Command -eq 'UNCAD_XFRAME_FIXTURE_SAVE' -or
         $Command -eq 'UNCAD_BENCHMARK_SELFTEST' -or

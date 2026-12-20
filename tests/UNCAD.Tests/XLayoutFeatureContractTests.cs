@@ -117,9 +117,10 @@ namespace UNCAD.Tests
             string managed = File.ReadAllText(RepoFile("src", "UNCAD", "Core", "Dwg",
                 "XLayoutManagedEntity.cs"));
 
-            // 托管身份：共享 RegApp + 两种 Kind（行标签/黄框）。
+            // 托管身份：行标签、原位历史文字和黄框共用 RegApp。
             Assert.Contains("ApplicationName = \"UNCAD_XLAYOUT\"", managed);
             Assert.Contains("RowLabelKind = \"ROW_LABEL\"", managed);
+            Assert.Contains("RowLabelHistoryKind = \"ROW_LABEL_HISTORY\"", managed);
             Assert.Contains("DuplicateMarkerKind = \"DUPLICATE_CIRCUIT\"", managed);
             Assert.Contains("XLayoutManagedEntity.RowLabelKind", rowLabel);
             Assert.Contains("XLayoutManagedEntity.DuplicateMarkerKind", marker);

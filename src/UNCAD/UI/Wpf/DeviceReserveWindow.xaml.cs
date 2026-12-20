@@ -1,18 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Text;
 using Wpf.Ui.Controls;
 
 namespace UNCAD.UI
 {
-    /// <summary>批量 U1U 待填行：一个还没有设备内预留记录的图框。</summary>
+    /// <summary>批量 U1U 的一个待核对图框，包括已有零预留记录的图框。</summary>
     public sealed class DeviceReserveRow : INotifyPropertyChanged
     {
         public DeviceReserveRow(string machineId, string deviceName)
@@ -39,6 +40,9 @@ namespace UNCAD.UI
 
         public string DeviceName { get; }
 
+        /// <summary>同一机台的同名回路用上游编号区分。</summary>
+        public string Upstream { get; set; } = "";
+
         /// <summary>来源标注（如“复制源预填，请核对”）；空 = 常规新框。</summary>
         public string Note { get; }
 
@@ -49,8 +53,15 @@ namespace UNCAD.UI
         public string ReserveMm
         {
             get { return _reserveMm; }
-            set { _reserveMm = value ?? ""; OnPropertyChanged(); }
+            set
+            {
+                _reserveMm = value ?? "";
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsZero));
+            }
         }
+
+        public bool IsZero => DeviceReserveMinimum.TryParseReserve(ReserveMm) == 0d;
 
         private string _reserveMm;
 
@@ -61,25 +72,24 @@ namespace UNCAD.UI
     }
 
     /// <summary>
-    /// 批量 U1U 首次使用：逐图框输入设备内预留（毫米）。不同设备的预留通常
+    /// 批量 U1U：逐图框核对设备内预留（毫米）。不同设备的预留通常
     /// 不同，因此一行一框；顶部“统一值”只是快捷填充，确认仍按行取值。
-    /// 只应用于本次还没有设备内预留记录的图框；已有记录保持原值、不进列表。
+    /// 列出未填、预留为 0 或待核对复制源建议值的图框。
     /// 3.0 WPF 版（D-038，P3 事务确认模式）；权威校验在“确定”按钮里。
     /// </summary>
     public sealed partial class DeviceReserveWindow : FluentWindow
     {
-        /// <summary>与现场一致的上限：设备内预留最大 100000 毫米。</summary>
-        internal const double MaxReserveMillimeters = 100000d;
-
         /// <summary>用户点了“确定”为 true；关闭/取消/Esc 一律 false。</summary>
         public bool Confirmed { get; private set; }
 
-        public string Heading => "有 " + _rows.Count + " 个图框还没有设备内预留记录。"
-            + "逐行填写，或先统一填入再单独调整；确认后写入 frameinfo_json，后续 U1U 不再询问。"
-            + "现场要求设备内预留最少 "
+        public string Heading => "请核对 " + _rows.Count + " 个图框的设备内预留。"
+            + "现场要求最少 "
             + TextFormatter.FormatNum(DeviceReserveMinimum.Millimeters) + "mm。";
 
         private readonly List<DeviceReserveRow> _rows;
+        private readonly Dictionary<DeviceReserveRow, string> _undo =
+            new Dictionary<DeviceReserveRow, string>();
+        private bool _applyingUniformValue;
 
         public DeviceReserveWindow(IReadOnlyList<DeviceReserveRow> rows)
         {
@@ -90,6 +100,7 @@ namespace UNCAD.UI
             UiShell.ApplyFluentTheme(this);
             DataContext = this;
             ReserveGrid.ItemsSource = _rows;
+            UiShell.ObserveCompact(this, compact => ReserveGrid.RowHeight = compact ? 30 : 34);
             foreach (DeviceReserveRow row in _rows)
                 row.PropertyChanged += OnRowPropertyChanged;
             UpdateMinReserveWarning();
@@ -98,8 +109,12 @@ namespace UNCAD.UI
 
         private void OnRowPropertyChanged(object sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(DeviceReserveRow.ReserveMm))
-                UpdateMinReserveWarning();
+            if (_applyingUniformValue || e.PropertyName != nameof(DeviceReserveRow.ReserveMm))
+                return;
+            // 批填后单独修改过的行属于新的操作，撤销不能把它们改回去。
+            _undo.Remove((DeviceReserveRow)sender);
+            HideError();
+            UpdateMinReserveWarning();
         }
 
         /// <summary>
@@ -109,45 +124,39 @@ namespace UNCAD.UI
         private void UpdateMinReserveWarning()
         {
             if (MinReserveBar == null) return;
-            int below = _rows.Count(row =>
-                DeviceReserveMinimum.TryParseReserve(row.ReserveMm) is double value
-                && DeviceReserveMinimum.IsBelowMinimum(value));
-            MinReserveBar.Message = below > 0
-                ? "有 " + below + " 行设备内预留低于最少要求的 "
-                    + TextFormatter.FormatNum(DeviceReserveMinimum.Millimeters)
-                    + "mm（留空按 0）；确认前请核对。"
-                : "";
-            MinReserveBar.IsOpen = below > 0;
+            string reminder = DeviceReserveMinimum.BuildBatchReminder(_rows.Select(row => row.ReserveMm));
+            MinReserveBar.Message = reminder;
+            MinReserveBar.IsOpen = reminder.Length > 0 && !ErrorBar.IsOpen;
+            UpdateScope();
         }
 
         /// <summary>第 index 行（与构造顺序一致）确认后的设备内预留（毫米）。</summary>
         public double ReserveMillimeters(int index)
-        {
-            return Math.Max(0d, Math.Min(MaxReserveMillimeters,
-                ParseReserve((_rows[index].ReserveMm ?? "").Trim())));
-        }
+            => DeviceReserveMinimum.TryParseReserve(_rows[index].ReserveMm)
+               ?? throw new InvalidOperationException("设备内预留尚未通过校验。");
 
         internal static string ReserveError(string text)
+            => DeviceReserveMinimum.TryParseReserve(text).HasValue
+                ? null : "必须是 0~100000 的毫米数。";
+
+        private void OnUniformChanged(object sender, TextChangedEventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(text)) return null;
-            if (!(double.TryParse(text, NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out double value)
-                || double.TryParse(text, NumberStyles.Float,
-                    CultureInfo.CurrentCulture, out value))
-                || value < 0d || value > MaxReserveMillimeters)
-                return "必须是 0~100000 的毫米数。";
-            return null;
+            if (ScopeHint == null) return;
+            HideError();
+            UpdateScope();
         }
 
-        private static double ParseReserve(string text)
+        private void UpdateScope()
         {
-            if (text.Length == 0) return 0d;
-            if (double.TryParse(text, NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out double value)
-                || double.TryParse(text, NumberStyles.Float,
-                    CultureInfo.CurrentCulture, out value))
-                return value;
-            return 0d;
+            int zero = _rows.Count(row => row.IsZero);
+            ApplyZeroButton.Content = "只填零值 " + zero + " 框";
+            ApplyZeroButton.IsEnabled = zero > 0;
+            ApplyAllButton.Content = "应用到全部 " + _rows.Count + " 框";
+            UndoButton.IsEnabled = _undo.Count > 0;
+            ScopeHint.Text = !string.IsNullOrWhiteSpace(UniformBox.Text)
+                && DeviceReserveMinimum.TryParseReserve(UniformBox.Text) == 0d
+                ? "应用到全部将把 " + (_rows.Count - zero) + " 框现有输入改为 0。"
+                : "单行留空按 0，统一值留空不覆盖。低于 100mm 仍可确认。";
         }
 
         private void OnUniformKeyDown(object sender, KeyEventArgs e)
@@ -156,26 +165,56 @@ namespace UNCAD.UI
             if (e.Key == Key.Enter)
             {
                 e.Handled = true;
-                ApplyAll();
+                ApplyUniform(false);
             }
         }
 
-        private void OnApplyAll(object sender, RoutedEventArgs e) => ApplyAll();
+        private void OnApplyAll(object sender, RoutedEventArgs e) => ApplyUniform(false);
+        private void OnApplyZero(object sender, RoutedEventArgs e) => ApplyUniform(true);
 
-        private void ApplyAll()
+        private void ApplyUniform(bool zeroOnly)
         {
             string text = (UniformBox.Text ?? "").Trim();
-            string error = ReserveError(text);
-            if (error != null)
+            if (text.Length == 0 || !(DeviceReserveMinimum.TryParseReserve(text) is double parsed))
             {
-                ShowError("统一值" + error);
+                ShowError(text.Length == 0 ? "请输入统一值。清零请明确输入 0。"
+                    : "统一值" + ReserveError(text));
                 UniformBox.Focus();
                 UniformBox.SelectAll();
                 return;
             }
-            string formatted = TextFormatter.FormatNum(ParseReserve(text));
-            foreach (DeviceReserveRow row in _rows) row.ReserveMm = formatted;
+            string formatted = TextFormatter.FormatNum(parsed);
+            var changed = _rows.Where(row => (!zeroOnly || row.IsZero)
+                && row.ReserveMm != formatted).ToList();
             HideError();
+            if (changed.Count == 0) return;
+            _undo.Clear();
+            foreach (DeviceReserveRow row in changed) _undo[row] = row.ReserveMm;
+            ApplyChanges(() =>
+            {
+                foreach (DeviceReserveRow row in changed) row.ReserveMm = formatted;
+            });
+        }
+
+        private void OnUndo(object sender, RoutedEventArgs e)
+        {
+            ApplyChanges(() =>
+            {
+                foreach (var pair in _undo) pair.Key.ReserveMm = pair.Value;
+                _undo.Clear();
+            });
+        }
+
+        private void ApplyChanges(Action apply)
+        {
+            _applyingUniformValue = true;
+            try { apply(); }
+            finally
+            {
+                _applyingUniformValue = false;
+                HideError();
+                UpdateMinReserveWarning();
+            }
         }
 
         private void OnConfirm(object sender, RoutedEventArgs e)
@@ -188,32 +227,39 @@ namespace UNCAD.UI
                 string error = ReserveError(text);
                 if (error != null)
                 {
-                    ShowError("第 " + (i + 1) + " 行（机台 " + _rows[i].MachineId
-                        + "）" + error);
-                    // 单元格级选区：直接选中出问题的那个输入格。
-                    // 3.2.0.6（审计修复）：按表头找列，不再硬编码索引 3——
-                    // XAML 列序一变就会选错格子。
-                    System.Windows.Controls.DataGridColumn reserveColumn = null;
-                    foreach (var column in ReserveGrid.Columns)
-                        if ((column.Header as string ?? "").IndexOf("预留",
-                                System.StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            reserveColumn = column;
-                            break;
-                        }
-                    if (reserveColumn != null)
-                    {
-                        ReserveGrid.SelectedCells.Clear();
-                        ReserveGrid.SelectedCells.Add(new System.Windows.Controls
-                            .DataGridCellInfo(_rows[i], reserveColumn));
-                        ReserveGrid.Focus();
-                    }
+                    DeviceReserveRow row = _rows[i];
+                    ShowError($"第 {row.Index} 行 · 机台 {row.MachineId} · 回路 {row.DeviceName}"
+                        + $" · 上游 {row.Upstream}，设备内预留" + error);
+                    FocusInvalidCell(row);
                     return;
                 }
             }
             HideError();
             Confirmed = true;
             Close();
+        }
+
+        private void FocusInvalidCell(DeviceReserveRow row)
+        {
+            var cell = new DataGridCellInfo(row, ReserveColumn);
+            ReserveGrid.SelectedCells.Clear();
+            ReserveGrid.CurrentCell = cell;
+            ReserveGrid.SelectedCells.Add(cell);
+            ReserveGrid.ScrollIntoView(row, ReserveColumn);
+            // 先等待虚拟化表格生成目标行和错误横幅完成布局。
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (!IsVisible || !ErrorBar.IsOpen || !ReserveGrid.CurrentCell.Equals(cell)) return;
+                ReserveGrid.ScrollIntoView(row, ReserveColumn);
+                ReserveGrid.UpdateLayout();
+                ReserveGrid.Focus();
+                ReserveGrid.BeginEdit();
+                if (ReserveColumn.GetCellContent(row) is System.Windows.Controls.TextBox editor)
+                {
+                    editor.Focus();
+                    editor.SelectAll();
+                }
+            }));
         }
 
         private void OnCancel(object sender, RoutedEventArgs e)
@@ -225,9 +271,14 @@ namespace UNCAD.UI
         private void ShowError(string message)
         {
             ErrorBar.Message = message;
+            MinReserveBar.IsOpen = false;
             ErrorBar.IsOpen = true;
         }
 
-        private void HideError() => ErrorBar.IsOpen = false;
+        private void HideError()
+        {
+            ErrorBar.IsOpen = false;
+            MinReserveBar.IsOpen = !string.IsNullOrEmpty(MinReserveBar.Message);
+        }
     }
 }

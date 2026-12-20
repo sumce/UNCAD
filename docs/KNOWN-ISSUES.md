@@ -16,16 +16,6 @@ deferred, or important for support diagnosis.
   pairing itself is not filtered: excluding the reserve-marker shape would
   also drop legitimate horizontal U1L labels of legacy drawings, so that
   filtering stays deferred.
-- `UNCAD_XFRAME_SELFTEST` (tests/UNCAD.CadIntegration, not a release gate)
-  still asserts migration behaviour that no longer exists: it expects the
-  migration to replace an existing BOQ table and erase the old one, while
-  `XFrameMigrationService` clones a BOQ table only when the selection has none
-  and never erases user tables. By its assertion order the command fails before
-  it reaches its drawing-info write check (read from the sources on
-  2026-11-25; the console log carries no exception text). The release gates
-  are PERF_SMOKE and MIGRATION_SELFTEST; the latter carries the drawing-info
-  template write check since 3.6.0. The self-test needs rewriting to the
-  current migration contract.
 
 ## Intentional Behavior
 
@@ -43,18 +33,18 @@ deferred, or important for support diagnosis.
   workbook rows by the identity key. A frame of such a machine that has no
   recorded upstream number (frame older than the v2 record, or a copied frame
   whose source JSON was rejected) is reported as pending (待确认) by XSTS,
-  XLAYOUT and the whole-machine gate; it is never guessed, and U1S/U1DWG do
-  not export that machine until a U1F/U1U run on the frame records the
-  upstream. U1PDF skips such a frame with a command-line reason (no picker on
-  that path).
+  XLAYOUT and the whole-machine gate. It does not count as a verified pair.
+  Resolve the identity in U1F/U1U before submitting a complete BOQ. A forced
+  DWG export includes the selected geometry and leaves the identity pending.
+  U1PDF lists the skipped frame and reason in its result window.
 - Route recognition (D-058) is read-only and reports instead of guessing: only
   segments with a millimetre label join by the gap tolerance; a tray/conduit
   text without ownership metadata binds to one nearest labelled segment (that
   segment only) and is reported as a proximity binding; a labelled tray output
   whose host line is gone is reported as orphan, not attached; the preview's
   hose is schematic (it continues the last segment from the device end) and
-  writes nothing. U1UL leaves labels that carry no U1L/U1LX association
-  untouched and lists their lines.
+  writes nothing. U1UL can also align legacy text that meets the position
+  and angle tests described below. It never creates a new association.
 - Shared trays (text carrying `共用`, e.g. `共用桥架200*100 3000mm`) are
   deliberately left alone (user, 2026-11-25: "共用桥架不用管"). The
   single-line annotation rule of 3.8.0.3 skips them: a metadata-owned shared
@@ -71,12 +61,15 @@ deferred, or important for support diagnosis.
   upstream endpoint; that line exists only inside the read-only preview.
 - A missing online license response fails closed (no offline grace path); the
   customer can enter a new authorization code in the login dialog.
-- HTTP/HTTPS machine-workbook sources are download-only (D-041): they refresh
-  only via explicit U1DATA/U1SET; drawing commands never touch the network.
+- HTTP/HTTPS machine-workbook sources are download-only (D-041). U1DATA and
+  the explicit U1SET refresh share an in-progress task for the same source.
+  The U1SET button saves the source immediately. Other edits remain pending
+  until the user saves settings. Drawing commands never access the network.
 - The whole-machine circuit gate: U1S aborts with the missing circuit list
   when a machine's circuits are not all drawn (D-033). U1DWG (D-047) is
-  per machine: incomplete machines are skipped by default and a selection
-  window lets the user force-export them. Since D-044, U1F/U1U
+  per machine. Verified machines are always included on confirmation. The
+  user can opt in to incomplete machines or cancel the entire batch.
+  Since D-044, U1F/U1U
   keep updating the selected frames and only skip that machine's BOQ, and
   since D-048 U1U shows a confirmation window where incomplete machines can be
   force-given a partial BOQ (drawn circuits only). Disable
@@ -91,15 +84,19 @@ deferred, or important for support diagnosis.
   drawings: the scanner treats those offset lines as cable segments, so the
   layer governor (3.3.0+) moves them to `U_CABLE` (colour unchanged), they
   join connectivity reporting, and re-running U1Q/U1C on the base line cannot
-  collect/replace the old outputs (handle-based `CollectPrevious` needs the
-  metadata) — delete the stale outputs manually. Not fixable by identification;
-  recorded 3.3.4 (audit Q1).
+  collect the old curves. Even an exact overlap with a newly generated
+  offset does not authorize deleting a hand-drawn curve. Review stale
+  curves manually. D-018 still covers equivalent legacy text at the same anchor.
 - Without a machine snapshot (no machine source configured, or no successful
   refresh yet), the whole-machine circuit gate for U1S/U1DWG cannot know the
-  expected circuit set and silently skips the check (log-only). Configure
-  U1DATA and refresh once to enable the gate. Recorded 3.3.4 (audit B-6).
+  expected circuit set. Both commands report the skipped check as 未校验.
+  Configure the source in U1SET and explicitly refresh it to enable the gate.
 
 ## Support Notes
+
+- The old XFRAME self-test assertion about deleting an existing BOQ table
+  was retired in [the XFRAME fixture update](XFRAME-SELFTEST.md). Migration
+  preserves user tables. Use the bundled template for repeatable CAD tests.
 
 - 3.0.0.13–3.0.0.16, U1F on a copied frame with a **different** machine
   picked: the source machine's device reserve leaked into the new machine

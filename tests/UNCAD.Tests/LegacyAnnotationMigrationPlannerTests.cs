@@ -8,6 +8,28 @@ namespace UNCAD.Tests
     public sealed class LegacyAnnotationMigrationPlannerTests
     {
         [Fact]
+        public void IdenticalUnmatchedLabels_KeepSeparateHandlesForPreflight()
+        {
+            var texts = new[]
+            {
+                new RouteAnnotationTextStamp("4B1", "桥架200*100 3500mm",
+                    new QuickLinePoint(1200, -40), 0, false, RouteAnnotationTextKind.Tray, 180),
+                new RouteAnnotationTextStamp("4B2", "桥架200*100 3500mm",
+                    new QuickLinePoint(1800, -40), 0, false, RouteAnnotationTextKind.Tray, 180)
+            };
+            var offset = new LegacyAnnotationCurvePiece("A#0", "A",
+                new QuickLinePoint(0, -25), new QuickLinePoint(3000, -25), 1, "U_TRAY");
+            var unrelated = new QuickLineSegment("C",
+                new QuickLinePoint(50000, 0), new QuickLinePoint(50000, 3000));
+            var plan = LegacyAnnotationMigrationPlanner.Plan(texts, new[] { offset },
+                new[] { unrelated });
+            Assert.Empty(plan.Runs);
+            Assert.Collection(plan.UnresolvedTextSummaries,
+                first => Assert.Contains("4B1", first),
+                second => Assert.Contains("4B2", second));
+        }
+
+        [Fact]
         public void Plan_MatchesStyledTrayAndConduitChains_IgnoresNeutralAndCounterKindLines()
         {
             var cables = new[]

@@ -5,8 +5,13 @@ shorter than the historical release notes.
 
 ## Status
 
-- Source patch `3.10.0.1` fixes the optional Git operator lookup on hosted
-  runners. It does not replace the published package.
+- [UNCAD Pro 3.10.1](RELEASE-3.10.1.md) targets tag `v3.10.1`, package
+  `3.10.1.1`. It combines grouped U1PDF output, XLAYOUT row history and
+  U1U zero-reserve reminders with the [18 product and workflow fixes](PRODUCT-UX-FIXES-2026-12-20.md).
+  The earlier local `3.10.1.0` candidate predates these fixes. Release
+  evidence for the final package belongs to
+  `artifacts/Pro/UNCAD-Pro-v3.10.1.1.manifest.json`. Building the package
+  does not update the installed copy.
 - Published [UNCAD Pro 3.10.0.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.0)
   (tag `v3.10.0`, commit `bbd298e`) combines the workbench, modeless
   review, XLAYOUT safety, output protection and regression fixes. On 2026-12-17
@@ -154,10 +159,10 @@ shorter than the historical release notes.
   plot fix), `3.8.0.9` (tag `v3.8.0.9`; structure/CI cleanup), `3.8.0.0`
   (tag `v3.8.0`, commit `7157aa1`; D-059 preview redesign), then `3.7.0.0`
   (tag `v3.7.0`, commit `5a9b81a`).
-  The latest GitHub Release is `3.9.0` (tag `v3.9.0`; CI asset
+  The earlier GitHub Release `3.9.0` (tag `v3.9.0`, CI asset
   `UNCAD-Pro-v3.9.0.0.zip`, 10,449,296 bytes, SHA-256
-  `C489EFAA13E339C017B64DCA622ECEBA7E088DB2E4C2DD4F84FA736E22C06DF5`);
-  the latest site release is `3.9.0.0`
+  `C489EFAA13E339C017B64DCA622ECEBA7E088DB2E4C2DD4F84FA736E22C06DF5`) used the hosted build.
+  The latest site release is `3.9.0.0`
   (2026-12-08, tag `v3.9.0`; D-062 embedded LA batch plot / `U1BP`),
   `UNCAD-Pro-v3.9.0.0.zip` (10,449,337 bytes, SHA-256
   `FCC00D136DD61570B2BB33D71734F4DD6942167A3A99086BDE7BA6A1A1067AFD`),
@@ -191,7 +196,7 @@ copy in `AGENTS.md` still claimed `3.4.1` while the product was `3.8.0.10`.
 | Layout | `Features/XLayout/`, `Core/Dwg/` | XLAYOUT arrangement, duplicate markers, and Xmerge |
 | Statistics | `Features/Stat/`, `Features/Unadd/`, `Core/Stat/` | XSTS and legacy UNADD reports |
 | Export/Submit | `Features/DwgExport/`, `Features/Submit/` | U1DWG and U1S outputs; `Core/Submission/OutputLayout` owns folder layout and write-occupancy precheck |
-| PDF export | `Features/PdfExport/` | U1PDF: one coloured PDF per frame/circuit via the built-in plot engine, written to the output folder (no upload) |
+| PDF export | `Features/PdfExport/` | U1PDF reviews pages and plots locally by machine, as a single combined file or per frame (D-068) |
 | Batch plot | `Features/BatchPlot/`, `src/UNCAD.BatchPlot/`, `vendor/la-batchplot/` | U1BP: embedded LA batch plot (MIT, D-062) — frame library / rectangle scan / single-frame plot; PDF/PNG/JPG/DWF output and DWG split; compatibility `ZBP_*` commands stay registered but are gated and undocumented |
 | Host/Settings | `Infra/`, `Cad/`, `UI/` | registration, settings, licensing, dialogs, and AutoCAD adapters |
 
@@ -202,7 +207,7 @@ descriptions are in `src/UNCAD/Infra/CommandHelpCatalog.cs`.
 
 | Command family | Commands |
 | --- | --- |
-| Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (colour PDF per circuit), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
+| Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (grouped colour PDFs), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
 | Drawing helpers | `U1L`, `U1LX`, `U1UL` (millimetre-label alignment), `U13D`, `U1DT`, `U1C`/`U1C20`/`U1C25`/`U1C38`/`U1C51`, `U1R`, `U1B` (hose), `U1Q1`, `U1Q2`, `U1Q4` |
 | Project tools | `Xauto`, `XLAYOUT`, `XSTS`, `Xmerge`, `U1HELP`, `U1A` |
 | Online account | `UNC_LOGIN` (WebView2 login; account + single-device online) |
@@ -222,12 +227,14 @@ U1SET / U1DATA refresh
 U1F/U1U/U1S/U1DWG output gate
   before any CAD/BOQ write, check every circuit of each selected machine against
   the selection (UNC_FILL_REQUIRE_ALL_CIRCUITS) -> U1S aborts with the missing
-  circuit list; U1DWG (D-047) filters per machine — incomplete machines are
-  skipped by default with a selection GUI to force-export them; U1U/U1F (D-034,
+  circuit list. U1DWG (D-047) includes all verified machines on confirmation
+  and allows explicit opt-in for incomplete machines. U1U/U1F (D-034,
   D-044) keep updating the selected frames and only skip that machine's BOQ,
   and U1U adds a confirmation GUI (D-048) to force BOQ generation for
   incomplete machines from the circuits actually drawn
-  -> the drawing is refreshed either way
+  -> the drawing is refreshed either way. An empty BOQ target list does not
+  require an output folder. Clearing occupied rows in batch U1U requires
+  separate acknowledgement in the review window.
 
 U1L/U1LX
   select or create lines -> build endpoint graph -> read/write millimeter labels
@@ -271,8 +278,10 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
   circuit row with strikethrough on `回路名称` is excluded.
 - Optional `U_批次` and `U_序号` values are retained in the workbook snapshot;
   XSTS presents one batch and one sequence field per machine.
-- Workbook refresh is explicit in `U1SET` or `U1DATA`; the source may be a
-  local/UNC file or an HTTP/HTTPS URL (download-only, D-041). Drawing commands
+- Workbook refresh is explicit in `U1SET` or `U1DATA`. Both join the same
+  in-flight request for a given snapshot key. The U1SET refresh button saves
+  the source independently of other edits. The source may be a local/UNC
+  file or an HTTP/HTTPS URL (download-only, D-041). Drawing commands
   never touch the network and nothing is uploaded — account/licence validation
   is the only other network feature.
 - Outputs: one folder per machine — `<root>\<machine>\` holds that
@@ -365,8 +374,8 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
 - Keep expensive scans in the relevant frame/connected component.
 - Use one transaction for a logical CAD update and avoid opening UI dialogs in
   per-frame loops.
-- XLAYOUT reuses explicitly managed row labels within the final participant
-  set (D-066). Preserve labels and markers of nonparticipating frames.
+- XLAYOUT retains former row labels and reuses explicitly managed labels
+  when the row returns (D-066). Preserve nonparticipants' labels and markers.
 
 ## Navigation
 

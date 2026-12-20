@@ -47,7 +47,7 @@ namespace UNCAD.Features.Stat
         /// 准备 XSTS 输出目录并返回报告路径（创建目录 + 写占用预检 + 默认根写回配置），
         /// 失败抛出带中文原因的异常，由调用方统一提示且不写盘。
         /// </summary>
-        private static string PrepareOutputFile(CadContext ctx)
+        private static string PrepareOutputFile()
         {
             string configuredRoot = Settings.Get(ConfigKeys.SubmitFolder, "").Trim();
             string root = OutputLayout.NormalizeRoot(configuredRoot);
@@ -70,6 +70,86 @@ namespace UNCAD.Features.Stat
             return path;
         }
 
+        internal static string StopWithoutFrames(OperationLogScope operation, bool cancelled)
+        {
+            string message = cancelled ? "未选择图纸，已取消统计。"
+                : "选集中未找到有效图框，未生成报告。请重新选择图框。";
+            if (cancelled) operation?.Cancel(message);
+            else operation?.Fail(message);
+            return message;
+        }
+
+        private static string DescribeReport(XstsReport report, int confirmedCircuits)
+        {
+            bool known = report.ExpectedDataAvailable && !report.HasUnknownMachineBaseline;
+            string coverage = known
+                ? "覆盖完整 " + report.CompleteMachineCount + " 台，缺少 " + report.MissingCircuitCount
+                    + "，多出 " + report.UnexpectedCircuitCount
+                : (report.ExpectedDataAvailable
+                    ? "无基准 " + report.UnknownMachineCount + " 台，缺少和多出部分无法判断"
+                    : "缺少和多出无法判断") + "（" + report.ExpectedDataDetail + "）";
+            string pending = "";
+            if (report.UnresolvedCircuitCount > 0)
+            {
+                var first = report.Issues.FirstOrDefault(issue => issue.PendingIdentity
+                    && !string.IsNullOrWhiteSpace(issue.FrameHandle));
+                pending = "，同名回路待确认 " + report.UnresolvedCircuitCount + " 框"
+                    + (first == null ? "" : "（请先核对图框 " + first.FrameHandle + " 的上游编号）");
+            }
+            string duplicates = report.DuplicateFrameCount > 0
+                ? "，重复图框 " + report.DuplicateFrameCount + " 个待核对" : "";
+            return "机台 " + report.Machines.Count + " 台，图框 " + report.FrameCount
+                + " 个，已选回路 " + report.SelectedCircuitCount + " / 应有 " + report.ExpectedCircuitText
+                + "，已确认回路 " + confirmedCircuits
+                + "，" + coverage + pending + duplicates + "，异常 " + report.Issues.Count + " 项。";
+        }
+
+        // 统计与写盘是两个结果。即使目标被占用也能回查本次核对的对象；
+        // 只有 Excel 完成发布后，才把实际路径登记为本次输出。
+        internal static bool TryExportReport(XstsReport report, OperationLogScope operation,
+            Func<string> prepareOutput, out string path, out string message)
+        {
+            // 快照允许带重复身份告警的行。沿用报告的物理行数，日志里的回路按身份只计一次。
+            var confirmed = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var machine in report.Machines)
+            {
+                operation?.Machine(machine.MachineId);
+                foreach (var pair in machine.ConfirmedPairs)
+                {
+                    var row = pair.Expected;
+                    string key = string.IsNullOrWhiteSpace(row.CircuitKey)
+                        ? CircuitIdentityKey.Of(row.MachineId, row.CircuitName, row.UpstreamId)
+                        : row.CircuitKey;
+                    if (confirmed.Add(key))
+                        operation?.Machine(machine.MachineId, row.CircuitName, row.UpstreamId);
+                }
+            }
+            foreach (var issue in report.Issues)
+                if (issue.PendingIdentity) operation?.PendingFrame(issue.MachineId, issue.FrameHandle);
+
+            string summary = DescribeReport(report, confirmed.Count);
+            path = "";
+            string failure = "无法准备输出目录或文件";
+            try
+            {
+                string target = prepareOutput();
+                failure = "报告写入失败";
+                XstsExcelReporter.WriteToFile(report, target);
+                path = target;
+            }
+            catch (System.Exception ex)
+            {
+                Log.Error("XSTS " + failure, ex);
+                message = failure + "，未生成 Excel。" + ex.Message + " " + summary;
+                operation?.Fail(message);
+                return false;
+            }
+            message = "统计完成，" + summary;
+            operation?.Output("Excel", path);
+            operation?.Complete(message);
+            return true;
+        }
+
         protected override void Execute(CadContext ctx)
         {
             ProductMetadata.EnsureCommandAllowed(CommandIds.Statistics);
@@ -78,7 +158,7 @@ namespace UNCAD.Features.Stat
                 new TypedValue(0, "INSERT"));
             if (selected == null || selected.Length == 0)
             {
-                ctx.Write("\n[XSTS] 未选择图纸，未执行统计。");
+                ctx.Write("\n[XSTS] " + StopWithoutFrames(ctx.Operation, cancelled: true));
                 return;
             }
             var perfWatch = Stopwatch.StartNew();
@@ -91,7 +171,7 @@ namespace UNCAD.Features.Stat
             }
             if (regions.SelectedFrameCount == 0)
             {
-                ctx.Write("\n[XSTS] 未找到有效图纸。");
+                ctx.Write("\n[XSTS] " + StopWithoutFrames(ctx.Operation, cancelled: false));
                 return;
             }
 
@@ -232,26 +312,11 @@ namespace UNCAD.Features.Stat
 
             // 输出直接放输出根目录（D-035，恢复 2.9.x 现场习惯）：<输出根>\UNCAD_XSTS_<时间>.xlsx。
             // 目录/占用预检在写盘之前完成；输出根为空时默认<我的文档>\UNCAD输出并写回 UNC_SUBMIT_FOLDER。
-            string path;
-            try
-            {
-                path = PrepareOutputFile(ctx);
-            }
-            catch (System.Exception ex)
-            {
-                Log.Error("XSTS 准备输出目录失败", ex);
-                ctx.Write("\n[XSTS] 无法准备输出目录，未生成报告：\n[XSTS]   " + ex.Message);
-                return;
-            }
             phaseWatch.Restart();
-            try
+            if (!TryExportReport(report, ctx.Operation, PrepareOutputFile, out string path,
+                    out string message))
             {
-                XstsExcelReporter.WriteToFile(report, path);
-            }
-            catch (System.Exception ex)
-            {
-                Log.Error("XSTS 报告写入失败", ex);
-                ctx.Write("\n[XSTS] 报告写入失败，未生成 Excel：\n[XSTS]   " + ex.Message);
+                ctx.Write("\n[XSTS] " + message);
                 return;
             }
             long excelMilliseconds = phaseWatch.ElapsedMilliseconds;
@@ -268,18 +333,7 @@ namespace UNCAD.Features.Stat
                     + " machines=" + report.Machines.Count
                     + " rows=" + (selectedRows.Count + expectedRows.Count));
             }
-            string coverage = report.ExpectedDataAvailable
-                && !report.HasUnknownMachineBaseline
-                ? "缺少 " + report.MissingCircuitCount + " 个回路，多出 "
-                    + report.UnexpectedCircuitCount + " 个回路"
-                : report.ExpectedDataAvailable
-                    ? "部分机台缺少/多出回路无法判断（" + report.ExpectedDataDetail + "）"
-                    : "缺少回路无法判断（" + report.ExpectedDataDetail + "）";
-            ctx.Write("\n[XSTS] 统计完成: " + report.Machines.Count + " 个机台、"
-                + report.FrameCount + " 个图框（"
-                + report.MachineStatusText + "），"
-                + report.SelectedCircuitCount + " 个有效已选回路，" + coverage
-                + "，异常 " + report.Issues.Count + " 项。Excel: " + path);
+            ctx.Write("\n[XSTS] " + message + "Excel: " + path);
             // 3.0 WPF 窗体（D-038）：只读汇报窗，关闭即继续。
             var window = new XstsWindow(report, path);
             // UX-007：复用 XLAYOUT 统计窗的定位模式（LocateRequested + TryCenterView），

@@ -232,7 +232,7 @@ namespace UNCAD.Tests
         public void PdfExport_CreatesMachineDirectory_AndSkipsInvalidMachineIds()
         {
             string source = Read("src", "UNCAD", "Features", "PdfExport",
-                "PdfExportFeature.cs");
+                "PdfOutputPlanner.cs");
             Assert.Contains("OutputLayout.ValidateMachineId", source, StringComparison.Ordinal);
             Assert.Contains("CreateDirectory", source, StringComparison.Ordinal);
 

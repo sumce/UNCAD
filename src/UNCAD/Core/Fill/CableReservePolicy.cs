@@ -61,7 +61,8 @@ namespace UNCAD.Core.Fill
         {
             double measured = statistics == null ? 0d : statistics.CableSum;
             double panel = PanelReserveMillimeters(next, settings);
-            double device = ClampReserve(deviceReserveMillimeters);
+            bool validDevice = DeviceReserveMinimum.IsValid(deviceReserveMillimeters);
+            double device = validDevice ? deviceReserveMillimeters : 0d;
             double owner = ClampReserve(ownerReserveMillimeters);
             var reserve = new CableReserveInfo
             {
@@ -69,6 +70,7 @@ namespace UNCAD.Core.Fill
                 PanelReserveMillimeters = panel,
                 PanelReserveLabel = PanelReserveLabel(next),
                 DeviceReserveMillimeters = device,
+                InvalidDeviceReserveHistory = !validDevice,
                 OwnerReserveMillimeters = owner,
                 TotalMeters = measured + (panel + device + owner) / 1000d
             };

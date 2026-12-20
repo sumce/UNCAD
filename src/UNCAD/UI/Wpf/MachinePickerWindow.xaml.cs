@@ -26,8 +26,12 @@ namespace UNCAD.UI
         /// <summary>用户点了“确定”为 true；关闭/取消/Esc 一律 false。</summary>
         public bool Confirmed { get; private set; }
 
+        // 确认按钮、双击和调用方统一核对实际输入。旧选中行不能代表新机台。
         public MachineRow Selected => CircuitGrid.SelectedItem is CircuitRow row
-            ? row.Row : null;
+            && IdentityTextNormalizer.Equals(MachineInput.Text, row.Row.MachineId)
+            && !string.IsNullOrWhiteSpace(MachineInput.Text) ? row.Row : null;
+
+        private bool _settingMachineText;
 
         private readonly List<string> _machineIds;
         private readonly Func<string, List<MachineRow>> _lookup;
@@ -61,17 +65,64 @@ namespace UNCAD.UI
             };
             ConfirmButton.IsEnabled = false;
             UpdatePreview();
+            string subtitle = Frame.Subtitle;
+            UiShell.ObserveCompact(this, compact =>
+            {
+                Frame.Subtitle = compact ? "" : subtitle;
+                Grid.SetColumnSpan(IdPanel, compact ? 1 : 2);
+                Grid.SetRow(FilterPanel, compact ? 0 : 2);
+                Grid.SetColumn(FilterPanel, compact ? 1 : 0);
+                Grid.SetColumnSpan(FilterPanel, compact ? 1 : 2);
+                IdLabel.Visibility = FilterHint.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                FilterHintColumn.Width = compact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+                IdPanel.Padding = compact ? new Thickness(6, 3, 6, 3) : new Thickness(14, 10, 14, 10);
+                FilterPanel.Padding = compact ? IdPanel.Padding : new Thickness(10, 7, 10, 7);
+                FilterPanel.Margin = compact ? new Thickness(8, 0, 0, 0) : new Thickness(0, 8, 0, 0);
+                MachineInfo.Margin = new Thickness(2, compact ? 4 : 10, 2, 0);
+                CircuitRowLayout.MinHeight = compact ? 0 : 150;
+                PreviewRowLayout.MinHeight = compact ? 104 : 110;
+                CircuitGrid.Margin = compact ? new Thickness(0, 4, 0, 4) : new Thickness(0, 8, 0, 8);
+            });
             Loaded += (sender, args) => MachineInput.Focus();
         }
 
         private void OnMachineInputTextChanged(object sender, TextChangedEventArgs e)
-            => UpdateSuggestions();
+        {
+            if (_settingMachineText) return;
+            string id = MachineInput.Text;
+            if (_circuits.Count > 0)
+            {
+                // 只改变大小写或空白时保留当前回路，不能悄悄跳回首行。
+                if (IdentityTextNormalizer.Equals(_circuits[0].Row.MachineId, id))
+                    return;
+                ClearCircuits();
+                CircuitFilterBox.Clear();
+            }
+            WarningBar.IsOpen = false;
+            SetSummary(string.IsNullOrWhiteSpace(id) ? "请输入机台 ID" : "请匹配机台后再选择回路", false);
+            UpdateSuggestions();
+        }
+
+        private void ClearCircuits()
+        {
+            CircuitGrid.SelectedItem = null;
+            _circuits.Clear();
+            UpdatePreview();
+            UpdateCircuitCount();
+        }
 
         private void OnMachineInputKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter)
             {
                 e.Handled = true;
+                if (Selected != null)
+                {
+                    // 已匹配的 ID 按回车进入列表，不能因重新查询而把选择跳到第一行。
+                    CircuitGrid.Focus();
+                    CircuitGrid.ScrollIntoView(CircuitGrid.SelectedItem);
+                    return;
+                }
                 if (MachineSuggest.Visibility == Visibility.Visible
                     && MachineSuggest.Items.Count > 0)
                     MachineSuggest.SelectedIndex = 0;
@@ -125,6 +176,13 @@ namespace UNCAD.UI
                 HideSuggestions();
                 return;
             }
+            // 完整 ID 不受建议列表前八条限制，按台账原文取行。
+            string exact = _machineIds.FirstOrDefault(id => IdentityTextNormalizer.Equals(id, kw));
+            if (exact != null)
+            {
+                LoadMachine(exact);
+                return;
+            }
             List<string> list = _machineIds
                 .Where(id => id != null
                     && id.StartsWith(kw, StringComparison.OrdinalIgnoreCase))
@@ -137,11 +195,7 @@ namespace UNCAD.UI
                 .ToList();
             MachineSuggest.Items.Clear();
             foreach (string id in list) MachineSuggest.Items.Add(id);
-            if (list.Any(id => string.Equals(id, kw, StringComparison.OrdinalIgnoreCase)))
-            {
-                CommitMachine();
-                return;
-            }
+            if (list.Count == 0) SetSummary("未找到机台 " + kw + "，请核对机台 ID", true);
             MachineSuggest.Visibility = list.Count > 0
                 ? Visibility.Visible : Visibility.Collapsed;
             SuggestPopup.IsOpen = MachineSuggest.Visibility == Visibility.Visible;
@@ -159,13 +213,17 @@ namespace UNCAD.UI
         {
             string mid = (MachineSuggest.SelectedItem as string)
                 ?? (MachineInput.Text ?? "").Trim();
-            MachineInput.Text = mid;
-            HideSuggestions();
+            // 选中建议时会同步触发 TextChanged，避免同一回路查两次或重入重置。
+            _settingMachineText = true;
+            try { MachineInput.Text = mid; }
+            finally { _settingMachineText = false; }
+            LoadMachine(mid);
+        }
 
-            _circuits.Clear();
-            UpdatePreview();
-            ConfirmButton.IsEnabled = false;
-            UpdateCircuitCount();
+        private void LoadMachine(string mid)
+        {
+            HideSuggestions();
+            ClearCircuits();
 
             if (mid.Length == 0)
             {
@@ -268,6 +326,7 @@ namespace UNCAD.UI
             {
                 foreach (object _ in _circuitView) shown++;
             }
+            CircuitCountText.Visibility = shown == total ? Visibility.Collapsed : Visibility.Visible;
             CircuitCountText.Text = shown == total
                 ? "共 " + total + " 个回路"
                 : "显示 " + shown + " / " + total + " 个回路";
@@ -278,6 +337,9 @@ namespace UNCAD.UI
         {
             MachineRow row = Selected;
             ConfirmButton.IsEnabled = row != null;
+            SelectionHint.Text = row == null ? "选中回路后可双击进入评审。"
+                : string.Join(" · ", new[] { row.MachineId, row.CircuitName, row.Fr }
+                    .Where(text => !string.IsNullOrWhiteSpace(text)));
             if (row == null)
             {
                 CircuitDetailBox.Text = "";

@@ -14,7 +14,7 @@
     <controls:DialogFrame TitleBarTitle="U1U 批量确认"
                           CommandTag="U1U"
                           Heading="{Binding Heading, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}, Mode=OneWay}"
-                          Subtitle="可直接在 CAD 中缩放、平移并核对图纸。所有图框将在一个事务中写入，任一失败则整批回滚；选中一行查看其 3D 路由。"
+                          Subtitle="选中一行查看回路、预留与领线详情。可在 CAD 中缩放、平移并核对图纸。"
                           BodyMargin="24,12,24,8">
         <Grid x:Name="BodyGrid">
             <Grid.RowDefinitions>
@@ -43,11 +43,12 @@
                           ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
             <DataGrid x:Name="BatchGrid" Grid.Row="0" Grid.Column="2"
                       Style="{DynamicResource UncadDenseDataGrid}"
-                      IsReadOnly="True" SelectionChanged="OnGridSelectionChanged">
+                      IsReadOnly="True" SelectionChanged="OnGridSelectionChanged"
+                      SizeChanged="OnBatchGridSizeChanged">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="图框" Binding="{Binding FrameHandle}" Width="72" />
-                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="100" />
-                    <DataGridTextColumn Header="设备 / 回路 (表格)" Binding="{Binding DeviceName}" Width="*" MinWidth="120">
+                    <DataGridTextColumn Header="图框" Binding="{Binding FrameHandle}" Width="72" MinWidth="56" />
+                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="100" MinWidth="72" />
+                    <DataGridTextColumn Header="设备 / 回路" Binding="{Binding DeviceName}" Width="*" MinWidth="108">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -56,7 +57,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="上游编号" Binding="{Binding UpstreamId}" Width="130">
+                    <DataGridTextColumn Header="上游编号" Binding="{Binding UpstreamId}" Width="130" MinWidth="82">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -65,8 +66,21 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="厂务开关" Binding="{Binding FacilitySwitch}" Width="82" />
-                    <DataGridTextColumn Header="领线(m)" Binding="{Binding ReferenceCableDisplay}" Width="72">
+                    <DataGridTextColumn Header="清单项" Binding="{Binding RowsDisplay}" Width="100" MinWidth="86">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ClearsExisting}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource UncadDangerFgBrush}" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn x:Name="SwitchColumn" Header="厂务开关" Binding="{Binding FacilitySwitch}" Width="90" MinWidth="80" />
+                    <DataGridTextColumn x:Name="ReferenceColumn" Header="领线(m)" Binding="{Binding ReferenceCableDisplay}" Width="88" MinWidth="76">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="HorizontalAlignment" Value="Right" />
@@ -74,7 +88,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="领线偏差" Binding="{Binding CableLengthDiffDisplay}" Width="84">
+                    <DataGridTextColumn x:Name="DeviationColumn" Header="领线偏差" Binding="{Binding CableLengthDiffDisplay}" Width="94" MinWidth="80">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="HorizontalAlignment" Value="Right" />
@@ -88,21 +102,13 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="Device" Binding="{Binding DeviceState}" Width="88" />
-                    <DataGridTextColumn Header="连通性" Binding="{Binding ConnectivityText}" Width="140">
+                    <DataGridTextColumn x:Name="DeviceColumn" Header="设备状态" Binding="{Binding DeviceState}" Width="96" MinWidth="80" />
+                    <DataGridTextColumn Header="连通性" Binding="{Binding ConnectivityText}" Width="140" MinWidth="88">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
                                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                                 <Setter Property="ToolTip" Value="{Binding ConnectivityText}" />
-                            </Style>
-                        </DataGridTextColumn.ElementStyle>
-                    </DataGridTextColumn>
-                    <DataGridTextColumn Header="清单项" Binding="{Binding RowCount}" Width="62">
-                        <DataGridTextColumn.ElementStyle>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="HorizontalAlignment" Value="Right" />
-                                <Setter Property="VerticalAlignment" Value="Center" />
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
@@ -116,18 +122,39 @@
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <ToggleButton x:Name="DetailToggle" Grid.Column="0" Margin="0,0,10,0"
+                    <ToggleButton x:Name="PreviewToggle" Visibility="Collapsed" Margin="0,0,10,0"
+                                  Content="查看线路预览" Padding="8,3"
+                                  Checked="OnPreviewToggle" Unchecked="OnPreviewToggle" />
+                    <ToggleButton x:Name="DetailToggle" Grid.Column="1" Margin="0,0,10,0"
                                   Content="详情 ▴" FontSize="12" Padding="8,3"
                                   Click="OnDetailToggle" />
-                    <TextBlock x:Name="DetailText" Grid.Column="1" FontSize="12"
-                               TextWrapping="Wrap" VerticalAlignment="Center"
-                               Foreground="{DynamicResource UncadTextSecondaryBrush}" />
+                    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" MaxHeight="48">
+                        <TextBlock x:Name="DetailText" FontSize="12" TextWrapping="Wrap"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource UncadTextSecondaryBrush}" />
+                    </ScrollViewer>
                 </Grid>
             </Border>
         </Grid>
 
+        <controls:DialogFrame.FooterBanner>
+            <StackPanel>
+                <controls:ReviewStatusStrip x:Name="ReviewStatus" />
+                <DockPanel x:Name="ClearStrip" Margin="0,0,0,6" Visibility="Collapsed">
+                    <CheckBox x:Name="ClearAcknowledged" DockPanel.Dock="Right" VerticalAlignment="Center"
+                              Content="我确认清空这些旧清单" Checked="OnClearAcknowledged"
+                              Unchecked="OnClearAcknowledged" />
+                    <ToggleButton x:Name="ClearOnlyToggle" DockPanel.Dock="Right" Margin="8,0,14,0"
+                                  Content="只看将清空的框" Padding="8,3"
+                                  Checked="OnClearFilter" Unchecked="OnClearFilter" />
+                    <TextBlock x:Name="ClearSummary" VerticalAlignment="Center" TextWrapping="Wrap"
+                               FontWeight="SemiBold" Foreground="{DynamicResource UncadDangerFgBrush}" />
+                </DockPanel>
+            </StackPanel>
+        </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Style="{DynamicResource UncadCaption}"
@@ -135,6 +162,8 @@
                 <!-- 3.3.0（D-054 特性①）：图层矫正报告（有计划才显示）。 -->
                 <TextBlock x:Name="LayerGovernorText" Margin="0,2,0,0"
                            Style="{DynamicResource UncadCaption}"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                            Foreground="{DynamicResource UncadInkBrush}"
                            Visibility="Collapsed" />
             </StackPanel>

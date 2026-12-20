@@ -223,7 +223,7 @@ namespace UNCAD.Tests
                 // D-041：数据源卡 + 快照状态卡，两张卡片。
                 Assert.Equal(2, FindAll<Wpf.Ui.Controls.Card>(page).Count);
                 Assert.Equal("浏览…", Convert.ToString(page.BrowseExcelButton.Content));
-                Assert.Equal("刷新", Convert.ToString(page.RefreshButton.Content));
+                Assert.Equal("保存来源并刷新", Convert.ToString(page.RefreshButton.Content));
                 Assert.False(string.IsNullOrWhiteSpace(
                     page.MachineSnapshotStatus.Text));
                 Assert.False(string.IsNullOrWhiteSpace(page.SourceTypeText.Text));
@@ -606,10 +606,15 @@ namespace UNCAD.Tests
         {
             string source = ReadSource("SettingsWindow.xaml.cs");
 
-            Assert.Contains("private async void RefreshMachineWorkbook", source);
-            Assert.Contains("await Task.Run", source);
-            Assert.Contains("button.Content = \"刷新中...\"", source);
-            Assert.Contains("MachineWorkbookSource.TryGetSnapshot", source);
+            Assert.Contains("_refreshCoordinator.TryStartManualRefresh", source);
+            Assert.Contains("await task", source);
+            Assert.Contains("button.Content = \"刷新中…\"", source);
+            Assert.DoesNotContain("MachineWorkbookSource.Refresh(", source);
+            Assert.Contains("_refreshCoordinator.ReadStatus", source);
+            string coordinator = ReadSource(Path.Combine("..", "..", "Infra",
+                "MachineDataRefreshCoordinator.cs"));
+            Assert.Contains("MachineWorkbookSource.TryGetSnapshot", coordinator);
+            Assert.Contains("IsSameSnapshot", coordinator);
             // 刷新只能由按钮显式触发，不随窗口装载自动进行。
             Assert.DoesNotContain("Loaded += RefreshMachineWorkbook", source);
             Assert.DoesNotContain("Shown += RefreshMachineWorkbook", source);

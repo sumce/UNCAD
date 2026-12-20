@@ -95,6 +95,7 @@ namespace UNCAD.Features.Fill
             // CABLE_INFO 同源同样不可信，一并跳过恢复；设备内预留由用户重新
             // 填写。老图框（从未写过 JSON、也非复制）不受影响。
             deviceReserveHintMm = null;
+            bool invalidCableReserve = false;
             // 3.2.0.4：恢复兜底（块A）与 D-052-B 建议值（块B）只在 U1U——
             // U1F 上面刚清空记录，这里再从旧 CABLE_INFO 文本救回就是换条路
             // 继承旧信息。
@@ -105,7 +106,7 @@ namespace UNCAD.Features.Fill
                 string existingCableInfo = CadBlockAttributeWriter.ReadTagged(ctx,
                     selection.FrameBlockIds, FrameBlockFiller.TagCable);
                 if (CableReserveReview.TryParseDeviceReserveMillimeters(
-                        existingCableInfo, out double recoveredDeviceReserve))
+                        existingCableInfo, out double recoveredDeviceReserve, out invalidCableReserve))
                 {
                     frameInfoPrevious = frameInfoPrevious ?? new FrameInfoJsonRecord();
                     frameInfoPrevious.DeviceReserveMm =
@@ -201,6 +202,8 @@ namespace UNCAD.Features.Fill
                     + string.Join("、", reserveMarkers.Hits.ConvertAll(hit => hit.Text))
                     + "），无法确认哪处是设备内预留，未自动吸收；请人工确认或删掉多余标注。");
             }
+            if (invalidCableReserve && deviceReserveEraseIds.Count == 0)
+                ctx.Write("\n[" + command + "] CABLE_INFO 的设备内预留无效，未恢复。请核对设备内预留。");
             return frameInfoPrevious;
         }
     }

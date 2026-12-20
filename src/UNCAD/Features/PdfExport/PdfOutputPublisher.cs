@@ -11,7 +11,7 @@ namespace UNCAD.Features.PdfExport
     internal static class PdfOutputPublisher
     {
         internal static PdfRenderResult RenderAndPublish(string target,
-            Func<string, PdfRenderResult> render)
+            Func<string, PdfRenderResult> render, int expectedPages = 1)
         {
             if (string.IsNullOrWhiteSpace(target) || !PdfExportNaming.HasPdfExtension(target))
                 return PdfRenderResult.Fail("缺少有效的 PDF 输出路径。");
@@ -22,7 +22,8 @@ namespace UNCAD.Features.PdfExport
                 temporary = Path.Combine(directory, ".uncad-pdf-" + Guid.NewGuid().ToString("N") + ".pdf");
                 PdfRenderResult result = render(temporary);
                 if (!result.Ok) return result;
-                if (!PdfExportNaming.IsUsablePdf(temporary, out string error))
+                if (!PdfExportNaming.IsUsablePdf(temporary, out string error)
+                    || !PdfPageVisibility.TryCheck(temporary, expectedPages, out error))
                     return PdfRenderResult.Fail(error, result.Details);
 
                 // PDF 重出不允许非原子移动回退；若文件系统不支持安全替换，报错保留原成果。

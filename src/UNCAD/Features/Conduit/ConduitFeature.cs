@@ -120,7 +120,9 @@ namespace UNCAD.Features.Conduit
                     + " 个块，共 " + ruanguanResult.Values + " 项。");
 
             SelectionService.ClearPickFirst(ctx);
-            ctx.Write("\n[U1C] 已生成 " + count + " 趟 ⌀" + diameter + " 线管标注。");
+            ctx.Write("\n[U1C] 已生成 " + count + " 趟 ⌀" + diameter + " 线管标注。"
+                + (count > 0 ? "每趟初始长度 " + ConduitLabelFormatter.LengthText
+                    + " 为占位值，请按实际长度核对修改。" : ""));
         }
 
         private static string NormalizeDiameter(string value)

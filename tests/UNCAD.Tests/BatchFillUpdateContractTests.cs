@@ -1,11 +1,110 @@
 using System;
 using System.IO;
+using UNCAD.Features.Fill;
+using UNCAD.Infra;
 using Xunit;
 
 namespace UNCAD.Tests
 {
+    [Collection("OperationLogDirectory")]
     public sealed class BatchFillUpdateContractTests
     {
+        [Theory]
+        [InlineData("图框分区", 0, "FAILED")]
+        [InlineData("确认", 0, "FAILED")]
+        [InlineData("预检", 1, "FAILED")]
+        [InlineData("预检", 2, "CANCELLED")]
+        public void BatchPreflightStopsSurviveCommandCompletion(string stage,
+            int cancelledChoices, string expected)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad-preflight-" + Guid.NewGuid().ToString("N"));
+            OperationLog.SetDirectoryForTests(folder);
+            try
+            {
+                using (var operation = OperationLog.Begin("U1U"))
+                {
+                    BatchFillUpdateCoordinator.RecordPreflightIssues(operation, stage,
+                        new[] { "图框 A", "图框 B" }, cancelledChoices);
+                    // 模拟未进入非模态主评审时 CommandBase 的收尾，不能把提前退出改记成成功。
+                    operation.Complete();
+                }
+                var entry = Assert.Single(OperationLog.ReadRecent());
+                Assert.Equal(expected, entry.Result);
+                Assert.Contains("图框 A", entry.Detail);
+                Assert.Contains("图框 B", entry.Detail);
+                Assert.Contains(expected == "FAILED" ? stage + "失败" : "取消同名回路选择", entry.Detail);
+            }
+            finally
+            {
+                OperationLog.ResetDirectoryForTests();
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
+
+        [Theory]
+        [InlineData("if (!picker.Confirmed)", "Cancel")]
+        [InlineData("if (!hosePicker.Confirmed)", "Cancel")]
+        [InlineData("!FillFeature.ApplyRuanguanLength(", "Fail")]
+        [InlineData("if (request.Candidates.Count == 0)", "Fail")]
+        public void BatchCatalogStopsAreRecordedBeforeReturning(string branch, string outcome)
+        {
+            string source = Read("src", "UNCAD", "Features", "Fill", "BatchFillUpdateCatalogStage.cs");
+            int start = source.IndexOf(branch, StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            int end = source.IndexOf("return false;", start, StringComparison.Ordinal);
+            Assert.True(end > start);
+            Assert.Contains("ctx.Operation?." + outcome + "(", source.Substring(start, end - start));
+        }
+
+        [Fact]
+        public void BatchUpdateRecordsSourceDialogCancellationAndValidationFailures()
+        {
+            string source = Read("src", "UNCAD", "Features", "Fill", "BatchFillUpdateCoordinator.cs");
+            Assert.Contains("options.MachineWorkbookPath, out bool cancelledSource", source);
+            int start = source.IndexOf("if (path == null)", StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            string blocked = source.Substring(start, source.IndexOf("return;", start,
+                StringComparison.Ordinal) - start);
+            Assert.Contains("if (cancelledSource)", blocked);
+            Assert.Contains("ctx.Operation?.Cancel(", blocked);
+            Assert.Contains("ctx.Operation?.Fail(", blocked);
+            Assert.Contains("RecordPreflightIssues(ctx.Operation, \"图框分区\", regions.Errors)", source);
+            Assert.Contains("RecordPreflightIssues(ctx.Operation, \"预检\", errors, cancelledChoices)", source);
+            int capacity = source.IndexOf("if (plan.Rows.Count > capacity)", StringComparison.Ordinal);
+            Assert.True(capacity >= 0);
+            Assert.Contains("RecordPreflightIssues(ctx.Operation, \"确认\", errors)",
+                source.Substring(capacity, source.IndexOf("return;", capacity,
+                    StringComparison.Ordinal) - capacity));
+        }
+
+        [Fact]
+        public void LateReviewCancellationAndFailureRecordDistinctOutcomes()
+        {
+            string single = Read("src", "UNCAD", "Features", "Fill", "FillFeature.cs");
+            string review = Read("src", "UNCAD", "Features", "Fill", "FillReviewStage.cs");
+            Assert.Contains("ctx.Operation?.Cancel(\"已取消更新对比", single);
+            Assert.Contains("ctx.Operation?.Cancel(\"已取消新的 BOQ 目标", single);
+            Assert.Contains("ctx.Operation?.Fail(\"更新对比读取失败", single);
+            Assert.Contains("ctx.Operation?.Cancel(\"已取消清空模板数据区", review);
+            Assert.Contains("ctx.Operation?.Fail(\"清单表格容量不足", review);
+        }
+
+        [Fact]
+        public void ForcedBoqOnlyClaimsSuccessAfterPublication()
+        {
+            string single = Read("src", "UNCAD", "Features", "Fill", "FillFeature.cs");
+            string batch = Read("src", "UNCAD", "Features", "Fill", "BatchFillUpdateCoordinator.cs");
+            foreach (string source in new[] { single, batch })
+            {
+                int planned = source.IndexOf("计划生成部分 BOQ", StringComparison.Ordinal);
+                int write = source.IndexOf("AutomaticSubmissionService.Write(", StringComparison.Ordinal);
+                int complete = source.IndexOf("outputBatch.Complete()", write, StringComparison.Ordinal);
+                int done = source.IndexOf(source == single ? "本 BOQ 为强制生成" : "已强制生成（缺回路）",
+                    StringComparison.Ordinal);
+                Assert.True(planned >= 0 && planned < write && write < complete && complete < done);
+            }
+        }
+
         [Fact]
         public void BatchUpdate_ShowsAtMostOneCompareDialog()
         {

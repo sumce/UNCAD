@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Stat;
 using UNCAD.Core.Text;
@@ -16,16 +17,21 @@ namespace UNCAD.Core.Fill
         /// <summary>
         /// 从图框现有 CABLE_INFO 文本里恢复设备内预留（2026-11-02 现场需求）：
         /// 形如「…+N（设备内）+…」，N 为任意数值（整数/小数）。U1U 在
-        /// frameinfo_json 没有记录时默认采用文本里的这个值，不再询问用户。
+        /// frameinfo_json 没有记录时默认采用文本里的这个值，恢复为 0 时仍提醒核对。
         /// 只认「数值（设备内）」结构，不会误读「（预留）」等其他段。
         /// </summary>
         public static bool TryParseDeviceReserveMillimeters(string cableInfoText,
             out double millimeters)
+            => TryParseDeviceReserveMillimeters(cableInfoText, out millimeters, out _);
+
+        internal static bool TryParseDeviceReserveMillimeters(string cableInfoText,
+            out double millimeters, out bool invalidSegment)
         {
             millimeters = 0d;
+            invalidSegment = false;
             string text = cableInfoText ?? "";
             int at = text.IndexOf("设备内", StringComparison.Ordinal);
-            while (at > 0)
+            while (at >= 0)
             {
                 // 只认精确的「数值（设备内）」结构：左括号紧贴在前、右括号紧贴
                 // 在后（各允许空白）。“设备内预留说明”这类文字不会误配。
@@ -45,16 +51,18 @@ namespace UNCAD.Core.Fill
                     {
                         start--;
                     }
-                    if (start < end)
+                    invalidSegment = true;
+                    if (start < end && HasValidNumberBoundary(text, start))
                     {
-                        string number = text.Substring(start + 1, end - start)
-                            .Replace(",", "");
-                        if (double.TryParse(number,
-                                System.Globalization.NumberStyles.Float,
-                                System.Globalization.CultureInfo.InvariantCulture,
-                                out millimeters)
-                            && millimeters >= 0d && millimeters <= 100000d)
+                        string number = text.Substring(start + 1, end - start);
+                        // 旧图允许 1,500.5。先检查分组，避免任意删逗号把 1,5 误读成 15。
+                        if ((!number.Contains(",") || Regex.IsMatch(number,
+                                @"^[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?$"))
+                            && DeviceReserveMinimum.TryParseReserve(
+                                number.Replace(",", "")) is double value)
                         {
+                            millimeters = value;
+                            invalidSegment = false;
                             return true;
                         }
                     }
@@ -62,6 +70,21 @@ namespace UNCAD.Core.Fill
                 at = text.IndexOf("设备内", at + 1, StringComparison.Ordinal);
             }
             return false;
+        }
+
+        // 反向提取数值时，不能把负号、指数或重复的运算符丢掉，只恢复末尾的数字。
+        private static bool HasValidNumberBoundary(string text, int previous)
+        {
+            while (previous >= 0 && char.IsWhiteSpace(text[previous])) previous--;
+            if (previous >= 0 && (text[previous] == '+' || text[previous] == '＋'))
+            {
+                previous--;
+                while (previous >= 0 && char.IsWhiteSpace(text[previous])) previous--;
+            }
+            if (previous < 0) return true;
+            if ("-－−+＋".IndexOf(text[previous]) >= 0) return false;
+            return !((text[previous] == 'e' || text[previous] == 'E')
+                && previous > 0 && char.IsDigit(text[previous - 1]));
         }
 
         /// <summary>U1F/U1U 电缆预留：盘内/箱内按上游类型（I-Line 电盘 / 插座盘 / 母线插接箱，
@@ -76,15 +99,12 @@ namespace UNCAD.Core.Fill
             // 没有实测电缆长度时不要凭预留凭空生成电缆清单；等有测量值的那次再处理。
             if (statistics == null || statistics.CableSum <= 0d)
                 return null;
-            double device = 0d;
-            if (previous != null && !string.IsNullOrWhiteSpace(previous.DeviceReserveMm))
-            {
-                double.TryParse(previous.DeviceReserveMm,
-                    System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out device);
-            }
-            return CableReservePolicy.Apply(statistics, machine?.Next, device,
+            string recorded = previous?.DeviceReserveMm;
+            double? device = DeviceReserveMinimum.TryParseRecordedReserve(recorded);
+            CableReserveInfo reserve = CableReservePolicy.Apply(statistics, machine?.Next, device ?? 0d,
                 ownerReserveMillimeters, reserveSettings);
+            reserve.InvalidDeviceReserveHistory = !device.HasValue && !string.IsNullOrWhiteSpace(recorded);
+            return reserve;
         }
 
         /// <summary>清单确认窗口：把预留明细交给 GUI 显示/编辑，并让电缆长度先按明细同步。</summary>
@@ -109,11 +129,8 @@ namespace UNCAD.Core.Fill
         {
             if (statistics == null || reserve == null || review == null) return;
             double device = reserve.DeviceReserveMillimeters;
-            string text = (review.DeviceReserveMm ?? "").Trim();
-            if (text.Length > 0
-                && double.TryParse(text, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double parsed)
-                && parsed >= 0d && parsed <= 100000d)
+            string text = (review.EffectiveDeviceReserveMm ?? "").Trim();
+            if (text.Length > 0 && DeviceReserveMinimum.TryParseReserve(text) is double parsed)
                 device = parsed;
             ApplyDeviceReserve(statistics, reserve, device);
             review.DeviceReserveMm = TextFormatter.FormatNum(device);
@@ -123,6 +140,9 @@ namespace UNCAD.Core.Fill
             CableReserveInfo reserve, double deviceReserveMillimeters)
         {
             if (statistics == null || reserve == null) return;
+            if (!DeviceReserveMinimum.IsValid(deviceReserveMillimeters))
+                throw new ArgumentOutOfRangeException(nameof(deviceReserveMillimeters),
+                    "设备内预留必须是 0~100000 的毫米数。");
             double measured = statistics.MeasuredCableSum;
             reserve.DeviceReserveMillimeters = deviceReserveMillimeters;
             reserve.TotalMeters = measured + (reserve.PanelReserveMillimeters
@@ -146,7 +166,7 @@ namespace UNCAD.Core.Fill
                         System.Globalization.CultureInfo.InvariantCulture, out meters)
                     || double.TryParse(text, System.Globalization.NumberStyles.Float,
                         System.Globalization.CultureInfo.CurrentCulture, out meters))
-                || meters < 0d)
+                || meters < 0d || double.IsNaN(meters) || double.IsInfinity(meters))
                 return false;
             // 预留联动不是长度覆盖：在审阅窗改设备内预留时，窗体会把
             // 「实测+四项预留」的新总长实时回写进电缆米数框，数值与
@@ -193,7 +213,7 @@ namespace UNCAD.Core.Fill
             string text = (cableMeters ?? "").Trim();
             if (!double.TryParse(text, System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out double total)
-                || total < 0d) return;
+                || total < 0d || double.IsNaN(total) || double.IsInfinity(total)) return;
             reserve.TotalMeters = total;
             reserve.MeasuredMeters = Math.Max(0d, total
                 - (reserve.PanelReserveMillimeters + reserve.DeviceReserveMillimeters

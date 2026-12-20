@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Cad;
+using UNCAD.Core.Submission;
 using UNCAD.Infra;
 
 namespace UNCAD.Features.PdfExport
@@ -13,7 +14,7 @@ namespace UNCAD.Features.PdfExport
     /// 为什么必须自己出图（不用第三方批量打印插件）：
     /// 第三方批量打印会接管 AutoCAD 的界面与当前布局，用户正画着图会被打断；
     /// 这里全程只用 PlotEngine 输出到文件，**不改动用户的布局打印设置**
-    /// （布局只读打开 + <c>PlotSettings.CopyFrom</c> + <c>PlotInfo.OverrideSettings</c>），
+    /// （临时设置布局，出图后还原快照，还原不完整时回滚事务），
     /// 无对话框、无 SendCommand、不切布局、不缩放视图。
     ///
     /// 具体设置与逐步诊断见 <see cref="PdfPlotPipeline"/> / <see cref="AutoCadPlotSession"/>。
@@ -53,9 +54,13 @@ namespace UNCAD.Features.PdfExport
         /// </summary>
         internal static PdfRenderResult Render(CadContext ctx, FrameRegionGroup region,
             string circuitName, string outputFile)
+            => Render(ctx, region, circuitName, outputFile, null);
+
+        internal static PdfRenderResult Render(CadContext ctx, FrameRegionGroup region,
+            string circuitName, string outputFile, PdfPageOptions options)
         {
             PdfRenderResult result = PdfOutputPublisher.RenderAndPublish(outputFile,
-                temporary => RenderTemporary(ctx, region, circuitName, temporary));
+                temporary => RenderTemporary(ctx, region, circuitName, temporary, options));
             if (result.Ok)
                 Log.Info("U1PDF 出图完成（" + circuitName + "）：" + outputFile);
             else
@@ -64,7 +69,7 @@ namespace UNCAD.Features.PdfExport
         }
 
         private static PdfRenderResult RenderTemporary(CadContext ctx, FrameRegionGroup region,
-            string circuitName, string outputFile)
+            string circuitName, string outputFile, PdfPageOptions options)
         {
             if (ctx == null) return PdfRenderResult.Fail("缺少图形上下文。");
             if (region == null || region.Boundary == null)
@@ -75,10 +80,6 @@ namespace UNCAD.Features.PdfExport
                 return PdfRenderResult.Fail("PDF 输出路径必须以 .pdf 结尾：" + outputFile);
             if (!TryGetDeviceError(out string deviceError))
                 return PdfRenderResult.Fail(deviceError);
-
-            PdfPlotWindow window = PdfPlotWindow.FromBoundary(region.Boundary);
-            if (!PdfPlotPolicy.TryValidateWindow(window, out string windowError))
-                return PdfRenderResult.Fail(windowError);
 
             string file = outputFile;
             var diagnostics = new PdfPlotDiagnostics();
@@ -95,6 +96,12 @@ namespace UNCAD.Features.PdfExport
                         return PdfRenderResult.Fail(layoutError);
                     }
 
+                    // SetPlotWindowArea 使用 DCS。选纸、方向与固定比例也必须使用同一个窗口。
+                    PdfPlotWindow window = PdfPlotWindow.FromBoundary(
+                        CadDisplayCoordinates.PlotWindow(ctx, region, isModel));
+                    if (!PdfPlotPolicy.TryValidateWindow(window, out string windowError))
+                        return PdfRenderResult.Fail(windowError);
+
                     using (AutoCadPlotSession session = AutoCadPlotSession.Create(transaction,
                         layoutId, out string sessionError))
                     {
@@ -103,7 +110,7 @@ namespace UNCAD.Features.PdfExport
                             // 会话建立失败时可能已经改过设备/介质，同样靠回滚还原。
                             return PdfRenderResult.Fail(sessionError);
                         }
-                        if (!PdfPlotPipeline.Run(session, circuitName, file, window, diagnostics))
+                        if (!PdfPlotPipeline.Run(session, circuitName, file, window, diagnostics, options))
                         {
                             // 真机教训：这里曾经先 transaction.Commit() 再 return，于是
                             // session.Dispose() 的"还原用户布局打印设置"发生在提交之后
@@ -161,7 +168,7 @@ namespace UNCAD.Features.PdfExport
         /// <summary>
         /// 找**当前空间**对应的布局：图框是在当前空间里收集的，出图窗口也必须是同一坐标系的
         /// 布局，否则窗口坐标会落在图纸之外（真机上就表现为 eInvalidInput）。
-        /// 找不到时回退到模型空间布局。
+        /// 找不到时停止，避免使用另一个布局的坐标打印。
         /// </summary>
         internal static bool TryResolvePlotLayout(Database database, Transaction transaction,
             out ObjectId layoutId, out string layoutName, out bool isModel, out string error)
@@ -177,8 +184,6 @@ namespace UNCAD.Features.PdfExport
             }
 
             ObjectId spaceId = database.CurrentSpaceId;
-            ObjectId fallback = ObjectId.Null;
-            string fallbackName = "";
             Layout layout;
             try
             {
@@ -188,13 +193,13 @@ namespace UNCAD.Features.PdfExport
                 {
                     layout = transaction.GetObject(entry.Value, OpenMode.ForRead) as Layout;
                     if (layout == null) continue;
-                    if (layout.ModelType && fallback.IsNull)
-                    {
-                        fallback = entry.Value;
-                        fallbackName = layout.LayoutName ?? "";
-                    }
                     if (!spaceId.IsNull && layout.BlockTableRecordId == spaceId)
                     {
+                        if (layout.ModelType != database.TileMode)
+                        {
+                            error = "当前处于布局的模型视口中，请切换到模型选项卡后重新选择图框。";
+                            return false;
+                        }
                         layoutId = entry.Value;
                         layoutName = layout.LayoutName ?? "";
                         isModel = layout.ModelType;
@@ -208,13 +213,6 @@ namespace UNCAD.Features.PdfExport
                 return false;
             }
 
-            if (!fallback.IsNull)
-            {
-                layoutId = fallback;
-                layoutName = fallbackName;
-                isModel = true;
-                return true;
-            }
             error = "找不到与当前空间对应的布局，无法出图。";
             return false;
         }

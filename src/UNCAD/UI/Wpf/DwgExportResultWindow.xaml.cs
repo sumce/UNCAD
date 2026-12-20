@@ -20,6 +20,9 @@ namespace UNCAD.UI
                 : string.Join("、", machine.Circuits);
             CircuitCount = machine.Circuits.Count;
             FilePath = machine.FilePath ?? "";
+            DeliveryStatus = machine.DeliveryStatus;
+            CoverageDetails = machine.CoverageDetails;
+            FrameDetails = machine.FrameDetails;
         }
 
         public string MachineId { get; }
@@ -27,6 +30,11 @@ namespace UNCAD.UI
         public int CircuitCount { get; }
         public string CircuitsText { get; }
         public string FilePath { get; }
+        public string DeliveryStatus { get; }
+        public string CoverageDetails { get; }
+        public string FrameDetails { get; }
+        public string Details => MachineId + " · " + DeliveryStatus
+            + Environment.NewLine + CoverageDetails + Environment.NewLine + FrameDetails;
     }
 
     /// <summary>
@@ -40,7 +48,7 @@ namespace UNCAD.UI
 
         public string Heading => "导出完成 · " + _frameCount + " 个图框 / "
             + _machineCount + " 个机台文件";
-        public string Footer => "同机台图框已横向排列在各自 DWG 中；打开机台文件夹即可取图。";
+        public string Footer => "仅有文件路径的行已写出。展开所选机台可查全部缺项和图框。";
 
         private readonly int _frameCount;
         private readonly int _machineCount;
@@ -52,22 +60,26 @@ namespace UNCAD.UI
             int frameCount, string outputRoot)
         {
             _frameCount = frameCount;
-            _machineCount = machines?.Count ?? 0;
+            _machineCount = machines?.Count(m => !string.IsNullOrWhiteSpace(m.FilePath)) ?? 0;
             _outputRoot = outputRoot ?? "";
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
+            UiShell.ObserveCompact(this, compact => RowsGrid.RowHeight = compact ? 30 : 34);
             DataContext = this;
             List<DwgExportMachineRow> rows = (machines ?? new List<DwgExportMachine>())
                 .Select(machine => new DwgExportMachineRow(machine)).ToList();
             _allRows = rows;
             PreviewKeyDown += OnPreviewKeyDown;
             ApplyFilter();
-            StatusBadgeBar.Build(BadgeBar, new[]
+            var badges = new List<StatusBadge>
             {
-                new StatusBadge("机台 " + _machineCount + " 台", "success"),
+                new StatusBadge("机台 " + rows.Count + " 台", "neutral"),
                 new StatusBadge("图框 " + _frameCount + " 个", "neutral"),
-                new StatusBadge("DWG " + _machineCount + " 份", "neutral")
-            });
+                new StatusBadge("DWG " + _machineCount + " 份", "success")
+            };
+            if (rows.Count > _machineCount)
+                badges.Add(new StatusBadge("本次跳过 " + (rows.Count - _machineCount) + " 台", "caution"));
+            StatusBadgeBar.Build(BadgeBar, badges);
         }
 
         internal void ApplyFilter()

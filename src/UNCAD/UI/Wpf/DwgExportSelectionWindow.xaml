@@ -12,7 +12,7 @@
     <controls:DialogFrame TitleBarTitle="U1DWG · 导出机台选择"
                           CommandTag="U1DWG"
                           Heading="导出机台选择"
-                          Subtitle="默认只导出已校验通过的机台；勾选回路不全或未校验（未知机台/读取失败）的机台表示强制导出（按图面现有回路出图，未通过整机校验）。取消则本次不生成任何文件。"
+                          Subtitle="已通过机台固定导出。勾选其他机台将按现有图框强制导出，取消则不生成任何文件。"
                           BodyMargin="24,12,24,10">
         <controls:DialogFrame.HeaderSubContent>
             <StackPanel>
@@ -23,36 +23,44 @@
             </StackPanel>
         </controls:DialogFrame.HeaderSubContent>
 
-        <DataGrid x:Name="MachineGrid"
+        <DockPanel>
+        <TextBox DockPanel.Dock="Bottom" IsReadOnly="True" Margin="0,6,0,0"
+                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxHeight="52"
+                 AutomationProperties.Name="所选机台的全部缺项或未校验原因，可复制"
+                 Text="{Binding SelectedItem.MissingDetails, ElementName=MachineGrid, Mode=OneWay}" />
+        <DataGrid x:Name="MachineGrid" SelectionMode="Single"
                   Style="{DynamicResource UncadDataGrid}" RowHeight="34">
             <DataGrid.Columns>
                 <DataGridTemplateColumn Header="导出" Width="56">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{Binding MachineId, StringFormat=导出机台 {0}}"
+                                      IsEnabled="{Binding CanToggle}"
                                       IsChecked="{Binding Export, Mode=TwoWay,
                                           UpdateSourceTrigger=PropertyChanged}" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="机台ID" Binding="{Binding MachineId}" Width="140" IsReadOnly="True" />
-                <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="90" IsReadOnly="True" />
-                <DataGridTextColumn Header="本次选中回路" Binding="{Binding CircuitCountText}" Width="108" IsReadOnly="True" />
-                <DataGridTextColumn Header="缺失回路" Binding="{Binding MissingText}" Width="*" IsReadOnly="True">
+                <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="145" IsReadOnly="True" />
+                <DataGridTextColumn Header="已确认回路" Binding="{Binding CircuitCountText}" Width="108" IsReadOnly="True" />
+                <DataGridTextColumn Header="缺失回路 / 原因" Binding="{Binding MissingText}" Width="*" IsReadOnly="True">
                     <DataGridTextColumn.ElementStyle>
                         <Style TargetType="TextBlock">
                             <Setter Property="VerticalAlignment" Value="Center" />
                             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-                            <Setter Property="ToolTip" Value="{Binding MissingText}" />
+                            <Setter Property="ToolTip" Value="{Binding MissingDetails}" />
                         </Style>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
             </DataGrid.Columns>
         </DataGrid>
+        </DockPanel>
 
         <controls:DialogFrame.FooterLeft>
             <TextBlock VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
-                       Text="“开始导出”按勾选写盘；跳过的机台不出文件，可补画回路后重跑。" />
+                       Text="点击机台行，可在下方查看并复制全部缺项。" />
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">

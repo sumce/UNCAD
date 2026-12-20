@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using UNCAD.Core.Excel;
 using UNCAD.Infra;
 using Xunit;
@@ -9,9 +10,7 @@ using Xunit;
 namespace UNCAD.Tests
 {
     /// <summary>
-    /// 机台数据后台刷新契约（2.10.0）：只支持本地/共享文件夹工作簿；远程下载、
-    /// 启动时远程刷新、后台台账上报与命令行通知队列都已移除，刷新结果只写日志。
-    /// U1DATA 与协调器对 HTTP/HTTPS 数据源的支持方式（D-041 恢复下载）。
+    /// U1DATA 和 U1SET 共用显式刷新任务。D-041 允许下载，仍无启动刷新和上传。
     /// </summary>
     public sealed class MachineDataRefreshCoordinatorTests
     {
@@ -71,6 +70,72 @@ namespace UNCAD.Tests
                 coordinator.TryStartManualRefresh(@"C:\data\machines.xlsx"));
             queued[1]();
             Assert.Equal(2, calls);
+        }
+
+        [Fact]
+        public async Task SameSourceSharesTask_DifferentSourceFinishingFirstKeepsItsStatus()
+        {
+            var queued = new List<Action>();
+            var coordinator = new MachineDataRefreshCoordinator(source => new MachineWorkbookSourceResult
+            {
+                Updated = true,
+                Snapshot = new MachineWorkbookSnapshotInfo { RowCount = source.Contains("one") ? 1 : 2 }
+            }, queued.Add);
+            const string first = "https://test.invalid/one.xlsx";
+            const string second = "https://test.invalid/One.xlsx";
+            Assert.Equal(MachineDataRefreshStartStatus.Started, coordinator.TryStartManualRefresh(first, out var one));
+            Assert.Equal(MachineDataRefreshStartStatus.AlreadyRunning,
+                coordinator.TryStartManualRefresh(first + "#sheet", out var joined));
+            Assert.Same(one, joined);
+            Assert.Equal(MachineDataRefreshStartStatus.Started, coordinator.TryStartManualRefresh(second, out var two));
+            Assert.Equal(2, queued.Count);
+            queued[1]();
+            Assert.False(one.IsCompleted);
+            Assert.Same(one, coordinator.Current(first));
+            queued[0]();
+            Assert.Same(two, coordinator.Current(second));
+            Assert.Same(one, coordinator.Current(first));
+            Assert.Equal(2, (await two).Snapshot.RowCount);
+            Assert.Equal(1, (await joined).Snapshot.RowCount);
+        }
+
+        [Fact]
+        public async Task ParsingOrQueueFailure_PreservesOnlySameSourceSnapshotAndAllowsRetry()
+        {
+            var coordinator = new MachineDataRefreshCoordinator(
+                source => throw new InvalidDataException("格式错误"), work => work(),
+                source => source.StartsWith("C:") ? new MachineWorkbookSnapshotInfo { RowCount = 18 } : null);
+            coordinator.TryStartManualRefresh(@"C:\data\one.xlsx", out var task);
+            var old = await task;
+            Assert.False(old.Updated);
+            Assert.Equal("使用旧快照", old.State);
+            Assert.Contains("18 个有效回路", old.Summary);
+            coordinator.TryStartManualRefresh(@"D:\data\two.xlsx", out var failed);
+            Assert.Equal("无可用数据", (await failed).State);
+            var invalidQueue = new MachineDataRefreshCoordinator(_ => null,
+                work => throw new InvalidOperationException("queue"));
+            invalidQueue.TryStartManualRefresh("test.xlsx", out var queued);
+            Assert.Contains("queue", (await queued).Summary);
+            Assert.Equal(MachineDataRefreshStartStatus.Started, invalidQueue.TryStartManualRefresh("test.xlsx"));
+        }
+
+        [Fact]
+        public void EmptyWorkbook_IsNotPresentedAsAUsableRefreshOrFallback()
+        {
+            var empty = new MachineWorkbookSnapshotInfo { RowCount = 0, MissingMachineIdRowCount = 2 };
+            var result = new MachineWorkbookSourceResult { Snapshot = empty, Updated = true };
+            foreach (var outcome in new[]
+            {
+                new MachineRefreshOutcome("data.xlsx", result),
+                new MachineRefreshOutcome("data.xlsx", null, empty, "刷新失败")
+            })
+            {
+                Assert.False(outcome.Updated);
+                Assert.True(outcome.HasWarning);
+                Assert.Equal("无可用数据", outcome.State);
+                Assert.Contains("机台 ID", outcome.Summary);
+                Assert.Contains("0 个有效回路", outcome.Summary);
+            }
         }
 
         [Fact]

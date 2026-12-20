@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -29,8 +30,7 @@ namespace UNCAD.UI
     /// </summary>
     public sealed partial class FillReviewWindow : FluentWindow
     {
-        /// <summary>3.8.0.5：对半分列的最小宽度保护——窗口 MinWidth=1200 时
-        /// 拖分隔条也不能把 3D 预览拖成窄条（现场：3D 太小）。</summary>
+        /// <summary>可并排时保留预览最小宽度，较小工作区改为两视图切换。</summary>
         internal const double PreviewMinimumPixels = 420.0;
 
         /// <summary>用户点了“确认填充”为 true；关闭/取消/Esc 一律 false。</summary>
@@ -42,6 +42,9 @@ namespace UNCAD.UI
         private readonly BoqCatalogIndex _catalog;
         private readonly FillPlanningOptions _planningOptions;
         private readonly bool _lockIdentity;
+        private readonly bool _hasPreview;
+        private bool _compact;
+        private bool? _compactTable;
         private readonly ObservableCollection<FillReviewRow> _rows =
             new ObservableCollection<FillReviewRow>();
         private ICollectionView _rowsView;
@@ -72,16 +75,20 @@ namespace UNCAD.UI
         /// </summary>
         public FillReviewWindow(FillReviewData data, BoqCatalogIndex catalog,
             FillPlanningOptions planningOptions, bool lockIdentity,
-            QuickLineOrbitPreviewModel preview, string layerCorrectionText)
+            QuickLineOrbitPreviewModel preview, string layerCorrectionText,
+            bool hasReserveMarker = false)
         {
             Data = data ?? throw new ArgumentNullException(nameof(data));
             _catalog = catalog ?? new BoqCatalogIndex(null);
             _planningOptions = planningOptions ?? FillPlanningOptions.Default;
             _lockIdentity = lockIdentity;
+            _hasPreview = preview != null;
             _defaults = Data.Snapshot();
 
             InitializeComponent();
+            ReviewStatus.Bind(ConfirmButton, BuildReviewSummary);
             UiShell.ApplyFluentTheme(this);
+            UiShell.NameEditablePart(PanelBox);
             // 3.8.0.5：默认 1440×900，但不超过屏幕工作区（小屏/高缩放下不外溢）。
             Width = Math.Min(Width, Math.Max(960.0,
                 SystemParameters.WorkArea.Width - 32.0));
@@ -91,6 +98,11 @@ namespace UNCAD.UI
             Title = ProductMetadata.ProductName + " · 清单确认";
             Frame.TitleBarTitle = Title;
             Frame.CommandTag = _lockIdentity ? "U1U 更新" : "U1F 重定义";
+            ConfirmButton.Content = _lockIdentity ? "确认更新" : "确认重定义";
+            CommitImpact.Text = (_lockIdentity
+                ? "沿用原记录，更新所选清单项。"
+                : "清除原图框信息，按本次选择重新定义。")
+                + (hasReserveMarker ? "将吸收并删除设备预留标记。" : "");
 
             // 特性③：左侧 3D 预览（只绘制传入模型，不重建场景）。
             // 3.3.1（D-054 Amendment）：预览与清单对半分——两个 Star 列 +
@@ -130,10 +142,69 @@ namespace UNCAD.UI
             }
             PopulateRows(Data.Items);
             UpdateDeleteState();
+            ReviewTabs.SizeChanged += (sender, args) => UpdateTableLayout();
+            UiShell.ObserveCompact(this, ApplyCompactLayout);
             Loaded += (sender, args) =>
             {
                 if (ReviewTabs.SelectedIndex == 0) MachineBox.Focus();
             };
+        }
+
+        // 小屏让核对表优先占用整个工作区。切换只改变可见性，不重新装载 WebView 或编辑模型。
+        private void ApplyCompactLayout(bool compact)
+        {
+            _compact = compact;
+            Frame.Subtitle = compact ? "" : "可在 CAD 中缩放、平移。未匹配的型号需替换或删除后再确认。";
+            SwitchPreviewButton.Visibility = _hasPreview && compact ? Visibility.Visible : Visibility.Collapsed;
+            ShowPreviewOnly(false);
+            UpdateTableLayout();
+        }
+
+        // 并排预览的右栏也可能很窄。拖动分隔条只调整清单密度，不重置预览或选中项。
+        private void UpdateTableLayout()
+        {
+            bool compact = _compact || (_hasPreview && ReviewTabs.ActualWidth > 0
+                && (ReviewTabs.ActualWidth < 660 || ReviewTabs.ActualHeight < 500));
+            if (_compactTable == compact) return;
+            _compactTable = compact;
+            ReviewTools.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 0, 8);
+            ReviewSummary.Padding = compact ? new Thickness(8, 0, 8, 0) : new Thickness(12, 7, 12, 7);
+            ReviewSummary.Margin = new Thickness(0, 0, 0, compact ? 4 : 8);
+            CountProgress.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            ReviewGrid.RowHeight = compact ? 28 : 34;
+            AddManualButton.Content = compact ? "添加" : "从固定清单添加";
+            ReplaceItemButton.Content = compact ? "替换" : "替换为固定清单";
+            RemoveItemButton.Content = compact ? "删除" : "删除选中项";
+            ResolveMissingButton.Content = compact ? "处理未匹配" : "选择未匹配项";
+            UpdateWarningLayout();
+        }
+
+        private void UpdateWarningLayout()
+        {
+            bool brief = _compactTable == true && CatalogWarningBar.IsOpen;
+            CatalogWarningBar.Visibility = _compactTable == true ? Visibility.Collapsed : Visibility.Visible;
+            CompactMissingText.Text = brief
+                ? $"有 {Data.Items.Count(item => item.RequiresCatalogConfirmation)} 项未匹配，请替换或删除" : "";
+            CompactMissingText.Visibility = brief ? Visibility.Visible : Visibility.Collapsed;
+            LiveFormulaText.Visibility = brief ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void OnSwitchPreview(object sender, RoutedEventArgs args)
+            => ShowPreviewOnly(ReviewTabs.Visibility == Visibility.Visible);
+
+        private void ShowPreviewOnly(bool previewOnly)
+        {
+            previewOnly = _hasPreview && _compact && previewOnly;
+            bool both = _hasPreview && !_compact;
+            var star = new GridLength(1, GridUnitType.Star);
+            PreviewColumn.MinWidth = both ? PreviewMinimumPixels : 0;
+            PreviewColumn.Width = both || previewOnly ? star : new GridLength(0);
+            ReviewColumn.MinWidth = _compact ? 0 : 520;
+            ReviewColumn.Width = previewOnly ? new GridLength(0) : star;
+            PreviewHost.Visibility = both || previewOnly ? Visibility.Visible : Visibility.Collapsed;
+            PreviewSplitter.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+            ReviewTabs.Visibility = previewOnly ? Visibility.Collapsed : Visibility.Visible;
+            SwitchPreviewButton.Content = previewOnly ? "返回清单" : "查看线路预览";
         }
 
         // ---- 基础信息字段同步 -------------------------------------------------
@@ -202,7 +273,13 @@ namespace UNCAD.UI
             if (LiveIdentityText == null || LiveFormulaText == null) return;
             string machine = string.IsNullOrWhiteSpace(MachineBox.Text) ? "未填机台" : MachineBox.Text.Trim();
             string circuit = string.IsNullOrWhiteSpace(CircuitBox.Text) ? "未填回路" : CircuitBox.Text.Trim();
-            LiveIdentityText.Text = machine + " · " + circuit;
+            string upstream = (FrBox.Text ?? "").Trim();
+            LiveIdentityText.Text = machine + " · " + circuit
+                + (upstream.Length == 0 ? "" : " · " + upstream);
+            Frame.Heading = "清单确认 · " + LiveIdentityText.Text;
+            string action = _lockIdentity ? "确认更新" : "确认重定义";
+            ConfirmButton.Content = machine.Length <= 16 ? action + " · " + machine : action;
+            ConfirmButton.ToolTip = action + " · " + LiveIdentityText.Text;
             string measured = string.IsNullOrWhiteSpace(MeasuredCableBox.Text) ? "—" : MeasuredCableBox.Text.Trim();
             string panel = string.IsNullOrWhiteSpace(PanelReserveBox.Text) ? "0" : PanelReserveBox.Text.Trim();
             string device = string.IsNullOrWhiteSpace(DeviceReserveBox.Text) ? "0" : DeviceReserveBox.Text.Trim();
@@ -216,7 +293,9 @@ namespace UNCAD.UI
                 ? "  |  领线 " + refEval.ReferenceText + " m"
                     + (refEval.ExceedsThreshold ? " (⚠ " + refEval.DeltaText + ")" : "")
                 : "";
-            LiveFormulaText.Text = $"实测 {measured} m + 盘内 {panel} mm + 设备 {device} mm = 总长 {total} m  |  软管 {dia}{refSuffix}";
+            string owner = string.IsNullOrWhiteSpace(Data.OwnerReserveMm) ? "0" : Data.OwnerReserveMm.Trim();
+            // 总长可被单独改写，用实际清单值与各预留分列，避免把手填结果画成等式。
+            LiveFormulaText.Text = $"总长 {total} m · 实测 {measured} m · 盘内 {panel} mm · 设备 {device} mm · 业主 {owner} mm · 软管 {dia}{refSuffix}";
             if (ReferenceCableDiffBadge != null)
             {
                 ReferenceCableDiffBadge.Text = refEval.ExceedsThreshold ? "⚠ " + refEval.WarningMessage : "";
@@ -238,6 +317,13 @@ namespace UNCAD.UI
         {
             if (_synchronizing) return;
             Data.DeviceReserveMm = DeviceReserveBox.Text;
+            if (!DeviceReserveMinimum.TryParseReserve(Data.DeviceReserveMm).HasValue)
+            {
+                UpdateDeviceReserveMinHint();
+                DeviceReserveMinHint.Text = "设备内预留须为 0 至 100000 的有效毫米数。";
+                DeviceReserveMinHint.Visibility = Visibility.Visible;
+                return;
+            }
             Data.SyncCableReserveMeters();
             _synchronizing = true;
             CableMetersBox.Text = Data.CableMeters ?? "";
@@ -262,6 +348,24 @@ namespace UNCAD.UI
             DeviceReserveMinHint.Text = hint;
             DeviceReserveMinHint.Visibility = hint.Length > 0
                 ? Visibility.Visible : Visibility.Collapsed;
+            // 预览默认打开清单选择页，基础信息内的提示此时不可见。
+            CheckDeviceReserveButton.Visibility = hint.Length > 0
+                && DeviceReserveMinimum.TryParseReserve(DeviceReserveBox.Text) == 0d
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnCheckDeviceReserve(object sender, RoutedEventArgs e)
+            => FocusDeviceReserve();
+
+        private void FocusDeviceReserve()
+        {
+            if (ReviewTabs.Visibility != Visibility.Visible) ShowPreviewOnly(false);
+            ReviewTabs.SelectedIndex = 0;
+            // 从清单页切换时需先让输入框参与布局，才能滚到可见区域。
+            ReviewTabs.UpdateLayout();
+            DeviceReserveBox.BringIntoView();
+            DeviceReserveBox.Focus();
+            DeviceReserveBox.SelectAll();
         }
 
         private void OnDiameterChanged(object sender, TextChangedEventArgs e)
@@ -497,8 +601,27 @@ namespace UNCAD.UI
 
         // ---- 确认（权威校验） ---------------------------------------------------
 
+        // 从当前编辑控件取值，保留还未通过校验的草稿，不回写计划。
+        internal string BuildReviewSummary()
+        {
+            var text = new StringBuilder();
+            text.AppendLine((_lockIdentity ? "U1U 更新" : "U1F 重定义") + " · 本次输入（未提交）");
+            text.AppendLine($"机台 {MachineBox.Text} · 回路 {CircuitBox.Text} · 上游 {FrBox.Text}");
+            text.AppendLine($"区域 {RegionBox.Text} · 序号 {SeqBox.Text} · 盘柜 {PanelBox.Text}");
+            text.AppendLine($"上游轴位 {UpstreamBox.Text} · 下游轴位 {DownstreamBox.Text} · 配电 {DetailBox.Text}");
+            text.AppendLine($"电缆 {CableMetersBox.Text} m · 设备预留 {DeviceReserveBox.Text} mm · 软管直径 {DiameterBox.Text}");
+            foreach (var item in Data.Items)
+            {
+                string choice = item.RequiresCatalogConfirmation ? "待匹配" : item.Included ? "生成" : "未选";
+                text.AppendLine($"[{choice}] {item.Name} · {item.Description} · {item.Quantity} {item.Unit} · {item.Code}");
+            }
+            return text.ToString();
+        }
+
         private void OnConfirm(object sender, RoutedEventArgs e)
         {
+            if (!ReviewStatus.CanSubmit()) return;
+            if (ReviewTabs.Visibility != Visibility.Visible) ShowPreviewOnly(false);
             // 绑定是 PropertyChanged 即时回写，无悬挂编辑；直接按当前值校验。
             if (string.IsNullOrWhiteSpace(MachineBox.Text)
                 || string.IsNullOrWhiteSpace(CircuitBox.Text))
@@ -506,26 +629,22 @@ namespace UNCAD.UI
                 ReviewTabs.SelectedIndex = 0;
                 (string.IsNullOrWhiteSpace(MachineBox.Text) ? MachineBox : CircuitBox)
                     .Focus();
-                ShowError("机台ID和设备/回路不能为空。", "U1F");
+                ShowError("机台ID和设备/回路不能为空。", _lockIdentity ? "U1U" : "U1F");
+                return;
+            }
+            Data.DeviceReserveMm = (DeviceReserveBox.Text ?? "").Trim();
+            if (Data.CableReserveEditable
+                && !DeviceReserveMinimum.TryParseReserve(Data.DeviceReserveMm).HasValue)
+            {
+                FocusDeviceReserve();
+                ShowError("设备内预留必须是 0~100000 的毫米数。", _lockIdentity ? "U1U" : "U1F");
                 return;
             }
             if (!ValidQuantity(CableMetersBox.Text))
             {
                 ReviewTabs.SelectedIndex = 0;
                 CableMetersBox.Focus();
-                ShowError("电缆长度必须是非负数字或留空。", "U1F");
-                return;
-            }
-            Data.DeviceReserveMm = (DeviceReserveBox.Text ?? "").Trim();
-            if (Data.CableReserveEditable && Data.DeviceReserveMm.Length > 0
-                && (!double.TryParse(Data.DeviceReserveMm,
-                        NumberStyles.Float, CultureInfo.InvariantCulture, out double reserve)
-                    || reserve < 0d || reserve > 100000d))
-            {
-                ReviewTabs.SelectedIndex = 0;
-                DeviceReserveBox.Focus();
-                DeviceReserveBox.SelectAll();
-                ShowError("设备内预留必须是 0~100000 的毫米数。", "U1U");
+                ShowError("电缆长度必须是非负数字或留空。", _lockIdentity ? "U1U" : "U1F");
                 return;
             }
             string diameterText = (DiameterBox.Text ?? "").Trim();
@@ -535,7 +654,7 @@ namespace UNCAD.UI
                 ReviewTabs.SelectedIndex = 0;
                 DiameterBox.Focus();
                 DiameterBox.SelectAll();
-                ShowError("软管直径格式无效，请输入数字、DN32、Φ32或32mm等格式。", "U1F");
+                ShowError("软管直径格式无效，请输入数字、DN32、Φ32或32mm等格式。", _lockIdentity ? "U1U" : "U1F");
                 return;
             }
             // 未匹配行的默认未勾选仅用于阻止写出，不代表用户已决定忽略。
@@ -561,13 +680,13 @@ namespace UNCAD.UI
                 {
                     ReviewTabs.SelectedIndex = 1;
                     if (index < _rows.Count) ReviewGrid.SelectedItem = _rows[index];
-                    ShowError("清单项名称不能为空。", "U1F");
+                    ShowError("清单项名称不能为空。", _lockIdentity ? "U1U" : "U1F");
                     return;
                 }
                 if (ValidQuantity(item.Quantity)) continue;
                 ReviewTabs.SelectedIndex = 1;
                 if (index < _rows.Count) ReviewGrid.SelectedItem = _rows[index];
-                ShowError("“" + item.Name + "”的数量/长度必须是非负数字或留空。", "U1F");
+                ShowError("“" + item.Name + "”的数量/长度必须是非负数字或留空。", _lockIdentity ? "U1U" : "U1F");
                 return;
             }
             Data.SetCableMeters(CableMetersBox.Text);
@@ -626,6 +745,7 @@ namespace UNCAD.UI
                 CatalogWarningBar.Message = "[BOQ-CATALOG-MISSING] 找不到对应型号："
                     + string.Join("；", missing)
                     + "。点击“选择未匹配项”会自动打开对应类别，或删除不需要的项目。";
+            UpdateWarningLayout();
             _rowsView?.Refresh();
         }
 

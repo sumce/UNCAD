@@ -21,6 +21,9 @@ namespace UNCAD.Core.Fill
         /// <summary>Device-side reserve confirmed by the user, in millimetres.</summary>
         public double DeviceReserveMillimeters { get; set; }
 
+        /// <summary>仅用于本次核对，原有无效值不计入总长，也不写回图框。</summary>
+        internal bool InvalidDeviceReserveHistory { get; set; }
+
         /// <summary>业主统一预留（毫米，全局配置，默认 3000）。</summary>
         public double OwnerReserveMillimeters { get; set; }
 

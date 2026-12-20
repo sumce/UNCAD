@@ -79,12 +79,14 @@ namespace UNCAD.Core.Dwg
     {
         private XLayoutMovePlan(double originX, double originY, double originZ,
             IReadOnlyList<XLayoutMoveOperation> operations,
+            IReadOnlyList<XLayoutStationaryFrame> stationaryFrames,
             IReadOnlyList<XLayoutTargetCollision> collisions)
         {
             OriginX = originX;
             OriginY = originY;
             OriginZ = originZ;
             Operations = operations ?? Array.Empty<XLayoutMoveOperation>();
+            StationaryFrames = stationaryFrames;
             Collisions = collisions ?? Array.Empty<XLayoutTargetCollision>();
         }
 
@@ -92,6 +94,7 @@ namespace UNCAD.Core.Dwg
         public double OriginY { get; }
         public double OriginZ { get; }
         public IReadOnlyList<XLayoutMoveOperation> Operations { get; }
+        internal IReadOnlyList<XLayoutStationaryFrame> StationaryFrames { get; }
         public IReadOnlyList<XLayoutTargetCollision> Collisions { get; }
         public int InPlaceCount => Operations.Count(operation => operation.InPlace);
         public int MovingCount => Operations.Count(operation => !operation.InPlace);
@@ -161,7 +164,7 @@ namespace UNCAD.Core.Dwg
                     });
                 }
             }
-            return new XLayoutMovePlan(originX, originY, originZ, operations, collisions);
+            return new XLayoutMovePlan(originX, originY, originZ, operations, stationary, collisions);
         }
     }
 

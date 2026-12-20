@@ -35,7 +35,7 @@ namespace UNCAD.Core.Fill
         internal CircuitCoverageResult(string machineId, IReadOnlyList<string> expected,
             IReadOnlyList<string> selected, IReadOnlyList<string> missing,
             CircuitCoverageState state = CircuitCoverageState.VerifiedPass,
-            string reason = "")
+            string reason = "", CircuitMatchResult match = null)
         {
             MachineId = machineId ?? "";
             Expected = expected ?? Array.Empty<string>();
@@ -43,6 +43,7 @@ namespace UNCAD.Core.Fill
             Missing = missing ?? Array.Empty<string>();
             State = state;
             Reason = reason ?? "";
+            Match = match;
         }
 
         public string MachineId { get; }
@@ -50,6 +51,8 @@ namespace UNCAD.Core.Fill
         public IReadOnlyList<string> Selected { get; }
         public IReadOnlyList<string> Missing { get; }
         public CircuitCoverageState State { get; }
+        /// <summary>本次校验的原始配对，用于交付明细和待确认图框回查，不再读取台账。</summary>
+        internal CircuitMatchResult Match { get; }
         /// <summary>未校验/失败原因（读取异常、未知机台、空期望等）；已通过时为空。</summary>
         public string Reason { get; }
         /// <summary>仅"已校验通过"为 true；空期望、读取失败、未知机台都不算通过。</summary>
@@ -158,17 +161,17 @@ namespace UNCAD.Core.Fill
             return Result(id,
                 match.Expected.Select(item => item.CircuitName).ToList(),
                 match.Selected.Select(item => item.CircuitName).ToList(),
-                missing);
+                missing, match);
         }
 
         private static CircuitCoverageResult Result(string machineId,
             IReadOnlyList<string> expected, IReadOnlyList<string> selected,
-            IReadOnlyList<string> missing)
+            IReadOnlyList<string> missing, CircuitMatchResult match = null)
         {
             CircuitCoverageState state = missing.Count == 0
                 ? CircuitCoverageState.VerifiedPass
                 : CircuitCoverageState.IncompleteCircuits;
-            return new CircuitCoverageResult(machineId, expected, selected, missing, state);
+            return new CircuitCoverageResult(machineId, expected, selected, missing, state, match: match);
         }
 
         private static IReadOnlyList<string> DistinctInOrder(IEnumerable<string> values)

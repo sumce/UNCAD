@@ -228,6 +228,22 @@ namespace UNCAD.Features.Fill
                             + " 行的上下边距超过固定行高，请先调整边距。本次未写入表格。");
         }
 
+        // 空计划的确认按实际清理范围计算，不能只看按材料解析后的整张表。
+        internal static int CountRowsToClear(Transaction transaction, ObjectId[] tableIds,
+            int startRow, int clearRows)
+        {
+            int total = 0;
+            foreach (ObjectId id in tableIds ?? Array.Empty<ObjectId>())
+            {
+                if (id.IsNull || !id.IsValid || id.IsErased) continue;
+                var table = transaction.GetObject(id, OpenMode.ForRead, true) as Table;
+                if (table == null || table.Columns.Count < 6) continue;
+                total += TableClearPolicy.CountOccupiedRows(ResolveWriteStartRow(table, startRow),
+                    table.Rows.Count, clearRows, (row, column) => table.TextString(row, column));
+            }
+            return total;
+        }
+
         // Capacity preflight and the actual transaction must resolve the same final data row.
         internal static int ResolveWriteStartRow(Table table, int startRow)
         {

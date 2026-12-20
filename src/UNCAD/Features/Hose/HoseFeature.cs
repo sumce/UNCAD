@@ -71,8 +71,7 @@ namespace UNCAD.Features.Hose
             }
 
             // 全程一个写事务：先画管子（用户随即能看到），再交互标注，最后提交。
-            // 中途取消/异常 → Dispose 未提交 = 整体回滚（UNCAD_TXPROBE 语义），
-            // 不留半成品。
+            // 跳过标注仍提交轮廓。宿主抛 UserBreak 等异常时未提交的事务整体回滚。
             using (Transaction transaction =
                 ctx.Db.TransactionManager.StartTransaction())
             {
@@ -93,7 +92,7 @@ namespace UNCAD.Features.Hose
                     {
                         // 文字取消 → 引线一并省去（没有指向物的引线是孤儿线）。
                         labelPoint = null;
-                        ctx.Write("\n[U1B] 未生成标注。");
+                        ctx.Write("\n[U1B] 已跳过文字和引线，保留软管轮廓。");
                     }
                     else
                     {
@@ -103,7 +102,7 @@ namespace UNCAD.Features.Hose
                 }
                 else
                 {
-                    ctx.Write("\n[U1B] 未生成标注。");
+                    ctx.Write("\n[U1B] 已跳过标注，保留软管轮廓。");
                 }
                 transaction.Commit();
             }
@@ -133,7 +132,7 @@ namespace UNCAD.Features.Hose
         {
             while (true)
             {
-                var options = new PromptDoubleOptions("\n输入软管直径（mm） <"
+                var options = new PromptDoubleOptions("\n输入本次软管直径（mm，Esc 取消绘制） <"
                     + TextFormatter.FormatNum(defaultDiameter) + ">:")
                 {
                     AllowNone = true,
@@ -170,8 +169,7 @@ namespace UNCAD.Features.Hose
         /// <summary>
         /// LINE 式连续取点：U 回退上一点（回退到空时重新要起点），回车/空格结束
         /// 取点并返回已取点（数量不足由调用方礼貌退出）。重复点静默忽略。
-        /// ESC=UserBreak 由 CommandBase 静默终止整个命令——此阶段未开事务，
-        /// 零实体残留（不会走到"返回已取点"；3.3.4 注释对齐实际行为）。
+        /// GetPoint 返回非 OK 时结束取点，宿主抛 UserBreak 时由 CommandBase 终止命令。
         /// </summary>
         private static List<Point3d> CollectPoints(CadContext ctx)
         {
@@ -182,7 +180,7 @@ namespace UNCAD.Features.Hose
             while (true)
             {
                 var options = new PromptPointOptions(
-                    "\n指定下一点或 [放弃(U)] <结束软管路径>:")
+                    "\n指定下一点或 [撤回上一点(U)] <回车结束取点>:")
                 {
                     AllowNone = true, // 回车/空格 = 结束取点
                     BasePoint = points[points.Count - 1],
@@ -224,7 +222,10 @@ namespace UNCAD.Features.Hose
             List<QuickLinePoint> path, double length)
         {
             QuickLinePoint mid = HoseOutlinePlanner.PointAtDistance(path, length / 2.0);
-            var options = new PromptPointOptions("\n指定软管标注位置 <不标注>:")
+            ctx.Write("\n[U1B] 标注文字默认长度为 "
+                + TextFormatter.FormatNum(HoseAnnotationDefaults.DefaultFixedLengthMillimetres)
+                + " mm，可修改。软管米数按 Ruanguan 块统计。");
+            var options = new PromptPointOptions("\n指定软管标注位置 <回车跳过标注，保留软管>:")
             {
                 AllowNone = true,
                 BasePoint = new Point3d(mid.X, mid.Y, 0),
@@ -237,7 +238,7 @@ namespace UNCAD.Features.Hose
         /// <summary>标注文字（默认值可改）；回车=默认（UseDefaultValue），取消返回 null。</summary>
         private static string PromptLabelText(CadContext ctx, string defaultText)
         {
-            var options = new PromptStringOptions("\n输入软管标注文字 <"
+            var options = new PromptStringOptions("\n输入软管标注文字（回车使用默认值） <"
                 + defaultText + ">: ")
             {
                 DefaultValue = defaultText,

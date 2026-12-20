@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using UNCAD.Core.Submission;
 using UNCAD.Features.PdfExport;
 using UNCAD.Infra;
 using Xunit;
@@ -196,6 +197,115 @@ namespace UNCAD.Tests
             Assert.Equal(PdfPlotRotation.Quarter, session.LastRotation);
         }
 
+        [Theory]
+        [InlineData("A0", "ISO_A0_(841.00_x_1189.00_MM)")]
+        [InlineData("A1", "ISO_A1_(841.00_x_594.00_MM)")]
+        [InlineData("A2", "ISO_A2_(594.00_x_420.00_MM)")]
+        [InlineData("A3", A3Landscape)]
+        [InlineData("A4", A4Landscape)]
+        public void SelectMedia_ExplicitPaperRequiresTheExactSize(string paper, string media)
+        {
+            string[] wrong = { "ISO_" + paper + "0", "ISO_" + paper + "x2",
+                "ISO_" + paper + "_(200.00_x_100.00_MM)", "ANSI_B" };
+            Assert.Null(PdfPlotPolicy.SelectMedia(wrong, Landscape(), paper));
+            Assert.Equal(media, PdfPlotPolicy.SelectMedia(wrong.Concat(new[] { media }).ToArray(),
+                Landscape(), paper)?.MediaName);
+        }
+
+        [Fact]
+        public void Pipeline_ExplicitPaperKeepsFitUnlessAScaleWasRequested()
+        {
+            var session = new FakePlotSession();
+            var options = new PdfPageOptions { Paper = "A4" };
+            Assert.Empty(Run(session, options: options).FailureReason);
+            Assert.Equal(A4Landscape, session.LastMedia);
+            Assert.True(session.UseStandardScale);
+            Assert.Contains("SetStdScaleTypeFit", session.Calls);
+            Assert.DoesNotContain("SetCustomPrintScale", session.Calls);
+            Assert.Contains("BeginPlot", session.Calls);
+        }
+
+        [Fact]
+        public void Pipeline_RejectsUnavailableOrSubstitutedPaperBeforePlotting()
+        {
+            var options = new PdfPageOptions { Paper = "A4" };
+            var missing = new FakePlotSession { Media = new[] { A3Landscape } };
+            var substituted = new FakePlotSession { ActualMedia = A3Landscape };
+            var unknown = new FakePlotSession { ActualMedia = "" };
+            var wrongDimensions = new FakePlotSession();
+            wrongDimensions.Page.Width = 420d;
+            foreach (FakePlotSession session in new[] { missing, substituted, unknown, wrongDimensions })
+            {
+                Assert.Contains("A4", Run(session, options: options).FailureReason);
+                Assert.DoesNotContain("BeginPlot", session.Calls);
+            }
+        }
+
+        [Fact]
+        public void Pipeline_FixedScaleUsesCustomScaleAndChecksRotatedPrintableArea()
+        {
+            var session = new FakePlotSession();
+            var options = new PdfPageOptions { Paper = "A4", ScaleDenominator = 2d };
+            // 纵向窗口 297×420 按 1:2 需要 148.5×210。旋转前的纸高只有 190 mm。
+            Assert.Empty(Run(session, Portrait(), options).FailureReason);
+            Assert.Equal(PdfPlotRotation.Quarter, session.LastRotation);
+            Assert.False(session.UseStandardScale);
+            Assert.Equal(2d, session.LastDenominator);
+            Assert.True(session.Index("SetUseStandardScale") < session.Index("SetCustomPrintScale"));
+            Assert.DoesNotContain("SetStdScaleTypeFit", session.Calls);
+            Assert.Contains("SetColorPreserving", session.Calls);
+            Assert.True(session.Index("Validate") < session.Index("ReadValidatedPage"));
+            Assert.True(session.Index("ReadValidatedPage") < session.Index("BeginPlot"));
+        }
+
+        [Theory]
+        [InlineData(534d, 380d, true)]
+        [InlineData(535d, 380d, false)]
+        [InlineData(534d, 381d, false)]
+        public void Pipeline_ChecksBothPairsOfMarginsBeforeFixedScalePlot(
+            double width, double height, bool fits)
+        {
+            var session = new FakePlotSession();
+            var options = new PdfPageOptions { Paper = "A4", ScaleDenominator = 2d };
+            var diagnostics = Run(session, new PdfPlotWindow(1, 2, 1 + width, 2 + height), options);
+            Assert.Equal(fits, session.Calls.Contains("BeginPlot"));
+            if (fits) Assert.Empty(diagnostics.FailureReason);
+            else
+            {
+                Assert.Contains("1:2", diagnostics.FailureReason);
+                Assert.Contains("超出可打印范围 267×190", diagnostics.FailureReason);
+            }
+        }
+
+        [Fact]
+        public void Pipeline_FixedScaleFailsClosedWhenValidatedSettingsAreMissingOrDifferent()
+        {
+            var options = new PdfPageOptions { ScaleDenominator = 2d };
+            var noPage = new FakePlotSession { Page = null };
+            var invalidMargins = new FakePlotSession();
+            invalidMargins.Page.Right = double.NaN;
+            var substitutedScale = new FakePlotSession();
+            substitutedScale.Page.ScaleDenominator = 3d;
+            var unavailable = new FakePlotSession { ThrowOn = "ReadValidatedPage" };
+            foreach (FakePlotSession session in new[] { noPage, invalidMargins, substitutedScale, unavailable })
+            {
+                Assert.NotEmpty(Run(session, options: options).FailureReason);
+                Assert.DoesNotContain("BeginPlot", session.Calls);
+            }
+        }
+
+        [Theory]
+        [InlineData(-1d)]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        public void Pipeline_InvalidScaleDoesNotSilentlyFallBackToFit(double denominator)
+        {
+            var session = new FakePlotSession();
+            var options = new PdfPageOptions { ScaleDenominator = denominator };
+            Assert.Contains("比例分母", Run(session, options: options).FailureReason);
+            Assert.Empty(session.Calls);
+        }
+
         // ---- 纯策略 ----
 
         [Theory]
@@ -232,16 +342,62 @@ namespace UNCAD.Tests
             Assert.Equal("UserDefined_(0.00_x_0.00_MM)", fallback);
         }
 
-        [Fact]
-        public void SelectMedia_PrefersThePlainSheetOverFullBleed()
+        [Theory]
+        [InlineData("Auto")]
+        [InlineData("A3")]
+        public void AutoFit_UsesFullBleedOfExactPaperSizeAndOrientation(string paper)
         {
-            string picked = PdfPlotPolicy.SelectMedia(new[] { A3FullBleed, A3Landscape },
-                Landscape())?.MediaName;
-            Assert.Equal(A3Landscape, picked);
+            const string portrait = "ISO_full_bleed_A3_(297.00_x_420.00_MM)";
+            string[] media = { "ISO_full_bleed_A3x2_(840.00_x_297.00_MM)",
+                "ISO_full_bleed_A3_(460.00_x_305.00_MM)", A3Landscape, portrait, A3FullBleed };
+            Assert.Equal(A3FullBleed, PdfPlotPolicy.SelectMedia(media, Landscape(), paper).MediaName);
+            Assert.Equal(portrait, PdfPlotPolicy.SelectMedia(media, Portrait(), paper).MediaName);
+            Assert.Equal(A3Landscape, PdfPlotPolicy.SelectMedia(media, Landscape(), paper,
+                autoFit: false).MediaName);
+        }
 
-            // 只有 full_bleed 版本时也接受（好过没有）。
-            string only = PdfPlotPolicy.SelectMedia(new[] { A3FullBleed }, Landscape())?.MediaName;
-            Assert.Equal(A3FullBleed, only);
+        [Theory]
+        [InlineData(420d, 297d, 297d, 206d)]
+        [InlineData(297d, 420d, 297d, 206d)]
+        [InlineData(600d, 200d, 600d, 293d)]
+        [InlineData(100d, 120d, 100d, 206d)]
+        public void AutoFit_InsetsTwoMillimetersAndIncludesTheFrameStroke(
+            double width, double height, double modelLength, double paperLength)
+        {
+            const string media = "ISO_full_bleed_A4_(297.00_x_210.00_MM)";
+            var session = new FakePlotSession
+            {
+                Media = new[] { A3Landscape, A4Landscape, media },
+                Page = new PdfValidatedPage
+                {
+                    Width = 297d, Height = 210d,
+                    ScaleNumerator = 1d, ScaleDenominator = modelLength / paperLength
+                }
+            };
+            var window = new PdfPlotWindow(-5000d, 9000d, width - 5000d, height + 9000d);
+            var result = Run(session, window, new PdfPageOptions { Paper = "A4" });
+            Assert.Empty(result.FailureReason);
+            Assert.Equal(media, session.LastMedia);
+            double pad = 0.25d * modelLength / paperLength;
+            Assert.Equal(window.MinX - pad, session.LastWindow.MinX, 8);
+            Assert.Equal(window.MinY - pad, session.LastWindow.MinY, 8);
+            Assert.Equal(window.MaxX + pad, session.LastWindow.MaxX, 8);
+            Assert.Equal(window.MaxY + pad, session.LastWindow.MaxY, 8);
+            Assert.Equal(modelLength / paperLength, session.LastDenominator, 9);
+            Assert.DoesNotContain("SetStdScaleTypeFit", session.Calls);
+            Assert.Contains("BeginPlot", session.Calls);
+        }
+
+        [Fact]
+        public void FixedScale_UsesEnteredRatioEvenWhenOnlyFullBleedIsAvailable()
+        {
+            var session = new FakePlotSession
+            {
+                Media = new[] { "ISO_full_bleed_A4_(297.00_x_210.00_MM)" }
+            };
+            var options = new PdfPageOptions { Paper = "A4", ScaleDenominator = 2d };
+            Assert.Empty(Run(session, options: options).FailureReason);
+            Assert.Equal(2d, session.LastDenominator);
         }
 
         [Fact]
@@ -341,11 +497,11 @@ namespace UNCAD.Tests
         private static PdfPlotWindow Portrait() => new PdfPlotWindow(0, 0, 297, 420);
 
         private static PdfPlotDiagnostics Run(FakePlotSession session,
-            PdfPlotWindow window = null)
+            PdfPlotWindow window = null, PdfPageOptions options = null)
         {
             var diagnostics = new PdfPlotDiagnostics();
             PdfPlotPipeline.Run(session, "测试回路", Path.Combine(Path.GetTempPath(), "x.pdf"),
-                window ?? Landscape(), diagnostics);
+                window ?? Landscape(), diagnostics, options);
             return diagnostics;
         }
 
@@ -364,7 +520,8 @@ namespace UNCAD.Tests
         }
 
         /// <summary>假打印会话：记录调用顺序，并可按需在指定步骤抛异常。</summary>
-        private sealed class FakePlotSession : IPlotSession        {
+        private sealed class FakePlotSession : IPlotSession
+        {
             internal List<string> Calls { get; } = new List<string>();
             internal string[] Devices { get; set; } = { PdfExportNaming.DeviceName };
             internal string[] Media { get; set; } = { A3Landscape, A4Landscape };
@@ -374,6 +531,13 @@ namespace UNCAD.Tests
             internal string ThrowMessage { get; set; } = "步骤失败：InvalidInput（eInvalidInput）";
             internal string LastMedia { get; private set; } = "";
             internal PdfPlotRotation LastRotation { get; private set; }
+            internal string ActualMedia { get; set; }
+            internal double LastDenominator { get; private set; }
+            internal PdfValidatedPage Page { get; set; } = new PdfValidatedPage
+            {
+                Width = 297d, Height = 210d, Left = 10d, Right = 20d, Bottom = 8d, Top = 12d,
+                ScaleNumerator = 1d, ScaleDenominator = 2d
+            };
 
             public string LayoutName => "Model";
             public bool IsModelLayout => true;
@@ -382,7 +546,14 @@ namespace UNCAD.Tests
             public bool UseStandardScale { get; private set; }
             public int MediaCount => Media.Length;
             public bool IsValidated { get; private set; }
-            public string ValidatedMediaName => ConfiguredMediaName;
+            public string ValidatedMediaName => ActualMedia ?? ConfiguredMediaName;
+
+            public PdfValidatedPage ReadValidatedPage(bool fixedScale)
+            {
+                Record("ReadValidatedPage");
+                if (Page != null) Page.Rotation = LastRotation;
+                return Page;
+            }
 
             public string[] GetPlotDeviceList()
             {
@@ -419,7 +590,12 @@ namespace UNCAD.Tests
 
             public void SetPlotTypeWindow() => Record("SetPlotTypeWindow");
 
-            public void SetWindowArea(PdfPlotWindow window) => Record("SetWindowArea");
+            internal PdfPlotWindow LastWindow { get; private set; }
+            public void SetWindowArea(PdfPlotWindow window)
+            {
+                LastWindow = window;
+                Record("SetWindowArea");
+            }
 
             public void SetPlotCentered(bool centered) => Record("SetPlotCentered");
 
@@ -430,6 +606,12 @@ namespace UNCAD.Tests
             }
 
             public void SetStdScaleTypeFit() => Record("SetStdScaleTypeFit");
+
+            public void SetCustomPrintScale(double denominator)
+            {
+                Record("SetCustomPrintScale");
+                LastDenominator = denominator;
+            }
 
             public void SetColorPreserving() => Record("SetColorPreserving");
 

@@ -66,7 +66,8 @@ namespace UNCAD.Features.Submit
                     MachineId = record.MachineId,
                     CircuitName = record.DeviceName,
                     CircuitKey = record.CircuitKey,
-                    UpstreamId = record.Fr
+                    UpstreamId = record.Fr,
+                    Handle = region.Handle
                 });
                 ctx.Write("\n[U1S] 预检图框 " + region.Handle + "："
                     + record.MachineId + " / " + record.DeviceName + "，清单 "
@@ -79,8 +80,10 @@ namespace UNCAD.Features.Submit
             try
             {
                 // 整机校验与输出固定在同一代台账；快照变化时在写盘前中止。
-                if (!CircuitCoverageGuard.Ensure(ctx, CommandIds.Submit, identities,
-                    out var pinnedWorkbookRows, out coverage))
+                bool allowed = CircuitCoverageGuard.Ensure(ctx, CommandIds.Submit, identities,
+                    out var pinnedWorkbookRows, out coverage);
+                CircuitCoverageGuard.RecordSelection(ctx.Operation, identities, coverage);
+                if (!allowed)
                 {
                     // #32/#34：校验阻止时不得把未提交记成成功；报告里带状态/来源/原因。
                     ctx.Write("\n[U1S] 整机回路校验未通过，提交已中止，Excel 未修改。");
@@ -102,8 +105,6 @@ namespace UNCAD.Features.Submit
                 ctx.Operation?.Fail("U1S 提交失败，CAD 图纸未修改，Excel 输出失败，请核对输出目录", ex);
                 return;
             }
-            foreach (UNCAD.Core.Fill.CircuitSelection identity in identities)
-                ctx.Operation?.Machine(identity.MachineId, identity.CircuitName);
             foreach (string path in (result.FilePath ?? "").Split(
                 new[] { "; " }, System.StringSplitOptions.RemoveEmptyEntries))
                 ctx.Operation?.Output("BOQ", path);

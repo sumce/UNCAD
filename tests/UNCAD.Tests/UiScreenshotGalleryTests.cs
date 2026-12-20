@@ -51,6 +51,10 @@ namespace UNCAD.Tests
                 var appTheme = theme == "dark"
                     ? ApplicationTheme.Dark : ApplicationTheme.Light;
 
+                CapturePdfReview(dir, appTheme);
+                if (Environment.GetEnvironmentVariable("UNCAD_UI_SHOTS_ONLY") == "U1PDF")
+                    continue;
+
                 // WPF-UI NavigationView 的页面服务在进程内只有首个实例生效，
                 // 所以 11 页共用一个窗口顺序导航、逐页截图（与真实使用一致）；
                 // 测试宿主没有渲染线程，过渡动画不会推进——禁掉过渡瞬时切换。
@@ -357,6 +361,34 @@ namespace UNCAD.Tests
             };
 
         // ---------- 截图（GDI 屏幕复制，与 demo/UiPreview 同法） ----------
+
+        private static void CapturePdfReview(string dir, ApplicationTheme theme)
+        {
+            var pages = new List<PdfExportTarget>();
+            string[] circuits = { "主电源", "辅助电源", "控制电源", "主电源", "主电源", "照明电源", "备用电源" };
+            for (int i = 0; i < circuits.Length; ++i)
+                pages.Add(new PdfExportTarget
+                {
+                    FrameHandle = (0x4AE + i).ToString("X"),
+                    MachineId = i < 3 ? "M001" : i < 5 ? "M002" : "M003",
+                    CircuitName = circuits[i],
+                    DisplayUpstream = "DP-" + (i + 1).ToString("00"),
+                    FrameWidth = i == 5 ? 14850 : 21000,
+                    FrameHeight = i == 5 ? 21000 : 14850
+                });
+            var unresolved = new PdfExportTarget { FrameHandle = "4B5", FrameWidth = 21000, FrameHeight = 14850 };
+            unresolved.MarkSkipped("同名回路的上游编号待确认");
+            pages.Add(unresolved);
+            var window = new PdfExportReviewWindow(pages, @"D:\项目\电气图纸\出图", "供电系统_汇总.pdf",
+                UNCAD.Features.PdfExport.PdfOutputPlanner.Create);
+            if (theme == ApplicationTheme.Dark)
+            {
+                window.ModeBox.SelectedValue = PdfOutputMode.Combined;
+                window.PaperBox.SelectedValue = "A3";
+                window.ScaleBox.Text = "1:100";
+            }
+            Capture(window, theme, Path.Combine(dir, "U1PDF-" + theme + ".png"));
+        }
 
         private static void Capture(Window window, ApplicationTheme theme, string path,
             Action extraSettle = null)

@@ -26,6 +26,30 @@ namespace UNCAD.UI
         /// <summary>窗口尺寸最多占工作区的比例（自适应：小屏/低分屏不被截断）。</summary>
         private const double WorkAreaCoverage = 0.92;
 
+        /// <summary>按窗口实际可用尺寸选择紧凑版。尚未布局时使用已按工作区钳制的设计尺寸。</summary>
+        internal static bool IsCompact(Window window)
+        {
+            double width = window.ActualWidth > 0 ? window.ActualWidth : window.Width;
+            double height = window.ActualHeight > 0 ? window.ActualHeight : window.Height;
+            return width < 1020 || height < 610;
+        }
+
+        /// <summary>窗口自愿启用紧凑布局。只在跨越尺寸阈值时切换，保留用户的分栏宽度和编辑状态。</summary>
+        internal static void ObserveCompact(Window window, Action<bool> apply)
+        {
+            bool? last = null;
+            void Update()
+            {
+                bool compact = IsCompact(window);
+                if (last == compact) return;
+                last = compact;
+                if (window.Content is Controls.DialogFrame frame) frame.IsCompact = compact;
+                apply(compact);
+            }
+            window.SizeChanged += (sender, args) => Update();
+            Update();
+        }
+
         private const string LightTokensUri = "/UNCAD;component/UI/Wpf/Themes/PrecisionLight.xaml";
         private const string DarkTokensUri = "/UNCAD;component/UI/Wpf/Themes/PrecisionDark.xaml";
         private const string BrandMarkResourceName = "UNCAD.Assets.unsiao-mark.png";
@@ -146,6 +170,18 @@ namespace UNCAD.UI
             {
                 // 无桌面/异常宿主下保持设计器尺寸即可，不做自适应。
             }
+        }
+
+        /// <summary>可编辑下拉框进入文字编辑时，焦点在模板内的输入框。让它沿用字段名称。</summary>
+        internal static void NameEditablePart(ComboBox box)
+        {
+            box.Loaded += (_, __) =>
+            {
+                if (box.IsEditable && box.Template?.FindName("PART_EditableTextBox", box) is TextBox editor
+                    && string.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(editor)))
+                    System.Windows.Automation.AutomationProperties.SetName(editor,
+                        System.Windows.Automation.AutomationProperties.GetName(box));
+            };
         }
 
         /// <summary>

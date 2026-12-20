@@ -49,9 +49,10 @@ namespace UNCAD.Tests
 
             Assert.Contains("RequireDeviceReserveMinimum = true", preflight);
             Assert.Contains("BatchReserveReminderStage.Append(plans)", coordinator);
-            Assert.Contains("DeviceReserveMinimum.BuildReminderFromText", reminderStage);
+            Assert.Contains("DeviceReserveMinimum.BuildReminder(value)", reminderStage);
             Assert.Contains("plan.Review.DeviceReserveMm", reminderStage);
-            Assert.Contains("plan.Notes.Add(reminder)", reminderStage);
+            Assert.Contains("plan.ReserveIssue = Create(", reminderStage);
+            Assert.Contains("machineRow.ReserveIssues.Add(plan.ReserveIssue)", coordinator);
             Assert.Contains("MinReserveBar", reserveXaml);
             Assert.Contains("设备内预留最少 100mm", reserveXaml);
             Assert.Contains("DeviceReserveMinimum.Millimeters", reserveCode);

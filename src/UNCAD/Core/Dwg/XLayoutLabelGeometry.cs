@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using UNCAD.Core.Geometry;
 
 namespace UNCAD.Core.Dwg
 {
@@ -20,6 +23,29 @@ namespace UNCAD.Core.Dwg
         public const double MarkerInsetRatio = 0.01d;
 
         /// <summary>
+        /// 仅对所有者全部参与的行调用。返回需保留的原行位置，原位更新或返回旧行时
+        /// 返回 null。所有行共用排版原点 X，按首框左上角比较 XY，可忽略行内换序、
+        /// 字宽、标高和标签配置的变化。拆行时任一原成员留在该行即算原位。
+        /// </summary>
+        internal static (double X, double Y)? FormerRowOrigin(
+            IReadOnlyList<XLayoutMoveOperation> owners, double targetX,
+            (double X, double Y)? recordedOrigin)
+        {
+            if (!recordedOrigin.HasValue)
+            {
+                FrameRectangle first = owners.Select(owner => owner.Placement.Item.Boundary)
+                    .OrderBy(boundary => boundary.MinX).First();
+                recordedOrigin = (first.MinX, first.MaxY);
+            }
+            var origin = recordedOrigin.Value;
+            const double tolerance = 1e-6;
+            if (Math.Abs(targetX - origin.X) <= tolerance
+                && owners.Any(owner => Math.Abs(owner.Target.MaxY - origin.Y) <= tolerance))
+                return null;
+            return origin;
+        }
+
+        /// <summary>
         /// 标签左端锚点 X。旧锚点 = frameMinX - leftDistance；若文字右边缘会
         /// 越过 frameMinX - gap，则左移到 frameMinX - gap - width。
         /// </summary>
@@ -30,6 +56,29 @@ namespace UNCAD.Core.Dwg
             double distance = NonNegativeFinite(labelLeftDistance);
             double gap = NonNegativeFinite(clearanceGap);
             return frameMinX - Math.Max(distance, width + gap);
+        }
+
+        /// <summary>旧标签占用新标签位置时优先排在靠框一侧，净距不足则排在左侧。
+        /// 只调整本次活动标签，给同一基线上的旧字留一个字高的间隔。</summary>
+        internal static double AvoidOverlap(double anchor, double width, double height,
+            double rightLimit, IEnumerable<(double Left, double Right)> occupied)
+        {
+            var spans = occupied.OrderBy(span => span.Left).ToList();
+            double right = anchor;
+            foreach (var span in spans)
+            {
+                if (right + width + height <= span.Left) break;
+                if (right < span.Right + height) right = span.Right + height;
+            }
+            if (right + width <= rightLimit + 1e-6) return right;
+
+            double left = anchor;
+            for (int i = spans.Count - 1; i >= 0; i--)
+            {
+                if (left >= spans[i].Right + height) continue;
+                left = Math.Min(left, spans[i].Left - height - width);
+            }
+            return left;
         }
 
         /// <summary>黄框外扩量：沿用旧规则 max(1000, min(w,h)*0.01)，并按间距钳制。</summary>

@@ -23,7 +23,8 @@ namespace UNCAD.CadIntegration
     /// 4) 同原点连续执行 10 次：托管行标签/黄框数量与位置稳定、图框不重复移动；
     ///    非零 Z 用绝对目标标高，不累加；
     /// 5) 黄框开关关→开：旧托管黄框被清理，标签位置不跳；历史手工文字/黄线保留；
-    /// 6) A+B 合排后仅重排 A：原标签只归 B，B 的黄框和原标签保留原实体。
+    /// 6) A 异地排版保留原位机台号和原色，重复排版及返回原位均不叠字；
+    /// 7) A+B 合排后仅重排 A：原标签只归 B，B 的黄框和原标签保留原实体。
     /// </summary>
     public sealed class XLayoutSafetySelfTestCommand
     {
@@ -328,17 +329,20 @@ namespace UNCAD.CadIntegration
             RequireRect(onMarkerBounds, firstMarkerBounds, "toggle on marker bounds");
             AssertLegacyEntitiesPreserved(database, fixture);
 
-            AssertPartialRowOwnership(ctx, fixture, options, markersOff);
+            AssertRowHistoryAndPartialOwnership(ctx, fixture, options, markersOff,
+                firstLabelPosition, firstLabelHandle);
 
             // ---- 8) XL-011 旋转 UCS：拾取点按 UCS→WCS 转换；边界/位移为 WCS。 ----
             AssertUcsOriginContract();
         }
 
-        private static void AssertPartialRowOwnership(CadContext ctx, Fixture fixture,
-            XLayoutRuntimeOptions markersOn, XLayoutRuntimeOptions markersOff)
+        private static void AssertRowHistoryAndPartialOwnership(CadContext ctx, Fixture fixture,
+            XLayoutRuntimeOptions markersOn, XLayoutRuntimeOptions markersOff,
+            Point3d firstPosition, string firstHandle)
         {
+            double originY = TargetOriginY;
             XLayoutManagedWriter.WriteResult Arrange(double originX,
-                XLayoutRuntimeOptions options, params ObjectId[] selection)
+                XLayoutRuntimeOptions options, short color, params ObjectId[] selection)
             {
                 FrameRegionCollection regions = FrameRegionCollector.CollectForLayoutSafe(
                     ctx, selection);
@@ -349,18 +353,39 @@ namespace UNCAD.CadIntegration
                 var placements = XLayoutLayout.Arrange(regions.Groups.Select(group =>
                     Item(group, HandleEq(group.Handle, fixture.HandleA) ? "A" : "B")).ToList(),
                     XLayoutArrangeContext.Empty, XLayoutArrangeMode.MachineReadiness, options.Spacing);
-                var plan = XLayoutMovePlan.Build(placements, originX, TargetOriginY, TargetOriginZ,
+                var plan = XLayoutMovePlan.Build(placements, originX, originY, TargetOriginZ,
                     regions.StationaryFrames.Select(frame =>
                         new XLayoutStationaryFrame(frame.Handle, frame.Boundary)).ToList(),
                     regions.Groups.ToDictionary(group => group.Handle, group => group.Elevation,
                         StringComparer.OrdinalIgnoreCase));
                 Require(!plan.HasCollisions, "partial row collision");
                 return Apply(ctx, ctx.Db, plan, groups, options,
-                    new HashSet<string>(groups.Keys, StringComparer.OrdinalIgnoreCase));
+                    new HashSet<string>(groups.Keys, StringComparer.OrdinalIgnoreCase), color);
             }
 
-            // 先合排 A+B，再把 A 移到另一原点并关黄框。B 的原标签只改归属。
-            var joined = Arrange(30000d, markersOn, fixture.FrameA, fixture.FrameB);
+            // 模拟异地排版时机台由绿转红。旧文字仍为绿色，且退出活动标签集合。
+            const double newOriginX = 40000d;
+            Point3d newPosition = firstPosition + new Vector3d(newOriginX - TargetOriginX, 0, 0);
+            string movedHandle = null;
+            for (int run = 0; run < 2; run++)
+            {
+                Arrange(newOriginX, markersOn, 1, fixture.FrameA);
+                Require(HandleEq(AssertMachineLabelAt(ctx.Db, firstPosition, 3), firstHandle),
+                    "original label replaced after move");
+                string active = AssertMachineLabelAt(ctx.Db, newPosition, 1, fixture.HandleA);
+                Require(run == 0 || HandleEq(active, movedHandle), "repeat replaced active label");
+                movedHandle = active;
+            }
+            Arrange(TargetOriginX, markersOn, 3, fixture.FrameA);
+            string returned = AssertMachineLabelAt(ctx.Db, firstPosition, 3, fixture.HandleA);
+            Require(HandleEq(returned, firstHandle), "return did not reactivate original label");
+            Require(HandleEq(AssertMachineLabelAt(ctx.Db, newPosition, 1), movedHandle),
+                "red label lost on return");
+
+            // 合排 A+B 时也保留 A 原位标签。再单独移走 A 时，合排行标签只改归属。
+            var joined = Arrange(30000d, markersOn, 3, fixture.FrameA, fixture.FrameB);
+            Require(HandleEq(AssertMachineLabelAt(ctx.Db, firstPosition, 3), returned),
+                "original A label lost after joining A+B");
             Require(joined.RowLabelsCreated == 1 && joined.MarkersDrawn == 2,
                 "expected A+B in one row with two markers");
             string both = XLayoutRowLabel.Signature(new[] { fixture.HandleA, fixture.HandleB });
@@ -372,7 +397,7 @@ namespace UNCAD.CadIntegration
             string labelA = null;
             for (int run = 0; run < 2; run++)
             {
-                var write = Arrange(50000d, markersOff, fixture.FrameA);
+                var write = Arrange(50000d, markersOff, 3, fixture.FrameA);
                 Require(write.RowLabelsErased == 0 && write.MarkersDrawn == 0
                     && write.MarkersErased == (run == 0 ? 4 : 0)
                     && write.RowLabelsCreated == (run == 0 ? 1 : 0)
@@ -392,6 +417,56 @@ namespace UNCAD.CadIntegration
                 Require(originalLines.SetEquals(remainingLines), "B marker lines replaced");
                 RequireRect(currentBounds, bounds, "B marker bounds");
                 AssertLegacyEntitiesPreserved(ctx.Db, fixture);
+            }
+
+            // B 占用 A 旧行时，A 的绿色文字留在原处，B 的新标签要避开它。
+            Arrange(TargetOriginX, markersOff, 1, fixture.FrameB);
+            Require(HandleEq(AssertMachineLabelAt(ctx.Db, firstPosition, 3), firstHandle),
+                "another row changed the historical label");
+            SnapshotManaged(ctx.Db, out int activeB, out Point3d positionB, out _,
+                out _, out _, fixture.HandleB);
+            Require(activeB == 1 && positionB.DistanceTo(firstPosition) > LabelHeight,
+                "new label overlaps old row");
+            AssertMachineLabelAt(ctx.Db, positionB, 1, fixture.HandleB);
+
+            // A 先移走后，B 回到原行首必须认回共用的原标签，不能把第二列当作行首。
+            Arrange(30000d, markersOff, 3, fixture.FrameB);
+            Require(HandleEq(AssertMachineLabelAt(ctx.Db, position, 3, fixture.HandleB), original),
+                "partial row lost its original anchor on return");
+
+            // 仅下移 1 mm，基线不同但字形仍会重叠。
+            originY -= 1d;
+            Arrange(30000d, markersOff, 1, fixture.FrameB);
+            AssertMachineLabelAt(ctx.Db, position, 3);
+            SnapshotManaged(ctx.Db, out int shiftedCount, out Point3d shifted, out _,
+                out _, out _, fixture.HandleB);
+            Require(shiftedCount == 1 && Math.Abs(shifted.X - position.X) > LabelHeight
+                && Math.Abs(shifted.Y - position.Y + 1d) < 1e-6, "nearby rows overlap");
+        }
+
+        // 直接数落在该位置的文字，避免只检查活动标签而漏掉重叠的历史文字。
+        private static string AssertMachineLabelAt(Database database, Point3d position,
+            short color, string activeOwner = null)
+        {
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
+            {
+                var space = (BlockTableRecord)transaction.GetObject(
+                    database.CurrentSpaceId, OpenMode.ForRead);
+                DBText label = null;
+                foreach (ObjectId id in space)
+                {
+                    if (!(transaction.GetObject(id, OpenMode.ForRead, true) is DBText text)
+                        || text.IsErased || text.Position.DistanceTo(position) > 1e-6) continue;
+                    Require(label == null, "overlapping labels at " + position);
+                    label = text;
+                }
+                Require(label != null && label.TextString == MachineId && label.ColorIndex == color
+                    && Math.Abs(label.Height - LabelHeight) < 1e-6, "unexpected label at " + position);
+                bool active = XLayoutRowLabel.TryGetHandles(label, out string[] owners);
+                Require(activeOwner == null ? !active
+                    : active && HandleEq(XLayoutRowLabel.Signature(owners), activeOwner),
+                    "unexpected label ownership at " + position);
+                return label.Handle.ToString();
             }
         }
 
@@ -474,12 +549,12 @@ namespace UNCAD.CadIntegration
 
         private static XLayoutManagedWriter.WriteResult Apply(CadContext ctx, Database database,
             XLayoutMovePlan plan, IReadOnlyDictionary<string, FrameRegionGroup> groups,
-            XLayoutRuntimeOptions options, ISet<string> warningHandles)
+            XLayoutRuntimeOptions options, ISet<string> warningHandles, short color = 3)
         {
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
                 XLayoutManagedWriter.WriteResult result = XLayoutManagedWriter.Apply(ctx,
-                    transaction, plan, groups, row => (short)3, options, warningHandles);
+                    transaction, plan, groups, row => color, options, warningHandles);
                 transaction.Commit();
                 return result;
             }

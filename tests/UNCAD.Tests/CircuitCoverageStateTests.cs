@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UNCAD.Cad;
+using UNCAD.Core.Dwg;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Geometry;
@@ -338,12 +339,30 @@ namespace UNCAD.Tests
             Assert.Equal(2, incomplete.CircuitCount);
             Assert.Equal("C", Assert.Single(incomplete.MissingNames));
             Assert.False(incomplete.Export);
-            var defaults = DwgExportFeature.SelectFrames(frames,
-                choices.Where(choice => choice.Export).Select(choice => choice.MachineId));
+            // 即使选择窗漏回已核验机台，执行层仍必须保留全部通过项。
+            var defaults = DwgExportFeature.SelectFrames(frames, Array.Empty<string>(), report);
             Assert.Equal("M02", Assert.Single(defaults).MachineId);
             incomplete.Export = true;
             Assert.Equal(frames, DwgExportFeature.SelectFrames(frames,
-                choices.Where(choice => choice.Export).Select(choice => choice.MachineId)));
+                new[] { incomplete.MachineId }, report));
+
+            var exported = new List<DwgExportMachine>
+                { new DwgExportMachine { MachineId = "M02", FilePath = "M02.dwg" } };
+            var rows = DwgExportFeature.DeliveryRows(frames, exported, report);
+            Assert.Equal("已核验导出", rows[0].DeliveryStatus);
+            Assert.Equal("本次跳过", rows[1].DeliveryStatus);
+            Assert.Contains("C", rows[1].CoverageDetails);
+            Assert.Empty(rows[1].FilePath);
+            exported.Add(new DwgExportMachine { MachineId = "M01", FilePath = "M01.dwg" });
+            var forced = DwgExportFeature.DeliveryRows(frames, exported, report)[1];
+            Assert.Equal("强制部分导出", forced.DeliveryStatus);
+            Assert.Equal("M01.dwg", forced.FilePath);
+            Assert.Contains("P1", forced.FrameDetails);
+            Assert.Contains("P2", forced.FrameDetails);
+            var uncheckedRow = DwgExportFeature.DeliveryRows(frames, exported,
+                CircuitCoverageReport.Disabled(_source))[1];
+            Assert.Equal("未校验导出", uncheckedRow.DeliveryStatus);
+            Assert.Contains("已关闭", uncheckedRow.CoverageDetails);
         }
 
         [Fact]
@@ -400,6 +419,35 @@ namespace UNCAD.Tests
             Assert.Equal(CircuitCoverageState.IncompleteCircuits, report.State);
             Assert.False(report.IsVerifiedPass);
             Assert.NotEmpty(Assert.Single(report.Machines).Missing);
+        }
+
+        [Fact]
+        public void DwgResult_UsesMatchedUpstreamsAndShowsPendingFramesSeparately()
+        {
+            var expected = new[] { Selection("M1", "主电源", "DP-01"),
+                Selection("M1", "主电源", "DP-02"), Selection("M1", "主电源", "DP-03"),
+                Selection("M1", "照明", "DP-04") };
+            var selected = new[] { Selection("M1", "主电源", "DP-01"),
+                Selection("M1", "主电源", "DP-02"),
+                new CircuitSelection { MachineId = "M1", CircuitName = "主电源" },
+                new CircuitSelection { MachineId = "M1", CircuitName = "照明" } };
+            for (int i = 0; i < selected.Length; i++) selected[i].Handle = "F" + i;
+            var coverage = CircuitCoverageReport.ForMachines("test",
+                new[] { CircuitCoverage.Evaluate("M1", expected, selected) });
+            var frames = selected.Select(s => new DwgExportFrame(
+                new FrameRegionGroup { Handle = s.Handle, Boundary = new FrameRectangle(s.Handle, 0, 0, 1, 1) },
+                s.MachineId, s.CircuitName, s.CircuitKey, s.UpstreamId)).ToList();
+            var choice = Assert.Single(DwgExportFeature.BuildDwgExportChoices(frames, coverage));
+            Assert.Equal(3, choice.CircuitCount);
+            Assert.Contains("待确认", choice.StatusText);
+            var row = Assert.Single(DwgExportFeature.DeliveryRows(frames,
+                new[] { new DwgExportMachine { MachineId = "M1", FilePath = "M1.dwg" } }, coverage));
+            Assert.Equal(3, row.Circuits.Count);
+            Assert.Contains(row.Circuits, text => text.Contains("DP-01"));
+            Assert.Contains(row.Circuits, text => text.Contains("DP-02"));
+            Assert.Contains(row.Circuits, text => text.Contains("DP-04"));
+            Assert.Contains("F2（待确认）", row.FrameDetails);
+            Assert.DoesNotContain("F3（待确认）", row.FrameDetails);
         }
 
         [Fact]

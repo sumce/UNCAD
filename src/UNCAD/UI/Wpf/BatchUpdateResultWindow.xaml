@@ -18,12 +18,24 @@
         <controls:DialogFrame.HeaderSubContent>
             <StackPanel>
                 <WrapPanel x:Name="BadgeBar" x:FieldModifier="internal" Margin="0,2,0,0" />
-                <TextBlock Margin="0,4,0,0" Style="{DynamicResource UncadCaption}"
+                <TextBlock x:Name="NextStepText" Margin="0,4,0,0" Style="{DynamicResource UncadCaption}"
                            Text="{Binding NextStep, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}, Mode=OneWay}" />
             </StackPanel>
         </controls:DialogFrame.HeaderSubContent>
         <DockPanel>
             <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <ScrollViewer x:Name="FailureNotice" Visibility="Collapsed" MaxHeight="76"
+                              VerticalScrollBarVisibility="Auto" Margin="0,0,0,6">
+                    <TextBlock x:Name="FailureText" TextWrapping="Wrap"
+                               Foreground="{DynamicResource UncadDangerFgBrush}" />
+                </ScrollViewer>
+                <DockPanel x:Name="ReserveStrip" Visibility="Collapsed" Margin="0,0,0,6">
+                    <ToggleButton x:Name="ReserveToggle" Content="逐框核对预留"
+                                  Padding="10,4" Margin="0,0,12,0"
+                                  Checked="OnReserveToggle" Unchecked="OnReserveToggle" />
+                    <TextBlock x:Name="ReserveSummary" VerticalAlignment="Center"
+                               Foreground="{DynamicResource UncadWarningFgBrush}" TextWrapping="Wrap" />
+                </DockPanel>
                 <WrapPanel Margin="0,0,0,6">
                     <ui:TextBox x:Name="SearchBox" x:FieldModifier="internal" Width="240"
                                 Margin="0,0,8,4"
@@ -43,6 +55,10 @@
                                Content="复制当前页" MinWidth="96" Margin="0,0,6,4"
                                ToolTip="复制当前可见行（TSV，含表头），可直接粘贴到 Excel"
                                Click="OnCopy" />
+                    <ui:Button x:Name="LocateButton" Content="定位图框" MinWidth="88"
+                               Margin="0,0,6,4" Visibility="Collapsed" IsEnabled="False"
+                               ToolTip="定位选中提醒的图框，只平移当前视图。也可双击提醒行。"
+                               Click="OnLocate" />
                 </WrapPanel>
                 <TextBlock x:Name="OutputFeedback" x:FieldModifier="internal" Visibility="Collapsed"
                            TextWrapping="Wrap"
@@ -50,6 +66,7 @@
                            AutomationProperties.LiveSetting="Polite"
                            Foreground="{DynamicResource UncadTextPrimaryBrush}" />
             </StackPanel>
+            <Grid>
             <DataGrid x:Name="RowsGrid"
                       SelectionChanged="OnOutputSelectionChanged"
                       Style="{DynamicResource UncadDataGrid}" IsReadOnly="True">
@@ -122,6 +139,29 @@
                     </DataGridTextColumn>
                 </DataGrid.Columns>
             </DataGrid>
+            <DataGrid x:Name="ReserveGrid" Visibility="Collapsed"
+                      SelectionMode="Single" SelectionChanged="OnReserveSelectionChanged"
+                      MouseDoubleClick="OnReserveDoubleClick"
+                      Style="{DynamicResource UncadDataGrid}" IsReadOnly="True">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="*" MinWidth="95" />
+                    <DataGridTextColumn Header="回路" Binding="{Binding Circuit}" Width="1.4*" MinWidth="95" />
+                    <DataGridTextColumn Header="上游" Binding="{Binding Upstream}" Width="*" MinWidth="85" />
+                    <DataGridTextColumn Header="图框" Binding="{Binding FrameHandle}" Width="80" />
+                    <DataGridTextColumn Header="预留 (mm)" Binding="{Binding Millimeters}" Width="94" />
+                    <DataGridTextColumn Header="需核对" Binding="{Binding Kind}" Width="90" />
+                    <DataGridTextColumn Header="说明" Binding="{Binding Message}" Width="1.5*" MinWidth="130">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                <Setter Property="ToolTip" Value="{Binding Message}" />
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+            </Grid>
         </DockPanel>
 
         <controls:DialogFrame.FooterLeft>

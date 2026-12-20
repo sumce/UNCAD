@@ -197,7 +197,7 @@ namespace UNCAD.Tests
                 {
                     var report = BuildReport();
                     var window = new XstsWindow(report, null);
-                    Assert.Contains("有效回路 3 / 应有 4", window.Coverage,
+                    Assert.Contains("已选回路 3 / 应有 4", window.Coverage,
                         StringComparison.Ordinal);
                     Assert.Contains("缺少 1", window.Coverage, StringComparison.Ordinal);
                     Assert.Contains("多出 1", window.Coverage, StringComparison.Ordinal);

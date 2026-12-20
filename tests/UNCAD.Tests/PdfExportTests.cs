@@ -158,7 +158,16 @@ namespace UNCAD.Tests
             Directory.CreateDirectory(folder);
             string target = Path.Combine(folder, "existing.pdf");
             byte[] old = Encoding.ASCII.GetBytes("%PDF-1.7\n" + new string('O', 1200) + "\n%%EOF");
-            byte[] next = Encoding.ASCII.GetBytes("%PDF-1.7\n" + new string('N', 1200) + "\n%%EOF");
+            byte[] next;
+            using (var drawing = new PdfSharp.Pdf.PdfDocument())
+            using (var memory = new MemoryStream())
+            {
+                drawing.Info.Subject = new string('N', 1200);
+                drawing.AddPage().Contents.AppendContent().CreateStream(
+                    Encoding.ASCII.GetBytes("0 0 0 RG 10 10 m 100 100 l S\n"));
+                drawing.Save(memory, false);
+                next = memory.ToArray();
+            }
             File.WriteAllBytes(target, old);
             try
             {
@@ -367,8 +376,16 @@ namespace UNCAD.Tests
             Assert.Contains("未选择图框，未生成 PDF", feature);
             Assert.Contains("TryGetDeviceError", feature);
             // 输出目录统一走 OutputLayout，文件名由 PdfExportNaming 分配
-            Assert.Contains("OutputLayout.ComposePdfPath(", feature);
-            Assert.Contains("PdfExportNaming.AllocateFileName(", feature);
+            string planner = File.ReadAllText(Repo("src", "UNCAD", "Features", "PdfExport",
+                "PdfOutputPlanner.cs"));
+            Assert.Contains("OutputLayout.ComposePdfPath(", planner);
+            Assert.Contains("PdfExportNaming.AllocateFileName(", planner);
+            Assert.Contains("PdfOutputPlanner.Create", feature);
+            int review = feature.IndexOf("ModalWindowHost.Show(review)", StringComparison.Ordinal);
+            int confirmed = feature.IndexOf("review.DialogResult != true", StringComparison.Ordinal);
+            Assert.True(review >= 0 && confirmed > review);
+            Assert.True(feature.IndexOf("TryPrepareOutputDirectory(", StringComparison.Ordinal) > confirmed);
+            Assert.True(feature.IndexOf("PdfExportService.Render(", StringComparison.Ordinal) > confirmed);
             // 写盘前预检占用，占用时中文中止
             Assert.Contains("OutputLayout.ValidateNotLocked(", feature);
             Assert.Contains("输出文件被占用或被锁定", feature);
@@ -378,8 +395,8 @@ namespace UNCAD.Tests
             Assert.DoesNotContain("ClientSubmissionUploader", feature);
             Assert.DoesNotContain("QueueUploads", feature);
             // 操作记录：成功回路与 PDF 路径要登记
-            Assert.Contains("Operation?.Machine(target.MachineId, target.CircuitName)", feature);
-            Assert.Contains("Operation?.Output(\"PDF\", target.FilePath)", feature);
+            Assert.Contains("operation.Machine(target.MachineId, target.CircuitName, target.Upstream)", feature);
+            Assert.Contains("operation.Output(\"PDF\", target.FilePath)", feature);
             // 出图：窗口 + Fit + 彩色（不套打印样式表）+ 完成后校验 PDF 产物
             Assert.Contains("SetPlotWindowArea", session);
             Assert.Contains("StdScaleType.ScaleToFit", session);

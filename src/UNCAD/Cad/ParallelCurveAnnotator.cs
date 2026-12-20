@@ -52,7 +52,7 @@ namespace UNCAD.Cad
         /// 连通分组，每个连通组 = 一条连续偏移线（OffsetPolylineBuilder 解析式
         /// miter，构造上不翻侧——根治用户报告的"红线与基线交叉"）+ 一个标注。
         /// runLabelFactory 收到已填好 EstimatedLengthMm（U1L 标签推算）的趟。
-        /// 整趟替换：任一成员句柄命中的旧输出（含旧版单段输出）全部先删再写。
+        /// 整趟替换：从任一成员回溯整趟，只有新结果完整入库才删除对应旧输出。
         /// </summary>
         public static int AddRuns(CadContext ctx, ObjectId[] ids,
             ParallelAnnotationOptions options,
@@ -85,21 +85,53 @@ namespace UNCAD.Cad
                 u1lMillimetres ?? new Dictionary<string, double>(
                     StringComparer.OrdinalIgnoreCase), false, false);
 
+        // Xauto 开洞会替换整趟的源句柄。旧输出已在重排前按 KIND + 完整成员集
+        // 确认归属，不能再拿新句柄匹配旧元数据，也不能分成几趟局部替换。
+        internal static bool ReplaceMigratedRun(CadContext ctx, Transaction transaction,
+            ObjectId[] liveIds, ParallelAnnotationOptions options, string label,
+            IReadOnlyList<ObjectId> oldOutputIds, Dictionary<string, double> u1lMillimetres)
+            => oldOutputIds != null && oldOutputIds.Count > 0
+                && AddRunsCore(ctx, transaction, liveIds, options, _ => label,
+                    Array.Empty<ParallelAnnotationOwnershipEntry>(), u1lMillimetres,
+                    false, false, oldOutputIds) == 1;
+
         private static int AddRunsCore(CadContext ctx, Transaction transaction,
             ObjectId[] ids, ParallelAnnotationOptions options,
             Func<Core.Geometry.ParallelRun, string> runLabelFactory,
             IReadOnlyList<ParallelAnnotationOwnershipEntry> existingOutputs,
             Dictionary<string, double> suppliedU1lMillimetres,
-            bool collectLegacyCandidates, bool report)
+            bool collectLegacyLabels, bool report,
+            IReadOnlyList<ObjectId> migratedRunOutputs = null)
         {
             if (ctx == null || transaction == null || ids == null || options == null
                 || runLabelFactory == null) return 0;
 
             bool metadataReady = !string.IsNullOrWhiteSpace(options.AnnotationKind)
                 && ParallelAnnotationMetadata.EnsureApplication(ctx.Db, transaction);
+            if (migratedRunOutputs != null && !metadataReady) return 0;
             ObjectId[] sourceIds = ids.Distinct().ToArray();
             int resolvedGenerated = 0;
-            if (metadataReady)
+            Core.Geometry.ParallelRunOwnershipIndex ownership = null;
+            if (existingOutputs == null && !string.IsNullOrWhiteSpace(options.AnnotationKind))
+            {
+                if (!metadataReady)
+                {
+                    ctx.Write("\n[UNCAD] 无法登记标注归属，本次不替换原标注。");
+                    return 0;
+                }
+                // 所有选取入口共用同一份旧归属快照。设置矫正/Xauto 使用调用方
+                // 已限定的范围及迁移后的新句柄，不可在这里重新扩到整个空间。
+                existingOutputs = ParallelAnnotationOwnership.Collect(ctx, transaction,
+                        null, null, includeIncomplete: true)
+                    .Where(entry => string.Equals(entry.Kind, options.AnnotationKind,
+                        StringComparison.OrdinalIgnoreCase)).ToList();
+                ownership = new Core.Geometry.ParallelRunOwnershipIndex();
+                foreach (ParallelAnnotationOwnershipEntry entry in existingOutputs)
+                    ownership.Register(entry.HostHandles, !entry.InvalidRun);
+                sourceIds = ResolveRunSources(ctx, transaction, sourceIds,
+                    options.AnnotationKind, ownership, out resolvedGenerated);
+            }
+            else if (metadataReady && migratedRunOutputs == null)
                 sourceIds = ResolveSourceIds(ctx, transaction, sourceIds,
                     options.AnnotationKind, out resolvedGenerated);
             if (sourceIds.Length == 0)
@@ -117,7 +149,7 @@ namespace UNCAD.Cad
                 Curve source;
                 try { source = transaction.GetObject(id, OpenMode.ForRead, true) as Curve; }
                 catch { skipped++; continue; }
-                if (source == null || !IsSupported(source))
+                if (source == null || source.IsErased || !IsSupported(source))
                 {
                     skipped++;
                     continue;
@@ -152,39 +184,41 @@ namespace UNCAD.Cad
             }
 
             var runs = Core.Geometry.ParallelRunPlanner.Plan(members);
+            if (migratedRunOutputs != null
+                && (runs.Count != 1 || runs[0].Members.Count != ids.Length))
+                return 0;
             var memberHandles = new HashSet<string>(
                 members.Select(member => member.Handle),
                 StringComparer.OrdinalIgnoreCase);
-            // 旧输出快照（SOURCE 命中或 RUN 任一成员命中），新实体不在快照内。
-            // 3.2.0.6（审计修复）：按成员句柄保留分桶——此前全部成员的旧输出
-            // 合成一个并集，只要有任一趟生成成功就整体删除；A 趟成功、B 趟
-            // 中途失败（CreateRunAnnotation 抛错只 skipped++）时，B 趟旧标注
-            // 被删且无新输出顶上（数据丢失）。现在只删除成功趟的旧输出；
-            // 一趟都没成时仍然全不删（原保护语义不变）。
+            // 只索引本次涉及的旧输出。后续每趟独立替换，失败不能波及其他趟。
             Dictionary<string, List<ObjectId>> previousByMember =
                 !metadataReady
                     ? new Dictionary<string, List<ObjectId>>(
                         StringComparer.OrdinalIgnoreCase)
-                    : existingOutputs == null
-                        ? CollectPrevious(ctx, transaction, options.AnnotationKind,
-                            memberHandles)
-                        : SnapshotPreviousOutputs(existingOutputs,
-                            options.AnnotationKind, memberHandles);
-            var previousEntities = new List<ObjectId>();
-            var previousSeen = new HashSet<ObjectId>();
+                    : SnapshotPreviousOutputs(existingOutputs,
+                        options.AnnotationKind, memberHandles);
             Dictionary<string, double> u1LMillimetres =
                 suppliedU1lMillimetres
                 ?? ParallelRunGeometry.CollectU1LMillimetresByLineHandle(ctx, transaction);
             ObjectId styleId = StyleManager.GetDrawingStandardStyle(ctx, transaction);
             // 旧版（无元数据）单行标注快照：整批收集一次，逐趟比对。
-            List<LegacyCandidate> legacy = collectLegacyCandidates
-                ? CollectLegacyCandidates(ctx, transaction, options.ColorIndex)
-                : new List<LegacyCandidate>();
+            List<LegacyLabel> legacy = collectLegacyLabels
+                ? CollectLegacyLabels(ctx, transaction, options.ColorIndex)
+                : new List<LegacyLabel>();
 
             int created = 0;
             int mergedRuns = 0;
             foreach (Core.Geometry.ParallelRun run in runs)
             {
+                string handles = string.Join("、", run.Members.Select(m => m.Handle));
+                if (ownership != null && !ownership.CoversPreviousRun(run,
+                        out string missing))
+                {
+                    ctx.Write("\n[UNCAD] 源线 " + handles + " 缺少原趟成员 " + missing
+                        + "（已退化、断开或分叉），已保留原标注。请核对整趟源线。");
+                    skipped++;
+                    continue;
+                }
                 try
                 {
                     ObjectId targetLayerId = options.TargetLayerIdFactory == null
@@ -196,30 +230,41 @@ namespace UNCAD.Cad
                         skipped++;
                         continue;
                     }
-                    if (CreateRunAnnotation(ctx, transaction, run, options,
-                        runLabelFactory, u1LMillimetres, metadataReady, styleId,
-                        legacy, targetLayerId))
+                    // 新偏移线、文字、归属和旧输出删除必须同成同败。子事务失败
+                    // 自动回滚，最外层事务仍由命令持有，整批保持一次撤销。
+                    using (Transaction replacement = ctx.Db.TransactionManager.StartTransaction())
                     {
-                        created++;
-                        if (run.Merged) mergedRuns++;
-                        // 只有生成成功的趟才登记它的旧输出待删（3.2.0.6）。
+                        if (!CreateRunAnnotation(ctx, replacement, run, options,
+                                runLabelFactory, u1LMillimetres, metadataReady, styleId,
+                                legacy, targetLayerId))
+                        {
+                            if (report) ctx.Write("\n[UNCAD] 源线 " + handles
+                                + " 无法生成完整偏移线或标注文字，已跳过并保留原结果。");
+                            skipped++;
+                            continue;
+                        }
+                        var previousSeen = new HashSet<ObjectId>();
+                        if (migratedRunOutputs != null)
+                            previousSeen.UnionWith(migratedRunOutputs);
                         foreach (Core.Geometry.ParallelRunMember member in run.Members)
                             if (previousByMember.TryGetValue(member.Handle,
                                     out List<ObjectId> memberOutputs))
-                                foreach (ObjectId previousId in memberOutputs)
-                                    if (previousSeen.Add(previousId))
-                                        previousEntities.Add(previousId);
+                                previousSeen.UnionWith(memberOutputs);
+                        ErasePreviousEntities(replacement, previousSeen);
+                        replacement.Commit();
                     }
-                    else skipped++;
+                    created++;
+                    if (run.Merged) mergedRuns++;
                 }
                 catch (Exception ex)
                 {
                     skipped++;
+                    if (report) ctx.Write("\n[UNCAD] 源线 " + handles
+                        + " 标注失败，已保留原结果。请检查图层是否锁定及标注归属。"
+                        + ex.Message);
                     Log.Warn("Parallel run annotation failed: " + ex.Message);
                 }
             }
-            // 整趟替换：新输出全部生成后才删旧输出；一趟都没成时不删（不丢标注）。
-            if (created > 0) ErasePreviousEntities(transaction, previousEntities);
             if (report && resolvedGenerated > 0)
                 ctx.Write("\n[UNCAD] 已识别已生成的平行标注线，并回溯源线更新 "
                     + resolvedGenerated + " 条。");
@@ -234,7 +279,7 @@ namespace UNCAD.Cad
             Core.Geometry.ParallelRun run, ParallelAnnotationOptions options,
             Func<Core.Geometry.ParallelRun, string> runLabelFactory,
             Dictionary<string, double> u1LMillimetres, bool metadataReady,
-            ObjectId styleId, List<LegacyCandidate> legacy,
+            ObjectId styleId, List<LegacyLabel> legacy,
             ObjectId targetLayerId)
         {
             run.EstimatedLengthMm = ParallelRunGeometry.EstimateRunLengthMm(run,
@@ -263,10 +308,17 @@ namespace UNCAD.Cad
             {
                 // 病态几何兜底：逐成员独立偏移（平行线数学上不交叉，只是拐角断开）。
                 foreach (Core.Geometry.ParallelRunMember member in run.Members)
+                {
                     if (Core.Geometry.OffsetPolylineBuilder.TryBuild(member.Vertices,
                             options.CurveOffset, leftOfTravel,
                             out List<Core.QuickLine.QuickLinePoint> memberOffset))
                         outputCurves.Add(BuildPolyline(memberOffset));
+                    else
+                    {
+                        foreach (Curve pending in outputCurves) pending.Dispose();
+                        return false;
+                    }
+                }
                 if (outputCurves.Count == 0) return false;
             }
             else
@@ -301,7 +353,11 @@ namespace UNCAD.Cad
             Point3d textPoint = GeoMath.Polar(labelPoint,
                 GeoMath.SideDirection(textAngle, options.Above), options.TextOffset);
             string label = runLabelFactory(run);
-            if (string.IsNullOrWhiteSpace(label)) return false;
+            if (string.IsNullOrWhiteSpace(label))
+            {
+                foreach (Curve pending in outputCurves) pending.Dispose();
+                return false;
+            }
             string labelKey = LegacyKey(options, label);
             Entity text = CreateLabel(ctx, label, textPoint, options.TextHeight,
                 textAngle,
@@ -335,8 +391,16 @@ namespace UNCAD.Cad
                         options.CurveOffset, options.TextOffset,
                         options.TextHeight, options.Above,
                         options.ColorIndex));
-            RemoveLegacyDuplicates(transaction, legacy, text, labelKey, options,
-                outputCurves);
+            // Set 也服务于可选元数据的旧调用方。整趟重做必须确认真正写入的
+            // 归属，否则长 RUN 等导致 XData 写入失败时，下一次将无法安全替换。
+            if (metadataReady)
+                foreach (Entity output in outputCurves.Cast<Entity>().Concat(new[] { text }))
+                    if (!ParallelAnnotationMetadata.TryRead(output, out string kind,
+                            out string source, out string recorded)
+                        || kind != options.AnnotationKind || source != firstHandle
+                        || recorded != runHandles)
+                        throw new InvalidOperationException("写入整趟标注归属失败。");
+            RemoveLegacyLabels(transaction, legacy, text, labelKey, options);
             return true;
         }
 
@@ -377,17 +441,13 @@ namespace UNCAD.Cad
         }
 
         private static void ErasePreviousEntities(Transaction transaction,
-            List<ObjectId> previous)
+            HashSet<ObjectId> previous)
         {
-            foreach (ObjectId id in previous.Distinct())
+            foreach (ObjectId id in previous)
             {
-                try
-                {
-                    Entity entity = transaction.GetObject(id, OpenMode.ForWrite, true)
-                        as Entity;
-                    if (entity != null && !entity.IsErased) entity.Erase();
-                }
-                catch { }
+                if (id.IsErased) continue;
+                var entity = (Entity)transaction.GetObject(id, OpenMode.ForWrite);
+                entity.Erase();
             }
         }
 
@@ -423,10 +483,8 @@ namespace UNCAD.Cad
             Dictionary<string, List<ObjectId>> previous = metadataReady
                 ? CollectPrevious(ctx, transaction, options.AnnotationKind, sourceHandles)
                 : new Dictionary<string, List<ObjectId>>(StringComparer.OrdinalIgnoreCase);
-            // Legacy (pre-metadata) duplicates are matched against the whole
-            // space. Collect a snapshot once instead of re-scanning the space
-            // for every source curve (O(sources × entities) before).
-            List<LegacyCandidate> legacy = CollectLegacyCandidates(ctx, transaction,
+            // 旧单行文字只在写入前收集一次，新标注不会成为本批的清理对象。
+            List<LegacyLabel> legacy = CollectLegacyLabels(ctx, transaction,
                 options.ColorIndex);
 
             ObjectId styleId = StyleManager.GetDrawingStandardStyle(ctx, transaction);
@@ -591,11 +649,7 @@ namespace UNCAD.Cad
                                 options.CurveOffset, options.TextOffset,
                                 options.TextHeight, options.Above,
                                 options.ColorIndex));
-                    // Remove output produced by pre-metadata versions as well. The
-                    // generated ObjectIds are excluded so a metadata registration
-                    // failure cannot erase the result we just added.
-                    RemoveLegacyDuplicates(transaction, legacy, text, labelKey,
-                        options, selected.Entities);
+                    RemoveLegacyLabels(transaction, legacy, text, labelKey, options);
                     ErasePrevious(transaction, previous, id.Handle.ToString());
                     selected.Detach();
                     count++;
@@ -623,6 +677,69 @@ namespace UNCAD.Cad
                         ? "。" : "（" + string.Join("、", reasons) + "）。"));
             }
             return count;
+        }
+
+        /// <summary>原线和生成物均按同一种归属反查，成员不在当前空间或已损坏时整趟跳过。</summary>
+        private static ObjectId[] ResolveRunSources(CadContext ctx,
+            Transaction transaction, ObjectId[] ids, string annotationKind,
+            Core.Geometry.ParallelRunOwnershipIndex ownership, out int resolvedCount)
+        {
+            resolvedCount = 0;
+            var result = new List<ObjectId>();
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ObjectId id in ids)
+            {
+                Entity entity;
+                try { entity = transaction.GetObject(id, OpenMode.ForRead) as Entity; }
+                catch { continue; }
+                if (entity == null || entity.IsErased) continue;
+                bool generated = ParallelAnnotationMetadata.TryRead(entity,
+                    out string kind, out string source);
+                if (!generated && !string.IsNullOrEmpty(kind))
+                {
+                    ctx.Write("\n[UNCAD] 标注 " + id.Handle + " 缺少源线归属，已保留原标注。");
+                    continue;
+                }
+                if (generated && !string.Equals(kind, annotationKind,
+                        StringComparison.OrdinalIgnoreCase)) continue;
+                if (!generated && !(entity is Curve)) continue;
+                string seed = generated ? source : id.Handle.ToString();
+                if (visited.Contains(seed)) continue;
+                if (!ownership.TryExpand(seed, out IReadOnlyList<string> handles))
+                {
+                    ctx.Write("\n[UNCAD] 源线 " + seed
+                        + " 的原趟归属冲突或不完整，已保留原标注。请核对源线和标注。");
+                    visited.Add(seed);
+                    continue;
+                }
+                visited.UnionWith(handles);
+                var sources = new List<ObjectId>(handles.Count);
+                foreach (string handle in handles)
+                {
+                    if (TryResolveHandle(ctx.Db, handle, out ObjectId memberId)
+                        && !memberId.IsErased)
+                    {
+                        try
+                        {
+                            if (transaction.GetObject(memberId, OpenMode.ForRead) is Curve curve
+                                && curve.OwnerId == ctx.Db.CurrentSpaceId && IsSupported(curve)
+                                && !ParallelAnnotationMetadata.TryRead(curve, out _, out _))
+                            {
+                                sources.Add(memberId);
+                                continue;
+                            }
+                        }
+                        catch { /* 无法打开的成员也不能按局部重做。 */ }
+                    }
+                    ctx.Write("\n[UNCAD] 源线 " + seed + " 的成员 " + handle
+                        + " 已删除、类型不符或不在当前空间，已跳过整趟并保留原标注。");
+                    break;
+                }
+                if (sources.Count != handles.Count) continue;
+                if (generated) resolvedCount++;
+                result.AddRange(sources);
+            }
+            return result.ToArray();
         }
 
         /// <summary>
@@ -864,44 +981,38 @@ namespace UNCAD.Cad
             previous.Remove(sourceHandle);
         }
 
-        /// <summary>Snapshot of one untagged entity that may be a legacy duplicate.</summary>
-        private sealed class LegacyCandidate
+        private sealed class LegacyLabel
         {
             public ObjectId Id;
-            public bool IsText;
             public string Text;
             /// <summary>旧标注落在哪个点上；DBText 的插入点与对齐点都要看。</summary>
             public Point3d[] TextAnchors;
-            public Type CurveType;
-            public double Length;
-            public Point3d ExtentsMin;
-            public Point3d ExtentsMax;
         }
 
         /// <summary>
-        /// One pass over the space collecting untagged, same-colour DBText/MText and
-        /// Curve snapshots. Older versions did not write metadata, so their
-        /// exact-overlap output cannot be associated by source handle.
+        /// D-018 兼容同锚点的旧文字。D-054 规定无归属曲线即使同色且完全
+        /// 重合，也可能是独立电缆或另一趟源线，不能纳入旧输出清理。
         /// </summary>
-        private static List<LegacyCandidate> CollectLegacyCandidates(CadContext ctx,
+        private static List<LegacyLabel> CollectLegacyLabels(CadContext ctx,
             Transaction transaction, short colorIndex)
         {
-            var result = new List<LegacyCandidate>();
+            var result = new List<LegacyLabel>();
             BlockTableRecord space = transaction.GetObject(ctx.Db.CurrentSpaceId,
                 OpenMode.ForRead, false) as BlockTableRecord;
             if (space == null) return result;
             foreach (ObjectId id in space)
             {
                 Entity candidate = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
-                if (candidate == null
-                    || ParallelAnnotationMetadata.TryRead(candidate, out _, out _))
+                if (!(candidate is DBText) && !(candidate is MText)) continue;
+                if (candidate.ColorIndex != colorIndex
+                    || ParallelAnnotationMetadata.TryRead(candidate, out string kind, out _)
+                    || !string.IsNullOrEmpty(kind))
                     continue;
                 if (candidate is DBText text)
                 {
-                    if (text.ColorIndex != colorIndex) continue;
-                    result.Add(new LegacyCandidate
+                    result.Add(new LegacyLabel
                     {
-                        Id = id, IsText = true, Text = text.TextString,
+                        Id = id, Text = text.TextString,
                         TextAnchors = DbTextAnchors(text.Position, text.AlignmentPoint,
                             text.Justify)
                     });
@@ -911,73 +1022,29 @@ namespace UNCAD.Cad
                 // 同样要纳入重复判定。
                 if (candidate is MText mtext)
                 {
-                    if (mtext.ColorIndex != colorIndex) continue;
-                    result.Add(new LegacyCandidate
+                    result.Add(new LegacyLabel
                     {
-                        Id = id, IsText = true, Text = mtext.Contents,
+                        Id = id, Text = mtext.Contents,
                         TextAnchors = new[] { mtext.Location }
                     });
-                    continue;
                 }
-                if (!(candidate is Curve curve) || curve.ColorIndex != colorIndex)
-                    continue;
-                try
-                {
-                    Extents3d extents = curve.GeometricExtents;
-                    result.Add(new LegacyCandidate
-                    {
-                        Id = id, IsText = false, CurveType = curve.GetType(),
-                        Length = GetLength(curve),
-                        ExtentsMin = extents.MinPoint, ExtentsMax = extents.MaxPoint
-                    });
-                }
-                catch { }
             }
             return result;
         }
 
-        /// <summary>
-        /// Erases snapshot candidates whose geometry/text is identical to the
-        /// newly generated result. The snapshot was taken before this run, so
-        /// freshly generated ObjectIds can never be erased.
-        /// </summary>
-        private static void RemoveLegacyDuplicates(Transaction transaction,
-            List<LegacyCandidate> legacy, Entity currentText, string currentKey,
-            ParallelAnnotationOptions options, IEnumerable<Entity> currentCurves)
+        private static void RemoveLegacyLabels(Transaction transaction,
+            List<LegacyLabel> legacy, Entity currentText, string currentKey,
+            ParallelAnnotationOptions options)
         {
             if (legacy == null || legacy.Count == 0) return;
-            Entity[] generated = (currentCurves ?? Enumerable.Empty<Entity>()).ToArray();
             Point3d[] currentAnchors = TextAnchors(currentText);
-            foreach (LegacyCandidate candidate in legacy)
+            foreach (LegacyLabel candidate in legacy)
             {
-                if (candidate.IsText)
-                {
-                    // 新旧写法不同（旧单行 / 新两行），所以先都折算成旧单行写法再比。
-                    if (string.Equals(LegacyKey(options, candidate.Text), currentKey,
-                            StringComparison.Ordinal)
-                        && SharesAnchor(candidate.TextAnchors, currentAnchors))
-                        EraseLegacy(transaction, candidate.Id);
-                    continue;
-                }
-                foreach (Entity created in generated)
-                {
-                    if (created is Curve newCurve
-                        && candidate.CurveType == newCurve.GetType())
-                    {
-                        try
-                        {
-                            Extents3d b = newCurve.GeometricExtents;
-                            if (SamePoint(candidate.ExtentsMin, b.MinPoint)
-                                && SamePoint(candidate.ExtentsMax, b.MaxPoint)
-                                && Math.Abs(candidate.Length - GetLength(newCurve)) <= 1e-6)
-                            {
-                                EraseLegacy(transaction, candidate.Id);
-                                break;
-                            }
-                        }
-                        catch { }
-                    }
-                }
+                // 新旧写法不同（旧单行 / 新两行），所以先都折算成旧单行写法再比。
+                if (string.Equals(LegacyKey(options, candidate.Text), currentKey,
+                        StringComparison.Ordinal)
+                    && SharesAnchor(candidate.TextAnchors, currentAnchors))
+                    EraseLegacy(transaction, candidate.Id);
             }
         }
 

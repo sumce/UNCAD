@@ -109,7 +109,8 @@ namespace UNCAD.Core.Submission
         /// 或命令输出追加，避免在两层重复拼接。
         /// </summary>
         public static string Detail(CadBoqOutcome outcome, string coverageDetail = null,
-            IEnumerable<string> affectedFiles = null, string extra = null)
+            IEnumerable<string> affectedFiles = null, string extra = null,
+            string nextStepOverride = null)
         {
             var parts = new List<string>();
             string coverage = (coverageDetail ?? "").Trim();
@@ -124,7 +125,8 @@ namespace UNCAD.Core.Submission
                 parts.Add("受影响文件=" + string.Join("；", files));
             string extraText = (extra ?? "").Trim();
             if (extraText.Length > 0) parts.Add(extraText);
-            string next = NextStep(outcome);
+            string next = string.IsNullOrWhiteSpace(nextStepOverride)
+                ? NextStep(outcome) : "下一步=" + nextStepOverride.Trim();
             if (next.Length > 0) parts.Add(next);
             return string.Join("；", parts);
         }

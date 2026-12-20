@@ -25,21 +25,26 @@ namespace UNCAD.Tests
                 var failed = new PdfExportTarget { FrameHandle = "E", MachineId = "M1", CircuitName = "AP" };
                 var targets = new[] { unresolved, invalid, blocked, valid, failed };
 
-                PdfExportFeature.PrepareTargetPaths(root, targets);
+                PdfOutputPlanner.CheckIdentities(targets);
+                var plan = PdfOutputPlanner.Create(PdfOutputMode.PerFrame, root, "", targets);
+                Assert.Empty(plan.Error);
+                PdfOutputPlanner.PrepareTargetPaths(plan, targets);
                 var calls = new List<string>();
                 var coordinator = new PdfExportCoordinator(target =>
                 {
                     calls.Add(target.FrameHandle);
                     return target == failed ? PdfRenderResult.Fail("打印失败")
-                        : PdfRenderResult.Success(target.FilePath);
+                        : PdfRenderResult.Success(target.PlannedPath);
                 }, _ => { });
                 PdfExportRun run = coordinator.Run(targets);
 
                 Assert.Equal(new[] { "D", "E" }, calls);
                 Assert.Equal(5, run.Total);
                 Assert.Equal(1, run.Rendered);
-                Assert.Equal(1, run.Failed);
-                Assert.Equal(3, run.Skipped);
+                Assert.Equal(2, run.Failed);
+                Assert.Equal(2, run.Skipped);
+                Assert.Equal(PdfPageOutcome.Failed, blocked.Outcome);
+                Assert.Equal(PdfPageOutcome.Ineligible, unresolved.Outcome);
                 Assert.Equal(run.Total, run.Rendered + run.Failed + run.Skipped);
                 Assert.Equal("无法识别回路", unresolved.LastError);
                 Assert.All(new[] { unresolved, invalid, blocked }, target =>
@@ -48,8 +53,8 @@ namespace UNCAD.Tests
                     Assert.NotEmpty(target.LastError);
                     Assert.Empty(target.FilePath);
                 });
-                Assert.Equal(Path.Combine(root, "M1", "M1_LP.pdf"), valid.FilePath);
-                Assert.Contains("跳过 3 份", run.BuildSummary());
+                Assert.Equal(Path.Combine(root, "M1", "M1_LP.pdf"), valid.PlannedPath);
+                Assert.Contains("跳过 2 份", run.BuildSummary());
             }
             finally { Directory.Delete(root, true); }
         }

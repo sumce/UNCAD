@@ -41,6 +41,9 @@ namespace UNCAD.Features.Fill
         public int Capacity { get; set; } = -1;
         /// <summary>该图框的提示（统计类别不完整/Downstream 状态等），进批量结果窗。</summary>
         public List<string> Notes { get; set; } = new List<string>();
+        public BatchReserveIssue ReserveIssue { get; set; }
+        public int RowsToClear { get; set; }
+        public string BoqPlan { get; set; } = "";
         /// <summary>D-043：已吸收的老版设备预留标注实体（写事务里删除）。</summary>
         public List<ObjectId> DeviceReserveEraseIds { get; set; } = new List<ObjectId>();
         /// <summary>检测到本框携带源框元数据（外来 JSON 被拒）——写事务里
@@ -168,8 +171,9 @@ namespace UNCAD.Features.Fill
             bool plan_CopiedFrame = false;
             // D-052-B：复制图框的设备内预留建议值（CABLE_INFO 残留解析，仅预填）。
             double? plan_DeviceReserveHintMm = null;
+            bool invalidCableReserve = false;
 
-            // 首次 U1U 时读 frameinfo_json 决定设备内预留；没有记录才询问一次并写入 JSON。
+            // 优先从 frameinfo_json 读取设备内预留，最终为 0 的图框在预检后集中核对。
             // 必须同时读图框块上的旧内嵌 FRAMEINFO_JSON：迁移会移除该属性，晚读就丢了。
             // 2026-11-04：带句柄校验——复制图框的源框 JSON（预留/替代型号/历史）
             // 不继承，备注进结果窗告知用户。
@@ -231,7 +235,7 @@ namespace UNCAD.Features.Fill
                 string cableInfo = CadBlockAttributeWriter.ReadFirstTagged(readTransaction,
                     selection.FrameBlockIds, UNCAD.Core.Fill.FrameBlockFiller.TagCable);
                 if (UNCAD.Core.Fill.CableReserveReview.TryParseDeviceReserveMillimeters(
-                        cableInfo, out double recovered))
+                        cableInfo, out double recovered, out invalidCableReserve))
                 {
                     previousRecord = previousRecord ?? new FrameInfoJsonRecord();
                     previousRecord.DeviceReserveMm =
@@ -247,7 +251,7 @@ namespace UNCAD.Features.Fill
                     readTransaction, selection.FrameBlockIds,
                     UNCAD.Core.Fill.FrameBlockFiller.TagCable);
                 if (UNCAD.Core.Fill.CableReserveReview.TryParseDeviceReserveMillimeters(
-                        hintCableInfo, out double copiedReserveHint))
+                        hintCableInfo, out double copiedReserveHint, out invalidCableReserve))
                 {
                     plan_DeviceReserveHintMm = copiedReserveHint;
                     notes.Add("设备内预留已按源框 CABLE_INFO 预填 "
@@ -325,6 +329,9 @@ namespace UNCAD.Features.Fill
             CableReserveInfo reserve = FillFeature.ResolveCableReserve(previousRecord,
                 machine, statistics, options.CableOwnerReserveMillimeters,
                 options.CableReserve);
+            if (invalidCableReserve && reserve != null && reserve.DeviceReserveMillimeters == 0d
+                && !plan_DeviceReserveHintMm.HasValue)
+                reserve.InvalidDeviceReserveHistory = true;
 
             try
             {
@@ -548,6 +555,20 @@ namespace UNCAD.Features.Fill
             });
         }
 
+        internal static void InspectEmptyPlans(CadContext ctx, List<BatchFillUpdatePlan> plans,
+            FillRuntimeOptions options)
+        {
+            var empty = plans.Where(plan => plan.Rows.Count == 0).ToList();
+            if (empty.Count == 0) return;
+            using (var transaction = ctx.Db.TransactionManager.StartTransaction())
+            {
+                foreach (BatchFillUpdatePlan plan in empty)
+                    plan.RowsToClear = CadTableFillWriter.CountRowsToClear(transaction,
+                        plan.Selection.TableIds, options.StartRow, options.ClearRows);
+                transaction.Commit();
+            }
+        }
+
         internal static BatchFillConfirmationRow BuildConfirmationRow(
             BatchFillUpdatePlan plan, FillRuntimeOptions options)
         {
@@ -562,7 +583,8 @@ namespace UNCAD.Features.Fill
                 refEval.HasReference ? refEval.ReferenceText : "",
                 refEval.ExceedsThreshold ? "⚠ " + refEval.DeltaText : "",
                 refEval.ExceedsThreshold,
-                plan.CurrentDeviceBlockName);
+                plan.CurrentDeviceBlockName, plan.RowsToClear, plan.BoqPlan,
+                plan.Reserve != null ? plan.Review.DeviceReserveMm : null);
         }
     }
 }

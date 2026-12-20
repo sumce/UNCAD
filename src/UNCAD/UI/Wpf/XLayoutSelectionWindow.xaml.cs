@@ -36,6 +36,10 @@ namespace UNCAD.UI
         /// <summary>D-057：叶子标题后的一行次要信息（“上游 X · 图框 h”）。</summary>
         public string Detail { get; }
         public bool ShowDetail => Detail.Length > 0;
+        public string AccessibleName => Item == null ? Header
+            : "机台 " + MachineId + "，回路 " + (DeviceName.Length > 0 ? DeviceName : Header)
+                + (Detail.StartsWith("上游 ", StringComparison.Ordinal) ? "，" : "，上游未记录，")
+                + Detail;
 
         public string Header
         {
@@ -45,6 +49,7 @@ namespace UNCAD.UI
                 if (_header == value) return;
                 _header = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(AccessibleName));
             }
         }
 
@@ -98,7 +103,7 @@ namespace UNCAD.UI
     /// <summary>
     /// XLAYOUT 排版前的机台/回路选择窗（3.0 WPF 版，D-038，P2 工作台模式）。
     /// 左侧是"机台 → 回路"两级树，都带复选框；顶部筛选框支持空格/逗号分隔
-    /// 多个关键词（任一命中即可，机台ID 与回路名都参与匹配）；
+    /// 多个关键词（默认智能组合，匹配机台ID、回路名和上游编号）；
     /// 排列方案下拉选择本次排版的行序策略（D-045），选择会记住下次默认。
     /// #46：**搜索只过滤列表显示，不决定勾选/排版范围**——打开窗口时
     /// 默认不勾选任何回路，由用户显式勾选；勾选状态跨关键词/搜索保留；点「确定」
@@ -147,6 +152,9 @@ namespace UNCAD.UI
         // 3.2.0.9：已知机台号全集——筛选词恰好是完整机台号时按精确匹配
         //（粘贴 ID 清单不再把同号异组的 PSP/OHVC 双胞胎按子串捞进来）。
         private readonly IReadOnlyList<string> _knownMachineIds;
+        private readonly List<IGrouping<string, XLayoutFrameItem>> _machines;
+        private readonly Dictionary<XLayoutFrameItem, XLayoutUpstreamResolution> _upstreams
+            = new Dictionary<XLayoutFrameItem, XLayoutUpstreamResolution>();
         private bool _suppressCascade;
         private readonly IReadOnlyDictionary<string, string> _regionByMachine;
         /// <summary>XL-007：台账对照（上游解析/清单预勾选与排列、报表同口径）；可为空。</summary>
@@ -173,6 +181,13 @@ namespace UNCAD.UI
                 .Select(item => (item.MachineId ?? "").Trim())
                 .Where(id => id.Length > 0).Distinct()
                 .ToList();
+            // 输入项和台账对照在窗口生命周期内固定。搜索、切换区域和状态筛选
+            // 都复用同一机台分组和上游判定，保留每个重复框自己的 item。
+            _machines = _items.GroupBy(item => (item.MachineId ?? "").Trim(),
+                    IdentityTextNormalizer.Comparer)
+                .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (XLayoutFrameItem item in _items)
+                _upstreams[item] = XLayoutUpstreamResolver.Resolve(_upstreamContext, item);
             // #46：打开窗口默认不勾选任何回路——搜索只是查看，勾选必须由用户操作
             // 复选框完成（旧实现预勾选全部回路，搜索后看起来像“搜索即选中”）。
             _filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -183,6 +198,32 @@ namespace UNCAD.UI
             };
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
+            // 设计宽度只有 840，工具栏可以换行。高度不足时才收起帮助行，
+            // 保持常规桌面上的匹配数量和语法提示，不重建树或丢失输入。
+            string subtitle = LayoutFrame.Subtitle;
+            void AdaptHeight(double height)
+            {
+                bool compact = height > 0 && height < 610;
+                if (LayoutFrame.IsCompact == compact) return;
+                LayoutFrame.IsCompact = compact;
+                LayoutFrame.Subtitle = compact ? "" : subtitle;
+                SyntaxRow.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                SearchPanel.Padding = compact ? new Thickness(8, 4, 8, 4)
+                    : new Thickness(12, 10, 12, 10);
+                SearchPanel.Margin = new Thickness(0, 0, 0, compact ? 4 : 10);
+                WarningHost.MaxHeight = compact ? 50 : 100;
+            }
+            SizeChanged += (sender, args) => AdaptHeight(args.NewSize.Height);
+            AdaptHeight(Height);
+            PreviewKeyDown += (sender, args) =>
+            {
+                if (args.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+                {
+                    FilterBox.Focus();
+                    FilterBox.SelectAll();
+                    args.Handled = true;
+                }
+            };
             DataObject.AddPastingHandler(FilterBox, OnFilterBoxPasting);
             ArrangeModeBox.SelectedIndex = arrangeMode
                 == Core.Dwg.XLayoutArrangeMode.MachineIdOrder ? 1
@@ -192,6 +233,7 @@ namespace UNCAD.UI
             RebuildTree("");
             UpdateSelectionCount();
             Loaded += (sender, args) => FilterBox.Focus();
+            Closed += (sender, args) => _filterTimer.Stop();
         }
 
         /// <summary>
@@ -202,19 +244,6 @@ namespace UNCAD.UI
         public IReadOnlyList<XLayoutFrameItem> ComputeSelectedItems()
         {
             return _items.Where(item => _checked.Contains(item)).ToList();
-        }
-
-        /// <summary>XL-007：按排列/报表同一口径解析该图框的上游（图框记录/台账/冲突/待确认）。</summary>
-        private XLayoutUpstreamResolution ResolveUpstream(XLayoutFrameItem item)
-            => XLayoutUpstreamResolver.Resolve(_upstreamContext, item);
-
-        private bool MatchesKeywordAndRegion(XLayoutFrameItem item)
-        {
-            XLayoutUpstreamResolution resolution = ResolveUpstream(item);
-            return RegionAllows(item.MachineId)
-                && XLayoutSelectionFilter.MatchesCircuit(item.MachineId,
-                    item.DeviceName, resolution.DisplayUpstream, _terms, _knownMachineIds,
-                    _filterMode);
         }
 
         private bool CheckStateAllows(XLayoutFrameItem item)
@@ -317,34 +346,48 @@ namespace UNCAD.UI
             }
         }
 
-        /// <summary>把筛选框文本直接应用到树（跳过 250ms 防抖；测试与回车用）。</summary>
+        /// <summary>直接应用筛选，回车、计时器和批量操作共用同一份可见范围。</summary>
         internal void ApplyFilter(string text)
         {
-            _terms = XLayoutSelectionFilter.SplitTerms(text);
+            if (FilterBox.Text != (text ?? "")) FilterBox.Text = text ?? "";
             RebuildTree(text);
             UpdateSelectionCount();
         }
 
+        private void FlushPendingFilter()
+        {
+            if (_filterTimer.IsEnabled) ApplyFilter(FilterBox.Text);
+        }
+
         /// <summary>只把当前可见（命中筛选）的回路设为勾选/取消；隐藏项不受影响。</summary>
         internal void SetVisibleChecked(bool value)
+            => ChangeVisibleSelection(value);
+
+        private void ChangeVisibleSelection(bool? value)
         {
+            // 先应用刚键入的条件，再固定本次操作的行。仅已选/仅未选视图必须
+            // 等这一批全部勾完再重建，避免在迭代期间逐条消失或影响隐藏项。
+            FlushPendingFilter();
+            var visible = _roots.SelectMany(machine => machine.Children).ToArray();
             _suppressCascade = true;
             try
             {
-                foreach (XLayoutSelectionNode machine in _roots)
+                foreach (XLayoutSelectionNode circuit in visible)
                 {
-                    if (machine.IsPlaceholder) continue;
-                    foreach (XLayoutSelectionNode circuit in machine.Children)
-                    {
-                        if (!IsCircuitVisible(circuit)) continue;
-                        circuit.IsChecked = value;
-                        if (value) _checked.Add(circuit.Item);
-                        else _checked.Remove(circuit.Item);
-                    }
-                    SyncMachineCheckState(machine);
+                    circuit.IsChecked = value ?? !circuit.IsChecked;
+                    if (circuit.IsChecked) _checked.Add(circuit.Item);
+                    else _checked.Remove(circuit.Item);
                 }
+                foreach (XLayoutSelectionNode machine in _roots)
+                    if (!machine.IsPlaceholder) SyncMachineCheckState(machine);
             }
             finally { _suppressCascade = false; }
+            RefreshAfterSelection();
+        }
+
+        private void RefreshAfterSelection()
+        {
+            if (_checkStateFilter != 0 || _filterTimer.IsEnabled) RebuildTree(FilterBox.Text);
             UpdateSelectionCount();
         }
 
@@ -352,24 +395,21 @@ namespace UNCAD.UI
 
         private void RebuildTree(string filterText)
         {
+            _filterTimer.Stop();
             foreach (XLayoutSelectionNode node in _roots)
                 Unwire(node);
             _roots.Clear();
-            IReadOnlyList<string> terms = XLayoutSelectionFilter.SplitTerms(filterText);
-            _terms = terms;
-
-            var machineGroups = _items
-                .GroupBy(item => (item.MachineId ?? "").Trim(),
-                    IdentityTextNormalizer.Comparer)
-                .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            foreach (IGrouping<string, XLayoutFrameItem> machine in machineGroups)
+            _terms = XLayoutSelectionFilter.SplitTerms(filterText);
+            var matches = XLayoutSelectionFilter.PrepareCircuitFilter(_terms,
+                _knownMachineIds, _filterMode);
+            foreach (IGrouping<string, XLayoutFrameItem> machine in _machines)
             {
                 // 树节点展示与 ComputeSelectedItems() 严格同口径（再叠加仅已选/仅未选视图过滤），
                 // 彻底消除“树上没过滤掉 !排除词，确认时却静默丢弃”的问题。
                 if (!RegionAllows(machine.Key)) continue;
                 List<XLayoutFrameItem> shown = machine
-                    .Where(item => MatchesKeywordAndRegion(item) && CheckStateAllows(item))
+                    .Where(item => CheckStateAllows(item) && matches(item.MachineId,
+                        item.DeviceName, _upstreams[item].DisplayUpstream))
                     .ToList();
                 if (shown.Count == 0) continue;
 
@@ -393,7 +433,7 @@ namespace UNCAD.UI
                 {
                     string name = (item.DeviceName ?? "").Length == 0
                         ? "(未识别回路)" : item.DeviceName;
-                    XLayoutUpstreamResolution resolution = ResolveUpstream(item);
+                    XLayoutUpstreamResolution resolution = _upstreams[item];
                     if (nameCounts.TryGetValue(IdentityTextNormalizer.Key(item.DeviceName ?? ""),
                             out int sameName) && sameName > 1)
                     {
@@ -451,6 +491,17 @@ namespace UNCAD.UI
         private void OnNodeCheckChanged(XLayoutSelectionNode node)
         {
             if (_suppressCascade || node.IsPlaceholder) return;
+            if (_filterTimer.IsEnabled)
+            {
+                // 输入后立即勾选机台时，只级联到新条件下仍显示的回路。
+                FlushPendingFilter();
+                XLayoutSelectionNode target = node.Item == null
+                    ? _roots.FirstOrDefault(m => !m.IsPlaceholder
+                        && IdentityTextNormalizer.Equals(m.MachineId, node.MachineId))
+                    : _roots.SelectMany(m => m.Children).FirstOrDefault(c => c.Item == node.Item);
+                if (target != null) target.IsChecked = node.IsChecked;
+                return;
+            }
             if (node.Children.Count > 0)
             {
                 // 机台节点：勾选状态向子回路级联。级联期间抑制子节点事件、
@@ -478,7 +529,7 @@ namespace UNCAD.UI
                 else _checked.Remove(item);
                 if (machine != null) SyncMachineCheckState(machine);
             }
-            UpdateSelectionCount();
+            RefreshAfterSelection();
         }
 
         private void SyncMachineCheckState(XLayoutSelectionNode machine)
@@ -489,9 +540,10 @@ namespace UNCAD.UI
                 // 自动回同步不是用户操作：必须抑制级联。否则机台翻为未选会再次
                 // 进入机台分支，把全部子回路（含用户未动的兄弟回路）一并取消。
                 // 级联只应发生在用户直接点机台复选框时（OnNodeCheckChanged）。
+                bool wasSuppressed = _suppressCascade;
                 _suppressCascade = true;
                 try { machine.IsChecked = all; }
-                finally { _suppressCascade = false; }
+                finally { _suppressCascade = wasSuppressed; }
             }
         }
 
@@ -501,11 +553,6 @@ namespace UNCAD.UI
         }
 
         // ---------- 可见性 ----------
-
-        private bool IsCircuitVisible(XLayoutSelectionNode circuit)
-        {
-            return _roots.Any(machine => machine.Children.Contains(circuit));
-        }
 
         private int CountVisibleItems()
         {
@@ -577,7 +624,7 @@ namespace UNCAD.UI
             }
             finally { _suppressCascade = false; }
             ShowImportSummary();
-            UpdateSelectionCount();
+            RefreshAfterSelection();
         }
 
         private void ShowImportSummary()
@@ -602,26 +649,7 @@ namespace UNCAD.UI
             => SetVisibleChecked(false);
 
         private void OnInvert(object sender, System.Windows.RoutedEventArgs e)
-        {
-            _suppressCascade = true;
-            try
-            {
-                foreach (XLayoutSelectionNode machine in _roots)
-                {
-                    if (machine.IsPlaceholder) continue;
-                    foreach (XLayoutSelectionNode circuit in machine.Children)
-                    {
-                        if (!IsCircuitVisible(circuit)) continue;
-                        circuit.IsChecked = !circuit.IsChecked;
-                        if (circuit.IsChecked) _checked.Add(circuit.Item);
-                        else _checked.Remove(circuit.Item);
-                    }
-                    SyncMachineCheckState(machine);
-                }
-            }
-            finally { _suppressCascade = false; }
-            UpdateSelectionCount();
-        }
+            => ChangeVisibleSelection(null);
 
         private void OnExpandAll(object sender, System.Windows.RoutedEventArgs e)
             => SetAllExpanded(true);
@@ -631,12 +659,14 @@ namespace UNCAD.UI
 
         private void SetAllExpanded(bool expanded)
         {
+            FlushPendingFilter();
             foreach (XLayoutSelectionNode machine in _roots)
                 machine.IsExpanded = expanded;
         }
 
         private void OnConfirm(object sender, System.Windows.RoutedEventArgs e)
         {
+            FlushPendingFilter();
             // 权威校验：空选择绝不带着 Confirmed 关窗。
             IReadOnlyList<XLayoutFrameItem> selected = ComputeSelectedItems();
             if (selected.Count == 0)
@@ -755,6 +785,10 @@ namespace UNCAD.UI
 
             if (FilterStatsText != null)
                 FilterStatsText.Text = "显示 " + visibleMachines + " 台 / " + visibleCircuits + " 个回路";
+            CheckAllButton.Content = "全选当前 " + visibleCircuits + " 条";
+            UncheckAllButton.Content = "取消当前 " + visibleCircuits + " 条";
+            InvertButton.Content = "反选当前";
+            ConfirmButton.Content = selected > 0 ? "排版 " + selected + " 框" : "开始排版";
             if (ClearFilterButton != null)
                 ClearFilterButton.IsEnabled = HasActiveFilter();
 
@@ -762,9 +796,9 @@ namespace UNCAD.UI
                 SelectionCountText.Text = "尚未勾选回路（共 " + _items.Count
                     + " 个）；请勾选要排版的回路";
             else if (hiddenChecked > 0)
-                SelectionCountText.Text = "已勾选 " + selected + " / 共 " + _items.Count
-                    + " 个回路（当前列表可见 " + visibleChecked + " 个已勾选；另有 "
-                    + hiddenChecked + " 个已勾选回路不在当前筛选中，仍会参与排版）";
+                SelectionCountText.Text = "已勾选 " + selected + " / " + _items.Count
+                    + " 个回路，当前可见 " + visibleChecked + " 个。另有 "
+                    + hiddenChecked + " 个已勾选回路不在当前筛选中，仍会参与排版。";
             else
                 SelectionCountText.Text = "已勾选 " + selected + " / " + _items.Count + " 个回路";
         }

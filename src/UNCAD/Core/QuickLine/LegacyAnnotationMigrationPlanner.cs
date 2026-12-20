@@ -230,7 +230,8 @@ namespace UNCAD.Core.QuickLine
 
                 if (besideAnyLine)
                 {
-                    string summary = FirstLine(text.Text);
+                    // 同规格的两条旧标注也可能分别缺少宿主，保留句柄供写入前定位。
+                    string summary = text.EntityId + " · " + FirstLine(text.Text);
                     if (summary.Length > 0 && !plan.UnresolvedTextSummaries.Contains(summary))
                         plan.UnresolvedTextSummaries.Add(summary);
                     continue;

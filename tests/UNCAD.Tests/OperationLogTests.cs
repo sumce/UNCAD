@@ -3,7 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using UNCAD.Core.Excel;
+using UNCAD.Core.Fill;
+using UNCAD.Core.Submission;
 using UNCAD.Features.Fill;
+using UNCAD.Features.PdfExport;
+using UNCAD.Features.Shared;
 using UNCAD.Infra;
 using Xunit;
 
@@ -31,6 +36,37 @@ namespace UNCAD.Tests
         private string CurrentFile => Path.Combine(_directory,
             OperationLog.FileNameFor(DateTime.Now));
 
+        [Theory]
+        [InlineData(true, "SUCCESS", "已更新")]
+        [InlineData(false, "FAILED", "使用旧快照")]
+        public async Task DataRefresh_JoinedCommandsLogTheirActualOutcomeBeforeObserversRun(
+            bool updated, string result, string description)
+        {
+            var pending = new List<Action>();
+            var coordinator = new MachineDataRefreshCoordinator(source => new MachineWorkbookSourceResult
+            {
+                Updated = updated, UsedCachedFallback = !updated,
+                Snapshot = new MachineWorkbookSnapshotInfo { RowCount = 23 }
+            }, pending.Add);
+            const string path = @"C:\local\ledger.xlsx";
+            coordinator.TryStartManualRefresh(path, out var observer);
+            foreach (string id in new[] { "first", "second" })
+                Assert.Equal(MachineDataRefreshStartStatus.AlreadyRunning,
+                    coordinator.TryStartManualRefresh(path, out _, OperationLog.Begin("U1DATA", id)));
+            Assert.False(observer.IsCompleted);
+            Assert.Empty(OperationLog.ReadRecent(10));
+            Assert.Single(pending)();
+            Assert.Equal(updated, (await observer).Updated);
+            var entries = OperationLog.ReadRecent(10);
+            Assert.Equal(2, entries.Count);
+            Assert.All(entries, entry =>
+            {
+                Assert.Equal(result, entry.Result);
+                Assert.Contains(description, entry.Detail);
+                Assert.Contains("23 个有效回路", entry.Detail);
+            });
+        }
+
         [Fact]
         public void Complete_WritesOneJsonLineWithFixedFields()
         {
@@ -52,13 +88,138 @@ namespace UNCAD.Tests
             Assert.Equal("生成清单", entry.Summary);
             Assert.Equal("SUCCESS", entry.Result);
             Assert.Equal("写入 3 行", entry.Detail);
-            Assert.Equal(3, entry.MachineCount);
+            Assert.True(entry.HasSeparateCounts);
+            Assert.Equal(2, entry.MachineCount);
+            Assert.Equal(3, entry.CircuitCount);
+            Assert.Equal(0, entry.PendingFrameCount);
             Assert.Single(entry.OutputPaths);
             Assert.StartsWith("BOQ: ", entry.OutputPaths[0]);
             Assert.True(entry.DurationMs >= 0);
             Assert.True(entry.ThreadId > 0);
             Assert.True((DateTimeOffset.Now - entry.Timestamp).Duration()
                 < TimeSpan.FromMinutes(1));
+        }
+
+        [Fact]
+        public void Counts_IgnoreMachineOnlyRegistration_DistinguishUpstreams_AndKeepPendingHandles()
+        {
+            using (var scope = OperationLog.Begin("U1DWG"))
+            {
+                scope.Machine("M 01");
+                scope.Machine("M01", "主电源", "DP-01");
+                scope.Machine("m01", "主电源", "DP-01 36(43/AC)");
+                scope.Machine("M01", "主电源", "DP-02");
+                scope.PendingFrame("m 01", "A8");
+                scope.PendingFrame("M01", "a8");
+                scope.PendingFrame("M01", "A9");
+                scope.Complete();
+            }
+            var entry = Assert.Single(OperationLog.ReadRecent());
+            Assert.Equal(1, entry.MachineCount);
+            Assert.Equal(2, entry.CircuitCount);
+            Assert.Equal(2, entry.PendingFrameCount);
+            Assert.Equal(new[] { "A8", "A9" }, entry.PendingFrameHandles);
+            Assert.DoesNotContain("ck1:", File.ReadAllText(CurrentFile));
+            string diagnostic = OperationDiagnosticExport.Build(new[] { entry }, DateTimeOffset.Now);
+            Assert.Contains("待确认图框 2", diagnostic);
+            Assert.DoesNotContain("A8、A9", diagnostic);
+        }
+
+        [Fact]
+        public void SubmitAndDwgHistory_UsesActualPairsAndHandles_NotSameNameGuessing()
+        {
+            CircuitSelection Row(string feeder, string handle) => new CircuitSelection
+            {
+                MachineId = "M1", CircuitName = "主电源", UpstreamId = feeder, Handle = handle,
+                CircuitKey = feeder.Length == 0 ? "" : CircuitIdentityKey.Of("M1", "主电源", feeder)
+            };
+            var expected = new[] { Row("DP-01", ""), Row("DP-02", ""), Row("DP-03", "") };
+            var selected = new[] { Row("DP-01", "A1"), Row("DP-02", "A2"),
+                Row("DP-01", "A3"), Row("", "A4") };
+            var report = CircuitCoverageReport.ForMachines("test",
+                new[] { CircuitCoverage.Evaluate("M1", expected, selected) });
+            using (var scope = OperationLog.Begin("U1S"))
+            {
+                CircuitCoverageGuard.RecordSelection(scope, selected, report);
+                scope.Fail("整机校验未通过");
+                scope.Complete();
+            }
+            var entry = Assert.Single(OperationLog.ReadRecent());
+            Assert.Equal("FAILED", entry.Result);
+            Assert.Equal(1, entry.MachineCount);
+            Assert.Equal(2, entry.CircuitCount);
+            Assert.Equal("A4", Assert.Single(entry.PendingFrameHandles));
+            Assert.Empty(entry.OutputPaths);
+        }
+
+        [Theory]
+        [InlineData(0, "FAILED", 0)]
+        [InlineData(1, "FAILED", 1)]
+        [InlineData(2, "SUCCESS", 2)]
+        public void PdfHistory_PreservesActualFilesAndRecordsFailuresBeforeCommandBase(
+            int successful, string expectedResult, int files)
+        {
+            var pages = Enumerable.Range(0, 2).Select(i => new PdfExportTarget
+            {
+                FrameHandle = "F" + i,
+                MachineId = "M1",
+                CircuitName = "主电源",
+                DisplayUpstream = "DP-0" + i,
+                FilePath = "P" + i + ".pdf",
+                LastError = i >= successful ? "渲染失败" : ""
+            }).ToArray();
+            var summary = new PdfDeliverySummary(pages);
+            using (var scope = OperationLog.Begin("U1PDF"))
+            {
+                PdfExportFeature.RecordResult(scope, summary);
+                scope.Complete();
+            }
+            var entry = Assert.Single(OperationLog.ReadRecent());
+            Assert.Equal(expectedResult, entry.Result);
+            Assert.Equal(1, entry.MachineCount);
+            Assert.Equal(2, entry.CircuitCount);
+            Assert.Equal(files, entry.OutputPaths.Count);
+            Assert.Equal(summary.Detail, entry.Detail);
+            if (successful < 2) Assert.Contains("渲染失败", entry.Detail);
+            if (successful == 1) Assert.Contains("部分输出", entry.Detail);
+        }
+
+        [Fact]
+        public void PdfLockedFile_ReportsOnlyChosenPagesAsAbortedAndKeepsPendingHandle()
+        {
+            var selected = new PdfExportTarget { MachineId = "M1", CircuitName = "LP", FrameHandle = "A" };
+            var other = new PdfExportTarget { MachineId = "M2", CircuitName = "LP", FrameHandle = "B" };
+            var pending = new PdfExportTarget { MachineId = "M1", FrameHandle = "C", PendingIdentity = true };
+            pending.MarkSkipped("同名回路待确认");
+            var targets = new[] { selected, other, pending };
+            var plan = PdfOutputPlanner.Create(PdfOutputMode.Combined, _directory, "合订", new[] { selected });
+            Directory.CreateDirectory(_directory);
+            string file = Assert.Single(plan.Files).FilePath;
+            File.WriteAllText(file, "old");
+            using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var error = Assert.Throws<IOException>(() => OutputLayout.ValidateNotLocked(new[] { file }));
+                PdfOutputPlanner.Abort(plan, targets, error.Message);
+            }
+            Assert.Equal("old", File.ReadAllText(file));
+            Assert.Equal(PdfPageOutcome.BatchAborted, selected.Outcome);
+            Assert.Equal(PdfPageOutcome.NotSelected, other.Outcome);
+            Assert.Equal(PdfPageOutcome.Ineligible, pending.Outcome);
+            var summary = new PdfDeliverySummary(targets);
+            Assert.Equal(2, summary.Issues);
+            using (var scope = OperationLog.Begin("U1PDF"))
+            {
+                PdfExportFeature.RecordResult(scope, summary);
+                scope.Complete();
+            }
+            var entry = Assert.Single(OperationLog.ReadRecent());
+            Assert.Equal("FAILED", entry.Result);
+            Assert.Equal(1, entry.MachineCount);
+            Assert.Equal(1, entry.CircuitCount);
+            Assert.Equal("C", Assert.Single(entry.PendingFrameHandles));
+            Assert.Empty(entry.OutputPaths);
+            Assert.Contains("整批中止 1 页", entry.Detail);
+            Assert.Contains("主动未选 1 页", entry.Detail);
         }
 
         [Fact]
@@ -289,6 +450,8 @@ namespace UNCAD.Tests
             Assert.Equal("U1R", entry.Command);
             Assert.Equal("", entry.OperationId);
             Assert.Equal("", entry.TransactionResult);
+            Assert.False(entry.HasSeparateCounts);
+            Assert.Empty(entry.PendingFrameHandles);
             Assert.Empty(entry.Stages);
         }
 

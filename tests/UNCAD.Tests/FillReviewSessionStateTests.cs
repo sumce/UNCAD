@@ -6,6 +6,28 @@ namespace UNCAD.Tests
     public sealed class FillReviewSessionStateTests
     {
         [Fact]
+        public void TemporaryBlocksCanClear_ChangesRequiringRecalculationAreSticky()
+        {
+            foreach (var temporary in new[] { FillReviewBlock.OtherDrawing, FillReviewBlock.OtherSpace,
+                FillReviewBlock.CommandBusy, FillReviewBlock.VerificationFailed })
+            {
+                var state = new FillReviewSessionState();
+                state.Invalidate(temporary);
+                Assert.False(state.IsInvalid);
+            }
+            foreach (var permanent in new[] { FillReviewBlock.DrawingChanged, FillReviewBlock.SettingsChanged,
+                FillReviewBlock.WorkbookChanged })
+            {
+                var state = new FillReviewSessionState();
+                state.Invalidate(permanent);
+                state.Invalidate(FillReviewBlock.None);
+                state.Invalidate(FillReviewBlock.CommandBusy);
+                Assert.Equal(permanent, state.InvalidReason);
+                Assert.False(state.TryQueue());
+            }
+        }
+
+        [Fact]
         public void ValidSession_QueuesAndFinishesOnlyOnce()
         {
             var state = new FillReviewSessionState();

@@ -147,7 +147,6 @@ namespace UNCAD.Features.XLayout
                         continue;
                     }
                     string deviceName = (identity.DeviceName ?? "").Trim();
-                    ctx.Operation?.Machine(machineId, deviceName);
                     // D-057：图框带回上游编号与回路身份键（frameinfo_json 明文），
                     // 同机台同名回路靠它们区分；老图框两者为空。
                     var item = new XLayoutFrameItem(machineId, deviceName, group.Boundary,
@@ -248,6 +247,7 @@ namespace UNCAD.Features.XLayout
                 XLayoutCircuitStatus.Evaluate(arrangedItems, workbook, warningHandles);
             arrangeContext = XLayoutCircuitStatus.BuildArrangeContext(workbook,
                 arrangedSummaries);
+            RegisterParticipants(ctx.Operation, arrangedItems, arrangeContext);
             prepareMilliseconds += phaseWatch.ElapsedMilliseconds;
             phaseWatch.Restart();
             IReadOnlyList<XLayoutPlacement> placements = XLayoutLayout.Arrange(
@@ -407,7 +407,8 @@ namespace UNCAD.Features.XLayout
                 Log.Info("[XLAYOUT] 排版完成：" + scopeNote + "原位跳过 "
                     + skippedInPlace + " 个；托管标签新建 " + writeResult.RowLabelsCreated
                     + " / 更新 " + writeResult.RowLabelsUpdated + " / 复用 "
-                    + writeResult.RowLabelsReused + " / 清理 " + writeResult.RowLabelsErased
+                    + writeResult.RowLabelsReused + " / 原位保留 " + writeResult.RowLabelsPreserved
+                    + " / 清理 " + writeResult.RowLabelsErased
                     + "；黄框清理 " + writeResult.MarkersErased + " / 重画 "
                     + writeResult.MarkersDrawn + "。");
                 // 统计窗展示所有非完整机台，文件日志保留逐机台诊断。
@@ -472,6 +473,21 @@ namespace UNCAD.Features.XLayout
                 // XL-013：写入/提交成功后的报表、定位、窗口失败属于“已提交，
                 // 后处理失败”，不能误报“执行失败”或诱导用户重试重复移动。
                 ReportPostCommitFailure(ctx, ex);
+            }
+        }
+
+        /// <summary>只登记参与项，按排版使用的身份区分同名回路。待确认框单独计数。</summary>
+        internal static void RegisterParticipants(OperationLogScope operation,
+            IReadOnlyList<XLayoutFrameItem> participants, XLayoutArrangeContext context)
+        {
+            if (operation == null) return;
+            foreach (XLayoutFrameItem item in participants)
+            {
+                XLayoutUpstreamResolution identity = XLayoutUpstreamResolver.Resolve(context, item);
+                if (identity.IsPending || string.IsNullOrWhiteSpace(item.DeviceName))
+                    operation.PendingFrame(item.MachineId, item.Handle);
+                else
+                    operation.Machine(item.MachineId, item.DeviceName, identity.Upstream);
             }
         }
 
