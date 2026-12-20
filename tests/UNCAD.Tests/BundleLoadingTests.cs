@@ -41,6 +41,7 @@ namespace UNCAD.Tests
             Assert.NotEqual(Guid.Parse("{414BF7AA-041D-482C-8869-D2C0FC970DCD}"), productId);
             Assert.NotEqual(Guid.Parse("{ED3A8883-ED40-4CB7-A915-A1F092B4C355}"), productId); // 3.10.0
             Assert.NotEqual(Guid.Parse("{18E62BEF-1561-4484-B66B-8899FA2B56D6}"), productId); // 3.10.1
+            Assert.NotEqual(Guid.Parse("{4DE49457-B0F1-4430-A47D-91E6CA603ED8}"), productId); // 3.10.2.0 candidate
         }
 
         [Fact]
