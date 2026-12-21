@@ -136,9 +136,9 @@
                                       SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
                                       Minimum="0" Maximum="10000000" />
                     </controls:SettingRow>
-                    <controls:SettingRow Title="重复/待确认图框画黄色提示框"
-                                         Description="关闭后仅对机台标签上色，不在图框外围绘制黄色提示框"
-                                         Keywords="XLAYOUT 黄色 提示框 重复" ShowDivider="False">
+                    <controls:SettingRow Title="绘制排版提示框"
+                                         Description="重复组全部画黄框，上游冲突画红框，待确认画橙框。关闭后仍显示机台标签和统计结果。"
+                                         Keywords="XLAYOUT 黄色 红色 橙色 提示框 重复 上游冲突 待确认" ShowDivider="False">
                         <ui:ToggleSwitch x:Name="XLayoutWarningMarker" x:FieldModifier="internal" />
                     </controls:SettingRow>
                 </StackPanel>

@@ -250,7 +250,7 @@ namespace UNCAD.Tests
             var unavailable = new XLayoutWorkbookContext(false,
                 new Dictionary<string, List<MachineRow>>(), new List<MachineRow>(),
                 new Dictionary<string, string>());
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries =
                 XLayoutCircuitStatus.Evaluate(
@@ -271,7 +271,7 @@ namespace UNCAD.Tests
         public void Evaluate_LedgerMissingMachine_KeepsFrameUpstream()
         {
             XLayoutWorkbookContext workbook = Workbook(Row("M-OTHER", "Pump", "3U-OTHER-01"));
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries =
                 XLayoutCircuitStatus.Evaluate(
@@ -289,7 +289,7 @@ namespace UNCAD.Tests
         public void Evaluate_UpstreamConflict_IsWarningWithBothValuesAndFrameHandle()
         {
             XLayoutWorkbookContext workbook = Workbook(Row("M800", "Pump", "3U-NEW-PP-01"));
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries =
                 XLayoutCircuitStatus.Evaluate(
@@ -314,8 +314,8 @@ namespace UNCAD.Tests
             Assert.True(frame.UpstreamConflict);
             Assert.Equal("上游冲突", frame.State);
             Assert.Contains("冲突", frame.UpstreamSourceText, StringComparison.Ordinal);
-            // 冲突图框也要画黄框提示（与重复/待确认同属警告口径）。
-            Assert.Contains("h1", warning);
+            Assert.Equal(XLayoutMarkerKind.UpstreamConflict, warning["h1"]);
+            Assert.Equal(XLayoutMarkerKind.UpstreamConflict, frame.MarkerKind);
         }
 
         [Fact]
@@ -324,7 +324,7 @@ namespace UNCAD.Tests
             XLayoutWorkbookContext workbook = Workbook(
                 Row("M601", "AC Rack", "3N-11B1A-PP-01"),
                 Row("M601", "AC Rack", "3N-31D2A-PP-02"));
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries =
                 XLayoutCircuitStatus.Evaluate(
@@ -343,7 +343,7 @@ namespace UNCAD.Tests
             Assert.Equal(XLayoutUpstreamSource.Pending, frame.UpstreamSource);
             Assert.Equal("待确认", frame.State);
             Assert.Contains("待确认", frame.UpstreamSourceText, StringComparison.Ordinal);
-            Assert.Contains("h1", warning);
+            Assert.Equal(XLayoutMarkerKind.Pending, warning["h1"]);
         }
 
         [Fact]

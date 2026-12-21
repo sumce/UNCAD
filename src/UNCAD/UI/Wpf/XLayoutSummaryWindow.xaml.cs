@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using UNCAD.Core.Dwg;
 using UNCAD.Infra;
 using Wpf.Ui.Controls;
@@ -21,19 +21,24 @@ namespace UNCAD.UI
         public string Heading => "排版完成 · " + _frameCount + " 个图框 / "
             + _rowCount + " 个机台";
 
-        /// <summary>下一步指引：红=补画缺的回路；黄=处理重复/多出，或给同名
-        /// 回路的图框做 U1F/U1U 指认；回路画全再 U1U 出清单。</summary>
+        /// <summary>只针对实际诊断给出操作建议。机台标签和图框外围线各有独立含义。</summary>
         public string NextStep
         {
             get
             {
-                if (_missingMachines > 0)
-                    return "下一步：红色机台补画缺的回路后重跑 XLAYOUT；回路画全后执行 U1U 生成清单。";
+                if (_conflictMachines > 0)
+                    return "请先核对「上游冲突」的图框标注和台账要求，确认实际供电上游后执行 U1F 或 U1U，再重排。";
                 if (_unresolvedMachines > 0)
-                    return "下一步：「待确认」机台的同名回路图框缺少可用身份键（上游编号未记录或过期）——对其执行 U1F 或 U1U 指认后重跑 XLAYOUT。";
+                    return "请核实「待确认」图框的上游编号，用 U1F 或 U1U 指认回路后重排。";
+                if (_missingMachines > 0)
+                    return "请先核对本次勾选范围，确认回路缺失后补画并重排。";
+                if (_duplicateMachines > 0)
+                    return "请双击明细逐张比对重复组。重复数只计多出的图框，涉及张数包含整组。";
+                if (_unknownMachines > 0)
+                    return "部分机台没有台账基准，请在 U1SET 刷新机台数据后重排。";
                 if (_warningMachines > 0)
-                    return "下一步：黄色机台按详情清理重复/多出图框，或按「上游冲突」核实图框与台账的上游编号后重跑 U1F/U1U；回路画全后执行 U1U 生成清单。";
-                return "下一步：全部机台完整，执行 U1U 生成清单。";
+                    return "请核对详情中的多出回路与台账，确认图框所属机台。";
+                return "全部机台完整，可执行 U1U 生成清单。";
             }
         }
 
@@ -67,6 +72,9 @@ namespace UNCAD.UI
         private readonly int _missingMachines;
         private readonly int _unknownMachines;
         private readonly int _unresolvedMachines;
+        private readonly int _conflictMachines;
+        private readonly int _duplicateMachines;
+        private readonly bool _markersEnabled;
         private readonly int _skippedInPlace;
         private readonly string _scopeNote;
 
@@ -78,12 +86,14 @@ namespace UNCAD.UI
             new List<KeyValuePair<string, string>>();
 
         public XLayoutSummaryWindow(IReadOnlyList<XLayoutMachineSummary> summaries,
-            int frameCount, int skippedInPlace = 0, string scopeNote = null)
+            int frameCount, int skippedInPlace = 0, string scopeNote = null,
+            bool markersEnabled = true)
         {
             _frameCount = frameCount;
             _rowCount = summaries?.Count ?? 0;
             _skippedInPlace = Math.Max(0, skippedInPlace);
             _scopeNote = scopeNote ?? "";
+            _markersEnabled = markersEnabled;
             foreach (XLayoutMachineSummary summary in summaries
             ?? (IReadOnlyList<XLayoutMachineSummary>)new List<XLayoutMachineSummary>())
             {
@@ -94,15 +104,22 @@ namespace UNCAD.UI
                     default: _warningMachines++; break;
                 }
                 if (!summary.StatusKnown) _unknownMachines++;
-                if (summary.StatusKnown && summary.UnresolvedCircuitCount > 0)
-                    _unresolvedMachines++;
+                if (summary.UnresolvedCircuitCount > 0) _unresolvedMachines++;
+                if (summary.UpstreamConflictCount > 0) _conflictMachines++;
+                if (summary.DuplicateCircuitCount > 0) _duplicateMachines++;
             }
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
             DataContext = this;
             SummaryGrid.ItemsSource = summaries ?? new List<XLayoutMachineSummary>();
-            // 开窗即选中首台机台：详情不用再点一下才出现。
-            if (SummaryGrid.Items.Count > 0) SummaryGrid.SelectedIndex = 0;
+            // 保持排版顺序，默认打开第一台有图框提示的机台，避免告警藏在列表下方。
+            if (SummaryGrid.Items.Count > 0)
+            {
+                SummaryGrid.SelectedItem = summaries.FirstOrDefault(machine =>
+                    machine.Frames.Any(frame => frame.MarkerKind != XLayoutMarkerKind.None))
+                    ?? summaries[0];
+                SummaryGrid.ScrollIntoView(SummaryGrid.SelectedItem);
+            }
             StatusBadgeBar.Build(BadgeBar, new[]
             {
                 new StatusBadge("完整 " + _completeMachines + " 台", "success"),
@@ -126,6 +143,18 @@ namespace UNCAD.UI
         /// <summary>选中机台：全量回路名单 + 图框明细。</summary>
         internal void ShowMachineDetail(XLayoutMachineSummary summary)
         {
+            var guide = new List<string> { "双击图框行定位" };
+            if (!_markersEnabled) guide.Add("图上提示框已关闭");
+            else
+            {
+                if (summary.Frames.Any(row => row.MarkerKind == XLayoutMarkerKind.Duplicate))
+                    guide.Add("黄框为重复组");
+                if (summary.Frames.Any(row => row.MarkerKind == XLayoutMarkerKind.UpstreamConflict))
+                    guide.Add("红框为上游冲突");
+                if (summary.Frames.Any(row => row.MarkerKind == XLayoutMarkerKind.Pending))
+                    guide.Add("橙框为待确认");
+            }
+            FrameGuide.Text = string.Join("    ", guide);
             string title = "机台 " + summary.MachineId + " · 本次排版 " + summary.CircuitCount
                 + " 个图框"
                 + (summary.StatusKnown ? " / 应有 " + summary.ExpectedCircuitCount + " 条回路" : "")
@@ -144,32 +173,11 @@ namespace UNCAD.UI
             rows.Add(Row("重复图框", summary.DuplicateCircuitNames));
             _detailRows = rows;
             DetailTitle.Text = title;
-            DetailBody.Children.Clear();
-            Brush secondary = BrushOf("TextFillColorSecondaryBrush", Brushes.DimGray);
-            Brush primary = BrushOf("TextFillColorPrimaryBrush", Brushes.Black);
-            foreach (KeyValuePair<string, string> row in rows)
-            {
-                bool quiet = row.Value == "无";
-                var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1, 0, 1) };
-                line.Children.Add(new System.Windows.Controls.TextBlock
-                {
-                    Text = row.Key,
-                    Width = 66,
-                    FontSize = 12,
-                    Foreground = secondary,
-                    VerticalAlignment = VerticalAlignment.Top
-                });
-                line.Children.Add(new System.Windows.Controls.TextBlock
-                {
-                    Text = row.Value,
-                    FontSize = 12,
-                    MaxWidth = 360,
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = quiet ? secondary : primary
-                });
-                DetailBody.Children.Add(line);
-            }
+            DetailBody.ItemsSource = rows.OrderBy(row => row.Value == "无").ToList();
             FrameGrid.ItemsSource = summary.Frames;
+            var firstMarker = summary.Frames.FirstOrDefault(frame =>
+                frame.MarkerKind != XLayoutMarkerKind.None);
+            if (firstMarker != null) FrameGrid.ScrollIntoView(firstMarker);
             LocateButton.IsEnabled = false;
         }
 
@@ -177,12 +185,6 @@ namespace UNCAD.UI
             IReadOnlyList<string> values)
             => new KeyValuePair<string, string>(label,
                 values == null || values.Count == 0 ? "无" : string.Join("；", values));
-
-        private Brush BrushOf(string key, Brush fallback)
-        {
-            try { return (Brush)FindResource(key) ?? fallback; }
-            catch { return fallback; }
-        }
 
         // ---------- 定位图框（D-057） ----------
 

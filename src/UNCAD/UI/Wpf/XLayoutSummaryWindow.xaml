@@ -3,6 +3,7 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:controls="clr-namespace:UNCAD.UI.Controls"
+                 xmlns:dwg="clr-namespace:UNCAD.Core.Dwg"
                  Title="XLAYOUT · 排版统计"
                  Width="1120" Height="720" MinWidth="720" MinHeight="420"
                  FontFamily="Microsoft YaHei UI, Segoe UI"
@@ -20,10 +21,10 @@
 
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="2*" MinHeight="120" />
+                <RowDefinition Height="2*" MinHeight="74" />
                 <RowDefinition Height="Auto" />
                 <!-- D-057：选中机台详情（全量回路名单 + 图框明细，可定位） -->
-                <RowDefinition Height="*" MinHeight="150" />
+                <RowDefinition Height="3*" MinHeight="104" />
             </Grid.RowDefinitions>
 
             <DataGrid x:Name="SummaryGrid" Grid.Row="0"
@@ -32,7 +33,7 @@
                       EnableColumnVirtualization="False"
                       SelectionChanged="OnSummarySelectionChanged">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="150">
+                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="150" MinWidth="108">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -40,7 +41,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="图框" Binding="{Binding CircuitCount}" Width="52">
+                    <DataGridTextColumn Header="图框" Binding="{Binding CircuitCount}" Width="52" MinWidth="52">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="HorizontalAlignment" Value="Right" />
@@ -48,7 +49,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="应有" Binding="{Binding ExpectedCircuitCount}" Width="52">
+                    <DataGridTextColumn Header="应有" Binding="{Binding ExpectedCircuitCount}" Width="52" MinWidth="52">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="HorizontalAlignment" Value="Right" />
@@ -56,7 +57,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="缺" Binding="{Binding MissingCircuitCount}" Width="44">
+                    <DataGridTextColumn Header="缺" Binding="{Binding MissingCircuitCount}" Width="44" MinWidth="44">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="HorizontalAlignment" Value="Right" />
@@ -65,7 +66,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="多" Binding="{Binding ExtraCircuitCount}" Width="44">
+                    <DataGridTextColumn Header="多" Binding="{Binding ExtraCircuitCount}" Width="44" MinWidth="44">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="HorizontalAlignment" Value="Right" />
@@ -73,7 +74,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="重复" Binding="{Binding DuplicateCircuitCount}" Width="48">
+                    <DataGridTextColumn Header="重复" Binding="{Binding DuplicateCircuitCount}" Width="48" MinWidth="48">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="HorizontalAlignment" Value="Right" />
@@ -81,7 +82,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="待确认" Binding="{Binding UnresolvedCircuitCount}" Width="58">
+                    <DataGridTextColumn Header="待确认" Binding="{Binding UnresolvedCircuitCount}" Width="58" MinWidth="58">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="HorizontalAlignment" Value="Right" />
@@ -89,7 +90,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="190">
+                    <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="SizeToCells" MinWidth="148" MaxWidth="340">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -101,7 +102,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="详情（点行看全量名单）" Binding="{Binding DetailText}" Width="*">
+                    <DataGridTextColumn Header="详情" Binding="{Binding DetailText}" Width="*" MinWidth="72">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -129,29 +130,59 @@
                 <Border Grid.Column="0" Style="{DynamicResource UncadSurfacePanel}" Padding="12,10">
                     <ScrollViewer VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel>
+                        <StackPanel Margin="0,0,10,0">
                             <TextBlock x:Name="DetailTitle" x:FieldModifier="internal"
                                        FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"
                                        Foreground="{DynamicResource UncadInkBrush}"
                                        Text="点上面的机台行查看全量名单。" />
-                            <StackPanel x:Name="DetailBody" x:FieldModifier="internal" Margin="0,6,0,0" />
+                            <ItemsControl x:Name="DetailBody" x:FieldModifier="internal" Margin="0,6,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="62" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Key}" FontSize="12"
+                                                       Foreground="{DynamicResource UncadTextSecondaryBrush}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"
+                                                       FontSize="12" Foreground="{DynamicResource UncadTextPrimaryBrush}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </StackPanel>
                     </ScrollViewer>
                 </Border>
                 <!-- 右：该机台本次参与排版的图框（双击 = 在图上定位） -->
                 <Border Grid.Column="2" Style="{DynamicResource UncadSurfacePanel}" Padding="12,10">
                     <DockPanel>
-                        <TextBlock DockPanel.Dock="Top" Style="{DynamicResource UncadCaption}" Margin="0,0,0,6"
-                                   Text="本次参与排版的图框（双击行 = 在图上定位到该图框；状态：已核实 / 重复 / 待确认 / 多出 / 上游冲突 / 无基准）" />
+                        <TextBlock x:Name="FrameGuide" x:FieldModifier="internal" DockPanel.Dock="Top"
+                                   Style="{DynamicResource UncadCaption}" Margin="0,0,0,6" TextWrapping="Wrap" />
                         <DataGrid x:Name="FrameGrid" x:FieldModifier="internal"
                                   Style="{DynamicResource UncadDenseDataGrid}"
                                   IsReadOnly="True" RowHeight="26"
                                   SelectionChanged="OnFrameSelectionChanged"
                                   MouseDoubleClick="OnFrameDoubleClick">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="图框句柄" Binding="{Binding Handle}" Width="92" />
-                                <DataGridTextColumn Header="回路" Binding="{Binding CircuitName}" Width="150" />
-                                <DataGridTextColumn Header="上游编号" Binding="{Binding UpstreamId}" Width="145">
+                                <DataGridTextColumn Header="图框句柄" Binding="{Binding Handle}" Width="SizeToCells" MinWidth="84">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                            <Setter Property="ToolTip" Value="{Binding Handle}" />
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="回路" Binding="{Binding CircuitName}" Width="*" MinWidth="74">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                            <Setter Property="ToolTip" Value="{Binding CircuitName}" />
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="上游编号" Binding="{Binding UpstreamId}" Width="1.4*" MinWidth="98">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="VerticalAlignment" Value="Center" />
@@ -160,7 +191,37 @@
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="*" MinWidth="70" />
+                                <DataGridTemplateColumn Header="状态" Width="SizeToCells" MinWidth="104" SortMemberPath="State">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                                        ToolTip="{Binding State}">
+                                                <Border Width="10" Height="10" CornerRadius="2" Margin="4,0,6,0"
+                                                        BorderThickness="1" BorderBrush="#55000000">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding MarkerKind}" Value="{x:Static dwg:XLayoutMarkerKind.None}">
+                                                                    <Setter Property="Visibility" Value="Hidden" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding MarkerKind}" Value="{x:Static dwg:XLayoutMarkerKind.Duplicate}">
+                                                                    <Setter Property="Background" Value="#FFE000" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding MarkerKind}" Value="{x:Static dwg:XLayoutMarkerKind.Pending}">
+                                                                    <Setter Property="Background" Value="#FF8000" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding MarkerKind}" Value="{x:Static dwg:XLayoutMarkerKind.UpstreamConflict}">
+                                                                    <Setter Property="Background" Value="#ED3333" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                </Border>
+                                                <TextBlock Text="{Binding State}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                             </DataGrid.Columns>
                         </DataGrid>
                     </DockPanel>

@@ -13,7 +13,7 @@ namespace UNCAD.Tests
 {
     /// <summary>
     /// XL-005/XL-010/XL-013 的纯逻辑口径：
-    /// - 黄框句柄必须由“实际参与评估的集合”产生（排除原件/副本后不残留旧告警）；
+    /// - 提示框句柄必须由“实际参与评估的集合”产生（排除原件/副本后不残留旧告警）；
     /// - 缺回路 + 待确认并存时颜色仍按现场口径取黄，就绪排序仍按缺回路等级；
     /// - 提交后失败文案明确“已提交”，不得写成“执行失败”。
     /// </summary>
@@ -63,18 +63,19 @@ namespace UNCAD.Tests
             XLayoutFrameItem originalB = Item(Circuit, UpB, 2000, "h2");
             XLayoutFrameItem copyB = Item(Circuit, UpB, 4000, "h3");
 
-            // 初始选中集：A、B(原件)、B(副本) —— 副本是重复，应画黄框。
-            var allWarning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // 初始选中集：A、B(原件)、B(副本) —— B 两张都应画黄框，A 不受影响。
+            var allWarning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
             XLayoutCircuitStatus.Evaluate(new[] { originalA, originalB, copyB },
                 workbook, allWarning);
-            Assert.Contains("h3", allWarning);
-            Assert.DoesNotContain("h2", allWarning);
+            Assert.Equal(2, allWarning.Count);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, allWarning["h2"]);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, allWarning["h3"]);
 
             // 最终参与集：排除原件 B 只留副本 —— 副本顶替 UpB 行，不再是重复；
             // 以最终集重新评估后旧副本黄框句柄必须消失（XL-005）。
-            var finalWarning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var finalWarning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
             XLayoutCircuitStatus.Evaluate(new[] { originalA, copyB }, workbook, finalWarning);
-            Assert.DoesNotContain("h3", finalWarning);
+            Assert.DoesNotContain("h3", finalWarning.Keys);
             Assert.Empty(finalWarning);
         }
 
@@ -84,7 +85,7 @@ namespace UNCAD.Tests
             // 台账两条同名回路；图上只有一个未记录上游编号的同名图框：
             // 既缺回路（应有 2，只画了 1）又待确认（哪一条说不清）。
             XLayoutWorkbookContext workbook = Workbook(Row(Circuit, UpA), Row(Circuit, UpB));
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries =
                 XLayoutCircuitStatus.Evaluate(
@@ -92,6 +93,7 @@ namespace UNCAD.Tests
 
             XLayoutMachineSummary summary = Assert.Single(summaries.Values);
             Assert.Equal(1, summary.UnresolvedCircuitCount);
+            Assert.Contains("同名回路缺 1 张", Assert.Single(summary.MissingCircuitNames));
             Assert.Equal(1, summary.MissingCircuitCount);
             // 现场口径（2026-11-02）：红只留给“缺回路”，重复/待确认/未知为黄；
             // 两者并存时颜色取黄（提醒先做 U1F/U1U 指认）。
@@ -100,7 +102,7 @@ namespace UNCAD.Tests
             Assert.Equal(2, summary.ReadinessRank);
             Assert.Contains("待确认 1", summary.StatusText, StringComparison.Ordinal);
             Assert.Contains("缺少回路 1", summary.StatusText, StringComparison.Ordinal);
-            Assert.Contains("h1", warning);
+            Assert.Equal(XLayoutMarkerKind.Pending, warning["h1"]);
         }
 
         [Fact]

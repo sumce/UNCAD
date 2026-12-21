@@ -1,7 +1,7 @@
 namespace UNCAD.Core.Dwg
 {
     /// <summary>
-    /// XLAYOUT 托管辅助实体的身份常量（XData）。行首标签与黄色提示框都挂在
+    /// XLAYOUT 托管辅助实体的身份常量（XData）。行首标签与排版提示框都挂在
     /// RegApp <see cref="ApplicationName"/> 下，用 Kind 区分；采集器据此把托管
     /// 实体排除在普通图元之外，避免它们被当作图框内容随框移动或重复生成。
     /// 旧版本生成的无 XData 文字/黄线仍然不是托管实体，不得按颜色或文字盲删。
@@ -10,7 +10,7 @@ namespace UNCAD.Core.Dwg
     {
         /// <summary>托管辅助实体共用的 XData RegApp 名称。</summary>
         public const string ApplicationName = "UNCAD_XLAYOUT";
-        /// <summary>重复/待确认图框的黄色提示框（四段 LINE）。</summary>
+        /// <summary>三色提示框（四段 LINE）。保留旧标识以便清理历史黄框。</summary>
         public const string DuplicateMarkerKind = "DUPLICATE_CIRCUIT";
         /// <summary>行首机台/上游标签（DBText）。</summary>
         public const string RowLabelKind = "ROW_LABEL";

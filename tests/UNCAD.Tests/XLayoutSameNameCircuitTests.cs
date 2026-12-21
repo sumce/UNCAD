@@ -159,7 +159,7 @@ namespace UNCAD.Tests
         public void SameNameBothDrawn_IsCompleteNotDuplicateAndGetsNoWarningMarker()
         {
             var workbook = Workbook(Row(Circuit, UpA), Row(Circuit, UpB));
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries =
                 XLayoutCircuitStatus.Evaluate(
@@ -186,7 +186,7 @@ namespace UNCAD.Tests
             var workbook = Workbook(Row(Circuit, UpA), Row(Circuit, UpB), Row("LP", "3N-LP-01"));
 
             Dictionary<string, XLayoutMachineSummary> summaries = XLayoutCircuitStatus.Evaluate(
-                new[] { Item(Circuit, UpB, 0, "h2") }, workbook, new HashSet<string>());
+                new[] { Item(Circuit, UpB, 0, "h2") }, workbook, null);
 
             XLayoutMachineSummary summary = Assert.Single(summaries.Values);
             Assert.Equal(3, summary.ExpectedCircuitCount);
@@ -201,7 +201,7 @@ namespace UNCAD.Tests
         public void KeylessSameNameFrame_IsPendingWithWarningMarkerNotRed()
         {
             var workbook = Workbook(Row(Circuit, UpA), Row(Circuit, UpB));
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries = XLayoutCircuitStatus.Evaluate(
                 new[] { Item(Circuit, null, 0, "h1", keyed: false) }, workbook, warning);
@@ -212,7 +212,7 @@ namespace UNCAD.Tests
             // 图框已经画了、缺的是上游编号：黄色 + 指引做 U1F/U1U，不是红色补画。
             Assert.Equal(XLayoutLabelStatus.Warning, summary.LabelStatus);
             Assert.Equal("待确认 1 · 缺少回路 1", summary.StatusText);
-            Assert.Contains("h1", warning);
+            Assert.Equal(XLayoutMarkerKind.Pending, warning["h1"]);
             string detail = Assert.Single(summary.UnresolvedCircuitNames);
             Assert.Contains("2 条同名回路", detail, StringComparison.Ordinal);
             Assert.Contains("h1", detail, StringComparison.Ordinal);
@@ -220,10 +220,10 @@ namespace UNCAD.Tests
         }
 
         [Fact]
-        public void SameCircuitDrawnTwice_OnlyTheSurplusFrameGetsTheWarningMarker()
+        public void SameCircuitDrawnTwice_MarksBothButCountsOnlyTheSurplus()
         {
             var workbook = Workbook(Row(Circuit, UpA), Row(Circuit, UpB));
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries = XLayoutCircuitStatus.Evaluate(
                 new[] { Item(Circuit, UpA, 0, "h1"), Item(Circuit, UpA, 2000, "h2") },
@@ -231,13 +231,104 @@ namespace UNCAD.Tests
 
             XLayoutMachineSummary summary = Assert.Single(summaries.Values);
             Assert.Equal(1, summary.DuplicateCircuitCount);
-            // 旧口径把同名/同回路的图框整组画黄框；现在只框多出来的那张，
-            // 统计里点名它与哪一张重复。
-            Assert.Equal("h2", Assert.Single(warning));
+            Assert.Equal(2, summary.DuplicateInvolvedFrameCount);
+            Assert.Equal(2, warning.Count);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, warning["h1"]);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, warning["h2"]);
+            Assert.Contains("重复 1，涉及 2 张", summary.StatusText, StringComparison.Ordinal);
+            Assert.Equal(new[] { "重复组", "重复" }, summary.Frames.Select(row => row.State));
             Assert.Contains(summary.DuplicateCircuitNames,
                 name => name.Contains("h2") && name.Contains("h1"));
             // 重复的那张不顶替另一条同名回路。
             Assert.Equal(1, summary.MissingCircuitCount);
+        }
+
+        [Fact]
+        public void ThreeCopiesAndOneLegitimateNamesake_MarksOnlyThreeRegardlessOfOrder()
+        {
+            var workbook = Workbook(Row(Circuit, UpA), Row(Circuit, UpB));
+            var items = new[] { Item(Circuit, UpA, 0, "a"),
+                Item(Circuit, UpB, 2000, "b"), Item(Circuit, UpA, 4000, "c"),
+                Item(Circuit, UpA + "(42/Y)", 6000, "d") };
+            foreach (var ordered in new[] { items, items.Reverse().ToArray() })
+            {
+                var markers = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
+                var summary = Assert.Single(XLayoutCircuitStatus.Evaluate(ordered,
+                    workbook, markers).Values);
+                Assert.Equal(2, summary.DuplicateCircuitCount);
+                Assert.Equal(3, summary.DuplicateInvolvedFrameCount);
+                Assert.Equal("重复 2，涉及 3 张", summary.StatusText);
+                Assert.Equal(new[] { "a", "c", "d" }, markers.Keys.OrderBy(key => key));
+                Assert.All(markers.Values, kind => Assert.Equal(XLayoutMarkerKind.Duplicate, kind));
+                Assert.Equal("已核实", summary.Frames.Single(frame => frame.Handle == "b").State);
+            }
+        }
+
+        [Fact]
+        public void MultipleGroupsAndConflict_KeepBothReasonsWithOneMarkerPerFrame()
+        {
+            var workbook = Workbook(Row("Pump", UpA), Row("Fan", UpB));
+            var items = new[] { Item("Pump", "OLD", 0, "old"), Item("Fan", UpB, 1000, "fan1"),
+                Item("Pump", UpA, 2000, "new"), Item("Fan", UpB, 3000, "fan2") };
+            var markers = new Dictionary<string, XLayoutMarkerKind>();
+            var summary = Assert.Single(XLayoutCircuitStatus.Evaluate(items, workbook, markers).Values);
+            Assert.Equal(2, summary.DuplicateCircuitCount);
+            Assert.Equal(4, summary.DuplicateInvolvedFrameCount);
+            Assert.Equal(1, summary.UpstreamConflictCount);
+            Assert.Equal(XLayoutMarkerKind.UpstreamConflict, markers["old"]);
+            Assert.Equal("上游冲突 · 重复", summary.Frames.Single(frame => frame.Handle == "old").State);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, markers["new"]);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, markers["fan1"]);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, markers["fan2"]);
+            Assert.Contains("OLD", summary.DetailText, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void AllSameNameRowsCovered_KeylessSurplusCannotImplicateEitherValidUpstream()
+        {
+            var workbook = Workbook(Row(Circuit, UpA), Row(Circuit, UpB));
+            var items = new[] { Item(Circuit, UpA, 0, "a"), Item(Circuit, UpB, 2000, "b"),
+                Item(Circuit, null, 4000, "unknown", keyed: false) };
+            var markers = new Dictionary<string, XLayoutMarkerKind>();
+            var summary = Assert.Single(XLayoutCircuitStatus.Evaluate(items, workbook, markers).Values);
+            Assert.Equal(1, summary.DuplicateCircuitCount);
+            Assert.Equal(1, summary.UnresolvedCircuitCount);
+            Assert.Equal(0, summary.MissingCircuitCount);
+            Assert.Single(markers);
+            Assert.Equal(XLayoutMarkerKind.Pending, markers["unknown"]);
+            Assert.Contains("unknown", Assert.Single(summary.UnresolvedCircuitNames));
+            Assert.Contains("待确认", summary.Frames.Last().State);
+        }
+
+        [Fact]
+        public void NamesakeAwaitingConfirmation_ZeroMissingDoesNotAskForAnotherDrawing()
+        {
+            var workbook = Workbook(Row(Circuit, UpA), Row(Circuit, UpB));
+            var items = new[] { Item(Circuit, UpA, 0, "a"),
+                Item(Circuit, null, 1000, "b", keyed: false) };
+            var summary = Assert.Single(XLayoutCircuitStatus.Evaluate(items, workbook, null).Values);
+            Assert.Equal(0, summary.MissingCircuitCount);
+            Assert.Empty(summary.MissingCircuitNames);
+            Assert.Equal(1, summary.UnresolvedCircuitCount);
+            Assert.False(summary.IsComplete);
+            Assert.Equal(XLayoutMarkerKind.Pending, summary.Frames.Last().MarkerKind);
+        }
+
+        [Fact]
+        public void NoLedger_OnlyKeyedCopiesAreConfirmed_UnknownGroupIsPending()
+        {
+            var markers = new Dictionary<string, XLayoutMarkerKind>();
+            var items = new[] { Item("Pump", UpA, 0, "a"), Item("Pump", UpA, 1000, "b"),
+                Item("Fan", null, 2000, "c", false), Item("Fan", null, 3000, "d", false) };
+            var summary = Assert.Single(XLayoutCircuitStatus.Evaluate(items, null, markers).Values);
+            Assert.False(summary.StatusKnown);
+            Assert.Equal(1, summary.DuplicateCircuitCount);
+            Assert.Equal(2, summary.DuplicateInvolvedFrameCount);
+            Assert.Equal(2, summary.UnresolvedCircuitCount);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, markers["a"]);
+            Assert.Equal(XLayoutMarkerKind.Duplicate, markers["b"]);
+            Assert.Equal(XLayoutMarkerKind.Pending, markers["c"]);
+            Assert.Equal(XLayoutMarkerKind.Pending, markers["d"]);
         }
 
         [Fact]
@@ -246,7 +337,7 @@ namespace UNCAD.Tests
             var unavailable = new XLayoutWorkbookContext(false,
                 new Dictionary<string, List<MachineRow>>(), new List<MachineRow>(),
                 new Dictionary<string, string>());
-            var warning = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warning = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
 
             Dictionary<string, XLayoutMachineSummary> summaries = XLayoutCircuitStatus.Evaluate(
                 new[] { Item(Circuit, UpA, 0, "h1"), Item(Circuit, UpB, 2000, "h2") },

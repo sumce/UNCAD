@@ -94,12 +94,11 @@ namespace UNCAD.Features.XLayout
     internal static class XLayoutCircuitStatus
     {
         /// <summary>
-        /// 逐机台配对。warningHandles 非空时收下需要画黄框的图框句柄：
-        /// 重复图框 + 同名回路待确认的图框。
+        /// 逐机台配对。仅为最终参与排版的集合收集提示类型，按图框句柄写入。
         /// </summary>
         internal static Dictionary<string, XLayoutMachineSummary> Evaluate(
             IReadOnlyList<XLayoutFrameItem> items, XLayoutWorkbookContext workbook,
-            ISet<string> warningHandles)
+            IDictionary<string, XLayoutMarkerKind> warningHandles)
         {
             var result = new Dictionary<string, XLayoutMachineSummary>(
                 IdentityTextNormalizer.Comparer);
@@ -123,8 +122,6 @@ namespace UNCAD.Features.XLayout
                 {
                     XLayoutUpstreamResolution resolution =
                         XLayoutUpstreamResolver.Resolve(upstreamContext, item);
-                    if (resolution.IsConflict && warningHandles != null)
-                        warningHandles.Add(item.Handle ?? "");
                     frames.Add(new XLayoutFrameRow
                     {
                         Handle = item.Handle ?? "",
@@ -141,10 +138,9 @@ namespace UNCAD.Features.XLayout
                 summary.Apply(match, frames);
                 result[machine.Key] = summary;
                 if (warningHandles == null) continue;
-                foreach (CircuitSelection item in match.Unresolved)
-                    warningHandles.Add(item.Handle ?? "");
-                foreach (CircuitSelection item in match.Duplicates.Select(duplicate => duplicate.Drawn))
-                    warningHandles.Add(item.Handle ?? "");
+                foreach (XLayoutFrameRow frame in summary.Frames)
+                    if (frame.MarkerKind != XLayoutMarkerKind.None && frame.Handle.Length > 0)
+                        warningHandles[frame.Handle] = frame.MarkerKind;
             }
             return result;
         }

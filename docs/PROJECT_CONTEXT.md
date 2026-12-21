@@ -5,6 +5,8 @@ shorter than the historical release notes.
 
 ## Status
 
+- Release candidate [3.10.3.0](RELEASE-3.10.3.md) updates XLAYOUT group
+  highlighting and distinguishes upstream conflicts from pending frames.
 - Published [UNCAD Pro 3.10.2.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.2)
   on 2026-12-20 (tag `v3.10.2`, commit `1fbf109`,
   [PR #69](https://github.com/sumce/UNCAD/pull/69) and
@@ -292,7 +294,10 @@ XLAYOUT/XSTS
   collect frame regions -> resolve machine identity -> pair each machine's
   frames with its workbook rows (CircuitMatcher: identity key first, name only
   when unique in the machine, same-name frames without a usable key pending)
-  -> arrange or compare
+  -> arrange or compare. XLAYOUT outlines every confirmed duplicate group
+  member in yellow, conflicts in red and pending frames in orange. Red takes
+  precedence over orange, then yellow. The surplus count excludes the matched
+  member. Only final participants are eligible for marker changes.
 
 U1U route preview (D-058/D-059; read-only, U1F builds none)
   whole-space scan (segments + labels + unbound labels, parallel outputs,

@@ -239,10 +239,10 @@ namespace UNCAD.Features.XLayout
                 Log.Info("[XLAYOUT] cancelled: no circuits selected for arrangement");
                 return;
             }
-            // 就绪度、黄框句柄、标签颜色、统计窗统一取“最终参与集”。旧实现用
-            // 筛选前集合生成 warningHandles：排除原件/副本后旧副本仍画黄框。
+            // 就绪度、提示框、标签和统计窗统一取最终参与集。排除原件或副本后重新配对。
             phaseWatch.Restart();
-            var warningHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var warningHandles = new Dictionary<string, XLayoutMarkerKind>(
+                StringComparer.OrdinalIgnoreCase);
             Dictionary<string, XLayoutMachineSummary> arrangedSummaries =
                 XLayoutCircuitStatus.Evaluate(arrangedItems, workbook, warningHandles);
             arrangeContext = XLayoutCircuitStatus.BuildArrangeContext(workbook,
@@ -409,8 +409,10 @@ namespace UNCAD.Features.XLayout
                     + " / 更新 " + writeResult.RowLabelsUpdated + " / 复用 "
                     + writeResult.RowLabelsReused + " / 原位保留 " + writeResult.RowLabelsPreserved
                     + " / 清理 " + writeResult.RowLabelsErased
-                    + "；黄框清理 " + writeResult.MarkersErased + " / 重画 "
-                    + writeResult.MarkersDrawn + "。");
+                    + "；清理旧提示线 " + writeResult.MarkersErased + " 条，重画提示框 "
+                    + writeResult.MarkersDrawn + " 个（黄 " + writeResult.DuplicateMarkers
+                    + "、红 " + writeResult.ConflictMarkers + "、橙 "
+                    + writeResult.PendingMarkers + "）。");
                 // 统计窗展示所有非完整机台，文件日志保留逐机台诊断。
                 foreach (XLayoutMachineSummary summary in arrangedSummaries.Values
                     .Where(item => !item.IsComplete))
@@ -451,7 +453,7 @@ namespace UNCAD.Features.XLayout
                 }
                 var summaryWindow = new XLayoutSummaryWindow(
                     arrangedSummaries.Values.ToList(), arrangedItems.Count,
-                    skippedInPlace, scopeNote);
+                    skippedInPlace, scopeNote, layout.WarningMarker);
                 summaryWindow.ExportRequested = () => ExportResultReport(ctx, resultReport);
                 summaryWindow.LocateRequested = handle =>
                 {

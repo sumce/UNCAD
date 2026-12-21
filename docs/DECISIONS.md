@@ -630,8 +630,17 @@ rewrite an existing entry.
      after the existing ones, and the frame sheet gains 上游编号 after
      回路名称 (later columns shift right by one). A frame with the same
      identity as an earlier frame is still reported as a duplicate.
-  4. **XLAYOUT** marks only the surplus frame (same identity, or surplus of a
-     same-name group), never a legitimate same-name circuit. In upstream mode
+  4. **XLAYOUT** (amended 2026-12-21, maintainer decision). Outline every
+     identified member of a duplicate group in yellow, including the matched
+     frame. Count surplus frames separately from the distinct frames involved.
+     Never mark a legitimate same-name circuit by inference. A surplus with
+     no identifiable counterpart requires confirmation. With no ledger,
+     identical usable keys still identify a duplicate group. Same names
+     without usable keys require confirmation. Upstream conflicts use red
+     and pending frames use orange. Use one outline per participating frame.
+     Red takes priority over orange and orange over yellow. Keep all reasons
+     in the detail view. D-066 still governs cleanup and the outline switch.
+     Row labels and circuit coverage retain their rules. In upstream mode
      each frame goes to the row of its own upstream; upstream numbers are
      grouped by the annotation-stripped form (D-056 normalization), so one
      feeder written two ways lands in one row and the row label shows the
@@ -677,8 +686,8 @@ rewrite an existing entry.
 - Consequence: visible output changes — XSTS machine sheet has two extra
   columns and the frame sheet's 上游编号 column; BOQ files of machines with
   same-name circuits get suffixed device headers and a DATA column; PDF file
-  names of those machines gain the upstream number; XLAYOUT no longer frames
-  both frames of a same-name pair. Machines without same-name circuits and
+  names of those machines gain the upstream number. XLAYOUT distinguishes
+  verified same-name circuits from duplicate groups. Machines without same-name circuits and
   default templates produce the same files as 3.5.0 apart from the XSTS column
   additions. Re-introducing name-only grouping, or making the gate accept a
   pending frame, needs a new decision.
