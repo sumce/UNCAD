@@ -3,9 +3,9 @@
     AutodeskProduct="AutoCAD"
     Name="UNCAD Pro" LicenseMode="Online" LicenseExpiresUtc="" CustomerCode="" LicenseeCompany="" LicenseeName="" ExpectedAuthorizationYears="" Website="https://www.unsiao.com"
     Description="U1 系列生成、更新、绘制与设置命令 / 保留传统 UN 命令"
-    AppVersion="3.10.2.1"
+    AppVersion="3.10.3.0"
     ProductType="Application"
-    ProductCode="{66FD0C4C-CFD6-4638-AEFD-E5DF9F8A08D8}"
+    ProductCode="{D5175250-9B30-4304-B8C9-788CC8CCE2AC}"
     UpgradeCode="{41F7BA86-67B4-4C2C-BE9C-13FAF437F264}">
   <CompanyDetails Name="UNSIAO.Ltd" Website="https://www.unsiao.com" />
   <Components>

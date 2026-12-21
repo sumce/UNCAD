@@ -7,7 +7,7 @@ using UNCAD.Infra;
 
 namespace UNCAD.Features.XLayout
 {
-    /// <summary>Identifies yellow duplicate-circuit frames created by XLAYOUT.</summary>
+    /// <summary>沿用旧版 XData 识别三色提示框，只根据所属句柄清理。</summary>
     internal static class XLayoutDuplicateMarker
     {
         internal const string ApplicationName = XLayoutManagedEntity.ApplicationName;
@@ -46,9 +46,8 @@ namespace UNCAD.Features.XLayout
             }
             catch (Exception ex)
             {
-                // Marker metadata is optional; the yellow geometry remains valid.
-                // But a silent swallow here makes stale markers unremovable, so log it.
-                Log.Warn("XLAYOUT 重复回路标记元数据写入失败: " + ex.Message);
+                // 调用方将中止本次事务，防止留下无法清理的提示线。
+                Log.Warn("XLAYOUT 提示框元数据写入失败: " + ex.Message);
                 return false;
             }
         }

@@ -37,7 +37,7 @@ namespace UNCAD.Core.Dwg
         public double LabelLeftDistance { get; }
         /// <summary>标签右边缘与图框左边界的最小水平净距（XL-012，0=不留净距）。</summary>
         public double LabelClearanceGap { get; }
-        /// <summary>是否给重复/待确认的图框画黄色提示框。</summary>
+        /// <summary>是否给重复组、上游冲突及待确认图框绘制彩色提示框。</summary>
         public bool WarningMarker { get; }
 
         public static XLayoutRuntimeOptions Default { get; } = Create(DefaultSpacing,

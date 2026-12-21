@@ -13,17 +13,19 @@ namespace UNCAD.Features.XLayout
 {
     /// <summary>
     /// XLAYOUT 写事务内的执行器（XL-002/XL-004/XL-006/XL-011/XL-012）：
-    /// 1. 无论黄框开关如何，先清除本次参与图框范围内的旧托管黄框（未参与框
+    /// 1. 无论提示框开关如何，先清除本次参与图框范围内的旧托管提示框（未参与框
     ///    的托管标记保留）；
     /// 2. 移走的行在原处保留行首文字，原位排版按图框句柄复用标签，
     ///    局部参与的原标签留给未参与框；
     /// 3. 按事务前计划平移图框实体（XY 为 WCS 平面平移，Z 为绝对目标标高）；
-    /// 4. 黄框开关只决定是否重画新黄框；托管标签/黄框都带 XData 身份。
+    /// 4. 提示框开关只决定是否重画新提示框。三色提示框沿用原 XData 身份。
     /// 调用方负责事务提交与提交后处理；本类不碰任何 UI/进度窗。
     /// </summary>
     internal static class XLayoutManagedWriter
     {
-        private const short DuplicateMarkerColorIndex = 2;
+        private const short DuplicateMarkerColorIndex = 2; // ACI 黄色
+        private const short ConflictMarkerColorIndex = 1; // ACI 红色
+        private const short PendingMarkerColorIndex = 30; // ACI 橙色
         private const double PositionTolerance = 1e-6;
 
         internal sealed class WriteResult
@@ -32,7 +34,10 @@ namespace UNCAD.Features.XLayout
             public int SkippedInPlace { get; set; }
             public int MovableEntities { get; set; }
             public int MarkersErased { get; set; }
-            public int MarkersDrawn { get; set; }
+            public int DuplicateMarkers { get; set; }
+            public int ConflictMarkers { get; set; }
+            public int PendingMarkers { get; set; }
+            public int MarkersDrawn => DuplicateMarkers + ConflictMarkers + PendingMarkers;
             public int RowLabelsCreated { get; set; }
             public int RowLabelsUpdated { get; set; }
             public int RowLabelsReused { get; set; }
@@ -57,7 +62,7 @@ namespace UNCAD.Features.XLayout
             IReadOnlyDictionary<string, FrameRegionGroup> entityGroupsByHandle,
             Func<IReadOnlyList<XLayoutPlacement>, short> rowLabelColor,
             XLayoutRuntimeOptions layout,
-            ISet<string> warningHandles,
+            IReadOnlyDictionary<string, XLayoutMarkerKind> warningHandles,
             Action<int, int, int> onProgress = null)
         {
             if (ctx == null) throw new ArgumentNullException(nameof(ctx));
@@ -71,13 +76,13 @@ namespace UNCAD.Features.XLayout
                     .Where(handle => !string.IsNullOrEmpty(handle)),
                 StringComparer.OrdinalIgnoreCase);
 
-            // 托管元数据（行标签/黄框）共用 RegApp；注册失败就不写任何图形，
-            // 否则下一轮无法识别这些实体，会退化成无法清理的重复标签/黄线。
+            // 托管元数据（行标签/提示框）共用 RegApp；注册失败就不写任何图形，
+            // 否则下一轮无法识别这些实体，会退化成无法清理的重复标签和提示线。
             if (!XLayoutDuplicateMarker.EnsureApplication(ctx.Db, transaction))
                 throw new InvalidOperationException("无法注册 XLAYOUT 托管元数据（RegApp "
                     + XLayoutManagedEntity.ApplicationName + "），未写入图形。");
 
-            // XL-006：旧托管黄框在本次参与范围内一律清理；开关只决定是否重建。
+            // XL-006：旧托管提示框在本次参与范围内一律清理；开关只决定是否重建。
             result.MarkersErased = RemoveManagedMarkers(ctx, transaction, targetHandles);
 
             // XL-004：只在有明确归属的行首文字中匹配当前行和旧位置。
@@ -90,8 +95,9 @@ namespace UNCAD.Features.XLayout
             {
                 foreach (XLayoutMoveOperation operation in plan.Operations)
                 {
-                    if (!warningHandles.Contains(operation.Handle)) continue;
-                    DrawMarker(ctx, transaction, operation, layout, plan.OriginZ, result);
+                    if (!warningHandles.TryGetValue(operation.Handle,
+                            out XLayoutMarkerKind kind) || kind == XLayoutMarkerKind.None) continue;
+                    DrawMarker(ctx, transaction, operation, layout, plan.OriginZ, kind, result);
                 }
             }
             return result;
@@ -132,7 +138,7 @@ namespace UNCAD.Features.XLayout
             }
             catch (Exception ex)
             {
-                Log.Warn("XLAYOUT 扫描旧黄色提示框失败：" + ex.Message);
+                Log.Warn("XLAYOUT 扫描旧提示框失败：" + ex.Message);
                 return 0;
             }
             int erased = 0;
@@ -182,8 +188,26 @@ namespace UNCAD.Features.XLayout
 
         private static void DrawMarker(CadContext ctx, Transaction transaction,
             XLayoutMoveOperation operation, XLayoutRuntimeOptions layout,
-            double originZ, WriteResult result)
+            double originZ, XLayoutMarkerKind kind, WriteResult result)
         {
+            short color;
+            switch (kind)
+            {
+                case XLayoutMarkerKind.Duplicate:
+                    color = DuplicateMarkerColorIndex;
+                    result.DuplicateMarkers++;
+                    break;
+                case XLayoutMarkerKind.UpstreamConflict:
+                    color = ConflictMarkerColorIndex;
+                    result.ConflictMarkers++;
+                    break;
+                case XLayoutMarkerKind.Pending:
+                    color = PendingMarkerColorIndex;
+                    result.PendingMarkers++;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(kind));
+            }
             FrameRectangle target = operation.Target;
             double inset = XLayoutLabelGeometry.ResolveMarkerInset(
                 target.Width, target.Height, layout.Spacing);
@@ -197,14 +221,13 @@ namespace UNCAD.Features.XLayout
             for (int index = 0; index < points.Length; index++)
             {
                 Line line = EntityFactory.Line(ctx, points[index],
-                    points[(index + 1) % points.Length], DuplicateMarkerColorIndex);
+                    points[(index + 1) % points.Length], color);
                 ctx.AddToCurrentSpace(transaction, line);
                 if (!XLayoutDuplicateMarker.Set(line, operation.Handle))
                     throw new InvalidOperationException(
-                        "无法写入 XLAYOUT 黄色提示框托管元数据（句柄 "
+                        "无法写入 XLAYOUT 提示框托管元数据（句柄 "
                         + operation.Handle + "），未提交排版。");
             }
-            result.MarkersDrawn++;
         }
 
         private static List<PlannedRow> BuildRows(XLayoutMovePlan plan,
@@ -359,8 +382,8 @@ namespace UNCAD.Features.XLayout
         }
 
         /// <summary>
-        /// 标签净距 = max(配置净距, 黄框外扩量)。黄框外扩量按图框尺寸/间距计算，
-        /// 与黄框开关/该框是否告警无关——这样开关或状态变化时标签位置不跳。
+        /// 标签净距 = max(配置净距, 提示框外扩量)。提示框外扩量按图框尺寸/间距计算，
+        /// 与提示框开关/该框是否告警无关——这样开关或状态变化时标签位置不跳。
         /// </summary>
         private static double RowLabelGap(PlannedRow row, XLayoutRuntimeOptions layout)
         {

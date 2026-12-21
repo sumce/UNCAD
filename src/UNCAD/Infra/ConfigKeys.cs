@@ -137,7 +137,7 @@ namespace UNCAD.Infra
         public const string BoqTitleLine2 = "UNC_BOQ_TITLE_2";
         public const string BoqTitleLine3 = "UNC_BOQ_TITLE_3";
         // 3.6.0（D-057）：图框排版（XLAYOUT）参数——图框间距、机台标签字高、
-        // 标签离图框的距离（图纸单位），以及是否给重复/待确认图框画黄色提示框。
+        // 标签离图框的距离（图纸单位），以及是否给重复组、上游冲突及待确认图框画彩色提示框。
         public const string XLayoutSpacing = "UNC_XLAYOUT_SPACING";
         public const string XLayoutLabelTextHeight = "UNC_XLAYOUT_LABEL_HEIGHT";
         public const string XLayoutLabelDistance = "UNC_XLAYOUT_LABEL_DISTANCE";

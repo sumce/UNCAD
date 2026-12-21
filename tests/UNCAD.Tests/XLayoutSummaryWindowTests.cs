@@ -109,7 +109,8 @@ namespace UNCAD.Tests
                     summary.Frames.Add(new XLayoutFrameRow
                         { Handle = "h1", CircuitName = "AC Rack", UpstreamId = "3N-A", State = "已核实" });
                     summary.Frames.Add(new XLayoutFrameRow
-                        { Handle = "h2", CircuitName = "AC Rack", State = "待确认" });
+                        { Handle = "h2", CircuitName = "AC Rack", State = "待确认",
+                            MarkerKind = XLayoutMarkerKind.Pending });
                     var window = new XLayoutSummaryWindow(new[] { summary }, 2);
                     string located = null;
                     int calls = 0;
@@ -119,6 +120,8 @@ namespace UNCAD.Tests
 
                     // 开窗即选中首台：图框明细进网格，选中一行后“定位图框”可用。
                     Assert.Equal(2, window.FrameGrid.Items.Count);
+                    Assert.Contains("橙框为待确认", window.FrameGuide.Text, StringComparison.Ordinal);
+                    Assert.DoesNotContain("重复", window.NextStep, StringComparison.Ordinal);
                     Assert.False(window.LocateButton.IsEnabled);
                     window.FrameGrid.SelectedIndex = 1;
                     Pump(1);
@@ -177,7 +180,8 @@ namespace UNCAD.Tests
                     {
                         Handle = "h1", CircuitName = "Pump",
                         UpstreamId = "3U-OLD-PP-09", LedgerUpstreamId = "3U-NEW-PP-01",
-                        UpstreamConflict = true, State = "上游冲突"
+                        UpstreamConflict = true, State = "上游冲突",
+                        MarkerKind = XLayoutMarkerKind.UpstreamConflict
                     });
                     var window = new XLayoutSummaryWindow(new[] { summary }, 1);
                     window.Show();
@@ -188,6 +192,9 @@ namespace UNCAD.Tests
                     Assert.Equal("图框 h1 上游冲突（图框记录 3U-OLD-PP-09，台账要求 3U-NEW-PP-01）",
                         Detail(window, "上游冲突"));
                     Assert.Contains("上游冲突", window.NextStep, StringComparison.Ordinal);
+                    Assert.DoesNotContain("重复", window.NextStep, StringComparison.Ordinal);
+                    Assert.Contains("红框为上游冲突", window.FrameGuide.Text, StringComparison.Ordinal);
+                    Assert.DoesNotContain("重复", window.FrameGuide.Text, StringComparison.Ordinal);
                     // 警告计数包含上游冲突机台；待确认计数不受影响。
                     string badges = StatusBadgeBar.Summary(window.BadgeBar);
                     Assert.Contains("警告 1 台", badges, StringComparison.Ordinal);
@@ -202,6 +209,58 @@ namespace UNCAD.Tests
             thread.Start();
             thread.Join();
             if (failure != null) throw failure;
+        }
+
+        [Fact]
+        public void DuplicatePair_BothRowsLocateAndTheDrawingSwitchDoesNotHideDiagnostics()
+        {
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                try { CheckPair(); }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+
+            void CheckPair()
+            {
+                var summary = new XLayoutMachineSummary("M-01")
+                {
+                    CircuitCount = 2, ExpectedCircuitCount = 1,
+                    StatusKnown = true, DuplicateCircuitCount = 1
+                };
+                summary.Frames.Add(new XLayoutFrameRow { Handle = "A", CircuitName = "LP",
+                    State = "重复组", MarkerKind = XLayoutMarkerKind.Duplicate });
+                summary.Frames.Add(new XLayoutFrameRow { Handle = "B", CircuitName = "LP",
+                    State = "重复", MarkerKind = XLayoutMarkerKind.Duplicate });
+                foreach (bool enabled in new[] { true, false })
+                {
+                    var complete = new XLayoutMachineSummary("M-00")
+                        { StatusKnown = true, IsComplete = true, CircuitCount = 1, ExpectedCircuitCount = 1 };
+                    var window = new XLayoutSummaryWindow(new[] { complete, summary }, 3, markersEnabled: enabled);
+                    try
+                    {
+                        var handles = new List<string>();
+                        window.LocateRequested = handle => { handles.Add(handle); return true; };
+                        window.Show();
+                        Pump(2);
+                        Assert.Same(summary, window.SummaryGrid.SelectedItem);
+                        Assert.Contains(enabled ? "黄框为重复组" : "提示框已关闭", window.FrameGuide.Text);
+                        Assert.DoesNotContain("上游冲突", window.NextStep, StringComparison.Ordinal);
+                        Assert.Contains("重复组", window.NextStep, StringComparison.Ordinal);
+                        foreach (int index in new[] { 0, 1 })
+                        {
+                            window.FrameGrid.SelectedIndex = index;
+                            window.LocateSelectedFrame();
+                        }
+                        Assert.Equal(new[] { "A", "B" }, handles);
+                    }
+                    finally { window.Close(); }
+                }
+            }
         }
 
         [Fact]

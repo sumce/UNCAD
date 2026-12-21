@@ -13,11 +13,16 @@ namespace UNCAD.Core.Dwg
         Missing
     }
 
-    /// <summary>
-    /// 本次参与排版的一张图框（统计窗“图框明细”用，D-057）。State 取值：
-    /// 已核实 / 重复 / 待确认 / 多出 / 无基准；XL-007：图框记录与台账要求的上游
-    /// 不一致时为“上游冲突”（仍按图框实际分组，冲突显式列出）。
-    /// </summary>
+    /// <summary>图框外围的提示类别。行首机台标签继续使用 XLayoutLabelStatus。</summary>
+    public enum XLayoutMarkerKind
+    {
+        None,
+        Duplicate,
+        Pending,
+        UpstreamConflict
+    }
+
+    /// <summary>统计窗和 CAD 提示框共用同一份参与图框诊断。</summary>
     public sealed class XLayoutFrameRow
     {
         public string Handle { get; set; } = "";
@@ -33,6 +38,7 @@ namespace UNCAD.Core.Dwg
         /// <summary>XL-007：冲突或待确认的说明（无异常时为空）。</summary>
         public string UpstreamNote { get; set; } = "";
         public string State { get; set; } = "";
+        public XLayoutMarkerKind MarkerKind { get; internal set; }
 
         public string UpstreamSourceText => XLayoutUpstreamResolution.SourceTextOf(
             UpstreamSource, UpstreamId, LedgerUpstreamId);
@@ -52,6 +58,8 @@ namespace UNCAD.Core.Dwg
         public int CircuitCount { get; set; }
         public int ExpectedCircuitCount { get; set; }
         public int DuplicateCircuitCount { get; set; }
+        /// <summary>含已配对框和重复框，按图框去重。三张同一回路只多出两张。</summary>
+        public int DuplicateInvolvedFrameCount { get; private set; }
         /// <summary>应有回路里本次没见到的数量（红“缺回路”的唯一判据）。</summary>
         public int MissingCircuitCount { get; set; }
         /// <summary>图纸上有、Excel 基准里没有的回路数量（黄，不算缺）。</summary>
@@ -85,13 +93,16 @@ namespace UNCAD.Core.Dwg
         {
             get
             {
-                if (!StatusKnown) return "未判断";
                 var parts = new List<string>();
+                if (!StatusKnown) parts.Add("未判断");
                 if (UnresolvedCircuitCount > 0) parts.Add("待确认 " + UnresolvedCircuitCount);
                 if (UpstreamConflictCount > 0) parts.Add("上游冲突 " + UpstreamConflictCount);
                 if (MissingCircuitCount > 0) parts.Add("缺少回路 " + MissingCircuitCount);
                 if (ExtraCircuitCount > 0) parts.Add("多出回路 " + ExtraCircuitCount);
-                if (DuplicateCircuitCount > 0) parts.Add("重复 " + DuplicateCircuitCount);
+                if (DuplicateCircuitCount > 0)
+                    parts.Add("重复 " + DuplicateCircuitCount
+                        + (DuplicateInvolvedFrameCount > 0
+                            ? "，涉及 " + DuplicateInvolvedFrameCount + " 张" : ""));
                 if (parts.Count > 0) return string.Join(" · ", parts);
                 return IsComplete ? "完整" : "缺少回路";
             }
@@ -103,8 +114,8 @@ namespace UNCAD.Core.Dwg
         {
             get
             {
-                if (!StatusKnown) return "无 Excel 基准";
                 var parts = new List<string>();
+                if (!StatusKnown) parts.Add("无 Excel 基准");
                 if (MissingCircuitCount > 0)
                     parts.Add("缺 " + Brief(MissingCircuitNames, MissingCircuitCount));
                 if (ExtraCircuitCount > 0)
@@ -112,7 +123,7 @@ namespace UNCAD.Core.Dwg
                 if (UnresolvedCircuitCount > 0)
                     parts.Add("待确认 " + Brief(UnresolvedCircuitNames, UnresolvedCircuitCount));
                 if (UpstreamConflictCount > 0)
-                    parts.Add("上游冲突 " + Brief(UpstreamConflictNames, UpstreamConflictCount));
+                    parts.Add(Brief(UpstreamConflictNames, UpstreamConflictCount));
                 if (DuplicateCircuitCount > 0)
                     // 重复图框说明可能没逐条给出（手工汇总）：那时只报处数。
                     parts.Add(DuplicateCircuitNames.Count == 0
@@ -164,34 +175,55 @@ namespace UNCAD.Core.Dwg
             UnresolvedCircuitNames.Clear();
             UpstreamConflictNames.Clear();
             DuplicateCircuitNames.Clear();
-            foreach (XLayoutFrameRow frame in frames ?? Enumerable.Empty<XLayoutFrameRow>())
-                Frames.Add(frame);
+            Frames.AddRange(frames ?? Enumerable.Empty<XLayoutFrameRow>());
             CircuitCount = Frames.Count;
 
-            var states = new Dictionary<CircuitSelection, string>();
-            var duplicateOf = new Dictionary<CircuitSelection, CircuitSelection>();
+            // 只使用配对器给出的关联。不能按回路名把其他合法的上游一起圈入。
+            var involved = new HashSet<CircuitSelection>();
+            var pending = new HashSet<CircuitSelection>(match.Unresolved);
+            var surplus = new HashSet<CircuitSelection>();
             foreach (CircuitDuplicate duplicate in match.Duplicates)
             {
-                states[duplicate.Drawn] = "重复";
-                if (duplicate.Original != null) duplicateOf[duplicate.Drawn] = duplicate.Original;
+                if (!duplicate.Certain)
+                {
+                    // 无基准且无上游，仅能证明同名。两端都需要核实。
+                    pending.Add(duplicate.Drawn);
+                    if (duplicate.Original != null) pending.Add(duplicate.Original);
+                    continue;
+                }
+                surplus.Add(duplicate.Drawn);
+                involved.Add(duplicate.Drawn);
+                if (duplicate.Original != null) involved.Add(duplicate.Original);
+                else
+                {
+                    // 确定数量超额，但同名回路已各有合法图框，不能猜测是哪张的副本。
+                    pending.Add(duplicate.Drawn);
+                    UnresolvedCircuitNames.Add("图框 " + duplicate.Drawn.Handle + " "
+                        + duplicate.Drawn.CircuitName + " 的对应上游待确认");
+                }
             }
-            foreach (CircuitSelection item in match.Extra) states[item] = "多出";
-            foreach (CircuitSelection item in match.Unresolved) states[item] = "待确认";
-            foreach (CircuitPair pair in match.Pairs) states[pair.Drawn] = "已核实";
+            DuplicateCircuitCount = surplus.Count;
+            DuplicateInvolvedFrameCount = involved.Count;
+            var extra = new HashSet<CircuitSelection>(match.Extra);
             var drawnByHandle = new Dictionary<string, CircuitSelection>(
                 System.StringComparer.OrdinalIgnoreCase);
             foreach (CircuitSelection item in match.Selected)
                 if (!string.IsNullOrEmpty(item.Handle)) drawnByHandle[item.Handle] = item;
             foreach (XLayoutFrameRow frame in Frames)
             {
-                if (drawnByHandle.TryGetValue(frame.Handle ?? "", out CircuitSelection drawn)
-                    && states.TryGetValue(drawn, out string state))
-                    frame.State = state;
-                else frame.State = match.HasBaseline ? "已核实" : "无基准";
+                drawnByHandle.TryGetValue(frame.Handle ?? "", out CircuitSelection drawn);
+                bool duplicate = involved.Contains(drawn);
+                bool unresolved = pending.Contains(drawn);
+                // 一张图只画一圈。明细保留叠加的原因，不能让重复遮住上游冲突。
+                frame.MarkerKind = frame.UpstreamConflict ? XLayoutMarkerKind.UpstreamConflict
+                    : unresolved ? XLayoutMarkerKind.Pending
+                    : duplicate ? XLayoutMarkerKind.Duplicate : XLayoutMarkerKind.None;
+                frame.State = duplicate ? (surplus.Contains(drawn) ? "重复" : "重复组")
+                    : extra.Contains(drawn) ? "多出" : match.HasBaseline ? "已核实" : "无基准";
+                if (unresolved) frame.State = duplicate ? "待确认 · 重复" : "待确认";
                 if (frame.UpstreamConflict)
                 {
-                    // XL-007：冲突不改变配对结论，但状态必须点明，不能伪装成“已核实”。
-                    frame.State = "上游冲突";
+                    frame.State = duplicate ? "上游冲突 · " + frame.State : "上游冲突";
                     UpstreamConflictNames.Add("图框 " + (frame.Handle ?? "") + " 上游冲突（图框记录 "
                         + (string.IsNullOrEmpty(frame.UpstreamId) ? "—" : frame.UpstreamId)
                         + "，台账要求 "
@@ -201,40 +233,43 @@ namespace UNCAD.Core.Dwg
             }
             UpstreamConflictCount = UpstreamConflictNames.Count;
 
-            DuplicateCircuitCount = match.Duplicates.Count;
             foreach (CircuitDuplicate duplicate in match.Duplicates)
             {
+                if (!duplicate.Certain) continue;
                 CircuitSelection drawn = duplicate.Drawn;
                 string text = "图框 " + (drawn.Handle ?? "") + " "
                     + CircuitMatchText.Circuit(drawn, match.ExpectedNameCounts
                         .TryGetValue(CircuitMatchResult.NameKey(drawn.CircuitName), out int names)
                         && names > 1);
-                if (!match.HasBaseline && !duplicate.Certain)
-                    text += "（与图框 " + (duplicate.Original?.Handle ?? "—")
-                        + " 同名，无基准，无法判断是否重复）";
-                else if (duplicate.Original == null)
-                    text += "（同名回路已全部上图，本图框多出一张）";
+                if (duplicate.Original == null)
+                    text += "（同名回路已全部上图，多出此框，对应上游待确认）";
                 else text += "（与图框 " + duplicate.Original.Handle + " 重复）";
                 DuplicateCircuitNames.Add(text);
             }
-            if (!match.HasBaseline)
+            StatusKnown = match.HasBaseline;
+            ExpectedCircuitCount = StatusKnown ? match.Expected.Count : 0;
+            MissingCircuitCount = CircuitMatchText.MissingCount(match);
+            ExtraCircuitCount = match.Extra.Count;
+            UnresolvedCircuitCount = pending.Count;
+            UnresolvedCircuitNames.AddRange(CircuitMatchText.Unresolved(match));
+            if (!StatusKnown)
             {
-                StatusKnown = false;
-                ExpectedCircuitCount = 0;
-                UnresolvedCircuitCount = match.Duplicates.Count(
-                    duplicate => !duplicate.Certain);
-                UnresolvedCircuitNames.AddRange(CircuitMatchText.Unresolved(match));
                 IsComplete = false;
                 return;
             }
-            StatusKnown = true;
-            ExpectedCircuitCount = match.Expected.Count;
-            MissingCircuitNames.AddRange(CircuitMatchText.Missing(match));
-            MissingCircuitCount = CircuitMatchText.MissingCount(match);
+            // 通用整机校验会把所有未核实项列在缺项里。排版窗已有“待确认”一栏，
+            // 只把确定还缺的张数列到“缺少回路”，避免“缺 0”却要求补画。
+            MissingCircuitNames.AddRange(match.CertainMissing.Select(row =>
+                CircuitMatchText.Circuit(row, !match.IsUniqueName(row.CircuitName))));
+            var shown = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+            foreach (CircuitSelection row in match.Unresolved)
+            {
+                string key = CircuitMatchResult.NameKey(row.CircuitName);
+                if (match.AmbiguousMissingCounts.TryGetValue(key, out int missing)
+                    && missing > 0 && shown.Add(key))
+                    MissingCircuitNames.Add(row.CircuitName + "（同名回路缺 " + missing + " 张）");
+            }
             ExtraCircuitNames.AddRange(CircuitMatchText.Extra(match));
-            ExtraCircuitCount = match.Extra.Count;
-            UnresolvedCircuitNames.AddRange(CircuitMatchText.Unresolved(match));
-            UnresolvedCircuitCount = match.Unresolved.Count;
             IsComplete = MissingCircuitCount == 0 && ExtraCircuitCount == 0
                 && DuplicateCircuitCount == 0 && UnresolvedCircuitCount == 0
                 && UpstreamConflictCount == 0;

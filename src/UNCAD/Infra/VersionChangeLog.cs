@@ -31,6 +31,9 @@ namespace UNCAD.Infra
         public static readonly IReadOnlyList<VersionChangeLogEntry> Entries =
                 new List<VersionChangeLogEntry>
             {
+                new VersionChangeLogEntry("3.10.3", "2026-12-21",
+                    "XLAYOUT 用黄框标出重复组里的所有图框。统计窗同时列出多出的数量和涉及的张数，双击明细可逐张定位。",
+                    "上游冲突画红框，待确认画橙框。多项提示重合时优先显示红框，其次橙框，明细保留各项原因。"),
                 new VersionChangeLogEntry("3.10.2", "2026-12-20",
                     "新增 XSEARCH 图内搜索。可先框选再搜索，也可查当前空间的文字、块属性、表格、标注、块名和图层。双击结果或按 Enter 连续定位，查完可返回原视图。"),
                 new VersionChangeLogEntry("3.10.1", "2026-12-20",

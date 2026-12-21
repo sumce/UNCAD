@@ -8,6 +8,9 @@ using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Core.Dwg;
+using UNCAD.Core.Excel;
+using UNCAD.Core.Fill;
+using UNCAD.Core.Text;
 using UNCAD.Core.Geometry;
 using UNCAD.Features.XLayout;
 
@@ -177,10 +180,7 @@ namespace UNCAD.CadIntegration
                 "plan displacements dx=" + operation.DisplacementX + " dy="
                 + operation.DisplacementY + " dz=" + operation.DisplacementZ);
 
-            var warningHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                groupA.Handle
-            };
+            var warningHandles = DuplicateMarkers(groupA.Handle);
             var groupsByHandle = new Dictionary<string, FrameRegionGroup>(
                 StringComparer.OrdinalIgnoreCase) { [groupA.Handle] = groupA };
             XLayoutManagedWriter.WriteResult firstWrite = Apply(ctx, database, plan,
@@ -231,10 +231,7 @@ namespace UNCAD.CadIntegration
                 XLayoutManagedWriter.WriteResult repeatWrite = Apply(ctx, database,
                     repeatPlan, new Dictionary<string, FrameRegionGroup>(
                         StringComparer.OrdinalIgnoreCase) { [repeatGroup.Handle] = repeatGroup },
-                    options, new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        repeatGroup.Handle
-                    });
+                    options, DuplicateMarkers(repeatGroup.Handle));
                 Require(repeatWrite.MovedFrames == 0 && repeatWrite.SkippedInPlace == 1,
                     "run " + run + " moved=" + repeatWrite.MovedFrames
                     + " skipped=" + repeatWrite.SkippedInPlace);
@@ -286,10 +283,7 @@ namespace UNCAD.CadIntegration
                 new Dictionary<string, FrameRegionGroup>(StringComparer.OrdinalIgnoreCase)
                 {
                     [offGroup.Handle] = offGroup
-                }, markersOff, new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    offGroup.Handle
-                });
+                }, markersOff, DuplicateMarkers(offGroup.Handle));
             Require(offWrite.MarkersErased == 4 && offWrite.MarkersDrawn == 0,
                 "toggle off erased=" + offWrite.MarkersErased + " drawn="
                 + offWrite.MarkersDrawn);
@@ -313,10 +307,7 @@ namespace UNCAD.CadIntegration
                 new Dictionary<string, FrameRegionGroup>(StringComparer.OrdinalIgnoreCase)
                 {
                     [offGroup.Handle] = offGroup
-                }, options, new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    offGroup.Handle
-                });
+                }, options, DuplicateMarkers(offGroup.Handle));
             Require(onWrite.MarkersDrawn == 1 && onWrite.MarkersErased == 0,
                 "toggle back on drawn=" + onWrite.MarkersDrawn + " erased="
                 + onWrite.MarkersErased);
@@ -334,6 +325,85 @@ namespace UNCAD.CadIntegration
 
             // ---- 8) XL-011 旋转 UCS：拾取点按 UCS→WCS 转换；边界/位移为 WCS。 ----
             AssertUcsOriginContract();
+            AssertMarkerColors(ctx, fixture, options);
+        }
+
+        // 同一对实际图框连续重排。读回每张图框的四条 LINE，覆盖配对、着色与旧线清理。
+        private static void AssertMarkerColors(CadContext ctx, Fixture fixture,
+            XLayoutRuntimeOptions options)
+        {
+            MachineRow Row(string circuit, string upstream) => new MachineRow
+                { MachineId = MachineId, CircuitName = circuit, Fr = upstream };
+            var rows = new List<MachineRow> { Row("Pump", "PP-A"),
+                Row("Fan", "PP-B"), Row("Fan", "PP-C") };
+            var workbook = new XLayoutWorkbookContext(true,
+                new Dictionary<string, List<MachineRow>>
+                {
+                    [IdentityTextNormalizer.Key(MachineId)] = rows
+                }, rows, null);
+
+            XLayoutManagedWriter.WriteResult Arrange(MachineRow first, MachineRow second)
+            {
+                FrameRegionCollection regions = FrameRegionCollector.CollectForLayoutSafe(
+                    ctx, new[] { fixture.FrameA, fixture.FrameB });
+                Require(regions.Errors.Count == 0 && regions.Groups.Count == 2,
+                    "marker fixture collection");
+                var groups = regions.Groups.ToDictionary(group => group.Handle,
+                    StringComparer.OrdinalIgnoreCase);
+                var items = regions.Groups.Select(group =>
+                {
+                    MachineRow row = HandleEq(group.Handle, fixture.HandleA) ? first : second;
+                    return new XLayoutFrameItem(MachineId, row.CircuitName, group.Boundary,
+                        group.Handle, row.Fr, string.IsNullOrEmpty(row.Fr)
+                            ? "" : CircuitIdentityKey.Of(row));
+                }).ToList();
+                var markers = new Dictionary<string, XLayoutMarkerKind>(StringComparer.OrdinalIgnoreCase);
+                var summaries = XLayoutCircuitStatus.Evaluate(items, workbook, markers);
+                var placements = XLayoutLayout.Arrange(items,
+                    XLayoutCircuitStatus.BuildArrangeContext(workbook, summaries),
+                    XLayoutArrangeMode.MachineReadiness, options.Spacing);
+                var plan = XLayoutMovePlan.Build(placements, 80000d, TargetOriginY, TargetOriginZ,
+                    regions.StationaryFrames.Select(frame =>
+                        new XLayoutStationaryFrame(frame.Handle, frame.Boundary)).ToList(),
+                    regions.Groups.ToDictionary(group => group.Handle, group => group.Elevation,
+                        StringComparer.OrdinalIgnoreCase));
+                Require(!plan.HasCollisions, "marker fixture collision");
+                return Apply(ctx, ctx.Db, plan, groups, options, markers);
+            }
+
+            void Check(string owner, int color)
+            {
+                var ids = new HashSet<ObjectId>();
+                SnapshotManaged(ctx.Db, out _, out _, out _, out int count, out _,
+                    markerOwner: owner, markerIds: ids);
+                Require(count == (color == 0 ? 0 : 4), "marker line count for " + owner + ": " + count);
+                using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
+                {
+                    foreach (ObjectId id in ids)
+                    {
+                        var line = (Line)transaction.GetObject(id, OpenMode.ForRead);
+                        Require(line.ColorIndex == color, "ACI for " + owner
+                            + ": expected " + color + ", actual " + line.ColorIndex);
+                    }
+                }
+            }
+
+            var duplicate = Arrange(rows[0], rows[0]);
+            Require(duplicate.DuplicateMarkers == 2 && duplicate.MarkersDrawn == 2,
+                "both members of a duplicate pair must be outlined");
+            Check(fixture.HandleA, 2);
+            Check(fixture.HandleB, 2);
+            var mixed = Arrange(Row("Pump", "PP-OLD"), Row("Fan", ""));
+            Require(mixed.MarkersErased == 8 && mixed.ConflictMarkers == 1
+                && mixed.PendingMarkers == 1 && mixed.MarkersDrawn == 2, "mixed marker counts");
+            Check(fixture.HandleA, 1);
+            Check(fixture.HandleB, 30);
+            var resolved = Arrange(rows[1], rows[2]);
+            Require(resolved.MarkersErased == 8 && resolved.MarkersDrawn == 0,
+                "legitimate same-name circuits must have no markers");
+            Check(fixture.HandleA, 0);
+            Check(fixture.HandleB, 0);
+            AssertLegacyEntitiesPreserved(ctx.Db, fixture);
         }
 
         private static void AssertRowHistoryAndPartialOwnership(CadContext ctx, Fixture fixture,
@@ -360,7 +430,7 @@ namespace UNCAD.CadIntegration
                         StringComparer.OrdinalIgnoreCase));
                 Require(!plan.HasCollisions, "partial row collision");
                 return Apply(ctx, ctx.Db, plan, groups, options,
-                    new HashSet<string>(groups.Keys, StringComparer.OrdinalIgnoreCase), color);
+                    DuplicateMarkers(groups.Keys.ToArray()), color);
             }
 
             // 模拟异地排版时机台由绿转红。旧文字仍为绿色，且退出活动标签集合。
@@ -547,9 +617,14 @@ namespace UNCAD.CadIntegration
         private static XLayoutFrameItem Item(FrameRegionGroup group, string circuit)
             => new XLayoutFrameItem(MachineId, circuit, group.Boundary, group.Handle);
 
+        private static Dictionary<string, XLayoutMarkerKind> DuplicateMarkers(params string[] handles)
+            => handles.ToDictionary(handle => handle, _ => XLayoutMarkerKind.Duplicate,
+                StringComparer.OrdinalIgnoreCase);
+
         private static XLayoutManagedWriter.WriteResult Apply(CadContext ctx, Database database,
             XLayoutMovePlan plan, IReadOnlyDictionary<string, FrameRegionGroup> groups,
-            XLayoutRuntimeOptions options, ISet<string> warningHandles, short color = 3)
+            XLayoutRuntimeOptions options, IReadOnlyDictionary<string, XLayoutMarkerKind> warningHandles,
+            short color = 3)
         {
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
