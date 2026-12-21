@@ -5,8 +5,29 @@ shorter than the historical release notes.
 
 ## Status
 
-- Release candidate [3.10.3.0](RELEASE-3.10.3.md) updates XLAYOUT group
-  highlighting and distinguishes upstream conflicts from pending frames.
+- Published [UNCAD Pro 3.10.3.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.3)
+  on 2026-12-21 (tag `v3.10.3`, commit `f0ec53e`,
+  [PR #72](https://github.com/sumce/UNCAD/pull/72)).
+  [XLAYOUT](RELEASE-3.10.3.md) marks all confirmed duplicate group members.
+  Each frame gets one outline, with upstream conflicts (red) taking precedence
+  over pending assignments (orange), then duplicates (yellow).
+  - The [GitHub ZIP](https://github.com/sumce/UNCAD/releases/download/v3.10.3/UNCAD-Pro-v3.10.3.0.zip)
+    came from the [tag build](https://github.com/sumce/UNCAD/actions/runs/50809485345)
+    with Autodesk NuGet references. An anonymous download matched all
+    10,580,680 bytes and SHA-256
+    `D03E6301A1AFAB15F988D06B75402F63A80FE1F2B5D20318606DB680228BA80D`.
+    Windows PowerShell 5.1 and PowerShell 7 verified all 49 bundle files.
+    The downloaded plugin passed 2,648 tests and 29 AutoCAD 2022 Core Console
+    checks. Three synthetic DWGs retained both yellow markers, the red and
+    orange markers, and the cleaned state respectively after save and reopen.
+    The manual line survived in all three drawings.
+  - Debug and Release passed the same 2,648 tests. Before the tag push,
+    `release.ps1 -NoRestore` also passed PERF_SMOKE, MIGRATION_SELFTEST and
+    both VerifyPackage checks. The local ZIP is 10,777,841 bytes with SHA-256
+    `986D6B8E657752394DEA8CEEA5451533AEDA9CF5B0428F6EA09FED6B44096B7E`.
+    The current-user installation remains at 3.10.0.0. The WPF summary was
+    checked offscreen in both themes. Desktop AutoCAD interaction was not
+    tested manually.
 - Published [UNCAD Pro 3.10.2.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.2)
   on 2026-12-20 (tag `v3.10.2`, commit `1fbf109`,
   [PR #69](https://github.com/sumce/UNCAD/pull/69) and
