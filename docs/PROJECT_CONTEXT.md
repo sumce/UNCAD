@@ -5,8 +5,32 @@ shorter than the historical release notes.
 
 ## Status
 
-- [UNCAD 4.0](RELEASE-4.0.0.md) release candidate (DLL `4.0.0.0`, D-070 through
-  D-072). The last verified installation is the local evaluation build below.
+- Published [UNCAD 4.0](https://github.com/sumce/UNCAD/releases/tag/v4.0.0)
+  on 2026-12-26 (UTC+8), DLL `4.0.0.0`, tag `v4.0.0`, commit `bc9b886`,
+  [PR #74](https://github.com/sumce/UNCAD/pull/74). The [user guide](RELEASE-4.0.0.md)
+  covers the multi-machine workbench, XTRACE, XDIFF, XCHECK, XSEARCH lists
+  and U1LX entry controls. See D-070 through D-072.
+  - [Public ZIP](https://github.com/sumce/UNCAD/releases/download/v4.0.0/UNCAD-v4.0.0.0.zip) from
+    [GitHub Actions](https://github.com/sumce/UNCAD/actions/runs/51842205338),
+    10,834,499 bytes, SHA-256
+    `92DBD7051F9DF49F43AC2C5E49D14400A1B100B2ED44E6BB9F23615D65C7E6D5`.
+    The release asset was downloaded and checked against GitHub's digest.
+    The tagged workflow rebuilds with Autodesk reference assemblies.
+  - The independently gated local ZIP is 11,035,940 bytes, SHA-256
+    `D9C3FBF2C14694F51442E35388EE85C6D8BE00D3DC4D3F3616607184AF1D8D6B`.
+    `release.ps1 -NoRestore` passed all gates before tag push. Debug, Release
+    and the downloaded plugin each passed 2,729 tests with no skips.
+    Both ZIPs passed the 37 isolated AutoCAD 2022 Core Console checks in
+    `tests/UNCAD.CadIntegration/test-package.ps1`, including verification
+    of the loaded module's path and hash.
+  - Three isolated runs on the public ZIP had a median of 1,624 ms
+    for tracing 150 frames (10 machines, 3,000 labelled
+    segments) and 57 ms for finding 50 matches among 500 frames and 10,000
+    lines in XWORK. Timings cover synthetic reads and exclude UI and startup.
+  - The last verified installation remains the 3.10.4.2 evaluation build
+    below. Upgrade, interruption recovery and rollback were exercised using
+    disposable folders with registry cleanup stubbed. No manual desktop
+    AutoCAD or live customer drawing session was part of this release.
 - Earlier local development build [XWORK machine workbench](XWORK-TRIAL.md),
   `3.10.4-dev` (DLL `3.10.4.2`, UNCAD Beta20261223, D-069).
   Run `scripts/context.ps1 -Area Work -IncludeTests` for its code and tests.
