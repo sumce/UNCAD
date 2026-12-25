@@ -88,6 +88,28 @@ namespace UNCAD.Core.Report
                 {
                     if (value.HasValue) row.CreateCell(index).SetCellValue(value.Value);
                 }
+                // 两个合法的台账字段拼成差异说明后可能超长。续列保留原文，不增加核对项或重复计量。
+                void Note(IRow row, int index, string value, int firstExtraColumn)
+                {
+                    int limit = NPOI.SS.SpreadsheetVersion.EXCEL2007.MaxTextLength;
+                    value ??= "";
+                    int offset = 0, column = index;
+                    while (value.Length - offset > limit)
+                    {
+                        int size = char.IsHighSurrogate(value[offset + limit - 1]) ? limit - 1 : limit;
+                        writer.Set(row, column, value.Substring(offset, size));
+                        offset += size;
+                        column = column == index ? firstExtraColumn : column + 1;
+                        var header = row.Sheet.GetRow(0);
+                        if (header.GetCell(column) == null)
+                        {
+                            string title = header.GetCell(index).StringCellValue;
+                            writer.Set(header, column, $"{title}（续 {column - firstExtraColumn + 1}）", bold: true);
+                            row.Sheet.SetColumnWidth(column, row.Sheet.GetColumnWidth(index));
+                        }
+                    }
+                    writer.Set(row, column, value.Substring(offset));
+                }
                 foreach (var f in frames)
                 {
                     var row = Add(summary, f);
@@ -108,7 +130,7 @@ namespace UNCAD.Core.Report
                         {
                             var issue = Add(issues, f);
                             writer.Set(issue, 4, part.Kind == TraceKind.Field ? "台账差异 · " + part.Title : part.Title);
-                            writer.Set(issue, 5, part.Note);
+                            Note(issue, 5, part.Note, 7);
                             writer.Set(issue, 6, part.Source);
                         }
                         else
@@ -117,7 +139,7 @@ namespace UNCAD.Core.Report
                             writer.Set(source, 4, part.Category);
                             writer.Set(source, 5, part.Title);
                             Number(source, 6, part.Millimeters);
-                            writer.Set(source, 7, part.Note);
+                            Note(source, 7, part.Note, 10);
                             writer.Set(source, 8, part.Handle);
                             writer.Set(source, 9, part.Line);
                         }

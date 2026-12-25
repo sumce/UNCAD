@@ -180,6 +180,75 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void RefreshFromHistoryRechecksTheHiddenSourceInsteadOfPickingTheFirstRow()
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XTraceWindow.Create();
+                try
+                {
+                    var row = Frame();
+                    row.Frame.Record.Changes.Add(new FrameInfoJsonChange {
+                        Field = "DeviceFloor", Before = "2F", After = "3F",
+                        Command = "U1U", TimestampUtc = "2026-12-25T04:10:11Z"
+                    });
+                    var options = new TraceOptions();
+                    w.Present(new[] { Calculate(row) }, options, "XTRACE", TraceMode.All, "", "B1");
+                    ReviewUiTest.Show(w);
+                    ReviewUiTest.Click(w.History);
+                    Assert.True(w.HistoryGrid.IsVisible);
+                    Assert.Null(w.CurrentPart);
+                    w.Present(new[] { Calculate(row) }, options, "XTRACE", TraceMode.All, "", "", refresh: true);
+                    Assert.Equal("B1", w.CurrentPart.Handle);
+
+                    w.Present(new[] { Calculate(row) }, options, "XTRACE", TraceMode.All, "", "FF");
+                    Assert.Equal("FF/1", w.CurrentPart.Line);
+                    ReviewUiTest.Click(w.History);
+                    w.Present(new[] { Calculate(row, cable: false) }, options, "XTRACE", TraceMode.All, "", "", refresh: true);
+                    Assert.Null(w.CurrentPart);
+                    Assert.False(w.Locate.IsEnabled);
+                    Assert.Contains("重新选择", w.Message.Text);
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [Fact]
+        public void RepeatedRefreshNeverSwitchesFromALostSourceToUnrelatedEvidence()
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XTraceWindow.Create();
+                try
+                {
+                    var options = new TraceOptions();
+                    w.Present(Example(), options, "XTRACE", TraceMode.All, "", "B1");
+                    ReviewUiTest.Show(w);
+                    Assert.Equal(TraceKind.Bridge, w.CurrentPart.Kind);
+                    var changed = Example();
+                    changed[0] = TraceFrame.Failed(Frame(handle: "21AF"), options, "图框更新中");
+                    for (int i = 0; i < 2; i++)
+                    {
+                        w.Present(changed, options, "XTRACE", TraceMode.All, "", "", refresh: true);
+                        Assert.Null(w.CurrentPart);
+                        Assert.False(w.Locate.IsEnabled);
+                        Assert.Contains("重新选择", w.Message.Text);
+                    }
+                    w.Present(Example(), options, "XTRACE", TraceMode.All, "", "", refresh: true);
+                    Assert.Equal(TraceKind.Bridge, w.CurrentPart.Kind);
+                    Assert.Equal("B1", w.CurrentPart.Handle);
+                    w.Present(changed, options, "XTRACE", TraceMode.All, "", "", refresh: true);
+                    w.Frames.SelectedIndex = 1;
+                    Assert.NotNull(w.CurrentPart);
+                    w.Present(Example(), options, "XTRACE", TraceMode.All, "", "", refresh: true);
+                    Assert.Equal("21D1", w.Current.Handle);
+                    Assert.NotEqual("B1", w.CurrentPart.Handle);
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [Fact]
         public void NextIssueWrapsAndNoStaleResultCanBeHandedOff()
         {
             ReviewUiTest.Run(() =>

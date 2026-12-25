@@ -23,6 +23,7 @@ namespace UNCAD.UI
         private IReadOnlyList<SearchHit> _hits = Array.Empty<SearchHit>();
         private CancellationTokenSource _filter;
         private int _located = -1;
+        private int _requestedIndex = -1;
         private SearchList _list;
         private bool _switching, _whole;
         private string _normalInput = "", _listInput = "";
@@ -122,13 +123,16 @@ namespace UNCAD.UI
             Report("已返回首次定位前的视图。");
         }
 
-        internal bool IsCurrent(SearchHit hit) => _filter == null && Results.SelectedItem is SearchHit current
+        internal bool IsCurrent(SearchHit hit) => _filter == null && _requestedIndex == hit.Index
+            && Results.SelectedItem is SearchHit current && current.Index == hit.Index
             && ReferenceEquals(hit.Item, current.Item);
 
         internal bool IsCurrent(IReadOnlyList<SearchHit> hits) => _filter == null && ReferenceEquals(_hits, hits);
 
         private void CancelSearch()
         {
+            // CAD 一次只排队一个定位。新结果即使选中同一图元，也不能沿用旧请求。
+            _requestedIndex = -1;
             _pendingPrevious = null;
             _filter?.Cancel();
             _filter?.Dispose();
@@ -295,6 +299,7 @@ namespace UNCAD.UI
 
         private void OnSelection(object sender, SelectionChangedEventArgs e)
         {
+            _requestedIndex = -1;
             _notice = "";
             UpdateActions();
         }
@@ -320,7 +325,10 @@ namespace UNCAD.UI
         private void LocateSelected()
         {
             if (_filter == null && !_busy && _block.Length == 0 && Results.SelectedItem is SearchHit hit)
+            {
+                _requestedIndex = hit.Index;
                 LocateRequested?.Invoke(hit);
+            }
         }
 
         internal void Located(SearchHit hit)

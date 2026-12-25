@@ -152,10 +152,19 @@
             <ListBox x:Name="BatchReview" Grid.Row="1" MaxHeight="108" Visibility="Collapsed"
                      Margin="0,5,0,0" BorderThickness="0" IsTabStop="False"
                      AutomationProperties.Name="本次操作的机台和跳过原因"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="{x:Type ListBoxItem}">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Padding" Value="3,0" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="Margin" Value="0" />
+                    </Style>
+                </ListBox.ItemContainerStyle>
                 <ListBox.ItemTemplate>
                     <DataTemplate>
-                        <TextBlock Text="{Binding}" Style="{DynamicResource UncadCaption}"
+                        <TextBlock Text="{Binding}" Style="{DynamicResource UncadCaption}" TextWrapping="NoWrap"
                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding}" />
                     </DataTemplate>
                 </ListBox.ItemTemplate>

@@ -19,6 +19,7 @@ namespace UNCAD.UI
         private bool _binding, _busy, _active = true, _canBack, _focusParts, _returnToList;
         private TraceEvidence _lastLocated;
         private string _unmatchedSource;
+        private TraceEvidence _unmatchedPart;
         private TraceFrame _lastFrame;
         private bool ShowingHistory => HistoryGrid.Visibility == Visibility.Visible;
         internal event Action<TraceAction> Requested;
@@ -60,7 +61,10 @@ namespace UNCAD.UI
         {
             _binding = true;
             var previous = refresh ? Current?.Handle : null;
-            var previousPart = refresh && CurrentPart?.CanLocate == true ? CurrentPart : null;
+            // 反复刷新时仍须唯一匹配原明细。没有匹配时不能回退到第一条无关记录。
+            // 历史页暂时隐藏明细，只禁用定位，不能丢失被隐藏的原选项。
+            var selected = Parts.SelectedItem as TraceEvidence;
+            var previousPart = refresh ? (selected?.CanLocate == true ? selected : _unmatchedPart) : null;
             if (refresh && string.IsNullOrEmpty(source) && previousPart == null) source = _unmatchedSource;
             _all = frames;
             _notice = notice ?? "";
@@ -181,6 +185,7 @@ namespace UNCAD.UI
             ShowHistory(false);
             Parts.ItemsSource = f?.Parts;
             _unmatchedSource = null;
+            _unmatchedPart = null;
             TraceEvidence first;
             if (f != null && !string.IsNullOrEmpty(source))
             {
@@ -200,7 +205,11 @@ namespace UNCAD.UI
                 var same = f.Parts.Where(p => p.Handle == previousPart.Handle && p.Line == previousPart.Line
                     && p.Kind == previousPart.Kind && p.Title == previousPart.Title).Take(2).ToArray();
                 first = same.Length == 1 ? same[0] : null;
-                if (first == null) _feedback = "上次查看的明细已消失或无法唯一识别，请重新选择。";
+                if (first == null)
+                {
+                    _unmatchedPart = previousPart;
+                    _feedback = "上次查看的明细已消失或无法唯一识别，请重新选择。";
+                }
             }
             else
             {
@@ -293,6 +302,7 @@ namespace UNCAD.UI
         {
             if (_binding) return;
             _unmatchedSource = null;
+            _unmatchedPart = null;
             Report("");
         }
         private void OnFrameDouble(object sender, MouseButtonEventArgs e)

@@ -216,6 +216,41 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void QueuedLocate_ExpiresWhenListSearchSelectsTheSameItem()
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var window = XSearchWindow.Create();
+                try
+                {
+                    window.SetSnapshot(Sample, false, 7, 0);
+                    ReviewUiTest.Show(window);
+                    var requests = new List<SearchHit>();
+                    window.LocateRequested += requests.Add;
+                    window.SearchBox.Text = "M603";
+                    WaitFor(window, () => window.NextButton.IsEnabled);
+                    window.Step(false);
+                    var queued = Assert.Single(requests);
+                    window.SetBusy(true);
+                    Assert.True(window.IsCurrent(queued));
+
+                    window.ListMode.IsChecked = true;
+                    window.SearchBox.Text = "M603\nM604";
+                    WaitFor(window, () => window.Results.Items.Count == 2);
+                    Assert.Same(queued.Item, ((SearchHit)window.Results.SelectedItem).Item);
+                    Assert.False(window.IsCurrent(queued));
+                    window.Located(queued);
+                    window.SetBusy(false);
+                    window.Step(false);
+                    Assert.Equal(2, requests.Count);
+                    Assert.Same(queued.Item, requests[1].Item);
+                    Assert.True(window.IsCurrent(requests[1]));
+                }
+                finally { window.Close(); }
+            });
+        }
+
+        [Fact]
         public void LocateCenter_StaysOnUncoveredSideWhenWindowMoves()
         {
             ReviewUiTest.Run(() =>

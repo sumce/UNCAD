@@ -70,6 +70,36 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void LongLedgerComparisonKeepsBothValuesAndHandleOnOneIssueRow()
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+            try
+            {
+                var row = TraceQuantityTests.Frame();
+                row.Frame.Record.Detail = new string('甲', 32766 - "图框记录 ".Length) + "🔧";
+                row.Matched.Detail = new string('乙', 32767);
+                var frame = TraceQuantityTests.Calculate(row);
+                Assert.Equal(1, frame.IssueCount);
+                TraceExcelReporter.WriteNew(path, new[] { frame }, new TraceOptions(), 1, "");
+                using var input = File.OpenRead(path);
+                var book = new XSSFWorkbook(input);
+                try
+                {
+                    var issues = book.GetSheet("问题清单");
+                    Assert.Equal(1, issues.LastRowNum);
+                    var issue = issues.GetRow(1);
+                    Assert.Equal("A1", issue.GetCell(6).StringCellValue);
+                    Assert.Equal("说明（续 2）", issues.GetRow(0).GetCell(8).StringCellValue);
+                    Assert.StartsWith("🔧", issue.GetCell(7).StringCellValue);
+                    Assert.Equal(frame.Parts[0].Note, issue.GetCell(5).StringCellValue
+                        + issue.GetCell(7).StringCellValue + issue.GetCell(8).StringCellValue);
+                }
+                finally { book.Close(); }
+            }
+            finally { if (File.Exists(path)) File.Delete(path); }
+        }
+
+        [Fact]
         public void EmptyOrWrongFileTypeCannotPublish()
         {
             Assert.Throws<ArgumentException>(() =>

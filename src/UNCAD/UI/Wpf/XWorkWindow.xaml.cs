@@ -53,6 +53,7 @@ namespace UNCAD.UI
             DetailPanel.Margin = compact ? new Thickness(12, 4, 12, 4) : new Thickness(14, 7, 14, 8);
             Footer.Padding = compact ? new Thickness(12, 4, 12, 5) : new Thickness(14, 9, 14, 12);
             RangeLine.Margin = new Thickness(0, 0, 0, compact ? 3 : 8);
+            Guidance.TextWrapping = compact ? TextWrapping.NoWrap : TextWrapping.Wrap;
             Feedback.TextWrapping = compact ? TextWrapping.NoWrap : TextWrapping.Wrap;
             FrameGrid.RowHeight = compact ? 29 : 32;
             Counts.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;

@@ -122,6 +122,10 @@ namespace UNCAD.Tests
                     ReviewUiTest.Click(w.UpdateButton);
                     Assert.True(w.ConfirmBar.IsVisible && w.BatchReview.IsVisible);
                     Assert.Equal(2, w.BatchReview.Items.Count);
+                    ReviewUiTest.Settle(w);
+                    var first = (ListBoxItem)w.BatchReview.ItemContainerGenerator.ContainerFromIndex(0);
+                    Assert.NotNull(first);
+                    Assert.True(first.ActualHeight > 0 && first.ActualHeight <= w.BatchReview.ActualHeight);
                     ReviewUiTest.Capture(w, "group-" + (int)(100 * scale));
                     Assert.True(w.ConfirmButton.TranslatePoint(new Point(w.ConfirmButton.ActualWidth,
                         w.ConfirmButton.ActualHeight), w).Y < w.ActualHeight);

@@ -63,6 +63,9 @@ namespace UNCAD.Tests
             Assert.Equal(2, filtered.IgnoredCount);
             Assert.Equal(0, filtered.UnverifiedCount);
             Assert.Contains("跳过", filtered.Review[0]);
+            Assert.Contains("覆盖 1/2", filtered.Review[0]);
+            Assert.Contains("可补选 1 张", filtered.Review[0]);
+            Assert.Contains("需核对 2 张", filtered.Review[1]);
             Assert.Contains("已核齐", filtered.Review[2]);
             Assert.Equal("C", Assert.Single(list[1].SelectedHandles));
             list[0].AddCandidates();
@@ -78,16 +81,73 @@ namespace UNCAD.Tests
             Assert.Contains("未勾选", all.Review[2]);
         }
 
+        [Fact]
+        public void FullyCoveredDuplicateGroupStillExplainsBothFramesInBothRanges()
+        {
+            var list = Sample();
+            list[1].AddCandidates();
+            Assert.Equal(2, list[1].CoveredCount);
+            Assert.Equal(2, list[1].ExpectedCount);
+            var all = new WorkBatch(list, list[1], WorkRange.AllChecked);
+            var verified = new WorkBatch(list, list[1], WorkRange.VerifiedOnly);
+            Assert.Contains("勾选 2 张", all.Review[1]);
+            Assert.Contains("跳过", verified.Review[1]);
+            foreach (string line in new[] { all.Review[1], verified.Review[1] })
+            {
+                Assert.Contains("需核对 2 张", line);
+                Assert.Contains("重复组", line);
+                Assert.DoesNotContain("覆盖 2/2", line);
+            }
+            Assert.Equal(new[] { "C", "E" }, list[1].SelectedHandles);
+            Assert.Equal("F", Assert.Single(verified.Handles));
+        }
+
+        [Fact]
+        public void MissingDrawingAndCoveredUpstreamConflictHaveDifferentReasons()
+        {
+            var list = WorkMachine.Create(new[] { Frame("A", "泵", "OLD", "M1"), Frame("B", "灯", "P2", "M2") },
+                new[] { "A", "B" }, new[] {
+                    new MachineRow { MachineId = "M1", CircuitName = "泵", Fr = "NEW" },
+                    new MachineRow { MachineId = "M2", CircuitName = "灯", Fr = "P2" },
+                    new MachineRow { MachineId = "M2", CircuitName = "风机", Fr = "P3" }
+                });
+            var batch = new WorkBatch(list, list[0], WorkRange.VerifiedOnly);
+            Assert.Equal(2, batch.IgnoredCount);
+            Assert.Equal(1, list[0].CoveredCount);
+            Assert.Contains("需核对 1 张", batch.Review[0]);
+            Assert.Contains("上游冲突", batch.Review[0]);
+            Assert.Contains("当前空间尚缺 1 张", batch.Review[1]);
+            Assert.DoesNotContain("可补选", batch.Review[1]);
+        }
+
+        [Fact]
+        public void SameNameWithoutKeyIsPendingRatherThanMissing()
+        {
+            var list = WorkMachine.Create(new[] { Frame("A", "SP8", "P1"), Frame("B", "SP8", "P2", keyed: false) },
+                new[] { "A", "B" }, new[] {
+                    new MachineRow { MachineId = "M-1", CircuitName = "SP8", Fr = "P1" },
+                    new MachineRow { MachineId = "M-1", CircuitName = "SP8", Fr = "P2" }
+                });
+            var batch = new WorkBatch(list, list[0], WorkRange.Current);
+            string line = Assert.Single(batch.Review);
+            Assert.Contains("覆盖 1/2", line);
+            Assert.Contains("上游待确认", line);
+            Assert.DoesNotContain("尚缺", line);
+        }
+
         [Theory]
-        [InlineData(false, true)]
-        [InlineData(true, false)]
-        public void IncompleteScanOrMissingWorkbookNeverLooksReady(bool complete, bool ledger)
+        [InlineData(false, true, "扫描不完整")]
+        [InlineData(true, false, "无台账基准")]
+        public void IncompleteScanOrMissingWorkbookNeverLooksReady(bool complete, bool ledger, string reason)
         {
             var list = Sample(complete, ledger);
             var group = new WorkBatch(list, list[1], WorkRange.AllChecked);
             Assert.Equal(0, group.CandidateCount);
             Assert.Equal(3, group.UnverifiedCount);
-            Assert.Empty(new WorkBatch(list, list[1], WorkRange.VerifiedOnly).Handles);
+            var verified = new WorkBatch(list, list[1], WorkRange.VerifiedOnly);
+            Assert.Empty(verified.Handles);
+            Assert.All(group.Review, line => Assert.Contains(reason, line));
+            Assert.All(verified.Review, line => Assert.Contains(reason, line));
         }
 
         [Fact]

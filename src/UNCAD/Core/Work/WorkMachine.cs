@@ -75,16 +75,45 @@ namespace UNCAD.Core.Work
         internal IReadOnlyList<WorkRow> Rows { get; private set; }
         internal string[] SelectedHandles => _frames.Select(f => f.Item.Handle).Where(_selected.Contains).ToArray();
 
+        internal string ReviewSummary
+        {
+            get
+            {
+                if (ReadyForReview) return "已核齐";
+                if (!HasBaseline) return "无台账基准";
+                if (!_scanComplete) return "图框扫描不完整";
+                // 勾选覆盖全部回路时，未勾选的重复框仍需核对，不能只显示满覆盖率。
+                var notes = ReviewNotes();
+                if (CoveredCount < ExpectedCount)
+                    notes.Insert(0, $"覆盖 {CoveredCount}/{ExpectedCount}");
+                return string.Join("，", notes);
+            }
+        }
+
+        private List<string> ReviewNotes()
+        {
+            var notes = new List<string>();
+            if (CandidateCount > 0) notes.Add($"可补选 {CandidateCount} 张");
+            if (ReviewCount > 0)
+            {
+                var reasons = new List<string>();
+                if (_summary.UpstreamConflictCount > 0) reasons.Add("上游冲突");
+                if (_duplicates.Count > 0) reasons.Add("重复组");
+                if (_summary.UnresolvedCircuitCount > 0) reasons.Add("上游待确认");
+                string detail = reasons.Count == 0 ? "" : "（含" + string.Join("、", reasons) + "）";
+                notes.Add($"需核对 {ReviewCount} 张" + detail);
+            }
+            if (MissingCount > 0) notes.Add($"当前空间尚缺 {MissingCount} 张");
+            return notes;
+        }
+
         internal string Guidance
         {
             get
             {
                 if (!HasBaseline) return "无台账基准，暂不能判断整机覆盖。请核对机台号或用 U1DATA 刷新台账。";
                 if (!_scanComplete) return "部分图框无法识别。请人工核对，暂不自动补选。";
-                var notes = new List<string>();
-                if (CandidateCount > 0) notes.Add($"可补选 {CandidateCount} 张");
-                if (ReviewCount > 0) notes.Add($"需核对 {ReviewCount} 张");
-                if (MissingCount > 0) notes.Add($"当前空间尚缺 {MissingCount} 张");
+                var notes = ReviewNotes();
                 if (notes.Count > 0) return string.Join("  ·  ", notes) + "。双击图框定位。";
                 return "当前机台回路已选齐。可交给原命令继续更新或出图。";
             }

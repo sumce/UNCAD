@@ -36,12 +36,16 @@ namespace UNCAD.Core.Work
                 + "  ·  " + _handles.Length + " 张";
             if (UnverifiedCount != 0 && Range != WorkRange.Current) Label += "  ·  " + UnverifiedCount + " 台未核齐";
             if (IgnoredCount > 0 && Range != WorkRange.Current) Label += "  ·  跳过 " + IgnoredCount + " 台";
-            Review = scope.Select(m =>
-                m.MachineId + "   ·   " + (m.SelectedCount == 0 ? "跳过，未勾选" :
-                Range == WorkRange.VerifiedOnly && !m.ReadyForReview ? "跳过，未核齐" :
-                $"勾选 {m.SelectedCount} 张   ·   " + (m.ReadyForReview ? "已核齐" :
-                !m.HasBaseline ? "无台账基准" : $"未核齐，覆盖 {m.CoveredCount}/{m.ExpectedCount} 个回路")))
-                .ToArray();
+            Review = scope.Select(ReviewLine).ToArray();
+        }
+
+        private string ReviewLine(WorkMachine machine)
+        {
+            string prefix = machine.MachineId + " · ";
+            if (machine.SelectedCount == 0) return prefix + "跳过，未勾选";
+            string action = Range == WorkRange.VerifiedOnly && !machine.ReadyForReview
+                ? "跳过，" : $"勾选 {machine.SelectedCount} 张 · ";
+            return prefix + action + machine.ReviewSummary;
         }
 
         internal WorkRange Range { get; }
