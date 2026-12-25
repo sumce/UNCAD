@@ -27,10 +27,14 @@ shorter than the historical release notes.
     for tracing 150 frames (10 machines, 3,000 labelled
     segments) and 57 ms for finding 50 matches among 500 frames and 10,000
     lines in XWORK. Timings cover synthetic reads and exclude UI and startup.
-  - The last verified installation remains the 3.10.4.2 evaluation build
-    below. Upgrade, interruption recovery and rollback were exercised using
-    disposable folders with registry cleanup stubbed. No manual desktop
-    AutoCAD or live customer drawing session was part of this release.
+  - Installed the public ZIP for the current Windows user on 2026-12-26,
+    replacing the 3.10.4.2 evaluation build after verifying a separate backup.
+    `VerifyUser` passed and all 49 files matched the public package. An
+    isolated copy from the installed folder passed the AutoCAD 2022 Core
+    Console module, XWORK, XTRACE, XSEARCH and line entry checks.
+    Interruption recovery and rollback were tested in disposable folders
+    with registry cleanup stubbed. No manual desktop AutoCAD or live
+    customer drawing session was part of this verification.
 - Earlier local development build [XWORK machine workbench](XWORK-TRIAL.md),
   `3.10.4-dev` (DLL `3.10.4.2`, UNCAD Beta20261223, D-069).
   Run `scripts/context.ps1 -Area Work -IncludeTests` for its code and tests.
