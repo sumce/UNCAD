@@ -45,7 +45,8 @@ namespace UNCAD.Cad.Search
             }
         }
 
-        internal static DrawingSearchView Zoom(CadContext ctx, Extents3d bounds, double horizontalCenter = 0.5)
+        internal static DrawingSearchView Zoom(CadContext ctx, Extents3d bounds,
+            double horizontalCenter = 0.5, double padding = 3)
         {
             using (var view = ctx.Ed.GetCurrentView())
             {
@@ -60,7 +61,7 @@ namespace UNCAD.Cad.Search
                 // 把目标放在未被搜索窗遮挡的区域内，保留周围的图纸上下文。
                 double x = Math.Max(0.2, Math.Min(0.8, horizontalCenter));
                 double available = 2 * Math.Min(x, 1 - x);
-                double height = Math.Max((max.X - min.X) / (aspect * available), max.Y - min.Y) * 3;
+                double height = Math.Max((max.X - min.X) / (aspect * available), max.Y - min.Y) * padding;
                 if (height > 1e-6 && !double.IsInfinity(height))
                 {
                     view.Height = height;

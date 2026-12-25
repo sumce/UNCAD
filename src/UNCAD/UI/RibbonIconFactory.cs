@@ -78,6 +78,8 @@ namespace UNCAD.UI
                 return "pdf";
             if (string.Equals(command, CommandIds.XLayout, StringComparison.OrdinalIgnoreCase))
                 return "layout";
+            if (string.Equals(command, CommandIds.Work, StringComparison.OrdinalIgnoreCase))
+                return "work";
             if (string.Equals(command, CommandIds.Search, StringComparison.OrdinalIgnoreCase))
                 return "search";
             if (string.Equals(command, CommandIds.Merge, StringComparison.OrdinalIgnoreCase))

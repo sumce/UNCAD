@@ -63,25 +63,6 @@ namespace UNCAD.UI
             if (!Results.IsKeyboardFocusWithin) SearchBox.Focus();
         }
 
-        // 贴近绘图区右侧打开，允许用户自由移动。小屏幕沿用 UiShell 的工作区限制。
-        internal void Place(double left, double top, double width, double height)
-        {
-            if (width < Width + 12 || height < MinHeight) return;
-            WindowStartupLocation = WindowStartupLocation.Manual;
-            Left = left + width - Width - 12;
-            Height = Math.Max(MinHeight, Math.Min(Height, height - 24));
-            Top = top + Math.Max(0, (height - Height) / 2);
-        }
-
-        internal double UncoveredCenter(double left, double width)
-        {
-            if (width <= 0 || double.IsNaN(Left) || WindowState == WindowState.Minimized) return 0.5;
-            double start = Math.Max(0, (Left - left) / width);
-            double end = Math.Min(1, (Left + ActualWidth - left) / width);
-            if (start >= end) return 0.5;
-            return start >= 1 - end ? start / 2 : end + (1 - end) / 2;
-        }
-
         internal void SetSnapshot(IReadOnlyList<SearchItem> items, bool selection, int objects, int skipped)
         {
             _items = items;

@@ -40,6 +40,22 @@ namespace UNCAD.Core.Dwg
         public string State { get; set; } = "";
         public XLayoutMarkerKind MarkerKind { get; internal set; }
 
+        internal static XLayoutFrameRow From(XLayoutFrameItem item, XLayoutUpstreamResolution resolution)
+        {
+            return new XLayoutFrameRow
+            {
+                Handle = item.Handle ?? "",
+                CircuitName = item.DeviceName ?? "",
+                // 图框自己没记上游时，用台账唯一回路名的上游；台账不可用
+                // 或未登记时保留图框明文；冲突时保留图框实际并标明来源。
+                UpstreamId = resolution.DisplayUpstream,
+                LedgerUpstreamId = resolution.LedgerUpstream,
+                UpstreamSource = resolution.Source,
+                UpstreamConflict = resolution.IsConflict,
+                UpstreamNote = resolution.Note
+            };
+        }
+
         public string UpstreamSourceText => XLayoutUpstreamResolution.SourceTextOf(
             UpstreamSource, UpstreamId, LedgerUpstreamId);
     }

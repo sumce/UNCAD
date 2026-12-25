@@ -10,7 +10,8 @@ namespace UNCAD.UI
     /// </summary>
     public sealed partial class UpdateNotesWindow : FluentWindow
     {
-        public string Heading => "已更新到 " + ProductMetadata.DetailedVersionText;
+        public string Heading => "已更新到 " + (ProductMetadata.IsDevelopment
+            ? ProductMetadata.BuildName + " · v" : "") + ProductMetadata.DetailedVersionText;
 
         public UpdateNotesWindow(IReadOnlyList<VersionChangeLogEntry> entries)
         {

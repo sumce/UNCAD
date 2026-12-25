@@ -65,6 +65,7 @@
 | Marking | U1Q/U1C/U1R/U1B/U1DT | `Features/Unq`、`Conduit`、`Unr`、`Hose`、`Dimension` | 平行标注、图层治理、几何 |
 | Layout | XLAYOUT/Xmerge | `Features/XLayout` | Frame 快照、排版规则 |
 | Stat | XSTS | `Features/Stat` | Frame 快照、统计报告 |
+| Work | XWORK | `Features/Work` | 当前空间图框身份、CircuitMatcher、XLAYOUT 异常分类、共享非模态会话 |
 | Search | XSEARCH | `Features/Search` | `Core/Search` 文本匹配、`Cad/Search` 只读快照和视图定位 |
 | Host | 启动/Ribbon/设置/授权 | `Infra`、`UI` | Settings、Log、License |
 

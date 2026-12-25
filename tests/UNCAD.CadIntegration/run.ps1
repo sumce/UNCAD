@@ -16,6 +16,7 @@ if ([string]::IsNullOrWhiteSpace($InputDrawing)) {
     if ($Command -eq 'UNCAD_TABLE_FILL_SELFTEST' -or
         $Command -eq 'UNCAD_RESERVE_LOCATE_SELFTEST' -or
         $Command -eq 'UNCAD_XSEARCH_SELFTEST' -or
+        $Command -eq 'UNCAD_XWORK_SELFTEST' -or
         $Command -eq 'UNCAD_XFRAME_SELFTEST' -or
         $Command -eq 'UNCAD_XFRAME_FIXTURE_SAVE' -or
         $Command -eq 'UNCAD_BENCHMARK_SELFTEST' -or

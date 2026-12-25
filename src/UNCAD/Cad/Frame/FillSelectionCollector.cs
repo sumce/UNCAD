@@ -194,6 +194,16 @@ namespace UNCAD.Cad.Frame
             out ExistingFillIdentity identity, out string error,
             out string foreignJsonNote, bool includeDeviceBlocks,
             bool allowDeviceBlockMismatch = false)
+            => TryReadExistingIdentity(transaction, selection, expectedFrameHandle,
+                out identity, out error, out foreignJsonNote, out _, includeDeviceBlocks,
+                allowDeviceBlockMismatch);
+
+        /// <summary>同时返回实际参与身份仲裁且胜出的记录。复制框或物理标注胜出时不泄漏旧值。</summary>
+        internal static bool TryReadExistingIdentity(Transaction transaction,
+            FillSelection selection, string expectedFrameHandle,
+            out ExistingFillIdentity identity, out string error,
+            out string foreignJsonNote, out FrameInfoJsonRecord acceptedRecord,
+            bool includeDeviceBlocks, bool allowDeviceBlockMismatch = false)
         {
             ExistingFillIdentity physicalIdentity = null;
             string physicalError = "";
@@ -223,6 +233,7 @@ namespace UNCAD.Cad.Frame
             ExistingFillIdentity decided = FrameIdentityArbiter.Decide(
                 jsonIdentity, physicalIdentity,
                 out bool physicalWins, out string divergenceNote);
+            acceptedRecord = jsonIdentity != null && ReferenceEquals(decided, jsonIdentity) ? json : null;
             if (physicalWins)
             {
                 if (foreignJsonNote.Length > 0) foreignJsonNote += " ";
@@ -237,6 +248,34 @@ namespace UNCAD.Cad.Frame
             identity = null;
             error = physicalError;
             return false;
+        }
+
+        // 仅在身份仲裁失败后区分未填模板。两个图框字段都明确为空且没有记录才放行。
+        internal static bool IsBlankTemplate(Transaction tr, FillSelection selection)
+        {
+            if (selection.FrameBlockIds.Length != 1) return false;
+            var frame = (BlockReference)tr.GetObject(selection.FrameBlockIds[0], OpenMode.ForRead);
+            if (!TryGetBlockValue(tr, frame, FrameBlockFiller.TagPower, out string power)
+                || !TryGetBlockValue(tr, frame, FrameBlockFiller.TagDevice, out string composite)
+                || !string.IsNullOrWhiteSpace(power) || !string.IsNullOrWhiteSpace(composite)) return false;
+            foreach (ObjectId id in FrameInfoJsonBlockReader.ReadSources(selection))
+            {
+                var block = (BlockReference)tr.GetObject(id, OpenMode.ForRead);
+                foreach (var attribute in FrameInfoJsonBlockReader.Attributes(tr, block))
+                {
+                    if (!FrameInfoJsonBlockReader.IsJsonTag(attribute.Tag) && id == frame.Id) continue;
+                    string text = FrameInfoJsonBlockReader.AttributeText(attribute).Trim();
+                    if (text.Length > 0 && text != "{}") return false;
+                }
+                if (!block.IsDynamicBlock) continue;
+                foreach (DynamicBlockReferenceProperty property in block.DynamicBlockReferencePropertyCollection)
+                {
+                    if (!FrameInfoJsonBlockReader.IsJsonTag(property.PropertyName)) continue;
+                    string text = (Convert.ToString(property.Value) ?? "").Trim();
+                    if (text.Length > 0 && text != "{}") return false;
+                }
+            }
+            return true;
         }
 
         internal static bool TryReadPhysicalIdentity(Transaction transaction,

@@ -5,6 +5,18 @@ shorter than the historical release notes.
 
 ## Status
 
+- Local development build [XWORK machine workbench](XWORK-TRIAL.md),
+  `3.10.4-dev` (DLL `3.10.4.2`, UNCAD Beta20261223, D-069).
+  Run `scripts/context.ps1 -Area Work -IncludeTests` for its code and tests.
+  The acceptance package uses `release.ps1 -NoRestore -Dev`.
+  - Installed for the current Windows user on 2026-12-23, replacing 3.10.0.0.
+    `VerifyUser` passed and all 49 installed files matched the tested ZIP.
+    The manifest declares 40 commands including XWORK. Desktop AutoCAD
+    has not yet been opened for an interactive check of this installation.
+  - Local ZIP SHA-256
+    `554B906CA6343637A72B51D87F6913988142BF64F4E536B7A1F238BDC552F000`.
+    Debug and Release each passed 2,667 tests. The package passed 30 AutoCAD
+    2022 Core Console checks and eight repeat checks after extraction.
 - Published [UNCAD Pro 3.10.3.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.3)
   on 2026-12-21 (tag `v3.10.3`, commit `f0ec53e`,
   [PR #72](https://github.com/sumce/UNCAD/pull/72)).
@@ -25,7 +37,7 @@ shorter than the historical release notes.
     `release.ps1 -NoRestore` also passed PERF_SMOKE, MIGRATION_SELFTEST and
     both VerifyPackage checks. The local ZIP is 10,777,841 bytes with SHA-256
     `986D6B8E657752394DEA8CEEA5451533AEDA9CF5B0428F6EA09FED6B44096B7E`.
-    The current-user installation remains at 3.10.0.0. The WPF summary was
+    The installed copy at that time was 3.10.0.0. The WPF summary was
     checked offscreen in both themes. Desktop AutoCAD interaction was not
     tested manually.
 - Published [UNCAD Pro 3.10.2.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.2)

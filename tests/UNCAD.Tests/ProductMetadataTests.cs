@@ -7,6 +7,17 @@ namespace UNCAD.Tests
     public sealed class ProductMetadataTests
     {
         [Fact]
+        public void DeveloperBuild_HasDatedNameAndKeepsProIdentity()
+        {
+            Assert.True(ProductMetadata.IsDevelopment);
+            Assert.Equal("UNCAD Beta20261223", ProductMetadata.BuildName);
+            Assert.Equal("3.10.4-dev", ProductMetadata.VersionText);
+            Assert.Equal("3.10.4.2", ProductMetadata.DetailedVersionText);
+            Assert.Equal("UNCAD Pro", ProductMetadata.DisplayName);
+            Assert.True(ProductMetadata.RequiresOnlineLicense);
+        }
+
+        [Fact]
         public void Brand_UsesApprovedCompanyAndWebsite()
         {
             Assert.Equal("UNCAD", ProductMetadata.ProductName);

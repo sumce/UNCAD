@@ -242,7 +242,7 @@ namespace UNCAD.UI
         private void DrawProductCaption(DrawingContext graphics, double dpi)
         {
             graphics.PushOpacity(Progress(ElapsedMilliseconds, 780, 420));
-            DrawCenteredText(graphics, "UNCAD Pro · v" + ProductMetadata.DetailedVersionText,
+            DrawCenteredText(graphics, ProductMetadata.BuildName + " · v" + ProductMetadata.DetailedVersionText,
                 Regular, 20, Ink, 274, dpi);
             graphics.Pop();
         }

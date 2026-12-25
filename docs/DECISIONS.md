@@ -4,6 +4,22 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-069: XWORK machine workbench trial (2026-12-23)
+
+- Status: accepted for local evaluation on the development channel.
+- Reopen D-039 for `3.10.4-dev` from `994c238`. Keep the existing Pro
+  installation slot, online licensing and stable distribution unchanged.
+  Use the dated name UNCAD Beta20261223 for this local acceptance build.
+- XWORK starts from the selected frames and compares each selected
+  machine with the current space and the existing local workbook snapshot.
+  Preserve D-056 and D-057 pairing. Suggest only unique, unambiguous
+  omissions. Show every duplicate and keep conflicting or uncertain
+  identities available for manual review. A persisted quantity is historical.
+- Workbench checkboxes change only an in-memory selection. Only an explicit
+  action hands the checked frames of the current machine to U1U, U1DWG
+  or U1PDF. Each command retains its own review, write and output rules.
+  Do not run implicit updates, exports or workbook refreshes.
+
 ## D-068: Review and group U1PDF pages (2026-12-17)
 
 - Status: accepted for the requested U1PDF workflow in Beta20261217.

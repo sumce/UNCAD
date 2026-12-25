@@ -298,6 +298,25 @@ namespace UNCAD.Cad
         public static FrameRegionCollection Collect(CadContext ctx, ObjectId[] selectedIds)
             => CollectCore(ctx, selectedIds, false, true);
 
+        /// <summary>只核对当前空间的图框身份。图框、设备、上游及历史记录都是块，
+        /// 无需为图上的所有线、标注和表格打开对象。归属规则仍与 U1U/XSTS 相同。</summary>
+        internal static FrameRegionCollection CollectIdentities(Database database, ObjectId spaceId)
+        {
+            var blocks = new List<ObjectId>();
+            var blockType = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
+            var tableType = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Table));
+            using (var transaction = database.TransactionManager.StartOpenCloseTransaction())
+            {
+                var space = (BlockTableRecord)transaction.GetObject(spaceId, OpenMode.ForRead);
+                foreach (ObjectId id in space)
+                {
+                    var type = id.ObjectClass;
+                    if (type.IsDerivedFrom(blockType) && !type.IsDerivedFrom(tableType)) blocks.Add(id);
+                }
+            }
+            return CollectCore(database, spaceId, blocks.ToArray(), false, true, identityOnly: true);
+        }
+
         /// <summary>Collects every model-space entity for style-preserving DWG export.</summary>
         public static FrameRegionCollection CollectForExport(CadContext ctx, ObjectId[] selectedIds)
             => CollectCore(ctx, selectedIds, true, true);
@@ -360,7 +379,7 @@ namespace UNCAD.Cad
         private static FrameRegionCollection CollectCore(Database database, ObjectId spaceId,
             ObjectId[] selectedIds, bool includeAllEntities, bool useAnchorOwnership,
             bool selectedIdsAreFrames = false, bool safeLayoutOwnership = false,
-            ISet<ObjectId> managedHelperIds = null)
+            ISet<ObjectId> managedHelperIds = null, bool identityOnly = false)
         {
             var result = new FrameRegionCollection();
             if (database == null || spaceId.IsNull || selectedIds == null
@@ -394,7 +413,7 @@ namespace UNCAD.Cad
                 }
 
                 if (result.Groups.Count == 0) return result;
-                if (result.Errors.Count > 0) return result;
+                if (result.Errors.Count > 0 && !identityOnly) return result;
 
                 BlockTableRecord space = transaction.GetObject(spaceId,
                     OpenMode.ForRead) as BlockTableRecord;
@@ -415,7 +434,7 @@ namespace UNCAD.Cad
 
                 FrameRegionGroup[] groups = result.Groups.ToArray();
                 var ownershipFrameIds = new HashSet<ObjectId>(selectedFrames);
-                if (!includeAllEntities)
+                if (!includeAllEntities && !identityOnly)
                 {
                     // A single-frame U1U still needs every frame as an ownership boundary.
                     // Otherwise a dimension inside overlapping frames is counted by whichever
@@ -440,7 +459,8 @@ namespace UNCAD.Cad
                     groups = ownership.Groups.ToArray();
                 }
                 var boundaryIndex = new FrameBoundaryIndex(groups);
-                foreach (ObjectId id in space)
+                System.Collections.IEnumerable entities = identityOnly ? (System.Collections.IEnumerable)selectedIds : space;
+                foreach (ObjectId id in entities)
                 {
                     if (ownershipFrameIds.Contains(id)) continue;
                     Entity entity;

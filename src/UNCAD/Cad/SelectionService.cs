@@ -112,6 +112,25 @@ namespace UNCAD.Cad
             return result.ToArray();
         }
 
+        /// <summary>仅在 CAD 命令上下文调用。交给 UsePickSet 命令前核对实际选区，禁止隐式降级为人工重选。</summary>
+        internal static void SetVerifiedPickFirst(CadContext ctx, ObjectId[] ids)
+        {
+            if (ids == null || ids.Length == 0) throw new InvalidOperationException("请先勾选图框。");
+            if (System.Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Application
+                    .GetSystemVariable("PICKFIRST")) == 0)
+                throw new InvalidOperationException("CAD 的 PICKFIRST 为 0，请设为 1 后重试。");
+            ctx.Ed.SetImpliedSelection(ids);
+            var pick = ctx.Ed.SelectImplied();
+            if (pick.Status != PromptStatus.OK || pick.Value == null || pick.Value.Count != ids.Length ||
+                !new System.Collections.Generic.HashSet<ObjectId>(ids).SetEquals(pick.Value.GetObjectIds()))
+            {
+                ClearPickFirst(ctx);
+                throw new InvalidOperationException("CAD 未能完整选中图框，请检查图层和当前空间。");
+            }
+            // 某些命令上下文在 SelectImplied 后消费预选。显式交还刚核实的对象。
+            ctx.Ed.SetImpliedSelection(ids);
+        }
+
         /// <summary>清除预选择高亮。</summary>
         public static void ClearPickFirst(CadContext ctx)
         {
