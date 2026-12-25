@@ -137,6 +137,26 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void SynchronousUpdatesDispatchPendingCancelAtTheNextSafeBoundary()
+        {
+            RunSta(() =>
+            {
+                var window = new ProgressWindow("工程量核对");
+                try
+                {
+                    window.Show();
+                    int calls = 0;
+                    window.EnableSafeCancel("图框读取完成后取消", () => ++calls);
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => Click(window)));
+                    window.Update("核对图框", 1, 20);
+                    Assert.Equal(1, calls);
+                    Assert.False(window.CanCancel);
+                }
+                finally { window.CloseByOwner(); }
+            });
+        }
+
+        [Fact]
         public void SafeCancel_ClickInvokesBoundaryOnceAndNeverClosesTheWindow()
         {
             RunSta(() =>

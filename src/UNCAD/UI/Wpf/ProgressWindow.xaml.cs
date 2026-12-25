@@ -126,9 +126,10 @@ namespace UNCAD.UI
             TimeSpan elapsed = _elapsed.Elapsed;
             _eta = EstimateRemaining(elapsed, current, total);
             RefreshElapsed();
-            // 同步命令循环里 WPF 不会自行重绘：在 Render 优先级上泵一次，
-            // 强制处理挂起的布局与渲染消息。
-            Dispatcher.Invoke(DispatcherPriority.Render, new Action(() => { }));
+            // Render 高于 Input。仅在调用方明确开放的安全取消点处理输入，
+            // 否则同步循环会重绘进度却一直不处理取消按钮。
+            Dispatcher.Invoke(CanCancel ? DispatcherPriority.Background : DispatcherPriority.Render,
+                new Action(() => { }));
         }
 
         /// <summary>不确定态（总量未知/由 AutoCAD 内部主导的阶段，如事务提交）。</summary>

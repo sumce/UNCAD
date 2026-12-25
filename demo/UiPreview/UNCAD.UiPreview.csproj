@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\UNCAD\UNCAD.csproj" />
+    <AssemblyMetadata Include="AutoCADDir" Value="$(AutoCADDir)" />
   </ItemGroup>
 
   <!-- 引用了带 XAML 的 UNCAD.dll，XAML 编译与 BAML 资源加载都需要它的 AutoCAD 依赖；

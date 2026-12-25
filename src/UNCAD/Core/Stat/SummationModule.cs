@@ -49,10 +49,13 @@ namespace UNCAD.Core.Stat
             new ModuleDescriptor("SUM-STAT", "求和统计");
 
         public static SummationOutput Execute(SummationRequest request)
+            => Execute(request, null);
+
+        internal static SummationOutput Execute(SummationRequest request, Action<StatContribution> record)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             CableStatResult statistics = StatCalculator.Calculate(
-                request.Lines, request.Options);
+                request.Lines, request.Options, record);
             return new SummationOutput(statistics, request.Lines.Count);
         }
     }

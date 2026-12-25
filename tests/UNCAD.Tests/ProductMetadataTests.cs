@@ -7,6 +7,17 @@ namespace UNCAD.Tests
     public sealed class ProductMetadataTests
     {
         [Fact]
+        public void StableBuild_UsesUnifiedBrandAndAssemblyVersion()
+        {
+            Assert.False(ProductMetadata.IsDevelopment);
+            Assert.Equal("UNCAD", ProductMetadata.BuildName);
+            Assert.Equal(ProductMetadata.VersionLabel, ProductMetadata.VersionText);
+            Assert.Equal(typeof(ProductMetadata).Assembly.GetName().Version.ToString(4), ProductMetadata.DetailedVersionText);
+            Assert.Equal("UNCAD", ProductMetadata.DisplayName);
+            Assert.True(ProductMetadata.RequiresOnlineLicense);
+        }
+
+        [Fact]
         public void Brand_UsesApprovedCompanyAndWebsite()
         {
             Assert.Equal("UNCAD", ProductMetadata.ProductName);
@@ -18,10 +29,10 @@ namespace UNCAD.Tests
         }
 
         [Fact]
-        public void UnifiedProBuild_FailsClosedUntilKeyIsLoaded()
+        public void UnifiedBuild_FailsClosedUntilKeyIsLoaded()
         {
             LicenseSnapshot license = ProductMetadata.CurrentLicense();
-            Assert.Equal("UNCAD Pro", ProductMetadata.DisplayName);
+            Assert.Equal("UNCAD", ProductMetadata.DisplayName);
             Assert.True(ProductMetadata.RequiresOnlineLicense);
             Assert.True(license.IsExpired);
             Assert.Contains("在线", license.StatusText);

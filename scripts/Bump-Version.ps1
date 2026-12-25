@@ -121,7 +121,7 @@ try {
         $notePath = Join-Path $root $relative
         if (Test-Path -LiteralPath $notePath) { throw "Release note already exists: $notePath" }
         $note = @(
-            "# UNCAD Pro $nextLabel", "", "Release candidate date: $today", "",
+            "# UNCAD $nextLabel", "", "Release candidate date: $today", "",
             "## Changes", "", "(Describe features, affected commands and exclusions.)", "",
             "## Verification", "", "- dotnet test UNCAD.slnx: NOT VERIFIED.",
             "- release.ps1 gates: NOT VERIFIED.", ""

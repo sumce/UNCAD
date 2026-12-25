@@ -5,6 +5,20 @@ shorter than the historical release notes.
 
 ## Status
 
+- [UNCAD 4.0](RELEASE-4.0.0.md) release candidate (DLL `4.0.0.0`, D-070 through
+  D-072). The last verified installation is the local evaluation build below.
+- Earlier local development build [XWORK machine workbench](XWORK-TRIAL.md),
+  `3.10.4-dev` (DLL `3.10.4.2`, UNCAD Beta20261223, D-069).
+  Run `scripts/context.ps1 -Area Work -IncludeTests` for its code and tests.
+  The acceptance package uses `release.ps1 -NoRestore -Dev`.
+  - Installed for the current Windows user on 2026-12-23, replacing 3.10.0.0.
+    `VerifyUser` passed and all 49 installed files matched the tested ZIP.
+    The manifest declares 40 commands including XWORK. Desktop AutoCAD
+    has not yet been opened for an interactive check of this installation.
+  - Local ZIP SHA-256
+    `554B906CA6343637A72B51D87F6913988142BF64F4E536B7A1F238BDC552F000`.
+    Debug and Release each passed 2,667 tests. The package passed 30 AutoCAD
+    2022 Core Console checks and eight repeat checks after extraction.
 - Published [UNCAD Pro 3.10.3.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.3)
   on 2026-12-21 (tag `v3.10.3`, commit `f0ec53e`,
   [PR #72](https://github.com/sumce/UNCAD/pull/72)).
@@ -25,7 +39,7 @@ shorter than the historical release notes.
     `release.ps1 -NoRestore` also passed PERF_SMOKE, MIGRATION_SELFTEST and
     both VerifyPackage checks. The local ZIP is 10,777,841 bytes with SHA-256
     `986D6B8E657752394DEA8CEEA5451533AEDA9CF5B0428F6EA09FED6B44096B7E`.
-    The current-user installation remains at 3.10.0.0. The WPF summary was
+    The installed copy at that time was 3.10.0.0. The WPF summary was
     checked offscreen in both themes. Desktop AutoCAD interaction was not
     tested manually.
 - Published [UNCAD Pro 3.10.2.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.2)
@@ -235,7 +249,8 @@ shorter than the historical release notes.
   details use one row per frame, with separate model and quantity columns for
   all drawn BOQ items and blank cells for missing items. Near-name hints and
   the whole-drawing "not drawn" list are removed.
-- Product: `UNCAD Pro` only, with online key validation.
+- Product: `UNCAD`, one distribution with online key validation. The existing
+  protocol identifier, bundle slot and `artifacts/Pro` root remain compatible.
 - Target host: AutoCAD 2022 / .NET Framework 4.8 / x64.
 - Build and package: `build.ps1` and `release.ps1`.
 - Detailed engineering rules: `docs/DEVELOPMENT.md`.
@@ -250,6 +265,9 @@ copy in `AGENTS.md` still claimed `3.4.1` while the product was `3.8.0.10`.
 | Area | Main entry points | Responsibility |
 | --- | --- | --- |
 | Fill | `Features/Fill/FillFeature.cs` | U1F/U1U selection, planning, review, and one CAD transaction |
+| Work | `Features/Work/`, `Core/Work/`, `Features/Shared/WorkScope.cs` | Current-space machine coverage, duplicate and conflict review, explicit handoff |
+| Trace | `Features/Fill/XTraceFeature.cs`, `Core/Trace/`, `Core/Report/TraceExcelReporter.cs` | Read-only evidence, length and workbook changes, checks and filtered reports |
+| Search | `Features/Search/`, `Core/Search/`, `Cad/Search/` | Text and list matching, read-only scope, shared view navigation |
 | Excel/Core | `Core/Excel/ExcelMachineReader.cs`, `Core/Fill/` | U_ workbook parsing, BOQ matching, fill planning and diffing |
 | QuickLine | `Features/Unl/`, `Core/QuickLine/`, `Cad/QuickLine/` | U1L/U1LX line creation, graph traversal, millimeter labels, and route connectivity (open polylines from U1R/Xauto hops enter the scan as single segments, D-054) |
 | Marking | `Features/Unq/`, `Features/Conduit/`, `Features/Unr/`, `Features/Hose/` | U1Q1/U1Q2/U1Q4, U1C, U1R annotations, and the U1B hose outline (`Core/Geometry/HoseOutlinePlanner` + `Cad/HoseCadService`) |
@@ -270,6 +288,7 @@ descriptions are in `src/UNCAD/Infra/CommandHelpCatalog.cs`.
 | Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (grouped colour PDFs), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
 | Drawing helpers | `U1L`, `U1LX`, `U1UL` (millimetre-label alignment), `U13D`, `U1DT`, `U1C`/`U1C20`/`U1C25`/`U1C38`/`U1C51`, `U1R`, `U1B` (hose), `U1Q1`, `U1Q2`, `U1Q4` |
 | Project tools | `Xauto`, `XLAYOUT`, `XSTS`, `Xmerge`, `U1HELP`, `U1A` |
+| Review and navigation | `XWORK`, `XTRACE`, `XDIFF`, `XCHECK`, `XSEARCH` |
 | Online account | `UNC_LOGIN` (WebView2 login; account + single-device online) |
 | Compatibility aliases | `UNL`, `UNLX`, `UNR`, `UNQ1`, `UNQ2`, `UNQ4`, `UNADD` |
 

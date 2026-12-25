@@ -93,8 +93,9 @@ namespace UNCAD.Tests
         [Fact]
         public void UpdateCompareWindow_LabelsSubstitutionField()
         {
-            // 变更历史/对比窗里「Substitutions」字段的人读名称。
-            Assert.Contains("case \"Substitutions\": return \"清单替代项\";",
+            // 历史与对比窗共用字段名，实际显示值另由 FillUpdateCompareWindowTests 渲染验证。
+            Assert.Equal("清单替代项", Core.Fill.FrameFieldDisplay.Label("Substitutions"));
+            Assert.Contains("FrameFieldDisplay.Label(change.Field)",
                 Read("src", "UNCAD", "UI", "Wpf", "FillUpdateCompareWindow.xaml.cs"));
         }
 

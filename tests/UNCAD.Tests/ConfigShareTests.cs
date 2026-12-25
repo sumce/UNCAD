@@ -52,6 +52,7 @@ namespace UNCAD.Tests
             Assert.Equal(ConfigSharePayload.CurrentVersion, payload.Version);
             Assert.Equal(ConfigSharePayload.ProductName, payload.Product);
             // 3.2.0 起配置分享记录详细四段号（与展示口径一致），便于现场排障定位补丁位。
+            Assert.Equal("UNCAD", payload.Product);
             Assert.Equal(ProductMetadata.DetailedVersionText, payload.AppVersion);
             Assert.Contains(ConfigKeys.UnlHeight, payload.Items.Keys);
             Assert.Contains(ConfigKeys.SubmitFolder, payload.Items.Keys);

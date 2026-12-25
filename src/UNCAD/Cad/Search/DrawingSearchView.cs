@@ -27,6 +27,13 @@ namespace UNCAD.Cad.Search
             _twist = view.ViewTwist;
         }
 
+        internal static DrawingSearchView Capture(CadContext ctx)
+        {
+            using (var view = ctx.Ed.GetCurrentView())
+                return view != null && !view.PerspectiveEnabled && view.Height > 0 && view.Width > 0
+                    ? new DrawingSearchView(ctx, view) : null;
+        }
+
         internal bool IsCurrent(CadContext ctx)
             => ctx.CurrentSpaceId == _space && ctx.Ed.CurrentViewportObjectId == _viewport;
 
@@ -45,7 +52,8 @@ namespace UNCAD.Cad.Search
             }
         }
 
-        internal static DrawingSearchView Zoom(CadContext ctx, Extents3d bounds, double horizontalCenter = 0.5)
+        internal static DrawingSearchView Zoom(CadContext ctx, Extents3d bounds,
+            double horizontalCenter = 0.5, double padding = 3, bool showCorners = true)
         {
             using (var view = ctx.Ed.GetCurrentView())
             {
@@ -60,7 +68,7 @@ namespace UNCAD.Cad.Search
                 // 把目标放在未被搜索窗遮挡的区域内，保留周围的图纸上下文。
                 double x = Math.Max(0.2, Math.Min(0.8, horizontalCenter));
                 double available = 2 * Math.Min(x, 1 - x);
-                double height = Math.Max((max.X - min.X) / (aspect * available), max.Y - min.Y) * 3;
+                double height = Math.Max((max.X - min.X) / (aspect * available), max.Y - min.Y) * padding;
                 if (height > 1e-6 && !double.IsInfinity(height))
                 {
                     view.Height = height;
@@ -69,7 +77,7 @@ namespace UNCAD.Cad.Search
                 view.CenterPoint = new Point2d((max.X + min.X) * 0.5 + (0.5 - x) * view.Width,
                     (max.Y + min.Y) * 0.5);
                 ctx.Ed.SetCurrentView(view);
-                DrawCorners(ctx.Ed, min, max, view.Height, wcsToDcs);
+                if (showCorners) DrawCorners(ctx.Ed, min, max, view.Height, wcsToDcs);
                 return previous;
             }
         }

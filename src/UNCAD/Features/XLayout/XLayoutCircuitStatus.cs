@@ -122,18 +122,7 @@ namespace UNCAD.Features.XLayout
                 {
                     XLayoutUpstreamResolution resolution =
                         XLayoutUpstreamResolver.Resolve(upstreamContext, item);
-                    frames.Add(new XLayoutFrameRow
-                    {
-                        Handle = item.Handle ?? "",
-                        CircuitName = item.DeviceName ?? "",
-                        // 图框自己没记上游时，用台账唯一回路名的上游；台账不可用
-                        // 或未登记时保留图框明文；冲突时保留图框实际并标明来源。
-                        UpstreamId = resolution.DisplayUpstream,
-                        LedgerUpstreamId = resolution.LedgerUpstream,
-                        UpstreamSource = resolution.Source,
-                        UpstreamConflict = resolution.IsConflict,
-                        UpstreamNote = resolution.Note
-                    });
+                    frames.Add(XLayoutFrameRow.From(item, resolution));
                 }
                 summary.Apply(match, frames);
                 result[machine.Key] = summary;

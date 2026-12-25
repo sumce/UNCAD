@@ -33,8 +33,8 @@ their version numbers or counts are stale.
 
 ## Current Product
 
-- Product: `UNCAD Pro`, online-licensed; the only supported distribution is the
-  Pro package. Runtime: AutoCAD 2022, .NET Framework 4.8, x64.
+- Product: `UNCAD`, one online-licensed distribution (D-070). Runtime:
+  AutoCAD 2022, .NET Framework 4.8, x64.
 - Current version, tag, package hashes and the installed-copy state live in
   `docs/PROJECT_CONTEXT.md` — that file is the single source. Do not copy the
   status block into this file, `README.md` or `CLAUDE.md`; a duplicated status

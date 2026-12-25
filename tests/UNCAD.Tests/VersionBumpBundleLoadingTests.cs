@@ -25,20 +25,37 @@ namespace UNCAD.Tests
         private readonly string root = Path.Combine(Path.GetTempPath(), "uncad-version-" + Guid.NewGuid().ToString("N"));
         private readonly string label;
         private readonly string current;
+        private readonly string sourceLabel;
 
         public VersionBumpBundleLoadingTests()
         {
             var version = XDocument.Load(Path.Combine(Repo, Props)).Root.Element("PropertyGroup");
-            label = version.Element("Version").Value;
+            sourceLabel = version.Element("Version").Value;
+            bool dev = sourceLabel.EndsWith("-dev", StringComparison.Ordinal);
+            label = dev ? sourceLabel.Substring(0, sourceLabel.Length - 4) : sourceLabel;
             current = version.Element("AssemblyVersion").Value;
             foreach (string path in new[] { Props, Manifest, Metadata, Script,
                 "src/UNCAD/UNCAD.csproj", "src/UNCAD.BatchPlot/UNCAD.BatchPlot.csproj",
-                "docs/RELEASE-" + label + ".md", "README.md" })
+                "README.md" })
             {
                 string target = Local(path);
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
                 File.Copy(Path.Combine(Repo, path), target);
             }
+            string note = "docs/RELEASE-" + label + ".md";
+            Directory.CreateDirectory(Path.GetDirectoryName(Local(note)));
+            if (dev)
+            {
+                // Bump-Version operates on stable releases. Exercise all its normal
+                // checks on a stable fixture, leaving the real dev checkout intact.
+                foreach (string path in new[] { Props, Metadata, Manifest })
+                {
+                    string value = path == Manifest ? current : label;
+                    File.WriteAllText(Local(path), File.ReadAllText(Local(path)).Replace(sourceLabel, value));
+                }
+                File.WriteAllText(Local(note), "Stable version test fixture");
+            }
+            else File.Copy(Path.Combine(Repo, note), Local(note));
         }
 
         private string Local(string path) => Path.GetFullPath(Path.Combine(root, path));
@@ -94,8 +111,10 @@ namespace UNCAD.Tests
         [Fact]
         public void SharedVersionMatchesBothBuiltAssembliesAndManifest()
         {
-            string appVersion = (string)XDocument.Load(Local(Manifest)).Root.Attribute("AppVersion");
-            Assert.Equal(current, appVersion);
+            string appVersion = (string)XDocument.Load(Path.Combine(Repo, Manifest)).Root.Attribute("AppVersion");
+            Assert.Equal(UNCAD.Infra.ProductMetadata.VersionLabel, sourceLabel);
+            Assert.Equal(label, new Version(current).ToString(3));
+            Assert.Equal(sourceLabel == label ? current : sourceLabel, appVersion);
             foreach (string name in new[] { "UNCAD.dll", "UNCAD.BatchPlot.dll" })
             {
                 string dll = Path.Combine(AppContext.BaseDirectory, name);

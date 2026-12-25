@@ -1,0 +1,204 @@
+<ui:FluentWindow x:Class="UNCAD.UI.XWorkWindow" x:ClassModifier="internal"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="机台工作台 · XWORK" ShowInTaskbar="False"
+                 Width="584" Height="764" MinWidth="450" MinHeight="510"
+                 WindowBackdropType="None" ResizeMode="CanResize" ExtendsContentIntoTitleBar="True"
+                 Background="{DynamicResource UncadCanvasBrush}" PreviewKeyDown="OnKey"
+                 FontFamily="Microsoft YaHei UI, Segoe UI" UseLayoutRounding="True">
+    <ui:FluentWindow.Resources>
+        <BooleanToVisibilityConverter x:Key="ShowWhenTrue" />
+        <Style x:Key="WorkCell" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self},Path=Text}" />
+        </Style>
+    </ui:FluentWindow.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="36" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ui:TitleBar Title="机台工作台  ·  XWORK" Height="36" />
+        <StackPanel x:Name="Header" Grid.Row="1" Margin="14,6,14,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="MachineBox" DisplayMemberPath="Label" SelectionChanged="OnMachine"
+                          AutomationProperties.Name="查看机台" HorizontalAlignment="Stretch"
+                          ToolTip="切换机台保留各自勾选。下方「操作范围」决定使用哪些机台。" />
+                <ui:Button x:Name="PickButton" Grid.Column="1" Content="重选图框" Click="OnPick"
+                           Margin="8,0,6,0" Padding="10,5" ToolTip="在当前空间重新选择，Esc 保留原列表" />
+                <ui:Button x:Name="RefreshButton" Grid.Column="2" Content="刷新" Click="OnRefresh"
+                           Padding="10,5" ToolTip="F5 重新读取初选图框及本地台账快照" />
+            </Grid>
+            <Grid x:Name="Summary" Margin="0,12,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="Coverage" FontSize="18" FontWeight="SemiBold"
+                               Foreground="{DynamicResource UncadTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="Counts" Style="{DynamicResource UncadCaption}" Margin="0,3,2,0"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <ui:Button Grid.Column="1" x:Name="AddButton" Content="补选" Click="OnAdd"
+                           Appearance="Primary" VerticalAlignment="Center" Padding="13,7"
+                           ToolTip="只勾选能唯一配对、无异常且当前选区尚未覆盖的图框" />
+            </Grid>
+            <TextBlock x:Name="Guidance" Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
+                       MaxHeight="42" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <DataGrid x:Name="FrameGrid" Grid.Row="2" Margin="12,0" RowHeight="32"
+                  Style="{DynamicResource UncadDenseDataGrid}" IsReadOnly="True" AutoGenerateColumns="False"
+                  SelectionMode="Single" SelectionUnit="FullRow" CanUserSortColumns="False"
+                  CanUserReorderColumns="False" CanUserAddRows="False" AutomationProperties.Name="机台回路与图框"
+                  SelectionChanged="OnSelection" MouseDoubleClick="OnDoubleClick" PreviewKeyDown="OnGridKey">
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Width="38" Header="选">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding Included,Mode=OneWay}" Click="OnToggle"
+                                      IsEnabled="{Binding HasFrame}" VerticalAlignment="Center"
+                                      HorizontalAlignment="Center" AutomationProperties.Name="{Binding Circuit}"
+                                      Visibility="{Binding HasFrame, Converter={StaticResource ShowWhenTrue}}" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="回路" Width="1*" MinWidth="58" Binding="{Binding Circuit}"
+                                    ElementStyle="{StaticResource WorkCell}" />
+                <DataGridTextColumn Header="图框上游" Width="1.25*" MinWidth="68" Binding="{Binding Upstream}"
+                                    ElementStyle="{StaticResource WorkCell}" />
+                <DataGridTextColumn Header="台账上游" Width="1.25*" MinWidth="68" Binding="{Binding Ledger}"
+                                    ElementStyle="{StaticResource WorkCell}" />
+                <DataGridTextColumn Header="图框" Width="62" Binding="{Binding Handle}"
+                                    ElementStyle="{StaticResource WorkCell}" />
+                <DataGridTemplateColumn Header="核对结果" Width="100">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding Detail}">
+                                <Border Width="9" Height="9" CornerRadius="2" Margin="2,0,6,0"
+                                        BorderThickness="1" BorderBrush="#55000000">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Background" Value="{DynamicResource UncadTextSecondaryBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding State}" Value="Selected">
+                                                    <Setter Property="Background" Value="#27AE7C" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding State}" Value="Candidate">
+                                                    <Setter Property="Background" Value="{DynamicResource UncadInkBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding State}" Value="Conflict">
+                                                    <Setter Property="Background" Value="#ED3333" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding State}" Value="Duplicate">
+                                                    <Setter Property="Background" Value="#FFE000" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding State}" Value="Pending">
+                                                    <Setter Property="Background" Value="#FF8000" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                </Border>
+                                <TextBlock Text="{Binding Status}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+        <Grid x:Name="DetailPanel" Grid.Row="3" Margin="14,7,14,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="FocusTitle" Style="{DynamicResource UncadBodyStrong}" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" Margin="0,0,6,0" />
+                <ui:Button x:Name="LocateButton" Grid.Column="1" Content="定位" Click="OnLocate"
+                           Padding="9,4" ToolTip="双击图框行或按 Enter 定位" />
+                <ui:Button x:Name="NextButton" Grid.Column="2" Content="下个异常" Click="OnNext"
+                           Padding="9,4" Margin="6,0,0,0" ToolTip="依次定位需核对的图框。工作台内按 F3 向后，Shift+F3 向前" />
+                <ui:Button x:Name="BackButton" Grid.Column="3" Content="原视图" Click="OnBack"
+                           Padding="9,4" Margin="6,0,0,0" ToolTip="返回第一次定位前的视图" />
+                <ui:Button x:Name="ResetButton" Grid.Column="4" Content="恢复初选" Click="OnReset"
+                           Padding="9,4" Margin="6,0,0,0" ToolTip="撤销当前机台在工作台里的勾选变化" />
+            </Grid>
+            <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" MaxHeight="95" Margin="0,5,0,0">
+                <StackPanel>
+                    <TextBlock x:Name="Detail" Style="{DynamicResource UncadCaption}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="Record" Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource UncadTextPrimaryBrush}" Margin="0,3,0,0" />
+                </StackPanel>
+            </ScrollViewer>
+            <ListBox x:Name="BatchReview" Grid.Row="1" MaxHeight="108" Visibility="Collapsed"
+                     Margin="0,5,0,0" BorderThickness="0" IsTabStop="False"
+                     AutomationProperties.Name="本次操作的机台和跳过原因"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" Style="{DynamicResource UncadCaption}"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding}" />
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+        <Border x:Name="Footer" Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
+                Background="{DynamicResource UncadSurfaceBrush}" Padding="14,9,14,12">
+            <StackPanel>
+                <DockPanel x:Name="RangeLine" Margin="0,0,0,8">
+                    <ComboBox x:Name="RangeBox" Width="115" Margin="0,0,10,0" VerticalAlignment="Center"
+                              DockPanel.Dock="Left" AutomationProperties.Name="操作范围"
+                              SelectionChanged="OnRange" ToolTip="默认只使用当前机台。跨机台最多使用初选涉及的机台，交付前可逐台检查。">
+                        <ComboBoxItem Content="当前机台" ToolTip="只使用正在查看的机台" />
+                        <ComboBoxItem Content="跨机台" ToolTip="使用各机台勾选的图框。补选和恢复初选也作用于各机台" />
+                        <ComboBoxItem Content="仅已核齐" ToolTip="仅使用整机已选齐且无待核对项的机台。补选和恢复初选只修改当前机台" />
+                    </ComboBox>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="RangeLabel" Style="{DynamicResource UncadBodyStrong}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="Feedback" Style="{DynamicResource UncadCaption}"
+                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="38"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </DockPanel>
+                <UniformGrid x:Name="Actions" Rows="1" Columns="6">
+                    <ui:Button x:Name="SelectButton" Content="图上选中" Padding="1,6" Margin="0,0,3,0"
+                               Click="OnSelect" HorizontalAlignment="Stretch" ToolTip="在 CAD 中选中操作范围内的图框，方便继续使用其他命令" />
+                    <ui:Button x:Name="TraceButton" Content="查工程量" Padding="1,6" Margin="3,0"
+                               Click="OnTrace" HorizontalAlignment="Stretch" ToolTip="XTRACE 只读核对工程量、差异和线路问题" />
+                    <ui:Button x:Name="UpdateButton" Content="更新" Padding="1,6" Margin="3,0"
+                               Click="OnUpdate" HorizontalAlignment="Stretch" ToolTip="U1U 更新图框和清单" />
+                    <ui:Button x:Name="SubmitButton" Content="出清单" Padding="1,6" Margin="3,0"
+                               Click="OnSubmit" HorizontalAlignment="Stretch" ToolTip="U1S 使用图框的当前清单生成 Excel，沿用整机校验" />
+                    <ui:Button x:Name="DwgButton" Content="导出 DWG" Padding="1,6" Margin="3,0"
+                               Click="OnDwg" HorizontalAlignment="Stretch" ToolTip="确认后调用 U1DWG" />
+                    <ui:Button x:Name="PdfButton" Content="PDF 出图" Padding="1,6" Margin="3,0,0,0"
+                               Click="OnPdf" HorizontalAlignment="Stretch" ToolTip="在 U1PDF 中查看页码和出图范围" />
+                </UniformGrid>
+                <UniformGrid x:Name="ConfirmBar" Rows="1" Columns="2" Visibility="Collapsed">
+                    <ui:Button Content="返回核对" Click="OnCancel" Margin="0,0,5,0" HorizontalAlignment="Stretch"/>
+                    <ui:Button x:Name="ConfirmButton" Content="确认" Appearance="Primary" Click="OnConfirm"
+                               Margin="5,0,0,0" HorizontalAlignment="Stretch" />
+                </UniformGrid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</ui:FluentWindow>

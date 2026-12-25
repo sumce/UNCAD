@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -22,6 +23,28 @@ namespace UNCAD.UiPreview
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+
+            if (e.Args.Length > 0 && e.Args[0] == "--xwork")
+            {
+                try
+                {
+                    // WPF 反射 UNCAD 的程序集属性时会加载 AcDbMgd 的本机依赖。
+                    // 仅对预览进程使用编译时选定的 AutoCAD 目录。
+                    string cad = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                        .FirstOrDefault(a => a.Key == "AutoCADDir")?.Value;
+                    if (Directory.Exists(cad))
+                        Environment.SetEnvironmentVariable("PATH", cad + ";" + Environment.GetEnvironmentVariable("PATH"));
+                    XWorkPreview.Run(e.Args.Length > 1 ? e.Args[1] : null);
+                    Shutdown();
+                }
+                catch (Exception ex)
+                {
+                    if (e.Args.Length > 1) File.WriteAllText(e.Args[1] + ".error.txt", ex.ToString());
+                    else MessageBox.Show(ex.Message, "XWORK 演示无法打开");
+                    Shutdown(1);
+                }
+                return;
+            }
 
             if (e.Args.Length > 0 && e.Args[0] == "--shots")
             {
@@ -430,7 +453,7 @@ namespace UNCAD.UiPreview
                     new ConfigShareChange("UNC_FILL_CABLE_OWNER_RESERVE", "3000", "2000")
                 };
                 var share = new ConfigSharePreviewWindow(new ConfigSharePreview(
-                    "UNCAD Pro", ProductMetadata.VersionLabel, 2,
+                    "UNCAD", ProductMetadata.VersionLabel, 2,
                     DateTimeOffset.Now, shareItems, shareChanges,
                     new[] { "UNC_LICENSE_ACCOUNT" }));
                 Capture(share, appTheme,

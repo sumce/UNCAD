@@ -5,6 +5,25 @@ using UNCAD.Core.Text;
 
 namespace UNCAD.Core.Stat
 {
+    internal enum StatKind { Cable, Bridge, Conduit }
+
+    // 一次命中来自哪一行。行号对应实体内已折叠的统计输入，保留重复行和原始精度。
+    internal readonly struct StatContribution
+    {
+        internal StatContribution(int index, StatKind kind, double millimeters, string spec = "")
+        {
+            Index = index;
+            Kind = kind;
+            Millimeters = millimeters;
+            Spec = spec;
+        }
+
+        internal int Index { get; }
+        internal StatKind Kind { get; }
+        internal double Millimeters { get; }
+        internal string Spec { get; }
+    }
+
     public enum MeasurementState
     {
         Unknown = 0,
@@ -105,6 +124,10 @@ namespace UNCAD.Core.Stat
 
         public static CableStatResult Calculate(IEnumerable<string> lines,
             StatCalculationOptions options)
+            => Calculate(lines, options, null);
+
+        internal static CableStatResult Calculate(IEnumerable<string> lines,
+            StatCalculationOptions options, Action<StatContribution> record)
         {
             options = options ?? new StatCalculationOptions();
             double mmPerGrid = options.MmPerGrid > 0 ? options.MmPerGrid : 250.0;
@@ -117,8 +140,10 @@ namespace UNCAD.Core.Stat
             var bridgeMap = new Dictionary<string, BridgeStat>(StringComparer.Ordinal);
             var conduitMap = new Dictionary<string, ConduitStat>(StringComparer.Ordinal);
 
+            int index = -1;
             foreach (var source in lines ?? Enumerable.Empty<string>())
             {
+                ++index;
                 string s = (source ?? "").Trim();
                 // 条件 A：电缆长度
                 double? mm = options.IncludeCable
@@ -128,6 +153,7 @@ namespace UNCAD.Core.Stat
                     double m = mm.Value / 1000.0;
                     result.CableFormatted.Add(TextFormatter.FormatNum(m));
                     result.CableSum += m;
+                    record?.Invoke(new StatContribution(index, StatKind.Cable, mm.Value));
                     continue;
                 }
 
@@ -143,6 +169,7 @@ namespace UNCAD.Core.Stat
                         result.Bridges.Add(entry);
                     }
                     entry.Grids.Add(grids);
+                    record?.Invoke(new StatContribution(index, StatKind.Bridge, grids * mmPerGrid, spec));
                 }
 
                 // 条件 C：线管标注，如“⌀20线管 2000mm”，按管径聚合实际长度
@@ -159,6 +186,7 @@ namespace UNCAD.Core.Stat
                         result.Conduits.Add(conduit);
                     }
                     conduit.LengthsMm.Add(conduitLength.Value);
+                    record?.Invoke(new StatContribution(index, StatKind.Conduit, conduitLength.Value, conduitSpec));
                 }
             }
             result.ApplySourceCoverage(false);

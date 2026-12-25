@@ -21,6 +21,11 @@ namespace UNCAD.Cad.Frame
         internal static ExistingFillIdentity ReadIdentity(Transaction transaction,
             FrameRegionGroup region, CadBlockDefinitionReader definitions,
             out string foreignJsonNote)
+            => ReadIdentity(transaction, region, definitions, out foreignJsonNote, out _);
+
+        internal static ExistingFillIdentity ReadIdentity(Transaction transaction,
+            FrameRegionGroup region, CadBlockDefinitionReader definitions,
+            out string foreignJsonNote, out FrameInfoJsonRecord acceptedRecord, bool skipBlank = false)
         {
             if (transaction == null) throw new ArgumentNullException(nameof(transaction));
             if (region == null) throw new ArgumentNullException(nameof(region));
@@ -28,8 +33,12 @@ namespace UNCAD.Cad.Frame
                 region.EntityIds.ToArray(), false, definitions);
             if (!FillSelectionCollector.TryReadExistingIdentity(transaction, selection,
                     region.Handle, out ExistingFillIdentity identity, out string error,
-                    out foreignJsonNote))
+                    out foreignJsonNote, out acceptedRecord, true))
+            {
+                if (skipBlank && string.IsNullOrEmpty(foreignJsonNote)
+                    && FillSelectionCollector.IsBlankTemplate(transaction, selection)) return null;
                 throw new InvalidDataException(error);
+            }
             return identity;
         }
 

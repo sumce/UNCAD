@@ -404,6 +404,7 @@ namespace UNCAD.Infra
             }
             if (document == null || document.SchemaVersion != 1)
                 throw new InvalidDataException("授权文件版本无效。");
+            // D-070：历史密钥中的产品字段是固定协议标识，不能跟随显示名放宽校验。
             if (!string.Equals(document.Product, "UNCAD Pro", StringComparison.Ordinal))
                 throw new InvalidDataException("授权文件产品无效。");
             if (!string.Equals(document.AuthorizationCode, expectedAccount,

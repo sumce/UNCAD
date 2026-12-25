@@ -4,7 +4,7 @@
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:local="clr-namespace:UNCAD.UI"
                  Title="图内搜索 · XSEARCH" ShowInTaskbar="False"
-                 Width="458" Height="610" MinWidth="400" MinHeight="378"
+                 Width="490" Height="638" MinWidth="432" MinHeight="378"
                  ResizeMode="CanResize" WindowBackdropType="None" ExtendsContentIntoTitleBar="True"
                  FontFamily="Microsoft YaHei UI, Segoe UI" UseLayoutRounding="True"
                  Background="{DynamicResource UncadCanvasBrush}" PreviewKeyDown="OnKey">
@@ -45,28 +45,38 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <ui:TitleBar Title="图内搜索  ·  XSEARCH" Height="36" ShowMaximize="False" />
-        <StackPanel Grid.Row="1" Margin="14,5,14,0">
+        <StackPanel x:Name="QueryPanel" Grid.Row="1" Margin="14,5,14,0">
             <ui:TextBox x:Name="SearchBox" Icon="{ui:SymbolIcon Search24}" ClearButtonEnabled="True"
                         FontSize="16" Height="40" VerticalContentAlignment="Center"
                         PlaceholderText="查找文字、属性、表格、标注、块名或图层"
                         AutomationProperties.Name="图内搜索关键词" ToolTip="Ctrl+F 输入关键词，空格分隔多个条件"
                         TextChanged="OnQueryChanged" />
-            <Grid Margin="0,8,0,0">
+            <Grid x:Name="FilterRow" Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <ComboBox x:Name="FieldBox" SelectionChanged="OnQueryChanged"
                           AutomationProperties.Name="查找类型" HorizontalAlignment="Stretch" />
-                <CheckBox x:Name="WholeBox" Grid.Column="1" Margin="14,0,0,0" Content="整条匹配"
+                <CheckBox x:Name="ListMode" MinWidth="0" Padding="5,0,1,0" Grid.Column="1" Margin="6,0,0,0" Content="清单"
+                          VerticalAlignment="Center" ToolTip="从表格粘贴多项，逐项整条查找，可复制未找到的值"
+                          Checked="OnListMode" Unchecked="OnListMode" />
+                <CheckBox x:Name="WholeBox" MinWidth="0" Padding="5,0,1,0" Grid.Column="2" Margin="6,0,0,0" Content="整条匹配"
                           VerticalAlignment="Center" ToolTip="整条内容与输入完全一致，忽略多余空格和全半角差异"
                           Checked="OnQueryChanged" Unchecked="OnQueryChanged" />
-                <CheckBox x:Name="CaseBox" Grid.Column="2" Margin="12,0,0,0" Content="区分大小写"
+                <CheckBox x:Name="CaseBox" MinWidth="0" Padding="5,0,1,0" Grid.Column="3" Margin="6,0,0,0" Content="区分大小写"
                           VerticalAlignment="Center" Checked="OnQueryChanged" Unchecked="OnQueryChanged" />
             </Grid>
+            <DockPanel x:Name="ListSummary" Visibility="Collapsed" Margin="0,5,0,0">
+                <ui:Button x:Name="CopyMissing" DockPanel.Dock="Right" Content="复制未找到项"
+                           Padding="8,3" Click="OnCopyMissing" IsEnabled="False" Margin="7,0,0,0" />
+                <TextBlock x:Name="ListSummaryText" Style="{DynamicResource UncadBodyStrong}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
         </StackPanel>
-        <Grid Grid.Row="2" Margin="14,8,14,8">
+        <Grid x:Name="ScopeRow" Grid.Row="2" Margin="14,8,14,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -146,7 +156,7 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <StackPanel Grid.Row="4" Margin="14,7,14,12">
+        <StackPanel x:Name="Footer" Grid.Row="4" Margin="14,7,14,12">
             <TextBlock x:Name="Feedback" Style="{DynamicResource UncadCaption}" AutomationProperties.LiveSetting="Polite"
                        TextWrapping="Wrap" Margin="0,0,0,7" />
             <Grid>

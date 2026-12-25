@@ -64,7 +64,7 @@ namespace UNCAD.Tests
                     window.Show();
                     Pump(3);
 
-                    Assert.Equal(1, window.FrameGrid.Items.Count);
+                    Assert.Single(window.FrameGrid.Items);
                     Assert.Contains("M1", window.TitleText.Text);
                     window.Close();
                 }
@@ -307,8 +307,12 @@ namespace UNCAD.Tests
             Assert.True(item.HasChanges);
         }
 
-        [Fact]
-        public void FieldChanges_AreShownAsBeforeAndAfterValues()
+        [Theory]
+        [InlineData("Fr", "上游编号", "UP-1", "UP-2")]
+        [InlineData("Next", "上游类型", "I-Line", "插座盘")]
+        [InlineData("Substitutions", "清单替代项", "BOQ-123", "BOQ-456")]
+        public void FieldChanges_AreShownAsBeforeAndAfterValues(string field, string label,
+            string before, string after)
         {
             Exception failure = null;
             var thread = new Thread(() =>
@@ -318,9 +322,9 @@ namespace UNCAD.Tests
                     var item = Item("M1");
                     item.FieldChanges.Add(new FrameInfoJsonChange
                     {
-                        Field = "Next",
-                        Before = "UP-1",
-                        After = "UP-2"
+                        Field = field,
+                        Before = before,
+                        After = after
                     });
                     var window = new FillUpdateCompareWindow(
                         new List<FillUpdateCompareItem> { item });
@@ -334,9 +338,9 @@ namespace UNCAD.Tests
                     Assert.Single(window.FrameGrid.Items);
                     var change = Assert.Single(window.FieldChangesGrid.Items
                         .Cast<FillUpdateCompareWindow.FieldChangeRow>());
-                    Assert.Equal("上游编号", change.Field);
-                    Assert.Equal("UP-1", change.Before);
-                    Assert.Equal("UP-2", change.After);
+                    Assert.Equal(label, change.Field);
+                    Assert.Equal(before, change.Before);
+                    Assert.Equal(after, change.After);
                     window.Close();
                 }
                 catch (Exception ex) { failure = ex; }

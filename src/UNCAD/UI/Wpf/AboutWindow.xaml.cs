@@ -36,7 +36,7 @@ namespace UNCAD.UI
 
         private void FillOverview(AboutInfo info)
         {
-            ProductTitle.Text = info.ProductName;
+            ProductTitle.Text = ProductMetadata.IsDevelopment ? ProductMetadata.BuildName : info.ProductName;
             ProductSubtitle.Text = info.Subtitle + " · " + info.CompanyName;
 
             LicenseSnapshot license = info.License;

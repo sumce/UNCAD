@@ -23,6 +23,10 @@ namespace UNCAD.UI
         private IReadOnlyList<SearchHit> _hits = Array.Empty<SearchHit>();
         private CancellationTokenSource _filter;
         private int _located = -1;
+        private SearchList _list;
+        private bool _switching, _whole;
+        private string _normalInput = "", _listInput = "";
+        private bool Listing => ListMode.IsChecked == true;
         private bool? _pendingPrevious;
         private bool _busy;
         private bool _canRefresh = true;
@@ -43,6 +47,20 @@ namespace UNCAD.UI
             UiShell.ApplyFluentTheme(this);
             FieldBox.ItemsSource = Fields.Select(SearchResultPreview.Label).ToArray();
             FieldBox.SelectedIndex = 0;
+            DataObject.AddPastingHandler(SearchBox, OnPaste);
+            SizeChanged += (_, e) =>
+            {
+                bool small = e.NewSize.Height < 415;
+                if (Listing) SearchBox.Height = ListHeight(e.NewSize.Height);
+                QueryPanel.Margin = new Thickness(14, small ? 1 : 5, 14, 0);
+                FilterRow.Margin = new Thickness(0, small ? 1 : 8, 0, 0);
+                ListSummary.Margin = new Thickness(0, small ? 1 : 5, 0, 0);
+                ScopeRow.Margin = new Thickness(14, small ? 1 : 8, 14, small ? 1 : 8);
+                Footer.Margin = new Thickness(14, small ? 2 : 7, 14, small ? 3 : 12);
+                Feedback.Margin = new Thickness(0, 0, 0, small ? 1 : 7);
+                Feedback.TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap;
+                Feedback.TextTrimming = TextTrimming.CharacterEllipsis;
+            };
             Loaded += (s, e) => { if (ShowActivated) FocusQuery(); };
             Closed += (s, e) => CancelSearch();
         }
@@ -61,25 +79,6 @@ namespace UNCAD.UI
             if (!IsVisible || WindowState == WindowState.Minimized) return;
             Activate();
             if (!Results.IsKeyboardFocusWithin) SearchBox.Focus();
-        }
-
-        // 贴近绘图区右侧打开，允许用户自由移动。小屏幕沿用 UiShell 的工作区限制。
-        internal void Place(double left, double top, double width, double height)
-        {
-            if (width < Width + 12 || height < MinHeight) return;
-            WindowStartupLocation = WindowStartupLocation.Manual;
-            Left = left + width - Width - 12;
-            Height = Math.Max(MinHeight, Math.Min(Height, height - 24));
-            Top = top + Math.Max(0, (height - Height) / 2);
-        }
-
-        internal double UncoveredCenter(double left, double width)
-        {
-            if (width <= 0 || double.IsNaN(Left) || WindowState == WindowState.Minimized) return 0.5;
-            double start = Math.Max(0, (Left - left) / width);
-            double end = Math.Min(1, (Left + ActualWidth - left) / width);
-            if (start >= end) return 0.5;
-            return start >= 1 - end ? start / 2 : end + (1 - end) / 2;
         }
 
         internal void SetSnapshot(IReadOnlyList<SearchItem> items, bool selection, int objects, int skipped)
@@ -136,9 +135,55 @@ namespace UNCAD.UI
             _filter = null;
         }
 
+        private static double ListHeight(double height) => height < 415 ? 38 : height < 500 ? 59 : 91;
+
+        private void OnPaste(object sender, DataObjectPastingEventArgs e)
+        {
+            if (Listing || SearchBox.SelectionLength != SearchBox.Text.Length) return;
+            // 只接收用户这次粘贴的纯文本。不读取其他剪贴板格式或打开工作簿。
+            if (!(e.DataObject.GetData(DataFormats.UnicodeText, false) is string text) ||
+                !SearchList.IsList(text)) return;
+            e.CancelCommand();
+            _listInput = text;
+            ListMode.IsChecked = true;
+        }
+
+        private void OnListMode(object sender, RoutedEventArgs e)
+        {
+            _switching = true;
+            if (Listing)
+            {
+                _whole = WholeBox.IsChecked == true;
+                _normalInput = SearchBox.Text;
+                WholeBox.IsChecked = true;
+            }
+            else
+            {
+                _listInput = SearchBox.Text;
+                WholeBox.IsChecked = _whole;
+            }
+            WholeBox.IsEnabled = !Listing;
+            ListSummary.Visibility = Listing ? Visibility.Visible : Visibility.Collapsed;
+            SearchBox.AcceptsReturn = Listing;
+            SearchBox.FontSize = Listing ? 14 : 16;
+            SearchBox.Height = Listing ? ListHeight(ActualHeight) : 40;
+            SearchBox.VerticalContentAlignment = Listing ? VerticalAlignment.Top : VerticalAlignment.Center;
+            SearchBox.VerticalScrollBarVisibility = Listing ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
+            SearchBox.PlaceholderText = Listing ? "粘贴一列编号，或每行输入一项"
+                : "查找文字、属性、表格、标注、块名或图层";
+            SearchBox.ToolTip = Listing ? "按换行或制表符分项，每项整条匹配。按 F3 定位"
+                : "Ctrl+F 输入关键词，空格分隔多个条件。粘贴多行编号自动切换到清单";
+            SearchBox.Text = Listing ? _listInput : _normalInput;
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+            if (Listing) SearchBox.ScrollToHome();
+            _switching = false;
+            if (_items != null) QueueSearch();
+        }
+
         private void OnQueryChanged(object sender, RoutedEventArgs e)
         {
-            if (_items != null) QueueSearch();
+            if (!_switching && _items != null) QueueSearch();
         }
 
         private void QueueSearch()
@@ -147,7 +192,8 @@ namespace UNCAD.UI
             _located = -1;
             _notice = "";
             string input = SearchBox.Text;
-            if (string.IsNullOrWhiteSpace(input) || _items.Count == 0)
+            _list = null;
+            if (string.IsNullOrWhiteSpace(input) || (_items.Count == 0 && !Listing))
             {
                 ShowResults(Array.Empty<SearchHit>());
                 return;
@@ -156,21 +202,24 @@ namespace UNCAD.UI
             UpdateActions();
             var field = FieldBox.SelectedIndex < 0 ? SearchField.Any : Fields[FieldBox.SelectedIndex];
             _ = FilterAsync(_items, input, field, WholeBox.IsChecked == true,
-                CaseBox.IsChecked == true, _filter.Token);
+                CaseBox.IsChecked == true, Listing, _filter.Token);
         }
 
         private async Task FilterAsync(IReadOnlyList<SearchItem> items, string input, SearchField field,
-            bool whole, bool matchCase, CancellationToken token)
+            bool whole, bool matchCase, bool listing, CancellationToken token)
         {
             try
             {
                 // 延迟和遍历均不占用 CAD 线程。输入改变时旧任务即使刚好算完也不能覆盖新结果。
                 await Task.Delay(90, token).ConfigureAwait(false);
-                var hits = DrawingSearch.Find(items, input, field, whole, matchCase, token);
+                var list = listing ? SearchList.Find(items, input, field, matchCase, token) : null;
+                var hits = list?.Hits ?? DrawingSearch.Find(items, input, field, whole, matchCase, token);
                 if (token.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    if (!token.IsCancellationRequested) ShowResults(hits);
+                    if (token.IsCancellationRequested) return;
+                    _list = list;
+                    ShowResults(hits);
                 }, DispatcherPriority.Normal);
             }
             catch (OperationCanceledException) { }
@@ -197,9 +246,10 @@ namespace UNCAD.UI
             EmptyPanel.Visibility = hits.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
             bool blank = string.IsNullOrWhiteSpace(SearchBox.Text);
             EmptyHeading.Text = _items.Count == 0 ? "当前范围没有可搜索的对象"
-                : blank ? "输入关键词开始搜索" : "没有匹配结果";
+                : blank ? (Listing ? "输入清单开始核对" : "输入关键词开始搜索") : "没有匹配结果";
             EmptyHint.Text = _items.Count == 0 ? "选择其他范围或刷新图纸"
-                : blank ? "空格分隔多个关键词，例如 M603 电源"
+                : Listing ? "逐项整条匹配，可试试切换查找类型或范围"
+                : blank ? "空格分隔条件，或粘贴多行编号核对清单"
                 : "缩短关键词，或检查查找类型和搜索范围";
             UpdateActions();
             bool? pending = _pendingPrevious;
@@ -212,6 +262,18 @@ namespace UNCAD.UI
             bool searching = _filter != null;
             bool enabled = !_busy && _block.Length == 0;
             bool found = _hits.Count > 0 && !searching;
+            if (Listing)
+            {
+                CopyMissing.IsEnabled = enabled && !searching && _list?.Missing.Count > 0;
+                ListSummaryText.Text = searching ? "正在核对清单…" : _list == null ? "每行一项，重复项自动合并" :
+                    $"找到 {_list.Found:N0} / {_list.Count:N0} 项" + (_list.Repeated > 0 ? $"  ·  合并 {_list.Repeated:N0} 项" : "");
+                CopyMissing.Content = _list == null ? "复制未找到项" : $"复制未找到 {_list.Missing.Count:N0} 项";
+                CopyMissing.ToolTip = _list?.Missing.Count > 0
+                    ? string.Join(Environment.NewLine, _list.Missing.Take(12)) +
+                        (_list.Missing.Count > 12 ? Environment.NewLine + "…" : "")
+                    : "按输入顺序复制未在当前搜索范围内找到的值";
+                ListSummaryText.ToolTip = ListSummaryText.Text;
+            }
             bool current = found && Results.SelectedIndex >= 0;
             Results.IsEnabled = !searching;
             CountText.Text = searching ? "正在筛选…" : !found ? "搜索结果"
@@ -222,8 +284,11 @@ namespace UNCAD.UI
             RestoreButton.IsEnabled = !_busy && _canRestore;
             RefreshButton.IsEnabled = PickButton.IsEnabled = SpaceButton.IsEnabled = !_busy && _canRefresh;
             Feedback.Text = _block.Length > 0 ? _block : _busy ? "正在处理 CAD 操作…"
-                : _notice.Length > 0 ? _notice : found ? "双击定位    Enter 下一处    Shift+Enter 上一处"
+                : _notice.Length > 0 ? _notice
+                : Listing ? "每项整条匹配    Enter 换行    F3 定位    Esc 清空"
+                : found ? "双击定位    Enter 下一处    Shift+Enter 上一处"
                 : "Ctrl+F 输入关键词    F5 刷新    Esc 清空或关闭";
+            Feedback.ToolTip = Feedback.Text;
             Feedback.SetResourceReference(ForegroundProperty, _block.Length > 0
                 ? "UncadWarningFgBrush" : "UncadTextSecondaryBrush");
         }
@@ -290,13 +355,16 @@ namespace UNCAD.UI
                 e.Handled = true;
                 return;
             }
+            if (Listing && SearchBox.IsKeyboardFocusWithin &&
+                (e.Key == Key.Return || e.Key == Key.Down || e.Key == Key.Up)) return;
             if (e.Key == Key.System && e.SystemKey == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt)
             {
                 if (RestoreButton.IsEnabled) RestoreRequested?.Invoke();
             }
             else if (e.Key == Key.Escape)
             {
-                if (SearchBox.Text.Length == 0) Close();
+                if (SearchBox.Text.Length == 0 && Listing) ListMode.IsChecked = false;
+                else if (SearchBox.Text.Length == 0) Close();
                 else { SearchBox.Clear(); SearchBox.Focus(); }
             }
             else if (e.Key == Key.F5 && RefreshButton.IsEnabled) OnRefresh(sender, e);
@@ -319,6 +387,14 @@ namespace UNCAD.UI
             if (!CopyButton.IsEnabled || !(Results.SelectedItem is SearchHit hit)) return;
             Report(TableInteraction.TryCopyToClipboard(hit.Item.Value, out string error)
                 ? "已复制当前结果的完整内容。" : error);
+        }
+
+        private void OnCopyMissing(object sender, RoutedEventArgs e)
+        {
+            if (!Listing || !CopyMissing.IsEnabled || _list == null) return;
+            string text = string.Join(Environment.NewLine, _list.Missing);
+            Report(TableInteraction.TryCopyToClipboard(text, out string error)
+                ? $"已复制 {_list.Missing.Count:N0} 项，可直接粘贴到表格。" : error);
         }
 
         private void OnCopy(object sender, RoutedEventArgs e) => CopyCurrent();

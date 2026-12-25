@@ -436,6 +436,9 @@ namespace UNCAD.UI
             DrawPage.UnlPos.SelectedValue =
                 UnlPosValue(Settings.Get(ConfigKeys.UnlPos, "1"));
             SetNumber(DrawPage.UnlOffset, Settings.GetDouble(ConfigKeys.UnlOffset, 0.0));
+            DrawPage.QuickLineFollow.IsChecked = Settings.GetBool(ConfigKeys.QuickLineFollow, true);
+            DrawPage.QuickLineHighlight.IsChecked = Settings.GetBool(ConfigKeys.QuickLineHighlight, true);
+            DrawPage.QuickLineRestore.IsChecked = Settings.GetBool(ConfigKeys.QuickLineRestore, false);
             DrawPage.CorrectCableLabelPlacement.IsChecked = Settings.GetBool(
                 ConfigKeys.FillCorrectCableLabelPlacement, false);
 
@@ -466,6 +469,13 @@ namespace UNCAD.UI
                 ConfigKeys.PreviewReferenceLevels,
                 UNCAD.Core.QuickLine.PreviewReferenceLevels.DefaultList);
 
+            var review = ReviewSettings.Current();
+            SetNumber(StatPage.TraceDeltaMm, review.Trace.DeltaMm);
+            StatPage.TraceCheckRoutes.IsChecked = review.Trace.CheckRoutes;
+            StatPage.LocateCorners.IsChecked = review.Trace.ShowMarkers;
+            SetNumber(StatPage.WorkPadding, review.WorkPadding);
+            SetNumber(StatPage.TracePadding, review.Trace.PaddingPercent);
+            SetNumber(StatPage.SearchPadding, review.SearchPadding);
             SetNumber(StatPage.UnaddHeight, Settings.GetDouble(ConfigKeys.UnaddHeight, 180.0));
             SetNumber(StatPage.UnaddMmPerGrid,
                 Settings.GetDouble(ConfigKeys.UnaddMmPerGrid, 250.0));
@@ -704,6 +714,9 @@ namespace UNCAD.UI
             Set(ConfigKeys.UnlPos,
                 Convert.ToString(DrawPage.UnlPos.SelectedValue ?? "1"));
             Set(ConfigKeys.UnlOffset, NumberText(DrawPage.UnlOffset));
+            SetBool(ConfigKeys.QuickLineFollow, IsOn(DrawPage.QuickLineFollow));
+            SetBool(ConfigKeys.QuickLineHighlight, IsOn(DrawPage.QuickLineHighlight));
+            SetBool(ConfigKeys.QuickLineRestore, IsOn(DrawPage.QuickLineRestore));
             SetBool(ConfigKeys.FillCorrectCableLabelPlacement,
                 IsOn(DrawPage.CorrectCableLabelPlacement));
 
@@ -734,6 +747,12 @@ namespace UNCAD.UI
                 DrawPage.PreviewReferenceLevels.Text.Trim());
 
             // 统计
+            Set(ConfigKeys.TraceDeltaMm, NumberText(StatPage.TraceDeltaMm));
+            SetBool(ConfigKeys.TraceCheckRoutes, IsOn(StatPage.TraceCheckRoutes));
+            SetBool(ConfigKeys.LocateCorners, IsOn(StatPage.LocateCorners));
+            Set(ConfigKeys.WorkPadding, NumberText(StatPage.WorkPadding));
+            Set(ConfigKeys.TracePadding, NumberText(StatPage.TracePadding));
+            Set(ConfigKeys.SearchPadding, NumberText(StatPage.SearchPadding));
             Set(ConfigKeys.UnaddHeight, NumberText(StatPage.UnaddHeight));
             Set(ConfigKeys.UnaddMmPerGrid, NumberText(StatPage.UnaddMmPerGrid));
             SetBool(ConfigKeys.UnaddTextEnabled, IsOn(StatPage.StatTextEnabled));

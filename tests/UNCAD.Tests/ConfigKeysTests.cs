@@ -41,12 +41,13 @@ namespace UNCAD.Tests
             // 心跳 UA 都是 X.Y.Z.第四段；更新日志比较与“已看版本”存储仍三段。
             // 第四段随补丁递增（D-032），这里只锁格式与前缀，不锁死字面量。
             Assert.Matches(@"^\d+\.\d+\.\d+\.\d+$", info.Version);
-            Assert.StartsWith(ProductMetadata.VersionLabel + ".", info.Version);
+            Assert.StartsWith(ProductMetadata.VersionLabel.Split('-')[0] + ".", info.Version);
+            Assert.Equal(typeof(AboutInfo).Assembly.GetName().Version.ToString(4), info.Version);
             Assert.StartsWith(ProductMetadata.VersionLabel + "+build.",
                 productVersion);
             Assert.NotEqual("未知", info.BuildTime);
             Assert.Equal(AboutInfoTestBuildDate(), info.UpdatedOn);
-            Assert.Equal("UNCAD Pro", info.ProductName);
+            Assert.Equal("UNCAD", info.ProductName);
             Assert.Equal("—", info.CustomerCode);
             Assert.Contains("在线", info.Authorization);
             Assert.Equal("UNSIAO.Ltd", Branding.Developer);

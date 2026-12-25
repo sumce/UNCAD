@@ -64,6 +64,25 @@
                 </StackPanel>
             </controls:SettingGroup>
 
+            <controls:SettingGroup Title="逐段标注（U1LX）"
+                                   Subtitle="S 跳过当前段，R 重复上次手填值，Z 定位当前段。Esc 保留已填写段"
+                                   Symbol="ArrowRight24" CardStyle="{DynamicResource UncadCard}">
+                <StackPanel>
+                    <controls:SettingRow Title="视图跟随下一段" Description="保持当前缩放比例，自动移到下一段中点"
+                                         Keywords="U1LX 移动 跟随 连续 视图">
+                        <ui:ToggleSwitch x:Name="QuickLineFollow" x:FieldModifier="internal" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="高亮正在填写的线段" Description="只在等候输入时高亮，线段颜色和图层保持原样"
+                                         Keywords="U1LX 高亮 定位 距离">
+                        <ui:ToggleSwitch x:Name="QuickLineHighlight" x:FieldModifier="internal" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="结束时返回原视图" Description="视图跟随或按 Z 定位后，完成或按 Esc 时回到开始位置"
+                                         Keywords="U1LX 结束 恢复 视图 Esc" ShowDivider="False">
+                        <ui:ToggleSwitch x:Name="QuickLineRestore" x:FieldModifier="internal" />
+                    </controls:SettingRow>
+                </StackPanel>
+            </controls:SettingGroup>
+
             <!-- 桥架文字与位置（U1Q） -->
             <controls:SettingGroup Title="桥架标注（U1Q）"
                                    Subtitle="规格由 U1Q1 / U1Q2 / U1Q4 固定为 100 / 200 / 400 桥架"

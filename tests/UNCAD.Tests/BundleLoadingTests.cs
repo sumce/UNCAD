@@ -25,7 +25,7 @@ namespace UNCAD.Tests
                     ProductMetadata.VersionLabel + ".", StringComparison.Ordinal),
                 "AppVersion '" + appVersion + "' 与 VersionLabel '"
                 + ProductMetadata.VersionLabel + "' 不一致");
-            Assert.Equal("UNCAD Pro", (string)package.Attribute("Name"));
+            Assert.Equal("UNCAD", (string)package.Attribute("Name"));
             Assert.Equal("Online", (string)package.Attribute("LicenseMode"));
             Assert.Equal("", (string)package.Attribute("LicenseExpiresUtc"));
             Assert.Equal("", (string)package.Attribute("CustomerCode"));
@@ -43,6 +43,9 @@ namespace UNCAD.Tests
             Assert.NotEqual(Guid.Parse("{18E62BEF-1561-4484-B66B-8899FA2B56D6}"), productId); // 3.10.1
             Assert.NotEqual(Guid.Parse("{4DE49457-B0F1-4430-A47D-91E6CA603ED8}"), productId); // 3.10.2.0 candidate
             Assert.NotEqual(Guid.Parse("{66FD0C4C-CFD6-4638-AEFD-E5DF9F8A08D8}"), productId); // 3.10.2.1
+            Assert.NotEqual(Guid.Parse("{D5175250-9B30-4304-B8C9-788CC8CCE2AC}"), productId); // 3.10.3.0
+            Assert.NotEqual(Guid.Parse("{D52BF64A-ED88-49EF-A9DA-CB01346ADE67}"), productId); // first 3.10.4-dev build
+            Assert.NotEqual(Guid.Parse("{0B6B4FB9-8C17-4E36-BF3D-E46A28D7DD93}"), productId); // XWORK trial
         }
 
         [Fact]
@@ -189,6 +192,47 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void OfflineGuideImagesAreLocalAndIncludedInTheRelease()
+        {
+            var guide = File.ReadAllText(RepoFile("快速上手.html"));
+            var release = File.ReadAllText(RepoFile("release.ps1"));
+            Assert.Contains("快速上手.html", release);
+            Assert.DoesNotContain("<script", guide, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("https:", guide, StringComparison.OrdinalIgnoreCase);
+            var images = Regex.Matches(guide, "<img src=\"([^\"]+)\"");
+            Assert.True(images.Count >= 3);
+            foreach (Match image in images)
+            {
+                string path = image.Groups[1].Value;
+                Assert.Matches(@"^docs/assets/[a-z-]+\.png$", path);
+                Assert.True(File.Exists(RepoFile(path)), path);
+                Assert.Contains("\"" + Path.GetFileName(path) + "\"", release);
+            }
+            foreach (var command in new[] { "XWORK", "XTRACE", "XDIFF", "XCHECK", "XSEARCH", "U1LX" })
+                Assert.Contains(command, guide);
+        }
+
+        [Fact]
+        public void PackageTestsUseTheShippedTemplateAndOnlyAddTheCompiledFixture()
+        {
+            string runner = File.ReadAllText(RepoFile("tests", "UNCAD.CadIntegration", "run.ps1"));
+            Assert.Contains("$InputDrawing = Join-Path $PackageBundle 'Resources\\XFrameTemplate.dwg'", runner);
+            int copy = runner.IndexOf("Get-ChildItem -LiteralPath $PackageBundle", StringComparison.Ordinal);
+            int fixture = runner.IndexOf("Copy-Item -LiteralPath $assembly -Destination $trustedDir", StringComparison.Ordinal);
+            int verify = runner.IndexOf("Packaged plugin does not match its isolated copy", StringComparison.Ordinal);
+            int other = runner.IndexOf("Get-ChildItem -LiteralPath (Split-Path -LiteralPath $assembly)", StringComparison.Ordinal);
+            Assert.True(copy > 0 && copy < fixture && fixture < verify && verify < other);
+            Assert.Contains("['UNCAD_CAD_PACKAGE_HASH'] = $hash", runner);
+            string suite = File.ReadAllText(RepoFile("tests", "UNCAD.CadIntegration", "test-package.ps1"));
+            int expected = suite.IndexOf("Package ZIP SHA-256 mismatch", StringComparison.Ordinal);
+            int expand = suite.IndexOf("Expand-Archive", StringComparison.Ordinal);
+            int check = suite.IndexOf("-Mode VerifyPackage", StringComparison.Ordinal);
+            int run = suite.IndexOf("-PackageBundle $bundle", StringComparison.Ordinal);
+            Assert.True(expected >= 0 && expected < expand && expand < check && check < run);
+            Assert.Contains("'UNCAD_PACKAGE_SELFTEST'", suite);
+        }
+
+        [Fact]
         public void Release_RejectsStaleOrMismatchedBuildOutput()
         {
             string script = File.ReadAllText(RepoFile("release.ps1"));
@@ -320,8 +364,8 @@ namespace UNCAD.Tests
         {
             string script = File.ReadAllText(RepoFile("release.ps1"));
 
-            Assert.Contains("$productName = \"UNCAD Pro\"", script);
-            Assert.Contains("UNCAD-Pro-v", script);
+            Assert.Contains("$productName = \"UNCAD\"", script);
+            Assert.Contains("UNCAD-v", script);
             Assert.Contains("artifacts\\Pro", script);
             Assert.Contains("LicenseMode -ne \"Online\"", script);
             Assert.Contains("supplied by pro.key", script);

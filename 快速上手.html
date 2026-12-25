@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file:">
+<title>UNCAD · 快速上手</title>
+<style>
+:root{--ink:#152d38;--sub:#4b636c;--line:#d4e1e4;--accent:#006e66;--wash:#e7f6f2}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f3f7f8;font:16px/1.78 "Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+main, .wrap{max-width:1260px;width:92%;margin:0 auto}
+header{background:#102634;color:#f7ffff;padding:24px 0 44px}
+.brand,.intro,nav,section,footer{display:flex;align-items:center;gap:20px}
+.brand{justify-content:space-between;color:#c1d6df;font-size:14px}
+.brand b{color:#52f2ce;font:800 21px/1.3 "Segoe UI",sans-serif;letter-spacing:1px}
+.intro{justify-content:space-between;padding:36px 0}
+.intro p{color:#cfdee6;margin:14px 0 0}
+.intro svg{width:32%;max-width:360px;flex-shrink:0}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(28px,3.1vw,44px);line-height:1.3;letter-spacing:1px}
+h2{font-size:clamp(23px,2vw,30px);line-height:1.4;margin:8px 0 20px}
+nav{align-items:stretch;gap:14px}
+a{color:var(--accent);text-underline-offset:.24em}
+nav a{flex:1;display:grid;grid-template-columns:1fr auto;gap:4px 8px;background:#1b3848;color:white;
+padding:15px 20px 18px;border-radius:10px;border:1px solid #406071;text-decoration:none;font-weight:bold;font-size:18px}
+nav a:hover,nav a:focus-visible{background:#1f4856;border-color:#52f2ce}
+nav b{font:600 14px/1.6 Consolas,monospace;letter-spacing:.5px;color:#66f0d5;grid-column:1/-1}
+nav span{color:#66f0d5}
+section{background:white;border:1px solid var(--line);padding:clamp(22px,3vw,42px);border-radius:14px;
+margin-top:24px;gap:clamp(20px,3vw,52px);scroll-margin-top:18px}
+article{flex:1;min-width:0}
+figure{width:58%;text-align:center;flex-shrink:0}
+figure img{display:block;border:1px solid var(--line);border-radius:8px;width:100%;height:auto}
+figcaption{font-size:14px;color:var(--sub);padding-top:8px}
+#search figure{width:39%;max-width:356px;margin:0 auto}
+#search{justify-content:space-between}
+#search article{max-width:660px}
+#install{align-items:flex-start;padding:22px 30px;gap:24px;background:var(--wash);border-color:#bddfd7}
+#install b{color:#085e58;white-space:nowrap}
+code,kbd{font:600 .96em/1.5 Consolas,"Microsoft YaHei UI",monospace;white-space:nowrap}
+code{color:var(--accent)}
+kbd{background:#f3f7f8;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px}
+.label{color:var(--accent);font-size:15px;word-spacing:3px}
+ol{padding-left:1.5em;margin:0}
+li{padding-left:4px}
+li+li{margin-top:12px}
+li::marker{color:var(--accent);font-weight:700}
+.tip{padding:12px 16px;border-left:3px solid #26ad92;color:#264b4e;font-size:15px;margin-top:20px;background:#f1f9f8}
+#keys{display:block}
+.shortcuts{display:grid;grid-template-columns:repeat(3,1fr);gap:30px}
+h3{font-size:17px;margin-bottom:9px}
+.shortcuts p{color:var(--sub);font-size:15px}
+footer{justify-content:space-between;color:var(--sub);font-size:14px;padding:26px 0 42px}
+footer a{white-space:nowrap}
+@media(max-width:980px){
+.intro svg{display:none}
+nav a{font-size:16px;padding:12px}
+section:not(#install){flex-direction:column;align-items:stretch}
+#search article{max-width:100%}
+figure{width:100%}
+#search figure{width:100%}
+.shortcuts{grid-template-columns:1fr;gap:18px}
+}
+@media(max-width:730px){
+nav,#install{flex-direction:column;gap:9px}
+header{padding-bottom:24px}
+.intro{padding:24px 0}
+nav a{grid-template-columns:70px 1fr auto;align-items:center}
+nav b{grid-column:1}
+.brand{gap:8px;font-size:12px}
+#install{padding:18px}
+body{font-size:15px}
+}
+@media print{
+nav,footer,.intro svg{display:none}
+header{padding:0}
+header,.intro p,.brand,.brand b{background:white;color:var(--ink)}
+.intro{padding:15px 0}
+section{break-inside:avoid;padding:16px}
+body{background:white;font-size:13px}
+figure{width:52%}
+}
+</style>
+</head>
+<body id="top">
+<header>
+<div class="wrap">
+<div class="brand"><b>UNCAD</b><span>快速上手　/　AutoCAD 2022</span></div>
+<div class="intro">
+<div><h1>从一张图框开始核对</h1>
+<p>先找到漏项，再查工程量。检查和定位都不会修改图纸。</p></div>
+<svg viewBox="0 0 365 130" fill="none" aria-hidden="true">
+<g stroke="#446977" stroke-dasharray="3 6"><path d="M32 8V124 M146 8V124 M320 8V124 M8 40H352 M8 95H352"/></g>
+<g stroke="#4ae6c1" stroke-width="2.5" stroke-linejoin="round">
+<path d="M44 40H146L241 95H309"/><rect x="21" y="29" width="22" height="22"/>
+<circle cx="320" cy="95" r="11"/><path d="M145 35V45M239 91L244 99"/></g>
+<g fill="#cbebee" font-family="Consolas, monospace" font-size="14">
+<text x="66" y="32">5100 mm</text><text x="167" y="42" transform="rotate(30 167 42)">2500 mm</text>
+<text x="284" y="75">M603</text></g>
+</svg>
+</div>
+<nav aria-label="按任务查找">
+<a href="#work"><b>XWORK</b>漏选了哪些图框？<span>↓</span></a>
+<a href="#trace"><b>XTRACE</b>长度为什么变了？<span>↓</span></a>
+<a href="#search"><b>XSEARCH</b>哪些编号没找到？<span>↓</span></a>
+</nav>
+</div>
+</header>
+<main>
+<section id="install" aria-label="安装">
+<b>第一次使用</b>
+<p>完整解压安装包，保存图纸并退出 AutoCAD。双击 <code>setup.bat</code>，升级时选择原安装范围。重新打开 CAD，按提示登录。用 <code>U1SET</code> 选择台账，<code>U1DATA</code> 手动刷新。已有快照可以直接用。</p>
+</section>
+<section id="work">
+<article>
+<b class="label">01　机台工作台</b>
+<h2>先选一张，再补齐整台</h2>
+<ol>
+<li>输入 <code>XWORK</code>，点一张已填图框并回车。多台一起做时，每台至少选一张。</li>
+<li>点「补选」勾选唯一匹配的图框。黄色代表重复组，红色代表上游冲突，橙色代表待确认。按 <kbd>F3</kbd> 查看下个异常。</li>
+<li>选择「跨机台」一起处理，或用「仅已核齐」排除缺项和待核对的机台。先看各台张数再选更新、出清单、DWG 或 PDF。</li>
+</ol>
+<p class="tip">补选只改变勾选。每次执行一项操作，导出前先核对目录。交接选区需要 <code>PICKFIRST</code> 为 1。</p>
+</article>
+<figure><a href="docs/assets/workbench.png"><img src="docs/assets/workbench.png" alt="工作台按图框列出同名不同上游、重复组和缺项"></a>
+<figcaption>左侧为模拟图纸，右侧为工作台。点图片查看原图。</figcaption></figure>
+</section>
+<section id="trace">
+<article>
+<b class="label">02　工程量核对</b>
+<h2>多出的 4.3 米从哪来？</h2>
+<ol>
+<li>在工作台点「查工程量」，或输入 <code>XTRACE</code>，选择图框。也可以只点一条标注或线段反查。</li>
+<li>示例中实测从 38.1 m 变成 42.4 m，预留仍是 6 m。双击下方的 42400 mm 标注回到图上，核对实测依据。</li>
+<li>点「有变化」看长度和台账差异，点「需核对」找漏标和断口。也能直接执行 <code>XDIFF</code>、<code>XCHECK</code>。导出 Excel 只保留筛选出的图框。</li>
+</ol>
+<p class="tip">空白代表缺少可比数据。历史最多显示图框保存的 20 条字段变化，无法倒推某一段的旧长度。预计合计以 <code>U1U</code> 确认为准。</p>
+</article>
+<figure><a href="docs/assets/trace.png"><img src="docs/assets/trace.png" alt="图框 21AF 电缆实测和合计都增加 4.3 米"></a>
+<figcaption>上方选图框，中间看差额，下方双击来源定位。</figcaption></figure>
+</section>
+<section id="search">
+<article>
+<b class="label">03　图内搜索</b>
+<h2>把 Excel 的编号一次查完</h2>
+<ol>
+<li>输入 <code>XSEARCH</code> 查当前空间。只查一部分时，先框选范围再输入命令。</li>
+<li>粘贴多行或多列到空白或全选的搜索框，自动切换到「清单」。每项整条匹配，重复输入合并，图上命中的所有位置保留。</li>
+<li>按 <kbd>F3</kbd> 顺序定位，<kbd>Shift</kbd> + <kbd>F3</kbd> 回看。点击「复制未找到」带回 Excel。缺项只反映当前范围和类型。</li>
+</ol>
+<p class="tip">只记得一部分文字时，取消「清单」进行普通搜索。普通搜索按回车定位，清单模式按回车换行。</p>
+</article>
+<figure><a href="docs/assets/search-list.png"><img src="docs/assets/search-list.png" alt="清单合并重复的 M603，提示 M999 未找到"></a>
+<figcaption>四行输入，三个不同编号，两项命中。</figcaption></figure>
+</section>
+<section id="keys">
+<h2>操作速查</h2>
+<div class="shortcuts">
+<div><h3>逐段标注 · <code>U1LX</code></h3><p><kbd>S</kbd> 跳过，<kbd>Z</kbd> 居中，<kbd>R</kbd> 重复本轮上次写入的手填值。回车保留当前值，Esc 保留已完成部分。</p></div>
+<div><h3>刷新结果 · <kbd>F5</kbd></h3><p>修改图纸或台账后，在工作台、核对或搜索窗口按 F5。初选框已删除时请重选。点「原视图」回到定位前的位置。</p></div>
+<div><h3>按习惯调整 · <code>U1SET</code></h3><p>搜索「工程量核对」「图上定位」「逐段标注」，调整变化阈值、线路检查、定位留白、高亮和视图跟随。只查数量时可关闭线路检查。</p></div>
+</div>
+</section>
+<footer><span>在 CAD 中输入 <code>U1HELP</code> 查看完整命令帮助。</span><a href="#top">回到顶部 ↑</a></footer>
+</main>
+</body>
+</html>

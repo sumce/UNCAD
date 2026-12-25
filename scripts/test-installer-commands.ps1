@@ -15,7 +15,10 @@ $all = @($manifest.ApplicationPackage.Components.ComponentEntry |
     Where-Object { $_.ModuleName -match '(^|[\\/])UNCAD\.dll$' } |
     ForEach-Object { $_.Commands.Command } | ForEach-Object { [string]$_.Global })
 if ($all -notcontains 'XSEARCH') { throw 'Missing XSEARCH in current manifest.' }
-$previous = @($all | Where-Object { $_ -ne 'XSEARCH' })
+if ($all -notcontains 'XWORK') { throw 'Missing XWORK in current manifest.' }
+$beforeReview = @($all | Where-Object { $_ -notin 'XTRACE','XDIFF','XCHECK' })
+$beforeWork = @($beforeReview | Where-Object { $_ -ne 'XWORK' })
+$previous = @($beforeWork | Where-Object { $_ -ne 'XSEARCH' })
 
 function Assert-RejectedManifest {
     param([string[]]$Commands, [string]$Version, [bool]$Installed, [string]$Detail)
@@ -28,12 +31,26 @@ function Assert-RejectedManifest {
 }
 
 & $commandCheck -DeclaredCommands $all -AppVersion $manifest.ApplicationPackage.AppVersion
+foreach ($command in 'XTRACE','XDIFF','XCHECK') {
+    if ($all -notcontains $command) { throw "Missing $command in current manifest." }
+    $partial = @($all | Where-Object { $_ -ne $command })
+    Assert-RejectedManifest $partial '4.0.0.0' $true "missing: $command"
+    Assert-RejectedManifest $partial '3.10.4-dev' $false "missing: $command"
+}
+& $commandCheck -DeclaredCommands $beforeReview -AppVersion '3.10.4-dev' -ExistingInstallation
 foreach ($version in '3.10.0.0', '3.10.1-dev', '3.10.1.1') {
     & $commandCheck -DeclaredCommands $previous -AppVersion $version -ExistingInstallation
     Assert-RejectedManifest $previous $version $false 'missing: XSEARCH'
 }
 foreach ($version in '3.10.2', '3.10.2-dev', '3.10.2.0', '3.11.0.0', 'invalid') {
     Assert-RejectedManifest $previous $version $true 'missing: XSEARCH'
+}
+foreach ($version in '3.10.2.1', '3.10.3.0') {
+    & $commandCheck -DeclaredCommands $beforeWork -AppVersion $version -ExistingInstallation
+    Assert-RejectedManifest $beforeWork $version $false 'missing: XWORK'
+}
+foreach ($version in '3.10.4-dev', '3.10.4.0', '3.11.0.0', 'invalid') {
+    Assert-RejectedManifest $beforeWork $version $true 'missing: XWORK'
 }
 Assert-RejectedManifest $previous '3.10.2.0' $false 'missing: XSEARCH'
 Assert-RejectedManifest @($previous | Where-Object { $_ -ne 'XSTS' }) '3.10.1.1' $true 'missing: XSTS'

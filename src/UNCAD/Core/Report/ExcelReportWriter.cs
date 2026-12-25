@@ -63,7 +63,7 @@ namespace UNCAD.Core.Report
         }
 
         // Preserve the same-directory staging and existing replacement policy.
-        internal static void WriteToFile(string filePath, Func<IWorkbook> createWorkbook)
+        internal static void WriteToFile(string filePath, Func<IWorkbook> createWorkbook, bool requireNew = false)
         {
             string directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
@@ -73,7 +73,8 @@ namespace UNCAD.Core.Report
             {
                 using (var stream = new FileStream(temporary, FileMode.Create,
                     FileAccess.Write, FileShare.Read)) workbook.Write(stream);
-                AtomicFileWriter.Replace(filePath, temporary);
+                if (requireNew) AtomicFileWriter.PublishNew(filePath, temporary);
+                else AtomicFileWriter.Replace(filePath, temporary);
             }
             catch
             {

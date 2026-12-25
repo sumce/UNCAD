@@ -1,4 +1,7 @@
 using System;
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
@@ -29,6 +32,20 @@ namespace UNCAD.Tests
             window.UpdateLayout();
             window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
             window.UpdateLayout();
+        }
+
+        internal static void Capture(Window window, string name, string variable = "UNCAD_XWORK_SHOTS")
+        {
+            string dir = Environment.GetEnvironmentVariable(variable);
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            Directory.CreateDirectory(dir);
+            Settle(window);
+            var image = new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth),
+                (int)Math.Ceiling(window.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            image.Render(window);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using (var stream = File.Create(Path.Combine(dir, name + ".png"))) encoder.Save(stream);
         }
 
         internal static void Click(ButtonBase button)

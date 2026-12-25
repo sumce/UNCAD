@@ -4,6 +4,62 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-072: List search and sequential annotation (2026-12-26, UTC+8)
+
+- XSEARCH retains ordinary keyword search. Pasting a tabular or multi-line
+  list into an empty or fully selected query enables exact list matching.
+  Preserve input order, count repeated requests once, keep all hits and
+  allow copying the missing values. No workbook or network access.
+- U1LX lets the operator skip a segment, reuse a value explicitly entered
+  and successfully applied in this run, or recenter without editing.
+  Keeping a value never seeds reuse. Highlight and view control are temporary.
+  Esc preserves completed edits. D-058 recognition and statistics stay intact.
+
+## D-071: Explicit batch selection and read-only review (2026-12-26, UTC+8)
+
+- Extend D-069. XWORK defaults to the current machine. Explicit cross-machine
+  actions use the checked frames of machines represented in the initial
+  selection. The verified-only scope excludes machines with incomplete scans,
+  missing coverage or unresolved frames, without altering their checkboxes.
+  Show counts and skipped machines before handoff. Revalidate the drawing,
+  ledger and scope. XTRACE, U1U, U1S, U1DWG and U1PDF each run separately,
+  on request, retaining the original command's checks and confirmation.
+- XTRACE, XDIFF and XCHECK share one read-only scan. Retain evidence at
+  the point of calculation, with the source object and associated segment
+  where known. A reverse lookup needs one owning frame. Use U1U reserve
+  rules, distinguish measured cable from estimated totals, and show missing
+  baselines as unknown. Compare only populated, paired workbook fields.
+  Do not infer historical segments from today's drawing or record changes
+  during inspection. Route issues stay local to the affected frame.
+- A local .xlsx report is an explicit new-file export of visible frames.
+  Include the scan time, drawing basename and applied options. Do not
+  overwrite files, refresh the workbook or initiate further commands.
+
+## D-070: UNCAD 4.0 (2026-12-26, UTC+8)
+
+The maintainer selected **UNCAD 4.0** as the product name. Close the
+XWORK evaluation channel (D-069) into the single stable distribution.
+The display and package name is `UNCAD`. Keep the bundle location,
+UpgradeCode, online checks, and the existing product identifier in the
+licence protocol. Keep the internal artifact root for release tooling.
+Accept historical configuration shares with their original checksums.
+
+## D-069: XWORK machine workbench trial (2026-12-23)
+
+- Status: accepted for local evaluation on the development channel.
+- Reopen D-039 for `3.10.4-dev` from `994c238`. Keep the existing Pro
+  installation slot, online licensing and stable distribution unchanged.
+  Use the dated name UNCAD Beta20261223 for this local acceptance build.
+- XWORK starts from the selected frames and compares each selected
+  machine with the current space and the existing local workbook snapshot.
+  Preserve D-056 and D-057 pairing. Suggest only unique, unambiguous
+  omissions. Show every duplicate and keep conflicting or uncertain
+  identities available for manual review. A persisted quantity is historical.
+- Workbench checkboxes change only an in-memory selection. Only an explicit
+  action hands the checked frames of the current machine to U1U, U1DWG
+  or U1PDF. Each command retains its own review, write and output rules.
+  Do not run implicit updates, exports or workbook refreshes.
+
 ## D-068: Review and group U1PDF pages (2026-12-17)
 
 - Status: accepted for the requested U1PDF workflow in Beta20261217.

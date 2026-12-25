@@ -35,6 +35,13 @@ namespace UNCAD.Tests
             Assert.NotNull(RibbonIconFactory.Create("fill", 32));
             Assert.NotNull(RibbonIconFactory.Create("submit", 16));
             Assert.NotNull(RibbonIconFactory.Create("tool", 32));
+            foreach (string cmd in new[] { Infra.CommandIds.Trace, Infra.CommandIds.Diff, Infra.CommandIds.Check })
+            {
+                Assert.NotNull(RibbonIconFactory.Create(cmd, 16));
+                Assert.NotSame(RibbonIconFactory.Create("tool", 32), RibbonIconFactory.Create(cmd, 32));
+            }
+            Assert.NotNull(RibbonIconFactory.Create(Infra.CommandIds.Work, 16));
+            Assert.NotSame(RibbonIconFactory.Create("tool", 32), RibbonIconFactory.Create(Infra.CommandIds.Work, 32));
             Assert.NotNull(RibbonIconFactory.Create(Infra.CommandIds.Search, 16));
             Assert.NotSame(RibbonIconFactory.Create("tool", 32), RibbonIconFactory.Create(Infra.CommandIds.Search, 32));
         }

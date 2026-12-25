@@ -28,7 +28,8 @@ namespace UNCAD.Features.Fill
         internal static SummationOutput Execute(CadContext ctx, Transaction transaction,
             ObjectId[] textIds, double mmPerGrid, bool statisticsScopeComplete,
             StatisticsSettingsSnapshot settings = null,
-            IReadOnlyCollection<ObjectId> excludeTextIds = null)
+            IReadOnlyCollection<ObjectId> excludeTextIds = null,
+            System.Action<ObjectId, string, StatContribution> record = null)
         {
             settings = settings ?? StatisticsSettings.Current();
             // 2026-11-05：排除被 D-043 吸收为设备内预留的横排毫米标——它同时
@@ -38,14 +39,16 @@ namespace UNCAD.Features.Fill
                 var excluded = new HashSet<ObjectId>(excludeTextIds);
                 textIds = textIds.Where(id => !excluded.Contains(id)).ToArray();
             }
+            var sources = record == null ? null : new List<ObjectId>();
             List<string> lines = ModuleRunner.Run(SummationModule.Descriptor,
                 "读取图中文字", () => FillSelectionCollector.ReadStatisticsLines(
                     transaction, textIds, settings.IncludeText, settings.IncludeMText,
-                    settings.IncludeDimension));
+                    settings.IncludeDimension, sources));
             settings.Calculation.MmPerGrid = mmPerGrid;
             SummationOutput output = ModuleRunner.Run(SummationModule.Descriptor,
                 "解析并求和", () => SummationModule.Execute(
-                    new SummationRequest(lines, settings.Calculation)));
+                    new SummationRequest(lines, settings.Calculation),
+                    record == null ? null : hit => record(sources[hit.Index], lines[hit.Index], hit)));
             output.Statistics.ApplySourceCoverage(statisticsScopeComplete);
             Log.Info("MODULE " + SummationModule.Descriptor.Label + " result: sources="
                 + output.SourceLineCount + ", cable=" + output.CableMatchCount

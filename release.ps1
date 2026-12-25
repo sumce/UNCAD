@@ -25,14 +25,14 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $root "scripts\release-provenance.ps1")
-if ($Configuration -ne "Release") { throw "Only the unified UNCAD Pro Release configuration is supported." }
+if ($Configuration -ne "Release") { throw "Only the unified UNCAD Release configuration is supported." }
 if ($PackageOnly -and $NoBuild) {
     throw "-PackageOnly requires a build; do not combine it with -NoBuild."
 }
 if ($PackageOnly) {
     Write-Warning "PackageOnly: full tests, PERF_SMOKE and MIGRATION_SELFTEST are skipped; build uses Autodesk NuGet reference assemblies. Use only for GitHub Actions packaging from an already-gated tag."
 }
-$productName = "UNCAD Pro"
+$productName = "UNCAD"
 # Reject drift or an interrupted stable version update before building.
 if (-not $Dev) { & (Join-Path $root "scripts\Bump-Version.ps1") -Kind Verify }
 $bundle = Join-Path $root "bundle\UNCAD.bundle"
@@ -120,7 +120,7 @@ Assert-TreeMatches (Join-Path (Split-Path -Parent $buildOutput) "Web") (Join-Pat
 [xml]$manifest = Get-Content (Join-Path $bundle "PackageContents.xml") -Raw -Encoding UTF8
 $package = $manifest.ApplicationPackage
 $version = [string]$package.AppVersion
-$baseName = "UNCAD-Pro-v" + $version
+$baseName = "UNCAD-v" + $version
 if (-not [string]::IsNullOrWhiteSpace($Suffix)) { $baseName += "-" + $Suffix.Trim("-") }
 $artifacts = Join-Path $root "artifacts\Pro"
 $manifestPath = Join-Path $artifacts ($baseName + ".manifest.json")
@@ -251,7 +251,7 @@ if (-not $Dev) {
 if ([string]$package.Name -ne $productName -or
     [string]$package.LicenseMode -ne "Online" -or
     -not [string]::IsNullOrWhiteSpace([string]$package.LicenseExpiresUtc)) {
-    throw "Unified Pro package metadata is inconsistent."
+    throw "Unified UNCAD package metadata is inconsistent."
 }
 # D-010: the user-facing version label must agree with the bundle manifest and
 # its release note. The assembly, the change log, and the test suite enforce
@@ -294,7 +294,7 @@ if (-not $Dev) {
 $versionTag = "v" + $versionLabel
 if (-not $Dev) {
     if (-not (git -C $root rev-parse -q --verify "refs/tags/$versionTag" 2>$null)) {
-        throw "Release tag '$versionTag' does not exist. Tag the release commit first, for example: git tag -a $versionTag -m 'UNCAD Pro $versionLabel'"
+        throw "Release tag '$versionTag' does not exist. Tag the release commit first, for example: git tag -a $versionTag -m 'UNCAD $versionLabel'"
     }
     & git -C $root merge-base --is-ancestor "$versionTag^{commit}" HEAD 2>$null
     if ($LASTEXITCODE -ne 0) {
@@ -305,7 +305,7 @@ $stage = Join-Path $artifacts $baseName
 $archive = Join-Path $artifacts ($baseName + ".zip")
 $distributionFiles = @(
     "setup.bat", "installer.ps1", "install-user.bat", "install-all.bat",
-    "verify-install.bat", "uninstall.bat", "uninstall-all.bat", "README.md"
+    "verify-install.bat", "uninstall.bat", "uninstall-all.bat", "README.md", "快速上手.html"
 )
 foreach ($file in $distributionFiles) {
     if (-not (Test-Path (Join-Path $root $file) -PathType Leaf)) { throw "Distribution file is missing: $file" }
@@ -315,9 +315,20 @@ if (Test-Path $archive) { Remove-Item $archive -Force }
 New-Item (Join-Path $stage "bundle") -ItemType Directory -Force | Out-Null
 Copy-Item $bundle (Join-Path $stage "bundle\UNCAD.bundle") -Recurse -Force
 Copy-Item ($distributionFiles | ForEach-Object { Join-Path $root $_ }) $stage -Force
+# Keep the offline guide outside the loadable bundle. Ship only its illustrations
+# and the README artwork, never the development tree or sample drawings.
+$guideAssets = @("workbench.png", "trace.png", "search-list.png", "uncad-brand.svg", "uncad-brand-dark.svg")
+$imageFolder = Join-Path $stage "docs\assets"
+New-Item -ItemType Directory -Path $imageFolder -Force | Out-Null
+foreach ($imageFile in $guideAssets) {
+    Copy-Item -LiteralPath (Join-Path $root "docs\assets\$imageFile") -Destination $imageFolder
+}
+if (!$Dev) {
+    Copy-Item -LiteralPath $releaseNote -Destination (Join-Path $stage "docs")
+}
 
 & (Join-Path $stage "installer.ps1") @verifyArgs
-if ($LASTEXITCODE -ne 0) { throw "Unified Pro package validation failed." }
+if ($LASTEXITCODE -ne 0) { throw "Unified UNCAD package validation failed." }
 $verifyPackageEvidence["staging"] = "passed"
 $verifyPackageEvidence["status"] = "passed"
 
@@ -484,7 +495,7 @@ $releaseManifest = New-ReleaseManifest `
 Write-ReleaseManifestFile -Path $manifestPath -Manifest $releaseManifest
 $manifestSha = Get-ReleaseSha256Hex -Path $manifestPath
 
-Write-Host "UNCAD Pro release archive: $archive" -ForegroundColor Green
+Write-Host "UNCAD release archive: $archive" -ForegroundColor Green
 Write-Host "Customer and expiry metadata are supplied by pro.key." -ForegroundColor Cyan
 Write-Host "SHA-256: $hash" -ForegroundColor Green
 Write-Host "Installer files: $($distributionFiles.Count)" -ForegroundColor Cyan

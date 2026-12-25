@@ -101,6 +101,62 @@
                     </controls:SettingRow>
                 </StackPanel>
             </controls:SettingGroup>
+
+            <controls:SettingGroup Title="工程量核对"
+                                   Subtitle="仅影响只读检查，U1U 沿用原有的写入与校验规则。"
+                                   Symbol="Search24"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <StackPanel>
+                    <controls:SettingRow Title="电缆变化阈值 (mm)"
+                                         Description="实测或含预留合计的变化达到这个值时，列入「有变化」。仍显示小于阈值的实际差额。"
+                                         Keywords="XDIFF XTRACE 变更 差异 误差 阈值">
+                        <ui:NumberBox x:Name="TraceDeltaMm" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="1" Maximum="100000" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="核对线路标注"
+                                         Description="在只读核对中检查漏标、孤立标注、断口与轴位。大图只需查数量时可关闭。"
+                                         Keywords="XCHECK XTRACE 漏标 线路 检查" ShowDivider="False">
+                        <ui:ToggleSwitch x:Name="TraceCheckRoutes" x:FieldModifier="internal"
+                                         Style="{DynamicResource UncadRowToggleSwitch}" Content="核对线路标注" />
+                    </controls:SettingRow>
+                </StackPanel>
+            </controls:SettingGroup>
+
+            <controls:SettingGroup Title="图上定位"
+                                   Subtitle="留白越大，看到的周边内容越多。已打开的窗口按 F5 后采用新设置。"
+                                   Symbol="Search24"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <StackPanel>
+                    <controls:SettingRow Title="定位时显示角标"
+                                         Description="临时标出定位范围，重绘后消失。不会创建图纸实体。"
+                                         Keywords="XTRACE XWORK XSEARCH 定位 高亮 标记 角标">
+                        <ui:ToggleSwitch x:Name="LocateCorners" x:FieldModifier="internal"
+                                         Style="{DynamicResource UncadRowToggleSwitch}" Content="定位时显示角标" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="机台图框留白 (%)"
+                                         Description="XWORK 在图框周边保留的总空间比例，默认 22%。"
+                                         Keywords="机台 工作台 XWORK 缩放 视野 留白">
+                        <ui:NumberBox x:Name="WorkPadding" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="5" Maximum="150" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="工程量来源留白 (%)"
+                                         Description="定位标注和关联线段时的留白，默认 40%。"
+                                         Keywords="XCHECK XDIFF XTRACE 溯源 缩放 视野 留白">
+                        <ui:NumberBox x:Name="TracePadding" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="5" Maximum="200" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="搜索结果留白 (%)"
+                                         Description="XSEARCH 显示命中位置周围的内容，默认 200%。"
+                                         Keywords="XSEARCH 搜索 缩放 视野 留白" ShowDivider="False">
+                        <ui:NumberBox x:Name="SearchPadding" x:FieldModifier="internal" Width="200"
+                                      SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
+                                      Minimum="5" Maximum="600" />
+                    </controls:SettingRow>
+                </StackPanel>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

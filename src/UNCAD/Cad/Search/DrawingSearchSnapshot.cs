@@ -115,8 +115,13 @@ namespace UNCAD.Cad.Search
             }
             if (field == SearchField.Annotation && entity is MLeader leader && leader.ContentType == ContentType.MTextContent)
                 return leader.GetContentGeomExtents();
+            return field == SearchField.Annotation ? AnnotationBounds(tr, entity) : entity.GeometricExtents;
+        }
+
+        internal static Extents3d AnnotationBounds(Transaction tr, Entity entity)
+        {
             // 长尺寸的两条界线可能横跨整张图。查找标注时只围住实际文字，查图层时仍定位整个实体。
-            if (field == SearchField.Annotation && entity is Dimension dim && !dim.DimBlockId.IsNull)
+            if (entity is Dimension dim && !dim.DimBlockId.IsNull)
             {
                 var graphics = (BlockTableRecord)tr.GetObject(dim.DimBlockId, OpenMode.ForRead);
                 foreach (ObjectId id in graphics)

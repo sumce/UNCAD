@@ -1,14 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using UNCAD.Core.Search;
 using UNCAD.UI;
 using Wpf.Ui.Appearance;
@@ -56,7 +54,15 @@ namespace UNCAD.Tests
                     Assert.True(window.Results.ActualHeight > 110, "Results " + window.Results.ActualHeight);
                     Assert.True(window.NextButton.TranslatePoint(new Point(window.NextButton.ActualWidth,
                         window.NextButton.ActualHeight), window).Y < window.ActualHeight);
-                    Assert.True(window.FieldBox.ActualWidth > 98);
+                    Assert.True(window.FieldBox.ActualWidth > 98, "Field width " + window.FieldBox.ActualWidth);
+                    foreach (var box in new[] { window.ListMode, window.WholeBox, window.CaseBox })
+                    {
+                        var caption = new TextBlock { Text = (string)box.Content, FontSize = box.FontSize,
+                            FontFamily = box.FontFamily, FontWeight = box.FontWeight };
+                        caption.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                        Assert.True(box.ActualWidth >= caption.DesiredSize.Width + 22,
+                            $"{box.Content} needs {caption.DesiredSize.Width} plus checkbox, got {box.ActualWidth}");
+                    }
                     Assert.True(window.SearchBox.ActualWidth > 330);
                     Assert.True(window.SelectButton.IsVisible && window.RefreshButton.IsVisible);
                     var row = (ListBoxItem)window.Results.ItemContainerGenerator.ContainerFromIndex(0);
@@ -257,6 +263,60 @@ namespace UNCAD.Tests
             });
         }
 
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1.5)]
+        [InlineData(2.0)]
+        public void ListPasteUsesOnlyThePastedTextAndRespectsScopeInvalidation(double scale)
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XSearchWindow.Create();
+                try
+                {
+                    UiShell.ApplyFluentTheme(w, scale > 1 ? ApplicationTheme.Dark : ApplicationTheme.Light);
+                    if (scale > 1) w.Width = w.MinWidth;
+                    w.SetSnapshot(Sample, true, 7, 0);
+                    ReviewUiTest.Show(w, scale);
+                    w.SearchBox.Text = "主电源";
+                    w.SearchBox.SelectAll();
+                    var data = new DataObject(DataFormats.UnicodeText, "M604\r\nM603\r\nm603\r\nM999", false);
+                    var paste = new DataObjectPastingEventArgs(data, false, DataFormats.UnicodeText);
+                    w.SearchBox.RaiseEvent(paste);
+                    Assert.True(paste.CommandCancelled);
+                    Assert.True(w.ListMode.IsChecked);
+                    Assert.True(w.WholeBox.IsChecked);
+                    Assert.False(w.WholeBox.IsEnabled);
+                    WaitFor(w, () => w.CopyMissing.IsEnabled);
+                    Assert.Contains("2 / 3", w.ListSummaryText.Text);
+                    Assert.Equal("M999", w.CopyMissing.ToolTip);
+                    Assert.Equal(2, w.Results.Items.Count);
+                    Assert.Equal("M604", ((SearchHit)w.Results.SelectedItem).Item.Value);
+                    ReviewUiTest.Capture(w, "search-list-" + (int)(100 * scale));
+                    Assert.True(w.Results.ActualHeight > 45, $"Results {w.Results.ActualHeight}");
+                    Assert.True(w.NextButton.TranslatePoint(new Point(0, w.NextButton.ActualHeight), w).Y < w.ActualHeight);
+                    w.SetAvailability("按 F5 刷新", true, false);
+                    Assert.False(w.CopyMissing.IsEnabled || w.NextButton.IsEnabled);
+                    w.SetSnapshot(Sample.Take(1).ToArray(), true, 1, 0);
+                    WaitFor(w, () => w.CopyMissing.IsEnabled);
+                    Assert.Contains("1 / 3", w.ListSummaryText.Text);
+                    w.ListMode.IsChecked = false;
+                    Assert.False(w.WholeBox.IsChecked);
+                    Assert.True(w.WholeBox.IsEnabled);
+                    Assert.Equal("主电源", w.SearchBox.Text);
+                    WaitFor(w, () => !w.NextButton.IsEnabled && w.EmptyPanel.IsVisible);
+                    w.ListMode.IsChecked = true;
+                    Assert.Contains("M999", w.SearchBox.Text);
+                    w.SearchBox.Text = "M603\nM604";
+                    w.SearchBox.Text = "M999";
+                    WaitFor(w, () => w.CopyMissing.IsEnabled);
+                    Assert.Contains("0 / 1", w.ListSummaryText.Text);
+                    Assert.Empty(w.Results.Items);
+                }
+                finally { w.Close(); }
+            });
+        }
+
         private static void WaitFor(XSearchWindow window, Func<bool> condition)
         {
             var watch = Stopwatch.StartNew();
@@ -270,17 +330,6 @@ namespace UNCAD.Tests
         }
 
         private static void Capture(Window window, string name)
-        {
-            string dir = Environment.GetEnvironmentVariable("UNCAD_XSEARCH_SHOTS");
-            if (string.IsNullOrWhiteSpace(dir)) return;
-            Directory.CreateDirectory(dir);
-            ReviewUiTest.Settle(window);
-            var image = new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth),
-                (int)Math.Ceiling(window.ActualHeight), 96, 96, PixelFormats.Pbgra32);
-            image.Render(window);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(image));
-            using (var stream = File.Create(Path.Combine(dir, name + ".png"))) encoder.Save(stream);
-        }
+            => ReviewUiTest.Capture(window, name, "UNCAD_XSEARCH_SHOTS");
     }
 }

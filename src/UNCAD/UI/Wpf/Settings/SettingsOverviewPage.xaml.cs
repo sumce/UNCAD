@@ -12,7 +12,7 @@ namespace UNCAD.UI
         public SettingsOverviewPage()
         {
             InitializeComponent();
-            ProductText.Text = ProductMetadata.ProductName;
+            ProductText.Text = ProductMetadata.IsDevelopment ? ProductMetadata.BuildName : ProductMetadata.ProductName;
             VersionText.Text = ProductMetadata.DetailedVersionText
                 + "（" + ProductMetadata.ReleaseDateUtc + "）";
         }
