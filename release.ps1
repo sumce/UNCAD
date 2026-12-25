@@ -305,7 +305,7 @@ $stage = Join-Path $artifacts $baseName
 $archive = Join-Path $artifacts ($baseName + ".zip")
 $distributionFiles = @(
     "setup.bat", "installer.ps1", "install-user.bat", "install-all.bat",
-    "verify-install.bat", "uninstall.bat", "uninstall-all.bat", "README.md"
+    "verify-install.bat", "uninstall.bat", "uninstall-all.bat", "README.md", "快速上手.html"
 )
 foreach ($file in $distributionFiles) {
     if (-not (Test-Path (Join-Path $root $file) -PathType Leaf)) { throw "Distribution file is missing: $file" }
@@ -315,6 +315,17 @@ if (Test-Path $archive) { Remove-Item $archive -Force }
 New-Item (Join-Path $stage "bundle") -ItemType Directory -Force | Out-Null
 Copy-Item $bundle (Join-Path $stage "bundle\UNCAD.bundle") -Recurse -Force
 Copy-Item ($distributionFiles | ForEach-Object { Join-Path $root $_ }) $stage -Force
+# Keep the offline guide outside the loadable bundle. Ship only its illustrations
+# and the README artwork, never the development tree or sample drawings.
+$guideAssets = @("workbench.png", "trace.png", "search-list.png", "uncad-brand.svg", "uncad-brand-dark.svg")
+$imageFolder = Join-Path $stage "docs\assets"
+New-Item -ItemType Directory -Path $imageFolder -Force | Out-Null
+foreach ($imageFile in $guideAssets) {
+    Copy-Item -LiteralPath (Join-Path $root "docs\assets\$imageFile") -Destination $imageFolder
+}
+if (!$Dev) {
+    Copy-Item -LiteralPath $releaseNote -Destination (Join-Path $stage "docs")
+}
 
 & (Join-Path $stage "installer.ps1") @verifyArgs
 if ($LASTEXITCODE -ne 0) { throw "Unified UNCAD package validation failed." }

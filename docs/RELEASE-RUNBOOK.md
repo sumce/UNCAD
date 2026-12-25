@@ -65,6 +65,16 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 - `artifacts\Pro\UNCAD-v<版本>[-Suffix].manifest.json`：绑定源 commit/branch/dirty/tag/tagCommit、四段版本与 `VersionLabel`、ZIP 文件名/SHA-256/字节数、bundle `checksums.sha256` 哈希、上述证据文件哈希、测试计数、三项门禁结果、工具链（dotnet SDK/MSBuild/OS/PowerShell）、渠道资格、操作者与时间戳。
 - 证据先写到 `evidence\.pending-*`，全部门禁通过后才替换正式 `evidence\<base>`；失败运行不覆盖既有 manifest/证据。`-PackageOnly`/`-Dev`/`-SkipPerf`/`-SkipMigration` 产物标记非完整验证、`channels=[]`，`publish-release.ps1` 会拒绝。
 
+### 用解压包复测宿主
+
+在发布提交上，传入可信的完整 ZIP。回下载验证时用 GitHub 资产公布的 SHA-256。脚本调用包内 `VerifyPackage`，构建自检程序集。每个测试都复制包内模板和文件到新的临时目录，使用隔离的 AutoCAD 2022 Core Console 配置，首项核对加载中插件的路径和哈希。不会替换本机安装。报告写入 `tmp\package-<随机编号>`。
+
+```powershell
+.\tests\UNCAD.CadIntegration\test-package.ps1 -Zip $zip -ExpectedSha256 $sha -NoRestore
+```
+
+该扩展测试包含工作台、工程量、大图、标注、迁移、图框、排版、DWG、PDF 和性能基线。它独立于 `release.ps1` 的必跑门禁。随包提供的 `快速上手.html` 使用本地插图，放在安装目录外。
+
 ## 3. release.ps1 参数速查
 
 | 参数 | 语义 | 约束 |

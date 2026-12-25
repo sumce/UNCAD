@@ -116,6 +116,18 @@ switch ($Area) {
     "Work" {
         Add-SourceDirectory "src\UNCAD\Core\Work"
         Add-SourceDirectory "src\UNCAD\Features\Work"
+        Add-SourceDirectory "src\UNCAD\Core\Trace"
+        Add-RelativeFile "src\UNCAD\Core\Report\TraceExcelReporter.cs"
+        Add-RelativeFile "src\UNCAD\Infra\ReviewSettings.cs"
+        Add-RelativeFile "src\UNCAD\Features\Shared\WorkScope.cs"
+        Add-RelativeFile "src\UNCAD\Features\Shared\ReadProgress.cs"
+        Add-RelativeFile "src\UNCAD\Features\Fill\XTraceFeature.cs"
+        Add-RelativeFile "src\UNCAD\Features\Fill\XTraceSession.cs"
+        Add-RelativeFile "src\UNCAD\Features\Fill\TraceRead.cs"
+        Add-RelativeFile "src\UNCAD\Features\Fill\TraceRoutes.cs"
+        Add-RelativeFile "src\UNCAD\Cad\Frame\TraceTargets.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XTraceWindow.xaml"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XTraceWindow.xaml.cs"
         Add-RelativeFile "src\UNCAD\Core\Fill\CircuitMatcher.cs"
         Add-RelativeFile "src\UNCAD\Core\Dwg\XLayoutMachineSummary.cs"
         Add-RelativeFile "src\UNCAD\Cad\Frame\WorkDrawing.cs"
@@ -150,17 +162,20 @@ if ($IncludeTests) {
         "All" { Add-TestMatches @("*Tests.cs") }
         "Fill" { Add-TestMatches @("*Fill*Tests.cs", "*Boq*Tests.cs", "*Excel*Tests.cs", "*Frame*Tests.cs", "*Outlet*Tests.cs") }
         "QuickLine" {
-            Add-TestMatches @("*QuickLine*Tests.cs", "FillOrbitPreviewWindowTests.cs",
+            Add-RelativeFile "tests\UNCAD.CadIntegration\LineEntrySelfTestCommand.cs"
+                        Add-TestMatches @("*QuickLine*Tests.cs", "FillOrbitPreviewWindowTests.cs",
                 "AuditRoundContractTests.cs", "BundleLoadingTests.cs")
         }
         "Layout" { Add-TestMatches @("*Layout*Tests.cs", "*Dwg*Tests.cs", "*Frame*Tests.cs") }
         "Stats" { Add-TestMatches @("*Stat*Tests.cs", "*Xsts*Tests.cs", "*Summation*Tests.cs") }
         "Search" {
-            Add-TestMatches @("DrawingSearch*Tests.cs", "XSearch*Tests.cs", "CommandRegistrationTests.cs")
+            Add-TestMatches @("DrawingSearch*Tests.cs", "SearchListTests.cs", "XSearch*Tests.cs", "CommandRegistrationTests.cs")
             Add-RelativeFile "tests\UNCAD.CadIntegration\XSearchSelfTestCommand.cs"
         }
         "Work" {
-            Add-TestMatches @("WorkMachineTests.cs", "WorkLedgerTests.cs", "XWork*Tests.cs", "CommandRegistrationTests.cs")
+            Add-TestMatches @("Work*Tests.cs", "XWork*Tests.cs", "Trace*Tests.cs", "XTrace*Tests.cs",
+                "ReviewSettingsTests.cs", "CommandRegistrationTests.cs")
+            Add-RelativeFile "tests\UNCAD.CadIntegration\TraceSelfTestCommand.cs"
             Add-RelativeFile "tests\UNCAD.CadIntegration\XWorkSelfTestCommand.cs"
         }
         "Settings" { Add-TestMatches @("*Config*Tests.cs", "*Settings*Tests.cs") }

@@ -16,7 +16,8 @@ $all = @($manifest.ApplicationPackage.Components.ComponentEntry |
     ForEach-Object { $_.Commands.Command } | ForEach-Object { [string]$_.Global })
 if ($all -notcontains 'XSEARCH') { throw 'Missing XSEARCH in current manifest.' }
 if ($all -notcontains 'XWORK') { throw 'Missing XWORK in current manifest.' }
-$beforeWork = @($all | Where-Object { $_ -ne 'XWORK' })
+$beforeReview = @($all | Where-Object { $_ -notin 'XTRACE','XDIFF','XCHECK' })
+$beforeWork = @($beforeReview | Where-Object { $_ -ne 'XWORK' })
 $previous = @($beforeWork | Where-Object { $_ -ne 'XSEARCH' })
 
 function Assert-RejectedManifest {
@@ -30,6 +31,13 @@ function Assert-RejectedManifest {
 }
 
 & $commandCheck -DeclaredCommands $all -AppVersion $manifest.ApplicationPackage.AppVersion
+foreach ($command in 'XTRACE','XDIFF','XCHECK') {
+    if ($all -notcontains $command) { throw "Missing $command in current manifest." }
+    $partial = @($all | Where-Object { $_ -ne $command })
+    Assert-RejectedManifest $partial '4.0.0.0' $true "missing: $command"
+    Assert-RejectedManifest $partial '3.10.4-dev' $false "missing: $command"
+}
+& $commandCheck -DeclaredCommands $beforeReview -AppVersion '3.10.4-dev' -ExistingInstallation
 foreach ($version in '3.10.0.0', '3.10.1-dev', '3.10.1.1') {
     & $commandCheck -DeclaredCommands $previous -AppVersion $version -ExistingInstallation
     Assert-RejectedManifest $previous $version $false 'missing: XSEARCH'

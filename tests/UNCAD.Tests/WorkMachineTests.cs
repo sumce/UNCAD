@@ -152,13 +152,16 @@ namespace UNCAD.Tests
             Assert.True(same.KeepSelection(before));
             Assert.Equal(2, same.SelectedCount);
             foreach (var changed in new[] { Frame("B", "Pump", "P-4"), Frame("B", "Other", "P-2"),
-                Frame("F", "Pump", "P-2"), Frame("B", "Pump", "P-2", keyed: false) })
+                Frame("F", "Pump", "P-2"), Frame("B", "Pump", "P-2", warning: "源框信息不一致"),
+                Frame("B", "Pump", "P-2", keyed: false) })
             {
                 var after = Plan(new[] { a, changed }, ledger);
                 Assert.False(after.KeepSelection(before));
                 Assert.Equal("A", Assert.Single(after.SelectedHandles));
                 Assert.False(after.ReadyForReview);
             }
+            Assert.False(Assert.Single(WorkMachine.Create(new[] { a, b }, new[] { "A" }, ledger,
+                scanComplete: false)).KeepSelection(before));
             Assert.False(Plan(new[] { a }, ledger).KeepSelection(before));
             Assert.False(Plan(new[] { a, b, Frame("C", "Pump", "P-2") }, ledger).KeepSelection(before));
             Assert.False(Assert.Single(WorkMachine.Create(new[] { a, b }, new[] { "B" }, ledger))

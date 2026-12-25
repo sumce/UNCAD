@@ -29,8 +29,10 @@ namespace UNCAD.Cad.Frame
         internal int BlankFrames { get; private set; }
         internal IReadOnlyList<string> InitialHandles => _seeds;
         internal IReadOnlyList<string> MachineIds { get; private set; }
+        internal string PickedSource { get; private set; } = "";
 
-        internal static WorkDrawing Read(Database db, ObjectId space, IEnumerable<ObjectId> pick)
+        internal static WorkDrawing Read(Database db, ObjectId space, IEnumerable<ObjectId> pick,
+            bool allowSingleSource = false)
         {
             var selected = new HashSet<ObjectId>(pick);
             var result = new WorkDrawing(space);
@@ -40,6 +42,17 @@ namespace UNCAD.Cad.Frame
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
                 var definitions = new CadBlockDefinitionReader(tr);
+                if (allowSingleSource && selected.Count == 1 && !regions.Groups.Any(g => selected.Contains(g.FrameId)))
+                {
+                    var source = selected.Single();
+                    if (!source.IsNull && source.IsValid && !source.IsErased
+                        && !regions.RejectedFrames.ContainsKey(source.Handle.ToString()))
+                    {
+                        var frameId = FrameRegionCollector.UniqueOwner(tr, space, source, regions.Groups);
+                        result.PickedSource = source.Handle.ToString();
+                        selected = new HashSet<ObjectId> { frameId };
+                    }
+                }
                 // 先读初选。未命中图框则无需解析其余机台。
                 foreach (var group in regions.Groups.Where(g => selected.Contains(g.FrameId)))
                 {

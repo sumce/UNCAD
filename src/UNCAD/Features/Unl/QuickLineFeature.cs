@@ -6,6 +6,7 @@ using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Cad.QuickLine;
+using UNCAD.Cad.Search;
 using UNCAD.Core.Contracts;
 using UNCAD.Core.QuickLine;
 using UNCAD.Infra;
@@ -77,46 +78,79 @@ namespace UNCAD.Features.Unl
                 selected.PickedPoint, ctx);
             if (plan == null || plan.Steps.Count == 0) return;
 
-            ctx.Write("\n[U1LX] 共 "
-                + plan.Steps.Count + " 段，输入距离回车即写入并跳到下一段。"
-                + "Esc 结束，已填写段保留。");
             var byId = scanned.ToDictionary(
                 item => item.LineId.Handle.ToString(), StringComparer.OrdinalIgnoreCase);
-            int done = 0, keptDimensions = 0;
-            for (int i = 0; i < plan.Steps.Count; i++)
-            {
-                QuickLineTraversalStep step = plan.Steps[i];
-                QuickLineCadSegment segment = byId[step.SegmentId];
-                if (!TryPromptMillimetres(ctx, segment, i + 1, plan.Steps.Count,
-                        out double? entered)) break;
-                if (!QuickLineCadService.TryWriteSegmentMillimetre(ctx, segment, entered,
-                        out bool keptDimension))
-                {
-                    ctx.Write("\n[U1LX] " + QuickLineCadService.DescribeWriteFailure(ctx, segment)
-                        + " 本段未写入。");
-                    bool? retry = PromptRetry(ctx);
-                    if (!retry.HasValue) break;
-                    if (retry.Value)
-                    {
-                        i--;
-                        continue;
-                    }
-                }
-                else if (keptDimension) keptDimensions++;
-                else done++;
-                if (i + 1 < plan.Steps.Count)
-                    QuickLineCadService.TryCenterView(ctx, byId[plan.Steps[i + 1].SegmentId]);
-            }
-            // Entity edits already refresh their own graphics; a full Regen()
-            // only costs seconds on dense drawings for nothing.
-            ctx.Write(CompletionMessage(done, keptDimensions, plan.Steps.Count));
+            Annotate(ctx, plan.Steps.Select(step => byId[step.SegmentId]).ToArray(),
+                Settings.GetBool(ConfigKeys.QuickLineFollow, true),
+                Settings.GetBool(ConfigKeys.QuickLineHighlight, true),
+                Settings.GetBool(ConfigKeys.QuickLineRestore, false));
         }
 
-        internal static string CompletionMessage(int written, int keptDimensions, int total)
-            => "\n[U1LX] 已填写 " + written + " / " + total + " 段"
-                + (keptDimensions > 0 ? "，另有 " + keptDimensions + " 段保留原尺寸" : "") + "。";
+        internal static QuickLineEntry Annotate(CadContext ctx, IReadOnlyList<QuickLineCadSegment> segments,
+            bool follow, bool highlight, bool restore)
+        {
+            ctx.Write($"\n[U1LX] 共 {segments.Count} 段。S 跳过，R 重复上次成功手填值，Z 定位。"
+                + "Esc 结束，已填写段保留。");
+            var entry = new QuickLineEntry();
+            DrawingSearchView original = null;
+            bool moved = false;
+            if (restore)
+            {
+                try { original = DrawingSearchView.Capture(ctx); }
+                catch (Autodesk.AutoCAD.Runtime.Exception) { }
+            }
+            try
+            {
+                for (int i = 0; i < segments.Count; ++i)
+                {
+                    var segment = segments[i];
+                    double? entered;
+                    bool skip;
+                    using (highlight ? new QuickLineHighlight(ctx, segment.LineId) : null)
+                    {
+                        if (!TryPromptMillimetres(ctx, segment, i + 1, segments.Count, entry, ref moved,
+                                out entered, out skip)) break;
+                    }
+                    if (skip) entry.Skip();
+                    else if (QuickLineCadService.TryWriteSegmentMillimetre(ctx, segment, entered,
+                            out bool keptDimension))
+                        entry.Accept(entered, keptDimension);
+                    else
+                    {
+                        ctx.Write("\n[U1LX] " + QuickLineCadService.DescribeWriteFailure(ctx, segment)
+                            + " 本段未写入。");
+                        bool? retry = PromptRetry(ctx);
+                        if (!retry.HasValue) break;
+                        if (retry.Value)
+                        {
+                            --i;
+                            continue;
+                        }
+                        entry.Skip();
+                    }
+                    if (follow && i + 1 < segments.Count)
+                        moved |= QuickLineCadService.TryCenterView(ctx, segments[i + 1]);
+                }
+            }
+            catch (Autodesk.AutoCAD.Runtime.Exception ex) when (ex.ErrorStatus == ErrorStatus.UserBreak) { }
+            finally
+            {
+                if (moved && original != null)
+                {
+                    try { if (original.IsCurrent(ctx)) original.Restore(ctx); }
+                    catch (Autodesk.AutoCAD.Runtime.Exception)
+                    { ctx.Write("\n[U1LX] 无法返回原视图，已填写内容保留。"); }
+                }
+            }
+            ctx.Write(CompletionMessage(entry.Written, entry.KeptDimensions, segments.Count, entry.Skipped));
+            return entry;
+        }
 
-        /// <summary>构建遍历计划;点击在段中部时询问用户向哪端走。</summary>
+        internal static string CompletionMessage(int written, int keptDimensions, int total, int skipped = 0)
+            => "\n[U1LX] 已填写 " + written + " / " + total + " 段"
+                + (keptDimensions > 0 ? "，另有 " + keptDimensions + " 段保留原尺寸" : "")
+                + (skipped > 0 ? "，跳过 " + skipped + " 段" : "") + "。";
+
         private static QuickLineTraversalPlan BuildPlan(QuickLineGraph graph,
             string startId, QuickLineCadSegment start, Point3d pickedPoint, CadContext ctx)
         {
@@ -144,28 +178,52 @@ namespace UNCAD.Features.Unl
         /// 手滑就要重新扫描整张图。
         /// </summary>
         private static bool TryPromptMillimetres(CadContext ctx,
-            QuickLineCadSegment segment, int index, int total, out double? entered)
+            QuickLineCadSegment segment, int index, int total, QuickLineEntry entry, ref bool moved,
+            out double? entered, out bool skip)
         {
+            entered = null;
+            skip = false;
             double current = segment.LabelMillimetres ?? segment.Length;
             var options = new PromptDoubleOptions(
                 $"\n[U1LX] ({index}/{total}) 线段 "
                 + segment.LineId.Handle + " 距离(mm) <"
                 + DefaultAction(segment.LabelMillimetres.HasValue, current) + ">")
             {
-                AllowNegative = false,
-                AllowZero = false,
-                // 自动代入默认值会把回车与手输同一数值都变成 OK。
-                AllowNone = true,
-                UseDefaultValue = false
+                AllowNegative = false, AllowZero = false, AllowNone = true, UseDefaultValue = false
             };
-            PromptDoubleResult result = ctx.Ed.GetDouble(options);
-            while (result.Status == PromptStatus.Error)
+            options.Keywords.Add("S", "S", "跳过(S)");
+            if (entry.LastInput.HasValue) options.Keywords.Add("R", "R", entry.RepeatLabel);
+            options.Keywords.Add("Z", "Z", "定位(Z)");
+            while (true)
             {
-                ctx.Write("\n[U1LX] 请输入大于 0 的距离(mm)，Esc 结束本命令。");
-                result = ctx.Ed.GetDouble(options);
+                PromptDoubleResult result = ctx.Ed.GetDouble(options);
+                if (result == null) return false;
+                if (result.Status == PromptStatus.None) return true;
+                if (result.Status == PromptStatus.Keyword)
+                {
+                    switch ((result.StringResult ?? "").ToUpperInvariant())
+                    {
+                        case "S":
+                            skip = true;
+                            return true;
+                        case "R" when entry.LastInput.HasValue:
+                            entered = entry.LastInput.Value;
+                            return true;
+                        case "Z":
+                            if (QuickLineCadService.TryCenterView(ctx, segment)) moved = true;
+                            else ctx.Write("\n[U1LX] 当前视口无法定位，请继续填写或跳过。");
+                            continue;
+                    }
+                }
+                if (result.Status == PromptStatus.OK && result.Value > 0 && !double.IsInfinity(result.Value))
+                {
+                    entered = result.Value;
+                    return true;
+                }
+                if (result.Status != PromptStatus.Error && result.Status != PromptStatus.OK
+                    && result.Status != PromptStatus.Keyword) return false;
+                ctx.Write("\n[U1LX] 请输入大于 0 的距离(mm)，S 跳过，Esc 结束。");
             }
-            entered = result.Status == PromptStatus.OK ? (double?)result.Value : null;
-            return result.Status == PromptStatus.OK || result.Status == PromptStatus.None;
         }
 
         internal static string DefaultAction(bool hasLabel, double current)

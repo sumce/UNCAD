@@ -192,6 +192,47 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void OfflineGuideImagesAreLocalAndIncludedInTheRelease()
+        {
+            var guide = File.ReadAllText(RepoFile("快速上手.html"));
+            var release = File.ReadAllText(RepoFile("release.ps1"));
+            Assert.Contains("快速上手.html", release);
+            Assert.DoesNotContain("<script", guide, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("https:", guide, StringComparison.OrdinalIgnoreCase);
+            var images = Regex.Matches(guide, "<img src=\"([^\"]+)\"");
+            Assert.True(images.Count >= 3);
+            foreach (Match image in images)
+            {
+                string path = image.Groups[1].Value;
+                Assert.Matches(@"^docs/assets/[a-z-]+\.png$", path);
+                Assert.True(File.Exists(RepoFile(path)), path);
+                Assert.Contains("\"" + Path.GetFileName(path) + "\"", release);
+            }
+            foreach (var command in new[] { "XWORK", "XTRACE", "XDIFF", "XCHECK", "XSEARCH", "U1LX" })
+                Assert.Contains(command, guide);
+        }
+
+        [Fact]
+        public void PackageTestsUseTheShippedTemplateAndOnlyAddTheCompiledFixture()
+        {
+            string runner = File.ReadAllText(RepoFile("tests", "UNCAD.CadIntegration", "run.ps1"));
+            Assert.Contains("$InputDrawing = Join-Path $PackageBundle 'Resources\\XFrameTemplate.dwg'", runner);
+            int copy = runner.IndexOf("Get-ChildItem -LiteralPath $PackageBundle", StringComparison.Ordinal);
+            int fixture = runner.IndexOf("Copy-Item -LiteralPath $assembly -Destination $trustedDir", StringComparison.Ordinal);
+            int verify = runner.IndexOf("Packaged plugin does not match its isolated copy", StringComparison.Ordinal);
+            int other = runner.IndexOf("Get-ChildItem -LiteralPath (Split-Path -LiteralPath $assembly)", StringComparison.Ordinal);
+            Assert.True(copy > 0 && copy < fixture && fixture < verify && verify < other);
+            Assert.Contains("['UNCAD_CAD_PACKAGE_HASH'] = $hash", runner);
+            string suite = File.ReadAllText(RepoFile("tests", "UNCAD.CadIntegration", "test-package.ps1"));
+            int expected = suite.IndexOf("Package ZIP SHA-256 mismatch", StringComparison.Ordinal);
+            int expand = suite.IndexOf("Expand-Archive", StringComparison.Ordinal);
+            int check = suite.IndexOf("-Mode VerifyPackage", StringComparison.Ordinal);
+            int run = suite.IndexOf("-PackageBundle $bundle", StringComparison.Ordinal);
+            Assert.True(expected >= 0 && expected < expand && expand < check && check < run);
+            Assert.Contains("'UNCAD_PACKAGE_SELFTEST'", suite);
+        }
+
+        [Fact]
         public void Release_RejectsStaleOrMismatchedBuildOutput()
         {
             string script = File.ReadAllText(RepoFile("release.ps1"));

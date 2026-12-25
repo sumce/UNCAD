@@ -42,6 +42,8 @@ namespace UNCAD.Features.Fill
                 StringComparer.OrdinalIgnoreCase);
         /// <summary>D-058：没有毫米标、也不是桥架/线管标注线的线段句柄（问题）。</summary>
         public List<string> UnlabelledSegmentHandles { get; set; } = new List<string>();
+        internal IReadOnlyList<QuickLineUnboundLabel> UnboundLabels { get; set; }
+            = Array.Empty<QuickLineUnboundLabel>();
         /// <summary>D-058：认出的桥架/线管标注线句柄（不算问题）。</summary>
         public List<string> AnnotationLineHandles { get; set; } = new List<string>();
         /// <summary>D-058：没有元数据、按旁边文字就近绑定的桥架/线管。</summary>
@@ -248,7 +250,7 @@ namespace UNCAD.Features.Fill
             List<ParallelAnnotationOwnershipEntry> precollectedOutputs = null,
             IReadOnlyList<RouteAnnotationTextEntity> annotationTexts = null,
             IReadOnlyList<QuickLineUnboundLabel> unboundLabels = null,
-            FillSelection selection = null)
+            FillSelection selection = null, double? gapTolerance = null, bool includeLayerPlan = true)
         {
             var inspectTimer = System.Diagnostics.Stopwatch.StartNew();
             var phaseTimer = System.Diagnostics.Stopwatch.StartNew();
@@ -256,7 +258,7 @@ namespace UNCAD.Features.Fill
                 ?? Enumerable.Empty<ObjectId>());
             var inspection = new FillRouteInspection
             {
-                GapTolerance = QuickLineRouteSettings.GapTolerance()
+                GapTolerance = gapTolerance ?? QuickLineRouteSettings.GapTolerance()
             };
             List<QuickLineCadSegment> inScope = (scanned
                 ?? Array.Empty<QuickLineCadSegment>())
@@ -287,7 +289,7 @@ namespace UNCAD.Features.Fill
             // 动图框外的图形）；输出全图收集后按宿主段过滤到本框（Plan 的 scope
             // 传 null——列表已预过滤）。
             List<ParallelAnnotationOwnershipEntry> frameOutputs;
-            bool governorEnabled =
+            bool governorEnabled = includeLayerPlan &&
                 Settings.GetBool(ConfigKeys.FillLayerGovernor, true);
             // 复用整图元数据扫描结果，样式矫正无论图层治理开关状态都可用；
             // 批量路径在循环外传入，避免每框重复扫描。
@@ -326,9 +328,15 @@ namespace UNCAD.Features.Fill
             // D-058/D-059：线路识别（整趟清单：元数据归属 → 红线就近 → 文字就近
             // → 认出标注线 → 没有毫米标的线段 / 没有归属的毫米标 / 缺失的轴位块
             // 与其它问题）。U1F/U1U 都做，连通性报告同口径。
+            // 批量扫描共用一次结果，孤立标注也必须回到本框归属，避免 A 框的漏线在 B 框重复报。
+            inspection.UnboundLabels = (unboundLabels ?? Array.Empty<QuickLineUnboundLabel>())
+                .Where(label => label != null && (selection?.Region != null
+                    ? scope.Contains(label.EntityId)
+                    : boundary != null ? boundary.Contains(label.Anchor.X, label.Anchor.Y)
+                    : scope.Count == 0 || scope.Contains(label.EntityId))).ToArray();
             inspection.Channels = BuildChannels(readTransaction, frameOutputs, inScope);
             FillRouteRecognitionStage.Recognize(inspection, inScope, frameOutputs,
-                boundary, outputs, annotationTexts, unboundLabels, readTransaction,
+                boundary, outputs, annotationTexts, inspection.UnboundLabels, readTransaction,
                 selection);
 
             inspectTimer.Stop();

@@ -18,6 +18,7 @@ namespace UNCAD.Features.Search
         private static XSearchSession _active;
         private DrawingSearchSnapshot _snapshot;
         private DrawingSearchView _original;
+        private ReviewSettings _review;
         private ObjectId[] _selection;
 
         private XSearchSession(Document doc) : base(doc, XSearchWindow.Create(), CommandIds.Search) { }
@@ -50,6 +51,7 @@ namespace UNCAD.Features.Search
 
         private void Read(ObjectId[] selection)
         {
+            _review = ReviewSettings.Current();
             var snapshot = DrawingSearchReader.Read(_ctx, selection);
             _snapshot = snapshot;
             _selection = selection;
@@ -137,7 +139,7 @@ namespace UNCAD.Features.Search
             if (!_window.IsCurrent(hit)) return;
             RequireSnapshot();
             var target = _snapshot.Locate(_ctx, hit);
-            var previous = DrawingSearchView.Zoom(_ctx, target, LocateCenter());
+            var previous = DrawingSearchView.Zoom(_ctx, target, LocateCenter(), _review.SearchZoom, _review.Trace.ShowMarkers);
             _original ??= previous;
             _window.Located(hit);
         }, continueNavigation: true);

@@ -8,6 +8,9 @@ namespace UNCAD.Infra
         public const string UnlHeight = "UNL_HEIGHT";
         public const string UnlPos = "UNL_POS";
         public const string UnlOffset = "UNL_OFFSET";
+        public const string QuickLineFollow = "UNC_U1LX_FOLLOW";
+        public const string QuickLineHighlight = "UNC_U1LX_HIGHLIGHT";
+        public const string QuickLineRestore = "UNC_U1LX_RESTORE";
 
         // 桥架标注（U1Q1/U1Q2/U1Q4；注册表键名保持不变）
         public const string UnqHeight = "UNQ_HEIGHT";
@@ -47,6 +50,14 @@ namespace UNCAD.Infra
         public const string UnaddCableEnabled = "UNADD_CABLE_ENABLED";
         public const string UnaddBridgeEnabled = "UNADD_BRIDGE_ENABLED";
         public const string UnaddConduitEnabled = "UNADD_CONDUIT_ENABLED";
+
+        // 只读核对、图纸定位。均不改写原统计以及 CAD 修改命令的决策。
+        public const string TraceDeltaMm = "UNC_TRACE_DELTA_MM";
+        public const string TraceCheckRoutes = "UNC_TRACE_CHECK_ROUTES";
+        public const string TracePadding = "UNC_TRACE_PADDING";
+        public const string LocateCorners = "UNC_LOCATE_CORNERS";
+        public const string WorkPadding = "UNC_WORK_PADDING";
+        public const string SearchPadding = "UNC_SEARCH_PADDING";
 
         // 文字样式（所有生成文字共用）
         public const string StyleName = "UNC_STYLE_NAME";

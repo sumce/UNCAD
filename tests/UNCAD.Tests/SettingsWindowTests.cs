@@ -125,16 +125,20 @@ namespace UNCAD.Tests
                 Assert.Equal(2, window.SelectedPageIndex);
 
                 List<Wpf.Ui.Controls.Card> cards = FindAll<Wpf.Ui.Controls.Card>(page);
-                Assert.Equal(3, cards.Count);
+                Assert.Equal(5, cards.Count);
                 List<ToggleSwitch> switches = FindAll<ToggleSwitch>(page);
-                Assert.Equal(6, switches.Count);
+                Assert.Equal(8, switches.Count);
                 Assert.Contains(switches, toggle =>
                     Convert.ToString(toggle.Content) == "尺寸标注文字 (DIMENSION)");
-                Assert.Equal(6, switches.Count(toggle => toggle.IsVisible));
+                Assert.Equal(8, switches.Count(toggle => toggle.IsVisible));
 
                 List<NumberBox> numbers = FindAll<NumberBox>(page);
-                Assert.Equal(2, numbers.Count);
-                Assert.All(numbers, box =>
+                Assert.Equal(6, numbers.Count);
+                Assert.Equal(150, page.WorkPadding.Maximum);
+                Assert.Equal(200, page.TracePadding.Maximum);
+                Assert.Equal(600, page.SearchPadding.Maximum);
+                Assert.All(new[] { page.WorkPadding, page.TracePadding, page.SearchPadding }, box => Assert.Equal(5, box.Minimum));
+                Assert.All(new[] { page.TraceDeltaMm, page.UnaddHeight, page.UnaddMmPerGrid }, box =>
                 {
                     Assert.Equal(1, box.Minimum);
                     Assert.Equal(100000, box.Maximum);
@@ -190,6 +194,9 @@ namespace UNCAD.Tests
                 Assert.Equal(1, page.UnlHeight.Minimum);
                 Assert.Equal(100000, page.UnlHeight.Maximum);
                 Assert.Equal(0, page.UnlOffset.Minimum);
+                Assert.Equal(Settings.GetBool(ConfigKeys.QuickLineFollow, true), page.QuickLineFollow.IsChecked);
+                Assert.Equal(Settings.GetBool(ConfigKeys.QuickLineHighlight, true), page.QuickLineHighlight.IsChecked);
+                Assert.Equal(Settings.GetBool(ConfigKeys.QuickLineRestore, false), page.QuickLineRestore.IsChecked);
                 Assert.Equal(1, page.UnrDiameter.Minimum);
                 Assert.Equal(0.2, page.XAutoFillRatio.Minimum);
                 Assert.Equal(1.0, page.XAutoFillRatio.Maximum);
@@ -517,6 +524,7 @@ namespace UNCAD.Tests
             string[] expected =
             {
                 "UnlText", "UnlHeight", "UnlPos", "UnlOffset",
+                "QuickLineFollow", "QuickLineHighlight", "QuickLineRestore",
                 "UnqHeight", "UnqLineOff", "UnqTextOff", "UnqSide",
                 // D-050（2026-11-09）：U1C 标注几何拆出独立键；2026-11-15 默认
                 // 改为与桥架同车道（上侧 15），独立键本身不变。
@@ -530,6 +538,8 @@ namespace UNCAD.Tests
                 "UnaddHeight", "UnaddMmPerGrid", "UnaddTextEnabled",
                 "UnaddMTextEnabled", "UnaddDimensionEnabled", "UnaddCableEnabled",
                 "UnaddBridgeEnabled", "UnaddConduitEnabled",
+                "TraceDeltaMm", "TraceCheckRoutes", "TracePadding",
+                "LocateCorners", "WorkPadding", "SearchPadding",
                 "StartupSplashEnabled",
                 // UX-001：插件窗体主题偏好（界面与启动页），只影响窗体级资源。
                 "UiTheme",

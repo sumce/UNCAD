@@ -1,12 +1,19 @@
 param(
     [string]$AutoCADDir = 'D:\Program Files\Autodesk\AutoCAD 2022',
     [string]$InputDrawing,
-    [string]$Command = 'UNCAD_COLOR_SELFTEST'
+    [string]$Command = 'UNCAD_COLOR_SELFTEST',
+    # test-package.ps1 builds only the fixture once. In package mode never
+    # overlay a locally built plugin or use a developer's working drawing.
+    [string]$PackageBundle,
+    [hashtable]$ReportPaths = @{}
 )
 $ErrorActionPreference = 'Stop'
 $projectDir = $PSScriptRoot
 $repoRoot = (Resolve-Path (Join-Path $projectDir '..\..')).Path
-if ([string]::IsNullOrWhiteSpace($InputDrawing)) {
+if ($PackageBundle) {
+    $PackageBundle = (Resolve-Path -LiteralPath $PackageBundle).ProviderPath
+    $InputDrawing = Join-Path $PackageBundle 'Resources\XFrameTemplate.dwg'
+} elseif ([string]::IsNullOrWhiteSpace($InputDrawing)) {
     # 表格填充自检的夹具会"从当前图纸里取那张 13×6 的 BOQ 表"当模板用：
     # 它必须在出厂图框模板上跑。默认的 UNCAD.dwg 是真实客户图纸，里面也可能有
     # 13×6 的表，于是会走出误导性的"生成行高不对"报错（见 RELEASE-2.6.4）。
@@ -17,6 +24,9 @@ if ([string]::IsNullOrWhiteSpace($InputDrawing)) {
         $Command -eq 'UNCAD_RESERVE_LOCATE_SELFTEST' -or
         $Command -eq 'UNCAD_XSEARCH_SELFTEST' -or
         $Command -eq 'UNCAD_XWORK_SELFTEST' -or
+        $Command -eq 'UNCAD_TRACE_SELFTEST' -or
+        $Command -eq 'UNCAD_TRACE_BATCH_SELFTEST' -or
+        $Command -eq 'UNCAD_LINEENTRY_SELFTEST' -or
         $Command -eq 'UNCAD_XFRAME_SELFTEST' -or
         $Command -eq 'UNCAD_XFRAME_FIXTURE_SAVE' -or
         $Command -eq 'UNCAD_BENCHMARK_SELFTEST' -or
@@ -33,8 +43,10 @@ $project = Join-Path $projectDir 'UNCAD.CadIntegration.csproj'
 $assembly = Join-Path $projectDir 'bin\Release\net48\UNCAD.CadIntegration.dll'
 if (!(Test-Path -LiteralPath $console)) { throw "AutoCAD Core Console not found: $console" }
 
-dotnet build $project -c Release --nologo
-if ($LASTEXITCODE -ne 0) { throw 'CAD integration fixture build failed.' }
+if (!$PackageBundle) {
+    dotnet build $project -c Release --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'CAD integration fixture build failed.' }
+}
 # 图纸存在性放在构建之后：图框模板来自 Release 构建输出，首次运行才拿得到。
 if (!(Test-Path -LiteralPath $InputDrawing)) { throw "Input drawing not found: $InputDrawing" }
 
@@ -56,8 +68,17 @@ New-Item -ItemType Directory -Path $runDir | Out-Null
 try {
     New-Item -ItemType Directory -Path $profileDir, $trustedDir | Out-Null
     Copy-Item -LiteralPath $InputDrawing -Destination $drawingPath
-    Get-ChildItem -LiteralPath (Split-Path -LiteralPath $assembly) |
-        Copy-Item -Destination $trustedDir -Recurse -Force
+    if ($PackageBundle) {
+        Get-ChildItem -LiteralPath $PackageBundle | Copy-Item -Destination $trustedDir -Recurse
+        Copy-Item -LiteralPath $assembly -Destination $trustedDir
+        $hash = (Get-FileHash -LiteralPath (Join-Path $PackageBundle 'UNCAD.dll') -Algorithm SHA256).Hash
+        if ($hash -ne (Get-FileHash -LiteralPath (Join-Path $trustedDir 'UNCAD.dll') -Algorithm SHA256).Hash) {
+            throw 'Packaged plugin does not match its isolated copy.'
+        }
+    } else {
+        Get-ChildItem -LiteralPath (Split-Path -LiteralPath $assembly) |
+            Copy-Item -Destination $trustedDir -Recurse -Force
+    }
 
     # Check the actual profile before granting trust. Only the isolated copy of
     # the fixture is trusted, and only during NETLOAD. With no isolation the
@@ -88,6 +109,14 @@ try {
     $start.EnvironmentVariables['UNCAD_CAD_MODULE'] = Join-Path $trustedDir 'UNCAD.CadIntegration.dll'
     $start.EnvironmentVariables['UNCAD_CAD_COMMAND'] = $Command
     $start.EnvironmentVariables['UNCAD_CAD_INTEGRATION_RESULT'] = $resultPath
+    if ($PackageBundle) {
+        $start.EnvironmentVariables['UNCAD_CAD_PACKAGE_HASH'] = $hash
+        $start.EnvironmentVariables['UNCAD_BENCHMARK_BOQ_TEMPLATE'] = Join-Path $trustedDir 'BOQ_Template.xlsx'
+        foreach ($key in $ReportPaths.Keys) {
+            if ($key -cnotmatch '^UNCAD_[A-Z0-9_]+_REPORT$') { throw "Unexpected report key: $key" }
+            $start.EnvironmentVariables[$key] = $ReportPaths[$key]
+        }
+    }
     $process = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()

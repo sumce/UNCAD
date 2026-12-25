@@ -15,6 +15,8 @@ using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Geometry;
 using UNCAD.Core.Work;
+using UNCAD.Core.Stat;
+using UNCAD.Core.Trace;
 using UNCAD.UI;
 using Wpf.Ui.Appearance;
 
@@ -25,6 +27,7 @@ namespace UNCAD.UiPreview
     internal sealed class XWorkPreview : FrameworkElement
     {
         private readonly XWorkWindow _work;
+        private XTraceWindow _trace;
         private readonly Dictionary<string, Rect> _targets = new Dictionary<string, Rect>();
         private string _zoom, _message;
         private string[] _initial = { "21AF", "3015" };
@@ -36,6 +39,7 @@ namespace UNCAD.UiPreview
         {
             _work = work;
             _work.Requested += OnRequest;
+            _work.Closed += (_, e) => _trace?.Close();
             _work.FrameGrid.SelectionChanged += (_, e) =>
             {
                 _picked = null;
@@ -82,14 +86,84 @@ namespace UNCAD.UiPreview
                 _message = "演示数据未变化，已保留勾选。";
             else if (action != WorkAction.Back)
             {
-                _picked = machine.SelectedHandles;
-                string target = action == WorkAction.Select ? "图上选中" : action == WorkAction.Update
-                    ? "U1U" : action == WorkAction.Dwg ? "U1DWG" : "U1PDF";
-                _message = "模拟 " + target + "   ·   " + machine.MachineId + "   ·   " + _picked.Length
-                    + " 张   /   " + string.Join("、", _picked);
+                _picked = _work.Batch.Handles.ToArray();
+                string target = action switch
+                {
+                    WorkAction.Select => "图上选中", WorkAction.Trace => "XTRACE",
+                    WorkAction.Update => "U1U", WorkAction.Submit => "U1S",
+                    WorkAction.Dwg => "U1DWG", WorkAction.Pdf => "U1PDF",
+                    _ => throw new InvalidOperationException()
+                };
+                _message = "模拟 " + target + "   ·   " + _work.Batch.Label
+                    + "   /   " + string.Join("、", _picked);
+                if (action == WorkAction.Trace) PreviewQuantities();
             }
             _work.Report("演示模式  ·  " + _message);
             InvalidateVisual();
+        }
+
+        private void PreviewQuantities()
+        {
+            var rows = _work.MachineBox.Items.Cast<WorkMachine>()
+                .SelectMany(m => m.Rows).Where(r => _picked.Contains(r.Handle)).ToArray();
+            var options = new TraceOptions();
+            var fill = FillRuntimeOptions.Create("", 1, 11, 100, 250, null,
+                cableOwnerReserveMillimeters: 1500);
+            TraceFrame Trace(WorkRow row, int index)
+            {
+                var raw = TraceNumbers.Meters(row.Frame.Record?.MeasuredCableM).GetValueOrDefault();
+                var lines = new[] { "3000mm", "8000mm",
+                    ((int)(raw * 1000) - 11000 + index % 3 * 1200) + "mm",
+                    "桥架200*100 12格", "⌀20线管 2000mm" };
+                var parts = new List<TraceEvidence>();
+                var result = SummationModule.Execute(new SummationRequest(lines, new StatCalculationOptions()),
+                    hit => parts.Add(TraceEvidence.From(hit, "A" + index + hit.Index, lines[hit.Index],
+                        hit.Kind == StatKind.Cable ? "B" + index + hit.Index : "")));
+                result.Statistics.ApplySourceCoverage(true);
+                if (index == 2)
+                    parts.Add(new TraceEvidence(TraceKind.Issue, "线段缺少毫米标", "请确认此线是否为电缆。", line: "D8"));
+                return TraceFrame.Create(row, options, parts, result.Statistics,
+                    TraceReservePlan.Read(row, "", null, true), fill);
+            }
+            var frames = rows.Select(Trace).ToArray();
+            if (frames.Length == 0) return;
+            _trace?.Close();
+            var trace = _trace = XTraceWindow.Create();
+            UiShell.ApplyFluentTheme(trace, ApplicationTheme.Light);
+            trace.Owner = _work;
+            trace.WindowStartupLocation = WindowStartupLocation.Manual;
+            trace.Left = _work.Left + Math.Max(0, _work.Width - trace.Width);
+            trace.Top = _work.Top;
+            trace.Height = Math.Min(_work.Height, trace.Height);
+            trace.ShowActivated = _work.ShowActivated;
+            trace.Present(frames, options, "XTRACE", TraceMode.All, "模拟数据，仅供体验。", "");
+            trace.Closed += (_, e) => _trace = null;
+            trace.Requested += a =>
+            {
+                if (a == TraceAction.Back)
+                    ResetView();
+                else if (a == TraceAction.Locate || a == TraceAction.Frame)
+                {
+                    _work.MachineBox.SelectedItem = _work.MachineBox.Items.Cast<WorkMachine>()
+                        .Single(m => m.MachineId == trace.Current.Machine);
+                    _zoom = trace.Current.Handle;
+                    _message = "模拟定位  " + trace.Current.Title +
+                        (a == TraceAction.Locate ? "  ·  " + trace.CurrentPart.Title : "");
+                    trace.SetAvailability("", true, true);
+                }
+                else if (a == TraceAction.Refresh)
+                    trace.Present(frames, options, "XTRACE", trace.Mode, "模拟数据，仅供体验。", "", true);
+                else if (a == TraceAction.Select)
+                {
+                    _picked = trace.VisibleFrames.Select(f => f.Handle).ToArray();
+                    _message = "模拟选中 " + _picked.Length + " 张图框";
+                }
+                else if (a == TraceAction.Export)
+                    trace.Report($"可导出 {trace.VisibleFrames.Count} 张图框。演示不写文件。");
+                else trace.Report("演示模式请回到工作台改变勾选，再点查工程量。");
+                InvalidateVisual();
+            };
+            trace.Show();
         }
 
         private static IReadOnlyList<WorkMachine> Sample(string[] initial)
@@ -105,14 +179,19 @@ namespace UNCAD.UiPreview
                         handle, panel, key);
                     frames.Add(new WorkFrame(item, record: new FrameInfoJsonRecord
                     {
-                        MeasuredCableM = (21 + frames.Count * 3.5).ToString("0.0"),
-                        TotalCableM = (25 + frames.Count * 3.5).ToString("0.0"),
-                        DeviceReserveMm = "1500", PanelReserveMm = "2500"
+                        MeasuredCableM = (21 + frames.Count * 3.5).ToString("0.0", CultureInfo.InvariantCulture),
+                        TotalCableM = (25 + frames.Count * 3.5).ToString("0.0", CultureInfo.InvariantCulture),
+                        DeviceReserveMm = "1500", PanelReserveMm = "1000", Next = "插座盘",
+                        DeviceFloor = "2F",
+                        Changes = new List<FrameInfoJsonChange> {
+                            new FrameInfoJsonChange { TimestampUtc = "2026-12-22T03:05:11Z", Command = "U1U",
+                                Field = "DeviceReserveMm", Before = "1200", After = "1500" }
+                        }
                     }));
                 }
                 if (expected != "")
                     ledger.Add(new MachineRow { MachineId = machine, CircuitName = circuit, Fr = expected ?? panel,
-                        SourceRow = 81 + ledger.Count });
+                        Next = "插座盘", DeviceFloor = handle == "21D1" ? "3F" : "2F", SourceRow = 81 + ledger.Count });
             }
             Add("M603", "21AF", "主电源", "PP-01");
             Add("M603", "21D1", "SP8", "PP-08");
@@ -278,6 +357,21 @@ namespace UNCAD.UiPreview
             Click(window.ConfirmButton);
             Capture("dwg", 4);
             if (canvas._picked?.Length != 4) throw new InvalidOperationException("Preview export");
+            window.RangeBox.SelectedIndex = (int)WorkRange.AllChecked;
+            Click(window.DwgButton);
+            Capture("batch", 4);
+            Click(window.ConfirmButton);
+            if (canvas._picked?.Length != 7) throw new InvalidOperationException("Preview batch scope");
+            Click(window.TraceButton);
+            var trace = canvas._trace;
+            if (trace?.VisibleFrames.Count != 7) throw new InvalidOperationException("Preview trace scope");
+            trace.Changes.IsChecked = true;
+            Click(trace.Next);
+            Capture("trace-navigation", 1);
+            trace.Issues.IsChecked = true;
+            if (trace.VisibleFrames.Count < 2) throw new InvalidOperationException("Preview issues");
+            Click(trace.Export);
+            trace.Close();
             window.Close();
         }
     }

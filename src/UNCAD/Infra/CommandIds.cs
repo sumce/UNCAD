@@ -19,6 +19,9 @@ namespace UNCAD.Infra
         public const string XLayout = "XLAYOUT";
         public const string Search = "XSEARCH";
         public const string Work = "XWORK";
+        public const string Trace = "XTRACE";
+        public const string Diff = "XDIFF";
+        public const string Check = "XCHECK";
         public const string Statistics = "XSTS";
         public const string Merge = "Xmerge";
         /// <summary>Xauto：框选图框，按毫米标注自动重排等测草图比例并自动开拱桥。</summary>
@@ -80,6 +83,7 @@ namespace UNCAD.Infra
         public const string XLayoutFeatureCommands = XLayout;
         public const string SearchFeatureCommands = Search;
         public const string WorkFeatureCommands = Work;
+        public const string TraceFeatureCommands = Trace + ";" + Diff + ";" + Check;
         public const string XstsFeatureCommands = Statistics;
         public const string MergeFeatureCommands = Merge;
         public const string XAutoFeatureCommands = XAuto;
@@ -89,7 +93,7 @@ namespace UNCAD.Infra
         public static IReadOnlyList<string> Canonical { get; } = new[]
         {
             Line, LineQuick, LineLabelAlign, Line3dBatchPreview, DimensionText, Arch, Hose, Tray100, Tray200, Tray400, Fill, FillUpdate, Submit,
-            Conduit, About, Settings, DataRefresh, DwgExport, XLayout, Search, Work, Statistics, Merge, XAuto, Help, BatchPlot
+            Conduit, About, Settings, DataRefresh, DwgExport, XLayout, Search, Work, Trace, Diff, Check, Statistics, Merge, XAuto, Help, BatchPlot
         };
 
         public static IReadOnlyList<string> Aliases { get; } = new[]
@@ -107,7 +111,7 @@ namespace UNCAD.Infra
         {
             Line, LineQuick, LineLabelAlign, Line3dBatchPreview, DimensionText, Arch, Hose, Tray100, Tray200, Tray400, Fill, FillUpdate, Submit,
             Conduit, Conduit20, Conduit25, Conduit38, Conduit51,
-            About, Settings, DataRefresh, DwgExport, XLayout, Search, Work, Statistics, Merge, XAuto,
+            About, Settings, DataRefresh, DwgExport, XLayout, Search, Work, Trace, Diff, Check, Statistics, Merge, XAuto,
             Help, ClientLogin,
             BatchPlot,
             PdfExport,

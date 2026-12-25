@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UNCAD.Core.Dwg;
 using UNCAD.Core.Fill;
+using UNCAD.Core.Excel;
 
 namespace UNCAD.Core.Work
 {
@@ -13,12 +14,14 @@ namespace UNCAD.Core.Work
         {
             Item = item ?? throw new ArgumentNullException(nameof(item));
             Warning = (warning ?? "").Trim();
-            RecordText = RecordSummary(record);
+            Record = Warning.Length == 0 ? record : null;
+            RecordText = RecordSummary(Record);
         }
 
         internal XLayoutFrameItem Item { get; }
         internal string Warning { get; }
         internal string RecordText { get; }
+        internal FrameInfoJsonRecord Record { get; }
 
         // 不使用今天的配置补齐历史空值，不把“图上实测 + 预留”的差额猜成统一预留。
         private string RecordSummary(FrameInfoJsonRecord record)
@@ -46,8 +49,12 @@ namespace UNCAD.Core.Work
     internal sealed class WorkRow
     {
         internal WorkRow(WorkFrame frame, bool duplicate, XLayoutUpstreamResolution upstream,
-            bool included, WorkState state, int sourceRow, string reason)
+            bool included, WorkState state, MachineRow source, string reason)
         {
+            Frame = frame;
+            // 仅允许全空间内已核实的唯一配对作为本次预留计算的依据。
+            Matched = state == WorkState.Selected || state == WorkState.Candidate ? source : null;
+            int sourceRow = source?.SourceRow ?? 0;
             Handle = frame.Item.Handle;
             Circuit = frame.Item.DeviceName;
             Upstream = upstream.FrameUpstream;
@@ -75,6 +82,8 @@ namespace UNCAD.Core.Work
             IncompleteScan = !scanComplete;
         }
 
+        internal WorkFrame Frame { get; }
+        internal MachineRow Matched { get; }
         public string Handle { get; } = "";
         public string Circuit { get; }
         public string Upstream { get; } = "";

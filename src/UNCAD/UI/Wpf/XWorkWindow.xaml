@@ -3,7 +3,7 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  Title="机台工作台 · XWORK" ShowInTaskbar="False"
-                 Width="536" Height="728" MinWidth="450" MinHeight="510"
+                 Width="584" Height="764" MinWidth="450" MinHeight="510"
                  WindowBackdropType="None" ResizeMode="CanResize" ExtendsContentIntoTitleBar="True"
                  Background="{DynamicResource UncadCanvasBrush}" PreviewKeyDown="OnKey"
                  FontFamily="Microsoft YaHei UI, Segoe UI" UseLayoutRounding="True">
@@ -32,8 +32,8 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <ComboBox x:Name="MachineBox" DisplayMemberPath="Label" SelectionChanged="OnMachine"
-                          AutomationProperties.Name="本次操作机台" HorizontalAlignment="Stretch"
-                          ToolTip="切换机台保留各自勾选。每次操作只使用当前机台。" />
+                          AutomationProperties.Name="查看机台" HorizontalAlignment="Stretch"
+                          ToolTip="切换机台保留各自勾选。下方「操作范围」决定使用哪些机台。" />
                 <ui:Button x:Name="PickButton" Grid.Column="1" Content="重选图框" Click="OnPick"
                            Margin="8,0,6,0" Padding="10,5" ToolTip="在当前空间重新选择，Esc 保留原列表" />
                 <ui:Button x:Name="RefreshButton" Grid.Column="2" Content="刷新" Click="OnRefresh"
@@ -149,20 +149,48 @@
                                Foreground="{DynamicResource UncadTextPrimaryBrush}" Margin="0,3,0,0" />
                 </StackPanel>
             </ScrollViewer>
+            <ListBox x:Name="BatchReview" Grid.Row="1" MaxHeight="108" Visibility="Collapsed"
+                     Margin="0,5,0,0" BorderThickness="0" IsTabStop="False"
+                     AutomationProperties.Name="本次操作的机台和跳过原因"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" Style="{DynamicResource UncadCaption}"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding}" />
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
         </Grid>
         <Border x:Name="Footer" Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
                 Background="{DynamicResource UncadSurfaceBrush}" Padding="14,9,14,12">
             <StackPanel>
-                <TextBlock x:Name="Feedback" Style="{DynamicResource UncadCaption}" AutomationProperties.LiveSetting="Polite"
-                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="50" Margin="0,0,0,8" />
-                <UniformGrid x:Name="Actions" Rows="1" Columns="4">
-                    <ui:Button x:Name="SelectButton" Content="图上选中" Padding="3,6" Margin="0,0,4,0"
-                               Click="OnSelect" HorizontalAlignment="Stretch" ToolTip="只在 CAD 中预选当前机台勾选的图框" />
-                    <ui:Button x:Name="UpdateButton" Content="U1U 更新" Padding="3,6" Margin="3,0"
-                               Click="OnUpdate" HorizontalAlignment="Stretch" ToolTip="把勾选的图框交给 U1U 更新清单" />
-                    <ui:Button x:Name="DwgButton" Content="导出 DWG" Padding="3,6" Margin="3,0"
+                <DockPanel x:Name="RangeLine" Margin="0,0,0,8">
+                    <ComboBox x:Name="RangeBox" Width="115" Margin="0,0,10,0" VerticalAlignment="Center"
+                              DockPanel.Dock="Left" AutomationProperties.Name="操作范围"
+                              SelectionChanged="OnRange" ToolTip="默认只使用当前机台。跨机台最多使用初选涉及的机台，交付前可逐台检查。">
+                        <ComboBoxItem Content="当前机台" ToolTip="只使用正在查看的机台" />
+                        <ComboBoxItem Content="跨机台" ToolTip="使用各机台勾选的图框。补选和恢复初选也作用于各机台" />
+                        <ComboBoxItem Content="仅已核齐" ToolTip="仅使用整机已选齐且无待核对项的机台。补选和恢复初选只修改当前机台" />
+                    </ComboBox>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="RangeLabel" Style="{DynamicResource UncadBodyStrong}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="Feedback" Style="{DynamicResource UncadCaption}"
+                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="38"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                </DockPanel>
+                <UniformGrid x:Name="Actions" Rows="1" Columns="6">
+                    <ui:Button x:Name="SelectButton" Content="图上选中" Padding="1,6" Margin="0,0,3,0"
+                               Click="OnSelect" HorizontalAlignment="Stretch" ToolTip="在 CAD 中选中操作范围内的图框，方便继续使用其他命令" />
+                    <ui:Button x:Name="TraceButton" Content="查工程量" Padding="1,6" Margin="3,0"
+                               Click="OnTrace" HorizontalAlignment="Stretch" ToolTip="XTRACE 只读核对工程量、差异和线路问题" />
+                    <ui:Button x:Name="UpdateButton" Content="更新" Padding="1,6" Margin="3,0"
+                               Click="OnUpdate" HorizontalAlignment="Stretch" ToolTip="U1U 更新图框和清单" />
+                    <ui:Button x:Name="SubmitButton" Content="出清单" Padding="1,6" Margin="3,0"
+                               Click="OnSubmit" HorizontalAlignment="Stretch" ToolTip="U1S 使用图框的当前清单生成 Excel，沿用整机校验" />
+                    <ui:Button x:Name="DwgButton" Content="导出 DWG" Padding="1,6" Margin="3,0"
                                Click="OnDwg" HorizontalAlignment="Stretch" ToolTip="确认后调用 U1DWG" />
-                    <ui:Button x:Name="PdfButton" Content="PDF 出图" Padding="3,6" Margin="4,0,0,0"
+                    <ui:Button x:Name="PdfButton" Content="PDF 出图" Padding="1,6" Margin="3,0,0,0"
                                Click="OnPdf" HorizontalAlignment="Stretch" ToolTip="在 U1PDF 中查看页码和出图范围" />
                 </UniformGrid>
                 <UniformGrid x:Name="ConfirmBar" Rows="1" Columns="2" Visibility="Collapsed">

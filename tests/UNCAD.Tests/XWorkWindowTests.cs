@@ -1,12 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Work;
@@ -92,6 +90,76 @@ namespace UNCAD.Tests
                     Capture(window, "uncached-" + name);
                 }
                 finally { window.Close(); }
+            });
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1.5)]
+        [InlineData(2.0)]
+        public void BatchModeAlwaysShowsMachineScopeAndRechecksAfterChanges(double scale)
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XWorkWindow.Create();
+                var actions = new List<(WorkAction Action, string[] Handles)>();
+                w.Requested += (a, _, h) => actions.Add((a, w.Batch.Handles.ToArray()));
+                try
+                {
+                    UiShell.ApplyFluentTheme(w, scale > 1 ? ApplicationTheme.Dark : ApplicationTheme.Light);
+                    if (scale > 1) w.Width = w.MinWidth;
+                    var machines = Example();
+                    w.Present(machines, "");
+                    ReviewUiTest.Show(w, scale);
+                    Assert.Equal(WorkRange.Current, w.Batch.Range);
+                    w.RangeBox.SelectedIndex = (int)WorkRange.AllChecked;
+                    ReviewUiTest.Click(w.AddButton);
+                    Assert.Equal(4, w.Batch.Handles.Count);
+                    Assert.Contains("2 台", w.RangeLabel.Text);
+                    ReviewUiTest.Click(w.TraceButton);
+                    Assert.Equal(WorkAction.Trace, actions.Single().Action);
+                    Assert.Equal(new[] { "21AF", "21D1", "21E3", "3015" }, actions.Single().Handles);
+                    ReviewUiTest.Click(w.UpdateButton);
+                    Assert.True(w.ConfirmBar.IsVisible && w.BatchReview.IsVisible);
+                    Assert.Equal(2, w.BatchReview.Items.Count);
+                    ReviewUiTest.Capture(w, "group-" + (int)(100 * scale));
+                    Assert.True(w.ConfirmButton.TranslatePoint(new Point(w.ConfirmButton.ActualWidth,
+                        w.ConfirmButton.ActualHeight), w).Y < w.ActualHeight);
+                    Assert.True(w.FrameGrid.ActualHeight >= (scale > 1.5 ? 54 : 120), $"Frame grid {w.FrameGrid.ActualHeight}");
+                    w.MachineBox.SelectedIndex = 1;
+                    Assert.False(w.ConfirmBar.IsVisible);
+                    ReviewUiTest.Click(w.DwgButton);
+                    w.RangeBox.SelectedIndex = (int)WorkRange.VerifiedOnly;
+                    Assert.False(w.ConfirmBar.IsVisible);
+                    Assert.Equal("3015", Assert.Single(w.Batch.Handles));
+                    Assert.Contains("跳过", w.RangeLabel.Text);
+                    ReviewUiTest.Click(w.SubmitButton);
+                    Assert.True(w.BatchReview.IsVisible);
+                    Assert.Contains("跳过", w.BatchReview.Items[0].ToString());
+                    ReviewUiTest.Click(w.ConfirmButton);
+                    Assert.Equal(WorkAction.Submit, actions.Last().Action);
+                    Assert.Equal("3015", Assert.Single(actions.Last().Handles));
+                    var focus = w.Current.Rows.Last(r => r.HasFrame);
+                    w.FrameGrid.SelectedItem = focus;
+                    w.Present(machines, "", keepRange: true);
+                    Assert.Equal(focus.Handle, ((WorkRow)w.FrameGrid.SelectedItem).Handle);
+                    Assert.Equal(WorkRange.VerifiedOnly, w.Batch.Range);
+                    w.RangeBox.SelectedIndex = (int)WorkRange.AllChecked;
+                    ReviewUiTest.Click(w.ResetButton);
+                    Assert.Equal(3, w.Batch.Handles.Count);
+                    ReviewUiTest.Click(w.DwgButton);
+                    w.SetAvailability("已修改", true, false);
+                    Assert.False(w.RangeBox.IsEnabled || w.Actions.IsEnabled || w.ConfirmBar.IsVisible);
+                    w.Present(Example(false), "");
+                    Assert.Equal(WorkRange.Current, w.Batch.Range);
+                    w.RangeBox.SelectedIndex = (int)WorkRange.VerifiedOnly;
+                    Assert.False(w.Actions.IsEnabled);
+                    Assert.Contains("暂无", w.Feedback.Text);
+                    w.Present(machines.Skip(1).ToArray(), "");
+                    Assert.False(w.RangeBox.IsVisible);
+                    Assert.Equal(WorkRange.Current, w.Batch.Range);
+                }
+                finally { w.Close(); }
             });
         }
 
@@ -267,17 +335,6 @@ namespace UNCAD.Tests
         }
 
         private static void Capture(Window window, string name)
-        {
-            string dir = Environment.GetEnvironmentVariable("UNCAD_XWORK_SHOTS");
-            if (string.IsNullOrWhiteSpace(dir)) return;
-            Directory.CreateDirectory(dir);
-            ReviewUiTest.Settle(window);
-            var image = new RenderTargetBitmap((int)Math.Ceiling(window.ActualWidth),
-                (int)Math.Ceiling(window.ActualHeight), 96, 96, PixelFormats.Pbgra32);
-            image.Render(window);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(image));
-            using (var stream = File.Create(Path.Combine(dir, name + ".png"))) encoder.Save(stream);
-        }
+            => ReviewUiTest.Capture(window, name, "UNCAD_XWORK_SHOTS");
     }
 }

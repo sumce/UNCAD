@@ -65,8 +65,9 @@
 | Marking | U1Q/U1C/U1R/U1B/U1DT | `Features/Unq`、`Conduit`、`Unr`、`Hose`、`Dimension` | 平行标注、图层治理、几何 |
 | Layout | XLAYOUT/Xmerge | `Features/XLayout` | Frame 快照、排版规则 |
 | Stat | XSTS | `Features/Stat` | Frame 快照、统计报告 |
-| Work | XWORK | `Features/Work` | 当前空间图框身份、CircuitMatcher、XLAYOUT 异常分类、共享非模态会话 |
-| Search | XSEARCH | `Features/Search` | `Core/Search` 文本匹配、`Cad/Search` 只读快照和视图定位 |
+| Work | XWORK | `Features/Work` | `Features/Shared/WorkScope` 统一图框与台账快照，`Core/Work` 处理整机覆盖、异常分类和跨机台范围，交接时复核选区 |
+| Trace | XTRACE / XDIFF / XCHECK | `Features/Fill` | 复用 WorkScope、FillStatisticsModule 和路线扫描。`Core/Trace` 保存计量依据并比较，`Cad/Frame/TraceTargets` 解析定位对象，`Core/Report` 另存报告 |
+| Search | XSEARCH | `Features/Search` | `Core/Search` 关键词与清单匹配，`Cad/Search` 只读快照和三个窗口共用的视图定位 |
 | Host | 启动/Ribbon/设置/授权 | `Infra`、`UI` | Settings、Log、License |
 
 模块规则：

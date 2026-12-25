@@ -4,6 +4,37 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-072: List search and sequential annotation (2026-12-26, UTC+8)
+
+- XSEARCH retains ordinary keyword search. Pasting a tabular or multi-line
+  list into an empty or fully selected query enables exact list matching.
+  Preserve input order, count repeated requests once, keep all hits and
+  allow copying the missing values. No workbook or network access.
+- U1LX lets the operator skip a segment, reuse a value explicitly entered
+  and successfully applied in this run, or recenter without editing.
+  Keeping a value never seeds reuse. Highlight and view control are temporary.
+  Esc preserves completed edits. D-058 recognition and statistics stay intact.
+
+## D-071: Explicit batch selection and read-only review (2026-12-26, UTC+8)
+
+- Extend D-069. XWORK defaults to the current machine. Explicit cross-machine
+  actions use the checked frames of machines represented in the initial
+  selection. The verified-only scope excludes machines with incomplete scans,
+  missing coverage or unresolved frames, without altering their checkboxes.
+  Show counts and skipped machines before handoff. Revalidate the drawing,
+  ledger and scope. XTRACE, U1U, U1S, U1DWG and U1PDF each run separately,
+  on request, retaining the original command's checks and confirmation.
+- XTRACE, XDIFF and XCHECK share one read-only scan. Retain evidence at
+  the point of calculation, with the source object and associated segment
+  where known. A reverse lookup needs one owning frame. Use U1U reserve
+  rules, distinguish measured cable from estimated totals, and show missing
+  baselines as unknown. Compare only populated, paired workbook fields.
+  Do not infer historical segments from today's drawing or record changes
+  during inspection. Route issues stay local to the affected frame.
+- A local .xlsx report is an explicit new-file export of visible frames.
+  Include the scan time, drawing basename and applied options. Do not
+  overwrite files, refresh the workbook or initiate further commands.
+
 ## D-070: UNCAD 4.0 (2026-12-26, UTC+8)
 
 The maintainer selected **UNCAD 4.0** as the product name. Close the

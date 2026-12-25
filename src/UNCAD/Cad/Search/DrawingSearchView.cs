@@ -27,6 +27,13 @@ namespace UNCAD.Cad.Search
             _twist = view.ViewTwist;
         }
 
+        internal static DrawingSearchView Capture(CadContext ctx)
+        {
+            using (var view = ctx.Ed.GetCurrentView())
+                return view != null && !view.PerspectiveEnabled && view.Height > 0 && view.Width > 0
+                    ? new DrawingSearchView(ctx, view) : null;
+        }
+
         internal bool IsCurrent(CadContext ctx)
             => ctx.CurrentSpaceId == _space && ctx.Ed.CurrentViewportObjectId == _viewport;
 
@@ -46,7 +53,7 @@ namespace UNCAD.Cad.Search
         }
 
         internal static DrawingSearchView Zoom(CadContext ctx, Extents3d bounds,
-            double horizontalCenter = 0.5, double padding = 3)
+            double horizontalCenter = 0.5, double padding = 3, bool showCorners = true)
         {
             using (var view = ctx.Ed.GetCurrentView())
             {
@@ -70,7 +77,7 @@ namespace UNCAD.Cad.Search
                 view.CenterPoint = new Point2d((max.X + min.X) * 0.5 + (0.5 - x) * view.Width,
                     (max.Y + min.Y) * 0.5);
                 ctx.Ed.SetCurrentView(view);
-                DrawCorners(ctx.Ed, min, max, view.Height, wcsToDcs);
+                if (showCorners) DrawCorners(ctx.Ed, min, max, view.Height, wcsToDcs);
                 return previous;
             }
         }

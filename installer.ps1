@@ -105,19 +105,21 @@ function Assert-PackageCommands {
     if ($duplicateCommands.Count -gt 0) {
         throw "Package declares duplicate public commands: $($duplicateCommands -join ', ')"
     }
-    # Only an installed copy or its backup can predate XSEARCH or XWORK. The package,
+    # Only an installed copy or its backup can predate XSEARCH, XWORK or the 4.0 review commands. The package,
     # new stage and replacement still require the full CommandIds.Registered set.
     $priorVersion = $null
     $knownInstall = $ExistingInstallation -and
         [Version]::TryParse(($AppVersion -replace '-dev$', ''), [ref]$priorVersion)
     $beforeSearch = $knownInstall -and $priorVersion -lt [Version]'3.10.2'
     $beforeWork = $knownInstall -and $priorVersion -lt [Version]'3.10.4'
+    $beforeReview = $knownInstall -and $priorVersion -lt [Version]'4.0.0'
     $expectedCommands = @(
-        "U1L", "U1LX", "U1UL", "U13D", "U1D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U", "U1S", "U1C", "U1C20", "U1C25", "U1C38", "U1C51", "U1A", "U1SET", "U1DATA", "U1DWG", "U1PDF", "U1BP", "XLAYOUT", "XSEARCH", "XWORK", "XSTS", "Xmerge", "Xauto", "U1HELP", "UNC_LOGIN",
+        "U1L", "U1LX", "U1UL", "U13D", "U1D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U", "U1S", "U1C", "U1C20", "U1C25", "U1C38", "U1C51", "U1A", "U1SET", "U1DATA", "U1DWG", "U1PDF", "U1BP", "XLAYOUT", "XSEARCH", "XWORK", "XTRACE", "XDIFF", "XCHECK", "XSTS", "Xmerge", "Xauto", "U1HELP", "UNC_LOGIN",
         "UNL", "UNLX", "UNR", "UNQ1", "UNQ2", "UNQ4", "UNADD")
     foreach ($requiredCommand in $expectedCommands) {
         if ($beforeSearch -and $requiredCommand -eq "XSEARCH") { continue }
         if ($beforeWork -and $requiredCommand -eq "XWORK") { continue }
+        if ($beforeReview -and $requiredCommand -in "XTRACE", "XDIFF", "XCHECK") { continue }
         if ($DeclaredCommands -notcontains $requiredCommand) {
             throw "Package command-triggered loading is missing: $requiredCommand"
         }

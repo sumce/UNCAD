@@ -44,6 +44,9 @@
         <Command Global="XLAYOUT" />
         <Command Global="XSEARCH" />
         <Command Global="XWORK" />
+        <Command Global="XTRACE" />
+        <Command Global="XDIFF" />
+        <Command Global="XCHECK" />
         <Command Global="XSTS" />
                         <Command Global="Xmerge" />
                         <Command Global="Xauto" />

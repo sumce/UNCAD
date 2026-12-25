@@ -7,7 +7,7 @@
 
 <p align="center"><strong>UNCAD</strong> · 面向 <strong>AutoCAD 2022</strong>（Windows x64 / .NET Framework 4.8）的电气线路算量、图框清单填充、BOQ 汇总导出与批量排版插件。</p>
 
-> 维护与开发约定请以 [AGENTS.md](AGENTS.md)、[项目状态地图](docs/PROJECT_CONTEXT.md)、[架构决策记录](docs/DECISIONS.md) 和 [开发规范](docs/DEVELOPMENT.md) 为准。
+> 解压后双击 `快速上手.html` 看离线图解。维护与开发约定请以 [AGENTS.md](https://github.com/sumce/UNCAD/blob/main/AGENTS.md)、[项目状态地图](https://github.com/sumce/UNCAD/blob/main/docs/PROJECT_CONTEXT.md)、[架构决策记录](https://github.com/sumce/UNCAD/blob/main/docs/DECISIONS.md) 和 [开发规范](https://github.com/sumce/UNCAD/blob/main/docs/DEVELOPMENT.md) 为准。
 
 ---
 
@@ -48,13 +48,24 @@
 | **图框与统计** | `U1F` | **重新定义填充**：清空图框旧属性并按当前选择重新写入清单、块属性与 `FRAMEINFO` JSON |
 | | `U1U` | **增量更新与批量核对**：单框或批量更新图框、3D 路由预览核对、支持跨 DWG 复制搬场重绑与同名回路选择 |
 | | `U1S` / `XSTS` | 按整机校验提交 BOQ 与 `DATA` 汇总表 / 图框覆写与图纸覆盖率统计窗口 |
-| | [`XSEARCH`](docs/RELEASE-3.10.2.md) | 查找当前空间或选区内的文字、块属性、表格、标注、块名和图层。按 Enter 连续定位，Shift+Enter 回到上一处 |
-| | `XWORK` 机台工作台 | 点一张图框，列出当前空间的同机台图框。补选唯一匹配的遗漏项，双击定位，工作台内按 F3 查看下个异常。图上选中、更新或导出只使用当前机台勾选的图框 |
+| | `XSEARCH` | 搜索文字、块属性、表格、标注、块名和图层。粘贴清单可按顺序逐项查找，F3 连续定位，一键复制未找到的项 |
+| | `XWORK` | 点一张图框核对整机，补选遗漏项。可跨机台核对、更新、提交或出图，也可只处理已核齐机台 |
+| | `XTRACE` / `XDIFF` / `XCHECK` | 追查工程量来源、对比长度和台账变更、逐项定位问题。可将当前筛选结果另存为 Excel |
 | **排版与出图** | `XLAYOUT` / `Xmerge` | 按机台/完整性/上游编号自动排版图框（支持导入清单筛选与结果导出）/ 跨文件批量合图 |
 | | `U1DWG`（`U1D`）/ `U1PDF` / `U13D` | 按机台导出 DWG / 批量出图与合并 PDF / 多图框按轴位对齐及 3D 总览 |
 | | `U1BP` | 批量打印（内置 LA 批量打印，MIT）：图框库/矩形框/单张，输出 PDF/PNG/JPG/DWF 或按图框拆 DWG |
 
 U1F、U1U 主评审窗口打开时可以平移、缩放查看图纸。若修改图纸后提示计划失效，可复制输入并重新运行命令。选择的回路不全时，默认跳过该机台的 BOQ，U1U 可在确认窗口选择强制输出。批量 U1U 会清空已有清单时，须单独确认范围。XLAYOUT 会排版所有已勾选项，包括筛选后隐藏的项目。
+
+### 从图框找到要改的线
+
+1. 选一张已填图框，输入 `XWORK`。点击「补选」，再按 F3 逐张查看异常。多台交付时，每台先选一张，切换「跨机台」或「仅已核齐」。
+2. 点击「查工程量」，对照上次实测和本次实测。双击明细定位来源。也可以直接选中图中的一条标注执行 `XTRACE`。
+3. 需要改标注时，`U1LX` 按 `S` 跳过、`R` 重复本次上一个手填值、`Z` 居中当前段。修改后按 F5 重新核对。
+
+[查看图文指南与设置](docs/RELEASE-4.0.0.md) · [下载安装包](https://github.com/sumce/UNCAD/releases/latest)
+
+![模拟图纸与 XWORK 机台工作台](docs/assets/workbench.png)
 
 ### U1PDF 批量出图
 
@@ -70,8 +81,8 @@ U1F、U1U 主评审窗口打开时可以平移、缩放查看图纸。若修改�
 
 ## 开发与构建
 
-- **按模块定位源码与测试**：`.\scripts\context.ps1 -Area <区域>`（如 `Fill`、`QuickLine`、`XLayout`）
+- **按模块定位源码与测试**：`.\scripts\context.ps1 -Area <区域>`（如 `Fill`、`QuickLine`、`Layout`、`Work`）
 - **本地全量测试**：`dotnet test UNCAD.slnx --no-restore`（或 `.\scripts\ci-local.ps1 -NoRestore`）
 - **无本机 AutoCAD 的纯编译检查**：`dotnet build UNCAD.slnx -p:UseAutoCadNuGet=true`
-- **完整发布打包（含真机 AutoCAD 门禁）**：`.\release.ps1 -NoRestore`（详见 [发布运维手册](docs/RELEASE-RUNBOOK.md)）
-- **版本更新说明**：[项目状态地图（当前版本及验证记录）](docs/PROJECT_CONTEXT.md)
+- **完整发布打包（含真机 AutoCAD 门禁）**：`.\release.ps1 -NoRestore`（详见 [发布运维手册](https://github.com/sumce/UNCAD/blob/main/docs/RELEASE-RUNBOOK.md)）
+- **版本更新说明**：[项目状态地图（当前版本及验证记录）](https://github.com/sumce/UNCAD/blob/main/docs/PROJECT_CONTEXT.md)

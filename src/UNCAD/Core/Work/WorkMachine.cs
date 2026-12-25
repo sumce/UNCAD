@@ -17,7 +17,7 @@ namespace UNCAD.Core.Work
         private readonly WorkFrame[] _frames;
         private readonly HashSet<string> _initial;
         private readonly HashSet<string> _selected;
-        private readonly Dictionary<CircuitSelection, int> _sources;
+        private readonly Dictionary<CircuitSelection, MachineRow> _sources;
         private readonly XLayoutArrangeContext _ledger = new XLayoutArrangeContext();
         private readonly CircuitMatchResult _drawing;
         private readonly XLayoutMachineSummary _summary;
@@ -35,11 +35,11 @@ namespace UNCAD.Core.Work
             _initial = new HashSet<string>(frames.Select(f => f.Item.Handle).Where(initial.Contains),
                 StringComparer.OrdinalIgnoreCase);
             _selected = new HashSet<string>(_initial, StringComparer.OrdinalIgnoreCase);
-            _sources = new Dictionary<CircuitSelection, int>();
+            _sources = new Dictionary<CircuitSelection, MachineRow>();
             foreach (MachineRow row in expected)
             {
                 _ledger.AddRow(row, _sources.Count);
-                _sources.Add(CircuitSelection.Of(row), row.SourceRow);
+                _sources.Add(CircuitSelection.Of(row), row);
             }
 
             var rows = _sources.Keys.ToList();
@@ -123,13 +123,16 @@ namespace UNCAD.Core.Work
         // 刷新后不能把用户的勾选迁给同号新机台或重定义的图框。身份不稳时恢复新初选。
         internal bool KeepSelection(WorkMachine previous)
         {
-            if (previous == null || previous.FrameCount != FrameCount || !_initial.SetEquals(previous._initial)
+            if (previous == null || previous._scanComplete != _scanComplete || previous.FrameCount != FrameCount || !_initial.SetEquals(previous._initial)
                 || !IdentityTextNormalizer.Equals(previous.MachineId, MachineId)) return false;
-            var now = _frames.ToDictionary(f => f.Item.Handle, f => f.Item, StringComparer.OrdinalIgnoreCase);
-            foreach (var old in previous._frames.Select(f => f.Item))
+            var now = _frames.ToDictionary(f => f.Item.Handle, f => f, StringComparer.OrdinalIgnoreCase);
+            foreach (var frame in previous._frames)
             {
-                if (!now.TryGetValue(old.Handle, out var item)
-                    || !IdentityTextNormalizer.Equals(old.DeviceName, item.DeviceName)
+                var old = frame.Item;
+                if (!now.TryGetValue(old.Handle, out var match) || match.Warning != frame.Warning)
+                    return false;
+                var item = match.Item;
+                if (!IdentityTextNormalizer.Equals(old.DeviceName, item.DeviceName)
                     || !StringComparer.OrdinalIgnoreCase.Equals(old.CircuitKey, item.CircuitKey)
                     || CircuitIdentityKey.UpstreamKey(old.UpstreamId) != CircuitIdentityKey.UpstreamKey(item.UpstreamId))
                     return false;
@@ -161,11 +164,11 @@ namespace UNCAD.Core.Work
                 bool included = _selected.Contains(frame.Handle);
                 WorkState state = Classify(i, included, pair, open, out string reason);
                 rows.Add(new WorkRow(_frames[i], _duplicates.Contains(frame), _upstreams[i],
-                    included, state, pair == null ? 0 : _sources[pair.Expected], reason));
+                    included, state, pair == null ? null : _sources[pair.Expected], reason));
             }
             // 同名待确认的台账行不能逐一指认为缺图。缺几张由 MissingCount 按组汇总。
             foreach (CircuitSelection missing in _drawing.CertainMissing)
-                rows.Add(new WorkRow(missing, _sources[missing], _scanComplete));
+                rows.Add(new WorkRow(missing, _sources[missing].SourceRow, _scanComplete));
             Rows = rows;
             CandidateCount = rows.Count(r => r.State == WorkState.Candidate);
             ReviewCount = rows.Count(r => r.NeedsReview);

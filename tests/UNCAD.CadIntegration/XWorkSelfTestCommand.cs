@@ -104,6 +104,7 @@ namespace UNCAD.CadIntegration
                 ctx.Db.ObjectErased -= Erased;
             }
 
+            VerifyBatch(ctx, first, second, other);
             var pickFirst = Application.GetSystemVariable("PICKFIRST");
             try
             {
@@ -165,6 +166,38 @@ namespace UNCAD.CadIntegration
             var broken = WorkDrawing.Read(ctx.Db, ctx.CurrentSpaceId, new[] { first, other });
             Require(broken.Issues.Count > 0 && broken.Frames.Single().Item.MachineId == "M-2",
                 "Corrupt metadata was silently treated as a blank");
+        }
+
+        private static void VerifyBatch(CadContext ctx, ObjectId first, ObjectId second, ObjectId other)
+        {
+            var drawing = WorkDrawing.Read(ctx.Db, ctx.CurrentSpaceId, new[] { first, other });
+            var machines = WorkMachine.Create(drawing.Frames, drawing.InitialHandles, new[] {
+                new MachineRow { MachineId = "M-1", CircuitName = "SP8", Fr = "PP-08", SourceRow = 4 },
+                new MachineRow { MachineId = "M-1", CircuitName = "SP8", Fr = "PP-09", SourceRow = 5 },
+                new MachineRow { MachineId = "M-2", CircuitName = "SP8", Fr = "PP-08", SourceRow = 6 }
+            }, drawing.Issues.Count == 0);
+            var current = machines.Single(m => m.MachineId == "M-1");
+            WorkBatch Current(WorkRange range) => new WorkBatch(machines, current, range);
+            void Check(WorkRange range, params ObjectId[] expected)
+            {
+                var batch = Current(range);
+                var ids = drawing.Resolve(ctx.Db, batch.Handles);
+                Require(batch.IsCurrent(machines, current), "Batch changed before handoff");
+                _received = null;
+                SelectionService.SetVerifiedPickFirst(ctx, ids);
+                ctx.Ed.Command("UNCAD_XWORK_PROBE");
+                Require(_received != null && _received.Length == expected.Length &&
+                    expected.All(_received.Contains), "Wrong cross-machine PICKFIRST for " + range);
+                SelectionService.ClearPickFirst(ctx);
+            }
+
+            Check(WorkRange.Current, first);
+            Check(WorkRange.AllChecked, first, other);
+            Check(WorkRange.VerifiedOnly, other);
+            Current(WorkRange.AllChecked).AddCandidates();
+            Check(WorkRange.VerifiedOnly, first, second, other);
+            Current(WorkRange.AllChecked).Restore();
+            Check(WorkRange.AllChecked, first, other);
         }
 
         private static void VerifyGrid(CadContext ctx, ObjectId first, ObjectId other)

@@ -9,15 +9,17 @@ using Wpf.Ui.Controls;
 
 namespace UNCAD.UI
 {
-    internal enum WorkAction { Pick, Refresh, Locate, Back, Select, Update, Dwg, Pdf }
+    internal enum WorkAction { Pick, Refresh, Locate, Back, Select, Trace, Update, Submit, Dwg, Pdf }
 
-    /// <summary>只操作传入的单机台勾选和可视状态。原生文档、台账与命令调用均由宿主会话负责。</summary>
+    /// <summary>只操作传入的机台勾选和可视状态。原生文档、台账与命令调用均由宿主会话负责。</summary>
     internal partial class XWorkWindow : FluentWindow
     {
         private string _block = "", _notice = "", _scan = "";
         private bool _busy, _active = true, _canRestore, _setting, _compact;
         private bool _returnToList;
         private WorkAction? _confirm;
+        private IReadOnlyList<WorkMachine> _machines = Array.Empty<WorkMachine>();
+        internal WorkBatch Batch { get; private set; }
         internal event Action<WorkAction, WorkMachine, string> Requested;
         internal WorkMachine Current => MachineBox.SelectedItem as WorkMachine;
         private WorkRow FocusRow => FrameGrid.SelectedItem as WorkRow;
@@ -28,7 +30,18 @@ namespace UNCAD.UI
         {
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
-            SizeChanged += (_, e) => SetCompact(e.NewSize.Height < 560);
+            SizeChanged += (_, e) =>
+            {
+                SetCompact(e.NewSize.Height < 570);
+                bool small = e.NewSize.Height < 390;
+                DetailScroll.MaxHeight = small ? 21 : _compact ? 44 : 95;
+                BatchReview.MaxHeight = small ? 34 : _compact ? 60 : 108;
+                Guidance.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+                FrameGrid.ColumnHeaderHeight = small ? 24 : _compact ? 28 : double.NaN;
+                DwgButton.Content = e.NewSize.Width < 535 ? "DWG" : "导出 DWG";
+                PdfButton.Content = e.NewSize.Width < 535 ? "PDF" : "PDF 出图";
+                UpdateButton.Content = e.NewSize.Width < 535 ? "更新" : "U1U 更新";
+            };
         }
 
         private void SetCompact(bool compact)
@@ -39,12 +52,11 @@ namespace UNCAD.UI
             Summary.Margin = compact ? new Thickness(0, 4, 0, 3) : new Thickness(0, 12, 0, 8);
             DetailPanel.Margin = compact ? new Thickness(12, 4, 12, 4) : new Thickness(14, 7, 14, 8);
             Footer.Padding = compact ? new Thickness(12, 4, 12, 5) : new Thickness(14, 9, 14, 12);
-            Feedback.Margin = new Thickness(0, 0, 0, compact ? 3 : 8);
+            RangeLine.Margin = new Thickness(0, 0, 0, compact ? 3 : 8);
+            Feedback.TextWrapping = compact ? TextWrapping.NoWrap : TextWrapping.Wrap;
             FrameGrid.RowHeight = compact ? 29 : 32;
-            FrameGrid.ColumnHeaderHeight = compact ? 29 : double.NaN;
             Counts.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             Coverage.FontSize = compact ? 15 : 18;
-            DetailScroll.MaxHeight = compact ? 48 : 95;
             Record.TextWrapping = compact ? TextWrapping.NoWrap : TextWrapping.Wrap;
             if (Current != null)
             {
@@ -61,16 +73,20 @@ namespace UNCAD.UI
             Counts.Text = $"当前空间 {m.FrameCount} 张  ·  已勾选 {m.SelectedCount} 张";
         }
 
-        internal void Present(IReadOnlyList<WorkMachine> machines, string scan, string message = "")
+        internal void Present(IReadOnlyList<WorkMachine> machines, string scan, string message = "", bool keepRange = false)
         {
             string previous = Current?.MachineId;
+            string focus = keepRange && FocusRow?.HasFrame == true ? FocusRow.Handle : null;
             _scan = scan ?? "";
             _setting = true;
+            _machines = machines;
+            RangeBox.Visibility = machines.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            if (!keepRange || machines.Count == 1 || RangeBox.SelectedIndex < 0) RangeBox.SelectedIndex = 0;
             MachineBox.ItemsSource = machines;
             MachineBox.SelectedItem = machines.FirstOrDefault(m => m.MachineId == previous) ?? machines.First();
             _setting = false;
             _block = "";
-            Rebind(message);
+            Rebind(message, Current?.MachineId == previous ? focus : null);
         }
 
         internal void SetAvailability(string reason, bool active, bool canRestore)
@@ -111,10 +127,19 @@ namespace UNCAD.UI
             if (m == null) return;
             _confirm = null;
             _notice = message ?? "";
+            Batch = new WorkBatch(_machines, m, (WorkRange)Math.Max(0, RangeBox.SelectedIndex));
+            BatchReview.ItemsSource = Batch.Review;
+            if (BatchReview.Items.Count != 0) BatchReview.ScrollIntoView(BatchReview.Items[0]);
             UpdateCounts();
             Guidance.Text = m.Guidance;
             Guidance.ToolTip = m.Guidance;
-            AddButton.Content = $"补选 {m.CandidateCount} 张";
+            bool all = Batch.Range == WorkRange.AllChecked;
+            AddButton.Content = (all ? "各台补选 " : "补选 ") + Batch.CandidateCount + " 张";
+            ResetButton.Content = all ? "各台初选" : "恢复初选";
+            ResetButton.ToolTip = all ? "恢复本次所有机台的初选" : "恢复当前机台的初选";
+            RangeLabel.Text = Batch.Label;
+            RangeLabel.ToolTip = string.Join(Environment.NewLine, Batch.Review.Take(20)) +
+                (Batch.Review.Count > 20 ? Environment.NewLine + "更多机台可在确认时查看。" : "");
             FrameGrid.ItemsSource = m.Rows;
             var focus = selected == null ? null : m.Rows.FirstOrDefault(r => r.Handle == selected);
             focus ??= m.Rows.FirstOrDefault(r => r.State == WorkState.Candidate)
@@ -127,6 +152,12 @@ namespace UNCAD.UI
         private void OnMachine(object sender, SelectionChangedEventArgs e)
         {
             if (!_setting && Current != null) Rebind("");
+        }
+
+        private void OnRange(object sender, SelectionChangedEventArgs e)
+        {
+            if (_setting || Current == null) return;
+            Rebind("", FocusRow?.Handle);
         }
 
         private void ShowDetail()
@@ -150,30 +181,45 @@ namespace UNCAD.UI
 
         private void EnableActions()
         {
-            if (Current == null) return;
+            if (Current == null || Batch == null) return;
             bool live = !_busy && _active;
             bool valid = live && _block.Length == 0;
-            bool hasPick = valid && Current.SelectedCount > 0;
+            bool hasPick = valid && Batch.Handles.Count > 0;
             PickButton.IsEnabled = RefreshButton.IsEnabled = live;
             BackButton.IsEnabled = live && _canRestore;
             FrameGrid.IsEnabled = valid;
-            MachineBox.IsEnabled = valid;
-            AddButton.IsEnabled = valid && Current.CandidateCount > 0;
+            MachineBox.IsEnabled = RangeBox.IsEnabled = valid;
+            AddButton.IsEnabled = valid && Batch.CandidateCount > 0;
             NextButton.IsEnabled = valid && Current.ReviewCount > 0;
             LocateButton.IsEnabled = valid && FocusRow?.HasFrame == true;
-            ResetButton.IsEnabled = valid && Current.Changed;
+            ResetButton.IsEnabled = valid && Batch.Changed;
             Actions.IsEnabled = hasPick;
             Actions.Visibility = _confirm == null ? Visibility.Visible : Visibility.Collapsed;
             ConfirmBar.Visibility = _confirm == null ? Visibility.Collapsed : Visibility.Visible;
             ConfirmBar.IsEnabled = hasPick;
-            Feedback.Text = _busy ? "正在处理，请留意 CAD 命令行…" : _block.Length > 0 ? _block :
-                _confirm.HasValue ? $"{Current.MachineId} · 仅使用已勾选的 {Current.SelectedCount} 张图框。"
-                    + (_confirm == WorkAction.Dwg ? "U1DWG 可能直接写入输出目录。" : "请核实所选回路及异常。") :
+            bool preview = _confirm.HasValue && Batch.Range != WorkRange.Current;
+            BatchReview.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
+            DetailScroll.Visibility = preview ? Visibility.Collapsed : Visibility.Visible;
+            string feedback = _busy ? "正在处理，请留意 CAD 命令行…" : _block.Length > 0 ? _block :
+                _confirm.HasValue ? ConfirmText(_confirm.Value) :
                 _notice.Length > 0 ? _notice :
                 _scan.Length > 0 ? _scan :
-                $"操作范围  ·  {Current.MachineId}  ·  {Current.SelectedCount} 张图框";
-            Feedback.ToolTip = Feedback.Text;
+                Batch.Range == WorkRange.VerifiedOnly ? (hasPick
+                    ? "只用回路选齐且无需核对的机台。" : "暂无已核齐机台。请先补选或切换范围。") :
+                Batch.Range == WorkRange.AllChecked ? "使用各台勾选，写入前可逐台确认。" :
+                hasPick ? "" : "请先勾选图框。";
+            Feedback.Text = feedback;
+            Feedback.Visibility = feedback.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            Feedback.ToolTip = feedback;
         }
+
+        private static string ConfirmText(WorkAction action) => action switch
+        {
+            WorkAction.Dwg => "U1DWG 可能直接写入输出目录，请确认范围。",
+            WorkAction.Submit => "U1S 将按图框当前清单写入 Excel，缺回路时默认中止。",
+            WorkAction.Update => "U1U 将更新图框和清单，请核对勾选范围。",
+            _ => "将在 U1PDF 中核对页码和文件名。"
+        };
 
         private void Toggle(WorkRow row)
         {
@@ -187,15 +233,15 @@ namespace UNCAD.UI
 
         private void OnAdd(object sender, RoutedEventArgs e)
         {
-            int count = Current.CandidateCount;
-            Current.AddCandidates();
-            Rebind($"已补选 {count} 张，仅更改工作台勾选。可用「恢复初选」撤销。");
+            int count = Batch.CandidateCount;
+            Batch.AddCandidates();
+            Rebind($"已补选 {count} 张，只更改工作台勾选。");
         }
 
         private void OnReset(object sender, RoutedEventArgs e)
         {
-            Current.Restore();
-            Rebind("已恢复该机台的初选图框。");
+            Batch.Restore();
+            Rebind(Batch.Range == WorkRange.AllChecked ? "已恢复各台初选。" : "已恢复该机台的初选图框。");
         }
 
         private void OnSelection(object sender, SelectionChangedEventArgs e)
@@ -255,6 +301,8 @@ namespace UNCAD.UI
 
         private void OnBack(object sender, RoutedEventArgs e) => Request(WorkAction.Back);
         private void OnSelect(object sender, RoutedEventArgs e) => Request(WorkAction.Select);
+        private void OnTrace(object sender, RoutedEventArgs e) => Request(WorkAction.Trace);
+        private void OnSubmit(object sender, RoutedEventArgs e) => Review(WorkAction.Submit, "确认生成清单");
         private void OnUpdate(object sender, RoutedEventArgs e) => Review(WorkAction.Update, "继续 U1U");
         private void OnDwg(object sender, RoutedEventArgs e) => Review(WorkAction.Dwg, "确认导出 DWG");
         private void OnPdf(object sender, RoutedEventArgs e) => Review(WorkAction.Pdf, "继续 PDF 出图");
@@ -262,7 +310,7 @@ namespace UNCAD.UI
         private void Review(WorkAction action, string label)
         {
             if (!Actions.IsEnabled) return;
-            if (action != WorkAction.Dwg && Current.ReadyForReview)
+            if (action != WorkAction.Dwg && action != WorkAction.Submit && !Batch.NeedsConfirmation)
             {
                 Request(action);
                 return;

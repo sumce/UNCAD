@@ -298,6 +298,24 @@ namespace UNCAD.Cad
         public static FrameRegionCollection Collect(CadContext ctx, ObjectId[] selectedIds)
             => CollectCore(ctx, selectedIds, false, true);
 
+        /// <summary>只读反查采用填图的标注锚点。边界重合时留给用户指定图框。</summary>
+        internal static ObjectId UniqueOwner(Transaction tr, ObjectId spaceId, ObjectId picked,
+            IReadOnlyList<FrameRegionGroup> groups)
+        {
+            if (picked.IsNull || !picked.IsValid || picked.IsErased
+                || !(tr.GetObject(picked, OpenMode.ForRead) is Entity entity)
+                || entity.OwnerId != spaceId || !TryAnchor(entity, out Point3d anchor, true))
+                throw new InvalidOperationException("无法读取所选对象的位置，请点选图框外框。");
+            if (groups.Count == 0)
+                throw new InvalidOperationException("当前空间没有可核对的图框。");
+            var owner = FindAnchorOwner(new FrameBoundaryIndex(groups), anchor, out var overlaps);
+            if (overlaps != null)
+                throw new InvalidOperationException("所选对象位于重叠图框内，请直接点选要核对的图框外框。");
+            if (owner == null)
+                throw new InvalidOperationException("所选对象不在已识别的图框内，请点选图框外框。");
+            return owner.FrameId;
+        }
+
         /// <summary>只核对当前空间的图框身份。图框、设备、上游及历史记录都是块，
         /// 无需为图上的所有线、标注和表格打开对象。归属规则仍与 U1U/XSTS 相同。</summary>
         internal static FrameRegionCollection CollectIdentities(Database database, ObjectId spaceId)

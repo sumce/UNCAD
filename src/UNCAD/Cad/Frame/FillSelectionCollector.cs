@@ -72,7 +72,8 @@ namespace UNCAD.Cad.Frame
         }
 
         internal static List<string> ReadStatisticsLines(Transaction transaction,
-            ObjectId[] textIds, bool includeText, bool includeMText, bool includeDimension)
+            ObjectId[] textIds, bool includeText, bool includeMText, bool includeDimension,
+            List<ObjectId> sourceIds = null)
         {
             var lines = new List<string>();
             if (textIds == null || textIds.Length == 0) return lines;
@@ -80,8 +81,11 @@ namespace UNCAD.Cad.Frame
             {
                 var entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
                 if (entity == null || entity.IsErased) continue;
+                int start = lines.Count;
                 StatisticsTextReader.AppendLines(entity, includeText, includeMText,
                     includeDimension, lines);
+                if (sourceIds != null)
+                    for (int i = start; i < lines.Count; ++i) sourceIds.Add(id);
             }
             return lines.ConvertAll(TextParser.CleanMText);
         }

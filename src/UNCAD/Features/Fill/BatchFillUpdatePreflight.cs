@@ -507,7 +507,7 @@ namespace UNCAD.Features.Fill
                     + " 段线段没有毫米标（句柄 "
                     + string.Join("、", routeInspection.UnlabelledSegmentHandles.Take(4))
                     + "）；其余识别结果见确认窗左侧 3D。");
-            int unbound = (unboundLabels ?? Array.Empty<UNCAD.Cad.QuickLine.QuickLineUnboundLabel>())
+            int unbound = routeInspection.UnboundLabels
                 .Count(label => FillRouteRecognitionStage.IsReportableUnbound(label));
             if (unbound > 0)
                 notes.Add("线路识别：" + unbound + " 个毫米标没有归属线段（请检查是否漏画线段）");

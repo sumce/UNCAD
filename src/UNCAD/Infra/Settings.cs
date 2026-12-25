@@ -37,7 +37,7 @@ namespace UNCAD.Infra
             string s = Store.Get(name, null);
             if (s != null &&
                 double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) &&
-                v > 0)
+                v > 0 && !double.IsInfinity(v))
                 return v;
             return defaultValue;
         }

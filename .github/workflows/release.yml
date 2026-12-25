@@ -100,6 +100,7 @@ jobs:
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
           $label = "${{ steps.meta.outputs.label }}"
+          $title = if ($label -eq "4.0.0") { "UNCAD 4.0" } else { "UNCAD $label" }
           $noteLabel = "${{ steps.meta.outputs.note_label }}"
           $zip = "${{ steps.package.outputs.path }}"
           $name = "${{ steps.package.outputs.name }}"
@@ -120,7 +121,7 @@ jobs:
           }
           if ($startIndex -ge 0) {
             $sectionLines = New-Object System.Collections.Generic.List[string]
-            $sectionLines.Add("# UNCAD $label")
+            $sectionLines.Add("# $title")
             $sectionLines.Add("")
             for ($i = $startIndex + 1; $i -lt $allLines.Length; $i++) {
               if ($allLines[$i] -match '^##\s+') { break }
@@ -145,9 +146,9 @@ jobs:
           if ($existingTags -contains $tag) {
             gh release upload $tag $zip --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
-            gh release edit $tag --title "UNCAD $label" --notes-file $bodyFile --latest
+            gh release edit $tag --title $title --notes-file $bodyFile --latest
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
           } else {
-            gh release create $tag $zip --title "UNCAD $label" --notes-file $bodyFile --verify-tag --latest
+            gh release create $tag $zip --title $title --notes-file $bodyFile --verify-tag --latest
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
           }
