@@ -43,7 +43,7 @@ namespace UNCAD.Infra
             SkippedKeys = skippedKeys;
         }
 
-        /// <summary>导出方产品名，固定为 UNCAD Pro。</summary>
+        /// <summary>导出方产品名，旧分享码保留原名称。</summary>
         public string Product { get; }
         /// <summary>导出方插件版本标签，例如 2.10.0。</summary>
         public string Version { get; }

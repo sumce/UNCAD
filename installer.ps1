@@ -216,7 +216,7 @@ function Get-PackageInfo {
     $licenseMode = [string]$package.LicenseMode
     $licenseExpiresUtc = [string]$package.LicenseExpiresUtc
     if ($licenseMode -ne "Online") {
-        throw "Only the unified online UNCAD Pro package is supported."
+        throw "Only the unified online UNCAD package is supported."
     }
     if (-not [string]::IsNullOrWhiteSpace($licenseExpiresUtc)) {
         throw "Online package expiry must come from pro.key, not PackageContents.xml."

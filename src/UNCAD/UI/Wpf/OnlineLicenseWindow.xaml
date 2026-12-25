@@ -3,7 +3,7 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:controls="clr-namespace:UNCAD.UI.Controls"
-                 Title="UNCAD Pro 在线授权"
+                 Title="UNCAD 在线授权"
                  Width="440" Height="520" MinWidth="400" MinHeight="460"
                  ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
                  FontFamily="Microsoft YaHei UI, Segoe UI"

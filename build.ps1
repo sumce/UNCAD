@@ -10,7 +10,7 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($Configuration -ne "Release") {
-    throw "Only the unified UNCAD Pro Release configuration is supported."
+    throw "Only the unified UNCAD Release configuration is supported."
 }
 
 $buildTarget = "$root\UNCAD.slnx"

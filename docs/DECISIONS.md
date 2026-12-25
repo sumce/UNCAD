@@ -4,6 +4,15 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-070: UNCAD 4.0 (2026-12-26, UTC+8)
+
+The maintainer selected **UNCAD 4.0** as the product name. Close the
+XWORK evaluation channel (D-069) into the single stable distribution.
+The display and package name is `UNCAD`. Keep the bundle location,
+UpgradeCode, online checks, and the existing product identifier in the
+licence protocol. Keep the internal artifact root for release tooling.
+Accept historical configuration shares with their original checksums.
+
 ## D-069: XWORK machine workbench trial (2026-12-23)
 
 - Status: accepted for local evaluation on the development channel.

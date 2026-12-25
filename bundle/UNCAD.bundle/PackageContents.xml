@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ApplicationPackage SchemaVersion="1.0"
     AutodeskProduct="AutoCAD"
-    Name="UNCAD Pro" LicenseMode="Online" LicenseExpiresUtc="" CustomerCode="" LicenseeCompany="" LicenseeName="" ExpectedAuthorizationYears="" Website="https://www.unsiao.com"
+    Name="UNCAD" LicenseMode="Online" LicenseExpiresUtc="" CustomerCode="" LicenseeCompany="" LicenseeName="" ExpectedAuthorizationYears="" Website="https://www.unsiao.com"
     Description="U1 系列生成、更新、绘制与设置命令 / 保留传统 UN 命令"
-    AppVersion="3.10.4-dev"
+    AppVersion="4.0.0.0"
     ProductType="Application"
-    ProductCode="{0B6B4FB9-8C17-4E36-BF3D-E46A28D7DD93}"
+    ProductCode="{08DF52F5-3018-4D68-83A0-CDF7B6394D58}"
     UpgradeCode="{41F7BA86-67B4-4C2C-BE9C-13FAF437F264}">
   <CompanyDetails Name="UNSIAO.Ltd" Website="https://www.unsiao.com" />
   <Components>

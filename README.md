@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>UNCAD Pro</strong> · 面向 <strong>AutoCAD 2022</strong>（Windows x64 / .NET Framework 4.8）的电气线路算量、图框清单填充、BOQ 汇总导出与批量排版插件。</p>
+<p align="center"><strong>UNCAD</strong> · 面向 <strong>AutoCAD 2022</strong>（Windows x64 / .NET Framework 4.8）的电气线路算量、图框清单填充、BOQ 汇总导出与批量排版插件。</p>
 
 > 维护与开发约定请以 [AGENTS.md](AGENTS.md)、[项目状态地图](docs/PROJECT_CONTEXT.md)、[架构决策记录](docs/DECISIONS.md) 和 [开发规范](docs/DEVELOPMENT.md) 为准。
 
@@ -21,7 +21,7 @@
 
 ## 安装与升级
 
-发布包（`artifacts/Pro/UNCAD-Pro-v<版本>.zip`）解压后包含插件包 `bundle/UNCAD.bundle` 与安装脚本，支持当前用户和全机安装：
+发布包（`artifacts/Pro/UNCAD-v<版本>.zip`）解压后包含插件包 `bundle/UNCAD.bundle` 与安装脚本，支持当前用户和全机安装：
 
 1. 保存图纸并**关闭 AutoCAD 2022**（避免 `UNCAD.dll` 被占用）。
 2. 在解压目录双击 **`setup.bat`** 按菜单提示安装，或直接在 PowerShell 执行：
@@ -49,7 +49,7 @@
 | | `U1U` | **增量更新与批量核对**：单框或批量更新图框、3D 路由预览核对、支持跨 DWG 复制搬场重绑与同名回路选择 |
 | | `U1S` / `XSTS` | 按整机校验提交 BOQ 与 `DATA` 汇总表 / 图框覆写与图纸覆盖率统计窗口 |
 | | [`XSEARCH`](docs/RELEASE-3.10.2.md) | 查找当前空间或选区内的文字、块属性、表格、标注、块名和图层。按 Enter 连续定位，Shift+Enter 回到上一处 |
-| | `XWORK` 机台工作台（试用） | 点一张图框，列出当前空间的同机台图框。补选唯一匹配的遗漏项，双击定位，工作台内按 F3 查看下个异常。图上选中、更新或导出只使用当前机台勾选的图框 |
+| | `XWORK` 机台工作台 | 点一张图框，列出当前空间的同机台图框。补选唯一匹配的遗漏项，双击定位，工作台内按 F3 查看下个异常。图上选中、更新或导出只使用当前机台勾选的图框 |
 | **排版与出图** | `XLAYOUT` / `Xmerge` | 按机台/完整性/上游编号自动排版图框（支持导入清单筛选与结果导出）/ 跨文件批量合图 |
 | | `U1DWG`（`U1D`）/ `U1PDF` / `U13D` | 按机台导出 DWG / 批量出图与合并 PDF / 多图框按轴位对齐及 3D 总览 |
 | | `U1BP` | 批量打印（内置 LA 批量打印，MIT）：图框库/矩形框/单张，输出 PDF/PNG/JPG/DWF 或按图框拆 DWG |

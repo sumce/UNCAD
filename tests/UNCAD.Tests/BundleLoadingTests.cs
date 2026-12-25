@@ -25,7 +25,7 @@ namespace UNCAD.Tests
                     ProductMetadata.VersionLabel + ".", StringComparison.Ordinal),
                 "AppVersion '" + appVersion + "' 与 VersionLabel '"
                 + ProductMetadata.VersionLabel + "' 不一致");
-            Assert.Equal("UNCAD Pro", (string)package.Attribute("Name"));
+            Assert.Equal("UNCAD", (string)package.Attribute("Name"));
             Assert.Equal("Online", (string)package.Attribute("LicenseMode"));
             Assert.Equal("", (string)package.Attribute("LicenseExpiresUtc"));
             Assert.Equal("", (string)package.Attribute("CustomerCode"));
@@ -45,6 +45,7 @@ namespace UNCAD.Tests
             Assert.NotEqual(Guid.Parse("{66FD0C4C-CFD6-4638-AEFD-E5DF9F8A08D8}"), productId); // 3.10.2.1
             Assert.NotEqual(Guid.Parse("{D5175250-9B30-4304-B8C9-788CC8CCE2AC}"), productId); // 3.10.3.0
             Assert.NotEqual(Guid.Parse("{D52BF64A-ED88-49EF-A9DA-CB01346ADE67}"), productId); // first 3.10.4-dev build
+            Assert.NotEqual(Guid.Parse("{0B6B4FB9-8C17-4E36-BF3D-E46A28D7DD93}"), productId); // XWORK trial
         }
 
         [Fact]
@@ -322,8 +323,8 @@ namespace UNCAD.Tests
         {
             string script = File.ReadAllText(RepoFile("release.ps1"));
 
-            Assert.Contains("$productName = \"UNCAD Pro\"", script);
-            Assert.Contains("UNCAD-Pro-v", script);
+            Assert.Contains("$productName = \"UNCAD\"", script);
+            Assert.Contains("UNCAD-v", script);
             Assert.Contains("artifacts\\Pro", script);
             Assert.Contains("LicenseMode -ne \"Online\"", script);
             Assert.Contains("supplied by pro.key", script);

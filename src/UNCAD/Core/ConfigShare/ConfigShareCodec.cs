@@ -21,7 +21,8 @@ namespace UNCAD.Core.ConfigShare
     public sealed class ConfigSharePayload
     {
         public const int CurrentVersion = 1;
-        public const string ProductName = "UNCAD Pro";
+        public const string ProductName = "UNCAD";
+        internal const string LegacyProductName = "UNCAD Pro";
 
         /// <summary>3.2.0.6：解码可接受的分享码版本集合（前向兼容——旧版本码
         /// 永远可导入；升 CurrentVersion 时把旧版本号补进来即可）。</summary>
@@ -121,8 +122,8 @@ namespace UNCAD.Core.ConfigShare
                     + "），请重新导出分享码。");
 
             string product = ReadString(body, "product");
-            if (!string.Equals(product, ConfigSharePayload.ProductName,
-                StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(product, ConfigSharePayload.ProductName, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(product, ConfigSharePayload.LegacyProductName, StringComparison.OrdinalIgnoreCase))
                 throw new ConfigShareFormatException("配置分享码来自其它产品（"
                     + (product.Length == 0 ? "未知" : product)
                     + "），仅支持 " + ConfigSharePayload.ProductName + " 配置分享码。");
@@ -145,7 +146,7 @@ namespace UNCAD.Core.ConfigShare
             return new ConfigSharePayload
             {
                 Version = version,
-                Product = ConfigSharePayload.ProductName,
+                Product = product,
                 AppVersion = appVersion,
                 CreatedUtc = createdUtc,
                 Items = items,

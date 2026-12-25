@@ -47,7 +47,7 @@ namespace UNCAD.Tests
                 productVersion);
             Assert.NotEqual("未知", info.BuildTime);
             Assert.Equal(AboutInfoTestBuildDate(), info.UpdatedOn);
-            Assert.Equal("UNCAD Pro", info.ProductName);
+            Assert.Equal("UNCAD", info.ProductName);
             Assert.Equal("—", info.CustomerCode);
             Assert.Contains("在线", info.Authorization);
             Assert.Equal("UNSIAO.Ltd", Branding.Developer);

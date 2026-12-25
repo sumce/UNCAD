@@ -1,6 +1,6 @@
 # RELEASE Runbook（发布运维手册）
 
-面向 UNCAD Pro 的正式/补丁发布。事实来源：`release.ps1`、`build.ps1`、
+面向 UNCAD 的正式/补丁发布。事实来源：`release.ps1`、`build.ps1`、
 `installer.ps1`、`tests/UNCAD.CadIntegration/run.ps1`、`scripts/Bump-Version.ps1`、
 `scripts/release-provenance.ps1`、`tools/publish-release.ps1`、
 `scripts/test-release-provenance.ps1`（以脚本为准，本手册只做操作化）。
@@ -15,7 +15,7 @@
 | 干净工作树 | `git status --short` 无未预期改动；正在发布的提交已打 tag（正式版门禁要求） |
 | 服务端管理员密码 | 仅上传发布用（`tools/publish-release.ps1`），打包本身不需要 |
 | 发布审批 | `tools/publish-release.ps1` 要求 `-ApprovedBy` + `-ApprovalRef`（或环境变量 `UNCAD_RELEASE_APPROVED_BY`/`UNCAD_RELEASE_APPROVAL_REF`）；记录进发布记录 |
-| 发布清单与证据 | `release.ps1` 与 ZIP 一起产出 `UNCAD-Pro-v<四段版本>.manifest.json` 和 `artifacts\Pro\evidence\<base>\`；发布时默认从 ZIP 同目录读取清单、从清单目录解析证据文件 |
+| 发布清单与证据 | `release.ps1` 与 ZIP 一起产出 `UNCAD-v<四段版本>.manifest.json` 和 `artifacts\Pro\evidence\<base>\`；发布时默认从 ZIP 同目录读取清单、从清单目录解析证据文件 |
 
 ## 1.1 GitHub Actions tag 发布
 
@@ -55,14 +55,14 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 | 3 | PERF_SMOKE | `run.ps1 -Command UNCAD_PERF_SMOKE`（36 图框 + 3600 线大图上计时两条 U1U 热点读路径；预算默认 30s） |
 | 4 | MIGRATION_SELFTEST | `run.ps1 -Command UNCAD_MIGRATION_SELFTEST`（四代图框迁移链断言：身份不丢、表格行列不改、旧属性移除等） |
 | 5 | 包校验 | `installer.ps1 -Mode VerifyPackage`，对 bundle 与 staging 包各跑一次（payload 清单、checksums、命令清单、版本一致、LicenseExpiresUtc 必须为空） |
-| 6 | 版本一致性 | `PackageContents.xml AppVersion` 与 `ProductMetadata.VersionLabel` 前三段一致（D-032）；Name=`UNCAD Pro`、LicenseMode=Online；正式版另需 `docs\RELEASE-<X.Y.Z>.md` 非空 + tag `v<X.Y.Z>` 存在且为 HEAD 祖先 |
-| 7 | 打包 | 压缩为 `artifacts\Pro\UNCAD-Pro-v<版本>[-Suffix].zip`，打印 SHA-256；包内含 bundle 与 8 个分发文件（setup.bat、installer.ps1、install-/uninstall-/verify-install 脚本、README.md） |
+| 6 | 版本一致性 | `PackageContents.xml AppVersion` 与 `ProductMetadata.VersionLabel` 前三段一致（D-032）；Name=`UNCAD`、LicenseMode=Online；正式版另需 `docs\RELEASE-<X.Y.Z>.md` 非空 + tag `v<X.Y.Z>` 存在且为 HEAD 祖先 |
+| 7 | 打包 | 压缩为 `artifacts\Pro\UNCAD-v<版本>[-Suffix].zip`，打印 SHA-256；包内含 bundle 与 8 个分发文件（setup.bat、installer.ps1、install-/uninstall-/verify-install 脚本、README.md） |
 
 #36 起，第 2/3/4/5 道门禁的**真实证据**随包保存，并写入同目录的发布清单：
 
 - `artifacts\Pro\evidence\<base>\trx\*.trx`：全量单测 TRX。`release.ps1` 解析真实计数并要求 `total=executed=passed>0`、`failed=skipped=0`，否则中止；
 - `artifacts\Pro\evidence\<base>\perf-smoke-report.txt`、`migration-selftest-report.txt`：由 `release.ps1` 设置 `%UNCAD_PERF_SMOKE_REPORT%` / `%UNCAD_MIGRATION_SELFTEST_REPORT%` 指向证据目录写出；门禁通过但报告缺失会中止；
-- `artifacts\Pro\UNCAD-Pro-v<版本>[-Suffix].manifest.json`：绑定源 commit/branch/dirty/tag/tagCommit、四段版本与 `VersionLabel`、ZIP 文件名/SHA-256/字节数、bundle `checksums.sha256` 哈希、上述证据文件哈希、测试计数、三项门禁结果、工具链（dotnet SDK/MSBuild/OS/PowerShell）、渠道资格、操作者与时间戳。
+- `artifacts\Pro\UNCAD-v<版本>[-Suffix].manifest.json`：绑定源 commit/branch/dirty/tag/tagCommit、四段版本与 `VersionLabel`、ZIP 文件名/SHA-256/字节数、bundle `checksums.sha256` 哈希、上述证据文件哈希、测试计数、三项门禁结果、工具链（dotnet SDK/MSBuild/OS/PowerShell）、渠道资格、操作者与时间戳。
 - 证据先写到 `evidence\.pending-*`，全部门禁通过后才替换正式 `evidence\<base>`；失败运行不覆盖既有 manifest/证据。`-PackageOnly`/`-Dev`/`-SkipPerf`/`-SkipMigration` 产物标记非完整验证、`channels=[]`，`publish-release.ps1` 会拒绝。
 
 ## 3. release.ps1 参数速查
@@ -132,8 +132,8 @@ main 分支保护、必需检查（`build` + `semantic-guard`）、squash-only �
 - `pro.key` 是服务端授权数据，**不在安装包内**。安装器强制包内不得携带到期
   信息（`PackageContents.xml` 的 `LicenseExpiresUtc` 必须为空），到期只来自
   pro.key；`release.ps1` 同步校验 `LicenseMode=Online`。
-- 发布必须成对提供：`artifacts\Pro\UNCAD-Pro-v<版本>.zip` + 同目录的
-  `UNCAD-Pro-v<版本>.manifest.json` + `artifacts\Pro\evidence\<base>\`（证据
+- 发布必须成对提供：`artifacts\Pro\UNCAD-v<版本>.zip` + 同目录的
+  `UNCAD-v<版本>.manifest.json` + `artifacts\Pro\evidence\<base>\`（证据
   默认相对清单目录解析）。缺清单直接拒绝。
 - 发布审批：`-ApprovedBy` + `-ApprovalRef` 必填（或环境变量
   `UNCAD_RELEASE_APPROVED_BY` / `UNCAD_RELEASE_APPROVAL_REF`）；发布时记录，
@@ -180,7 +180,7 @@ $env:UNCAD_ADMIN_PASSWORD = '<管理员密码>'
 - github-release：**当前 `release.yml` 在 tag 上重新 `-PackageOnly` 构建，产物
   不是本地完整门禁验证的同一 ZIP**。build-once 晋升应把本地完整门禁产出的
   ZIP+manifest 附加到 GitHub Release（例如 `gh release upload v<X.Y.Z>
-  artifacts\Pro\UNCAD-Pro-v<版本>.zip artifacts\Pro\UNCAD-Pro-v<版本>.manifest.json`）
+  artifacts\Pro\UNCAD-v<版本>.zip artifacts\Pro\UNCAD-v<版本>.manifest.json`）
   并核对 `Get-FileHash` 与清单一致；`publish-release.ps1 -Channel
   github-release` 目前只在 `-Simulate` 下模拟晋升（正式模式报
   `CHANNEL_NOT_AUTOMATED`，不联网）。把 `release.yml` 改为复用已验证产物需单独

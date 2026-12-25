@@ -453,7 +453,7 @@ namespace UNCAD.UiPreview
                     new ConfigShareChange("UNC_FILL_CABLE_OWNER_RESERVE", "3000", "2000")
                 };
                 var share = new ConfigSharePreviewWindow(new ConfigSharePreview(
-                    "UNCAD Pro", ProductMetadata.VersionLabel, 2,
+                    "UNCAD", ProductMetadata.VersionLabel, 2,
                     DateTimeOffset.Now, shareItems, shareChanges,
                     new[] { "UNC_LICENSE_ACCOUNT" }));
                 Capture(share, appTheme,

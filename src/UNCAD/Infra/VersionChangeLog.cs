@@ -31,8 +31,8 @@ namespace UNCAD.Infra
         public static readonly IReadOnlyList<VersionChangeLogEntry> Entries =
                 new List<VersionChangeLogEntry>
             {
-                new VersionChangeLogEntry("3.10.4-dev", "2026-12-23",
-                    "试用 XWORK 机台工作台。点选图框，查看当前空间同机台的其他图框。补选仅勾选能唯一核实的遗漏项，重复、上游冲突和待确认分别列出。",
+                new VersionChangeLogEntry("4.0.0", "2026-12-25",
+                    "新增 XWORK 机台工作台。点选图框，查看当前空间同机台的其他图框。补选仅勾选能唯一核实的遗漏项，重复、上游冲突和待确认分别列出。",
                     "双击图框定位，按 F5 刷新。可将当前机台勾选的图框交给 U1U、U1DWG 或 U1PDF，继续使用各命令原有的检查。"),
                 new VersionChangeLogEntry("3.10.3", "2026-12-21",
                     "XLAYOUT 用黄框标出重复组里的所有图框。统计窗同时列出多出的数量和涉及的张数，双击明细可逐张定位。",
