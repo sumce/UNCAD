@@ -9,6 +9,12 @@ shorter than the historical release notes.
   vertical primary buttons and stacked tools. Route checks use the same
   per-frame reserve exclusions as statistics for labels whose original line
   association was lost. See D-043, D-059 and D-071.
+  - Verified locally on 2026-12-26 (UTC+8) at `6ae2e6b`. This patch has
+    not been installed or published. ZIP SHA-256
+    `01055C4DBCDE6CAAE78E7CBB47ABB4012FABA07342F7E96267CC8864B3E2A11C`.
+    Debug and Release each passed 2,900 tests. The ZIP passed 38 isolated
+    AutoCAD 2022 Core Console checks. Its 79 command registrations match
+    4.0.1.0. Seven offscreen Ribbon layouts matched the pre-package renders.
 - Installed the local [UNCAD 4.0.1 candidate](RELEASE-4.0.1.md) for the
   current Windows user on 2026-12-26 (UTC+8). DLL `4.0.1.0` was built from
   `1f26efd` on `codex/uncad-4-0-1-review`. The public release remains 4.0.0.
