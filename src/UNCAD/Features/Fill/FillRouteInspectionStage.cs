@@ -149,7 +149,8 @@ namespace UNCAD.Features.Fill
         /// </summary>
         internal static FillRouteInspection InspectSelectionAndReport(
             CadContext ctx, FillSelection selection, MachineRow picked,
-            bool updateMode, FillDrawingStyleSettings styleSettings = null)
+            bool updateMode, FillDrawingStyleSettings styleSettings = null,
+            IReadOnlyCollection<ObjectId> reserveMarkerIds = null)
         {
             string command = updateMode ? CommandIds.FillUpdate : CommandIds.Fill;
             System.Collections.Generic.IEnumerable<ObjectId> scope =
@@ -171,7 +172,7 @@ namespace UNCAD.Features.Fill
                         scanBoundaries);
                 inspection = Inspect(ctx, readTransaction, scope, scan.Segments,
                     selection?.Region?.Boundary, null, annotationTexts,
-                    scan.UnboundLabels, selection);
+                    scan.UnboundLabels, selection, reserveMarkerIds: reserveMarkerIds);
                 // D-058：U1U 的 3D 预览（确认窗左半）。预览是展示件，失败不拦截写入。
                 if (updateMode)
                     AttachPreview(ctx, readTransaction, inspection, selection, picked);
@@ -250,7 +251,8 @@ namespace UNCAD.Features.Fill
             List<ParallelAnnotationOwnershipEntry> precollectedOutputs = null,
             IReadOnlyList<RouteAnnotationTextEntity> annotationTexts = null,
             IReadOnlyList<QuickLineUnboundLabel> unboundLabels = null,
-            FillSelection selection = null, double? gapTolerance = null, bool includeLayerPlan = true)
+            FillSelection selection = null, double? gapTolerance = null, bool includeLayerPlan = true,
+            IReadOnlyCollection<ObjectId> reserveMarkerIds = null)
         {
             var inspectTimer = System.Diagnostics.Stopwatch.StartNew();
             var phaseTimer = System.Diagnostics.Stopwatch.StartNew();
@@ -329,11 +331,15 @@ namespace UNCAD.Features.Fill
             // → 认出标注线 → 没有毫米标的线段 / 没有归属的毫米标 / 缺失的轴位块
             // 与其它问题）。U1F/U1U 都做，连通性报告同口径。
             // 批量扫描共用一次结果，孤立标注也必须回到本框归属，避免 A 框的漏线在 B 框重复报。
+            // 复制后的设备预留可残留句柄 0。只排除本框统计已单列的同一文字，
+            // 不能按毫米值忽略其它标注，活关联冲突和无法确认的关联仍要报告。
             inspection.UnboundLabels = (unboundLabels ?? Array.Empty<QuickLineUnboundLabel>())
                 .Where(label => label != null && (selection?.Region != null
                     ? scope.Contains(label.EntityId)
                     : boundary != null ? boundary.Contains(label.Anchor.X, label.Anchor.Y)
-                    : scope.Count == 0 || scope.Contains(label.EntityId))).ToArray();
+                    : scope.Count == 0 || scope.Contains(label.EntityId)))
+                .Where(label => (label.AssociationDangling && !label.AssociationDead)
+                    || reserveMarkerIds?.Contains(label.EntityId) != true).ToArray();
             inspection.Channels = BuildChannels(readTransaction, frameOutputs, inScope);
             FillRouteRecognitionStage.Recognize(inspection, inScope, frameOutputs,
                 boundary, outputs, annotationTexts, inspection.UnboundLabels, readTransaction,

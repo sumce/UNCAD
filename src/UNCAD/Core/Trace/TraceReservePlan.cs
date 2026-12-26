@@ -47,7 +47,7 @@ namespace UNCAD.Core.Trace
             if (absorbed.Count > 0)
             {
                 result.Marker = markers[0].Handle;
-                source = "横排标记，已从实测中排除";
+                source = "图面横排标记「" + markers[0].Text + "」计入设备预留，不计入实测。";
             }
             result.Source = source;
             if (!result.DeviceMm.HasValue)

@@ -112,7 +112,7 @@ namespace UNCAD.CadIntegration
             const string source = "https://example.invalid/trace.xlsx";
             MachineRow Row(string panel, int i) => new MachineRow
             {
-                MachineId = "M-1", CircuitName = "SP8", Next = "插座盘", Fr = panel, SourceRow = i
+                MachineId = "M-1", CircuitName = "SP8", Next = i == 9 ? "I-Line" : "插座盘", Fr = panel, SourceRow = i
             };
             store.RefreshRows(source, new[] { Row("PP-08", 8), Row("PP-09", 9) });
             var ids = new ObjectId[2];
@@ -131,7 +131,8 @@ namespace UNCAD.CadIntegration
                     info.TextString = FrameInfoJsonCodec.Serialize(new FrameInfoJsonRecord
                     {
                         FrameHandle = ids[i].Handle.ToString(), MachineId = "M-1", DeviceName = "SP8",
-                        Fr = "PP-0" + (8 + i), MeasuredCableM = "2", TotalCableM = "8", DeviceReserveMm = "2000"
+                        Fr = "PP-0" + (8 + i), MeasuredCableM = i == 0 ? "2" : "47.9",
+                        TotalCableM = i == 0 ? "8" : "54.3", DeviceReserveMm = i == 0 ? "2000" : "0"
                     });
                 }
                 tr.Commit();
@@ -154,7 +155,7 @@ namespace UNCAD.CadIntegration
                         area.MinY + y * area.Height, 0);
                     var line = ctx.AddToCurrentSpace(tr, new Line(At(.15, .21), At(.62, .21)));
                     var label = new DBText { Height = 95, Position = At(.35, .21) + Vector3d.YAxis * 100,
-                        TextString = "2000mm" };
+                        TextString = handle == a ? "2000mm" : "46900mm" };
                     var labelId = ctx.AddToCurrentSpace(tr, label);
                     using (var data = QuickLineMetadataStore.Build(label, line.Handle.ToString(), false))
                         label.XData = data;
@@ -180,8 +181,14 @@ namespace UNCAD.CadIntegration
                             line.Handle + ParallelAnnotationMetadata.RunHandleSeparator + stray.Handle);
                         mismatch = Annotate(UncadLayerStandard.TrayAnnotationKind, "⌀20线管 1900mm", .37);
                     }
-                    else marker = ctx.AddToCurrentSpace(tr, new DBText
-                        { Height = 90, Position = At(.6, .72), TextString = "1200mm" });
+                    else
+                    {
+                        // 复制设备后横排预留仍带句柄 0。实测减少 1 m，合计不变。
+                        var reserve = new DBText { Height = 90, Position = At(.6, .72), TextString = "1000mm" };
+                        marker = ctx.AddToCurrentSpace(tr, reserve);
+                        using (var data = QuickLineMetadataStore.Build(reserve, "0", false))
+                            reserve.XData = data;
+                    }
                 }
                 tr.Commit();
             }
@@ -215,13 +222,15 @@ namespace UNCAD.CadIntegration
                 string Describe(TraceFrame f) => f.Title + " " + f.Breakdown + " " +
                     string.Join(" / ", f.Parts.Select(p => p.Source + " " + p.Title + " " + p.Note));
                 Require(frame.Measured == 5 && frame.MeasuredDelta == 3 && frame.Total == 11, Describe(frame));
-                Require(second.Measured == 2 && second.MeasuredDelta == 0 && second.Total == 7.2, Describe(second));
+                Require(second.Measured == 46.9 && second.MeasuredDelta == -1 && second.Total == 54.3
+                    && second.TotalDelta == 0, Describe(second));
                 Require(frame.Parts.Any(p => p.Title == "软管长度异常" && p.Handle == badHose.Handle.ToString())
                     && frame.Parts.Single(p => p.Kind == TraceKind.Hose).Millimeters == 1800
                     && frame.Parts.Single(p => p.Kind == TraceKind.Hose).Handle == goodHose.Handle.ToString()
                     && !second.Parts.Any(p => p.Title == "软管长度异常"), "hose error escaped its block " + Describe(frame));
-                Require(second.Parts.Any(p => p.Kind == TraceKind.Reserve && p.Handle == marker.Handle.ToString()),
-                    "sole reserve marker not identified");
+                Require(second.Parts.Any(p => p.Kind == TraceKind.Reserve && p.Title == "设备预留"
+                    && p.Millimeters == 1000 && p.Handle == marker.Handle.ToString()),
+                    "sole reserve marker not identified " + Describe(second));
                 Require(frame.Parts.Count(p => p.Title == "毫米标未关联") == 1
                     && !second.Parts.Any(p => p.Title == "毫米标未关联"), "unbound label crossed frames " + Describe(frame) + Describe(second));
                 Require(frame.Parts.Any(p => p.Title == "线段缺少毫米标"), "missing unlabelled segment");
@@ -247,7 +256,8 @@ namespace UNCAD.CadIntegration
                 var markerFrame = markerScan.Frames.Single();
                 Require(markerFrame.Handle == b && markerFrame.Parts.Any(p =>
                     p.Kind == TraceKind.Reserve && p.RefersTo(markerScan.Scope.Drawing.PickedSource))
-                    && !markerFrame.Parts.Any(p => p.Title == "所选对象"), "reverse reserve marker " + Describe(markerFrame));
+                    && !markerFrame.Parts.Any(p => p.Title == "所选对象" || p.Title == "毫米标未关联"),
+                    "reverse reserve marker " + Describe(markerFrame));
                 var fast = Read(ids, false);
                 var otherFrame = fast.Frames.Single(f => f.Handle == a);
                 RejectTarget(otherFrame, otherFrame.Parts.First(p => p.Kind == TraceKind.Cable),

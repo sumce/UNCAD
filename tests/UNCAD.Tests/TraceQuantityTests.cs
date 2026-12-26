@@ -230,6 +230,28 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void DeviceMarkerExplainsMeasuredChangeWithoutAddingCableOrHidingLedgerWarning()
+        {
+            var row = Frame("47.9", "54.3", device: "0", reference: "48");
+            row.Matched.Next = "I-Line";
+            var frame = Calculate(row, text: "46900mm",
+                markers: new[] { new DeviceReserveMarkerHit("B72F4", "1000mm", 1000) });
+
+            Assert.Equal(46.9, frame.Measured);
+            Assert.Equal(-1, frame.MeasuredDelta);
+            Assert.Equal(54.3, frame.Total);
+            Assert.Equal(0, frame.TotalDelta);
+            var reserve = Assert.Single(frame.Parts, p => p.Handle == "B72F4");
+            Assert.Equal(TraceKind.Reserve, reserve.Kind);
+            Assert.Equal(1000, reserve.Millimeters);
+            Assert.Contains("1000mm", reserve.Note);
+            Assert.Contains("不计入实测", reserve.Note);
+            Assert.Contains("设备预留 1000 mm（图面标记）", frame.Breakdown);
+            Assert.Contains(frame.Parts, p => p.Title == "领线偏差");
+            Assert.DoesNotContain("图面标记", Calculate(Frame()).Breakdown);
+        }
+
+        [Fact]
         public void ReserveMarkerRemainsTraceableWithoutMeasuredCable()
         {
             var marker = new[] { new DeviceReserveMarkerHit("D3", "3000mm", 3000) };

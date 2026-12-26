@@ -196,7 +196,7 @@ namespace UNCAD.Features.Fill
             // 路由体检：连通性报告、图层矫正计划和线路识别；U1U 另建 3D 预览（阶段类内，U1F 不建）。
             FillRouteInspection routeInspection =
                 FillRouteInspectionStage.InspectSelectionAndReport(ctx, selection,
-                    picked, updateMode, drawingStyle);
+                    picked, updateMode, drawingStyle, markerExcludedIds);
 
             // 整机回路校验（U1SET 可关闭）。D-034：部分回路的 BOQ 会丢掉未选
             // 回路的工程量，宁可少生成也不能写错数。D-044（2026-11-03）：U1F 与

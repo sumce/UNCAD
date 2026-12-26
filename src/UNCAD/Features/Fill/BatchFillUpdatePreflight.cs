@@ -496,7 +496,7 @@ namespace UNCAD.Features.Fill
                 : FillRouteInspectionStage.Inspect(ctx, readTransaction,
                     region.EntityIds, scanned,
                     region.Boundary, precollectedOutputs, annotationTexts,
-                    unboundLabels, selection);
+                    unboundLabels, selection, reserveMarkerIds: markerExcludedIds);
             FillRouteInspectionStage.AttachPreview(ctx, readTransaction,
                 routeInspection, selection, machine);
             // 批量结果窗只点名真正的图纸问题（漏标毫米标的线段、没有归属线段的

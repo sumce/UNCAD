@@ -152,7 +152,8 @@ namespace UNCAD.Core.Trace
             _parts.Add(new TraceEvidence(TraceKind.Reserve, "业主预留", "U1SET 统一预留",
                 reserve.OwnerReserveMillimeters));
             Breakdown = $"实测 {CurrentText} m  +  盘箱 {TraceNumbers.Format(reserve.PanelReserveMillimeters)} mm"
-                + $"  +  设备 {TraceNumbers.Format(reserve.DeviceReserveMillimeters)} mm"
+                + $"  +  设备预留 {TraceNumbers.Format(reserve.DeviceReserveMillimeters)} mm"
+                + (plan.Marker.Length > 0 ? "（图面标记）" : "")
                 + $"  +  业主 {TraceNumbers.Format(reserve.OwnerReserveMillimeters)} mm";
             var reference = CableLengthReferencePolicy.Evaluate(row.Matched.CableLength, TotalText,
                 fill.CableLengthDiffThresholdMeters);

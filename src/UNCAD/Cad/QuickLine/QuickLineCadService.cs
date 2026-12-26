@@ -85,7 +85,7 @@ namespace UNCAD.Cad.QuickLine
     {
         internal QuickLineUnboundLabel(ObjectId entityId, string text, double millimetres,
             Point3d anchor, double rotation, double height, string sourceKind,
-            bool associationDangling)
+            bool associationDangling, bool associationDead)
         {
             EntityId = entityId;
             Text = text ?? string.Empty;
@@ -95,6 +95,7 @@ namespace UNCAD.Cad.QuickLine
             Height = height;
             SourceKind = sourceKind ?? string.Empty;
             AssociationDangling = associationDangling;
+            AssociationDead = associationDead;
         }
 
         public ObjectId EntityId { get; }
@@ -108,6 +109,8 @@ namespace UNCAD.Cad.QuickLine
         public string SourceKind { get; }
         /// <summary>带着关联元数据，但关联指向的线段不在本次扫描结果里（源线已删除/合并）。</summary>
         public bool AssociationDangling { get; }
+        /// <summary>句柄为 0 或确认源实体已不存在。仅未匹配、指向在役对象或查不到状态不算。</summary>
+        internal bool AssociationDead { get; }
     }
 
     /// <summary>一次扫描的完整结果：线段（含各自归属的毫米标）+ 没有归属的毫米标。</summary>
@@ -689,7 +692,8 @@ namespace UNCAD.Cad.QuickLine
                 unbound.Add(new QuickLineUnboundLabel(label.Id, label.Text,
                     label.Millimetres, label.InsertionPoint, label.Rotation,
                     label.Height, label.SourceKind,
-                    !string.IsNullOrEmpty(label.AssociatedLineHandle)));
+                    !string.IsNullOrEmpty(label.AssociatedLineHandle),
+                    deadAssociationLabels.Contains(label.Id)));
             }
             return new QuickLineScanResult(result, unbound);
         }

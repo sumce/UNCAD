@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Windows.Media;
 using UNCAD.UI;
 using Xunit;
@@ -26,6 +27,46 @@ namespace UNCAD.Tests
             var expected = Color.FromRgb(0xD0, 0xD0, 0xCE);
             foreach (string icon in AllIconNames)
                 Assert.Equal(expected, RibbonIconFactory.IconColor(icon));
+        }
+
+        [Theory]
+        [InlineData(16)]
+        [InlineData(32)]
+        public void PrimaryToolsHaveDistinctFrozenImagesWithoutGenericFallback(int size)
+        {
+            var icons = RibbonCatalog.Panels.SelectMany(p => p.Items)
+                .Select(i => RibbonIconFactory.Create(i.IconCommand, size)).ToArray();
+            Assert.All(icons, image =>
+            {
+                Assert.NotNull(image);
+                Assert.True(image.IsFrozen);
+                Assert.NotSame(RibbonIconFactory.Create("tool", size), image);
+                Assert.Equal(size, image.Width, 4);
+                Assert.Equal(size, image.Height, 4);
+            });
+            Assert.Equal(icons.Length, icons.Distinct().Count());
+        }
+
+        [Fact]
+        public void LightAndDarkBackgroundsUseSeparateSingleColorIconCaches()
+        {
+            ImageSource GetIcon(bool light) =>
+                RibbonIconFactory.Create(Infra.CommandIds.Line, 32, light);
+            Color[] Ink(ImageSource icon)
+            {
+                var image = Assert.IsType<DrawingImage>(icon);
+                var group = Assert.IsType<DrawingGroup>(image.Drawing);
+                return group.Children.OfType<GeometryDrawing>()
+                    .Select(g => g.Pen?.Brush ?? g.Brush).OfType<SolidColorBrush>()
+                    .Where(b => b.Color.A != 0).Select(b => b.Color).Distinct().ToArray();
+            }
+            var dark = GetIcon(false);
+            var light = GetIcon(true);
+            Assert.NotSame(dark, light);
+            Assert.Same(dark, GetIcon(false));
+            Assert.Same(light, GetIcon(true));
+            Assert.Equal((byte)0xD0, Assert.Single(Ink(dark)).R);
+            Assert.True(Assert.Single(Ink(light)).R < 128);
         }
 
         [Fact]

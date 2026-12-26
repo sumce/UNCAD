@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using Autodesk.Windows;
 using UNCAD.UI;
@@ -27,20 +28,48 @@ namespace UNCAD.Tests
                     {
                         var panel = (RibbonPanel)buildPanel.Invoke(null, new object[] { definition });
                         Assert.Equal(definition.Title, panel.Source.Title);
-                        Assert.Equal(definition.Items.Count, panel.Source.Items.Count);
-
-                        for (int i = 0; i < definition.Items.Count; i++)
+                        var buttons = new System.Collections.Generic.List<RibbonButton>();
+                        Assert.Contains(panel.Source.Items, item => item is RibbonRowPanel);
+                        Assert.Contains(panel.Source.Items, item => item is RibbonButton);
+                        foreach (RibbonItem column in panel.Source.Items)
                         {
-                            RibbonItemDefinition item = definition.Items[i];
+                            if (column is RibbonRowPanel stack)
+                            {
+                                Assert.Equal(5, stack.Items.Count);
+                                for (int i = 0; i < stack.Items.Count; ++i)
+                                {
+                                    if (i % 2 != 0) Assert.IsType<RibbonRowBreak>(stack.Items[i]);
+                                    else buttons.Add(CheckButton(stack.Items[i], false));
+                                }
+                            }
+                            else buttons.Add(CheckButton(column, true));
+                        }
+
+                        Assert.Equal(definition.Items.Count, buttons.Count);
+                        for (int i = 0; i < buttons.Count; ++i)
+                        {
+                            var item = definition.Items[i];
+                            var button = buttons[i];
+                            Assert.Equal(item.Caption, button.Text);
+                            var tip = Assert.IsType<RibbonToolTip>(button.ToolTip);
+                            Assert.Equal(item.ToolTip, tip.Content);
+                            Assert.False(string.IsNullOrWhiteSpace(tip.Title));
                             if (item.IsMenu)
                             {
-                                var menu = Assert.IsType<RibbonSplitButton>(panel.Source.Items[i]);
-                                Assert.Equal(item.Children.Count, menu.Items.Count);
-                                Assert.All(menu.Items, child => Assert.IsType<RibbonButton>(child));
+                                var menu = Assert.IsType<RibbonSplitButton>(button);
+                                Assert.False(menu.IsSplit);
+                                Assert.False(menu.IsSynchronizedWithCurrentItem);
+                                Assert.Equal(item.Children.Select(c => c.Command),
+                                    menu.Items.Cast<RibbonButton>().Select(c => c.CommandParameter as string));
+                                Assert.All(menu.Items, child => Assert.NotNull(Assert.IsType<RibbonButton>(child).CommandHandler));
                             }
                             else
                             {
-                                Assert.IsType<RibbonButton>(panel.Source.Items[i]);
+                                Assert.IsType<RibbonButton>(button);
+                                Assert.Equal(item.Command, button.CommandParameter);
+                                Assert.NotNull(button.CommandHandler);
+                                Assert.Equal(item.Command, tip.Command);
+                                Assert.DoesNotContain(item.Command + " ", button.Text);
                             }
                         }
                     }
@@ -54,7 +83,21 @@ namespace UNCAD.Tests
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "Ribbon construction timed out.");
-            if (failure != null) throw failure;
+            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+
+        private static RibbonButton CheckButton(RibbonItem item, bool large)
+        {
+            var button = Assert.IsAssignableFrom<RibbonButton>(item);
+            Assert.True(button.ShowText && button.ShowImage);
+            Assert.NotNull(button.Image);
+            Assert.NotNull(button.LargeImage);
+            Assert.InRange(button.Text.Length, 1, 8);
+            if (large) Assert.True(button.MinWidth >= 54);
+            Assert.Equal(large ? RibbonItemSize.Large : RibbonItemSize.Standard, button.Size);
+            Assert.Equal(large ? System.Windows.Controls.Orientation.Vertical
+                : System.Windows.Controls.Orientation.Horizontal, button.Orientation);
+            return button;
         }
 
         [Fact]
@@ -84,7 +127,7 @@ namespace UNCAD.Tests
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "Ribbon synchronization timed out.");
-            if (failure != null) throw failure;
+            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
         }
 
         [Fact]

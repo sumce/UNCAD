@@ -41,7 +41,7 @@ namespace UNCAD.CadIntegration
         {
             var ctx = new CadContext(Application.DocumentManager.MdiActiveDocument);
             const double o = 800000000;
-            ObjectId stub, owned, liveNonLine, bare,
+            ObjectId stub, owned, liveNonLine, bare, reserve, twin, nonLineLabel,
                 hoseAttribute = ObjectId.Null;
             using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
             {
@@ -61,6 +61,11 @@ namespace UNCAD.CadIntegration
                     ownedLabel), "link the owned label");
                 DBText stray = Text(ctx, tr, "500mm", o + 4000, o + 19600);
                 stray.XData = QuickLineMetadataStore.Build(stray, "0", false);
+                reserve = stray.ObjectId;
+                DBText other = Text(ctx, tr, "500mm", o + 8000, o + 24000);
+                other.Rotation = Math.PI / 2;
+                other.XData = QuickLineMetadataStore.Build(other, "0", false);
+                twin = other.ObjectId;
 
                 // ③ 关联指向一个活着的非线实体：说不清归属，照旧不猜。
                 liveNonLine = Text(ctx, tr, "1500mm", o + 50000, o + 50000)
@@ -68,6 +73,7 @@ namespace UNCAD.CadIntegration
                 DBText pointed = Text(ctx, tr, "800mm", o + 52000, o + 50000);
                 pointed.XData = QuickLineMetadataStore.Build(pointed,
                     liveNonLine.Handle.ToString(), false);
+                nonLineLabel = pointed.ObjectId;
 
                 // ④ 截面文字放在一根没有毫米标的线的中点上：不是毫米标。
                 bare = Line(ctx, tr, o, o + 40000, o + 8000, o + 40000);
@@ -172,6 +178,20 @@ namespace UNCAD.CadIntegration
                 inspection = FillRouteInspectionStage.Inspect(ctx, tr,
                     new ObjectId[0], scan.Segments, boundary, null, null,
                     scan.UnboundLabels, new FillSelection());
+                Require(inspection.UnboundLabels.Any(l => l.EntityId == reserve
+                    && FillRouteRecognitionStage.IsReportableUnbound(l)), "unconfirmed dead label was hidden");
+                var separated = FillRouteInspectionStage.Inspect(ctx, tr,
+                    new ObjectId[0], scan.Segments, boundary, null, null,
+                    scan.UnboundLabels, new FillSelection(), reserveMarkerIds: new[] { reserve });
+                Require(!separated.UnboundLabels.Any(l => l.EntityId == reserve)
+                    && separated.UnboundLabels.Any(l => l.EntityId == twin
+                        && FillRouteRecognitionStage.IsReportableUnbound(l)),
+                    "only the exact device reserve object may leave route diagnostics");
+                var conflict = FillRouteInspectionStage.Inspect(ctx, tr,
+                    new ObjectId[0], scan.Segments, boundary, null, null,
+                    scan.UnboundLabels, new FillSelection(), reserveMarkerIds: new[] { nonLineLabel });
+                Require(conflict.UnboundLabels.Any(l => l.EntityId == nonLineLabel
+                    && FillRouteRecognitionStage.IsReportableUnbound(l)), "a live non-line link must remain unresolved");
                 tr.Commit();
             }
             string stubHandle = stub.Handle.ToString();

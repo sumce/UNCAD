@@ -100,7 +100,7 @@ namespace UNCAD.Features.Fill
             var excluded = plan.Marker.Length == 0 ? null : markers.EntityIds;
             if (excluded != null) foreach (var id in excluded) _targets.Register(id);
 
-            var lines = routes?.Inspect(ctx, tr, selection, _targets, parts);
+            var lines = routes?.Inspect(ctx, tr, selection, _targets, parts, excluded);
             void Record(ObjectId source, string text, StatContribution hit)
             {
                 string line = "";

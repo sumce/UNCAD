@@ -95,7 +95,8 @@ namespace UNCAD.Features.Fill
         }
 
         internal Dictionary<(ObjectId Source, StatKind Kind), string> Inspect(CadContext ctx, Transaction tr,
-            FillSelection selection, TraceTargets targets, List<TraceEvidence> parts)
+            FillSelection selection, TraceTargets targets, List<TraceEvidence> parts,
+            IReadOnlyCollection<ObjectId> reserveMarkerIds)
         {
             var region = selection.Region;
             var byLabel = new Dictionary<(ObjectId, StatKind), string>();
@@ -113,7 +114,7 @@ namespace UNCAD.Features.Fill
                 var frame = _frames[region];
                 inspection = FillRouteInspectionStage.Inspect(ctx, tr, region.EntityIds, frame.Segments,
                     region.Boundary, _outputs, frame.Texts, frame.Unbound, selection,
-                    gapTolerance: _gap, includeLayerPlan: false);
+                    gapTolerance: _gap, includeLayerPlan: false, reserveMarkerIds: reserveMarkerIds);
             }
             catch (Exception ex) when (!TraceRead.Cancelled(ex))
             {

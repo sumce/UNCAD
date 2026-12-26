@@ -5,10 +5,22 @@ shorter than the historical release notes.
 
 ## Status
 
-- Local candidate [UNCAD 4.0.1](RELEASE-4.0.1.md) is under verification on
-  `codex/uncad-4-0-1-review`. See the [command review](COMMAND-LOGIC.md)
-  for the compiled entry points, effects and verification scope. The public
-  release and the current Windows installation remain at the version below.
+- Local patch `4.0.1.1` keeps the 4.0.1 command set. The Ribbon now uses
+  vertical primary buttons and stacked tools. Route checks use the same
+  per-frame reserve exclusions as statistics for labels whose original line
+  association was lost. See D-043, D-059 and D-071.
+- Installed the local [UNCAD 4.0.1 candidate](RELEASE-4.0.1.md) for the
+  current Windows user on 2026-12-26 (UTC+8). DLL `4.0.1.0` was built from
+  `1f26efd` on `codex/uncad-4-0-1-review`. The public release remains 4.0.0.
+  - Local ZIP SHA-256
+    `74E2F32BEF03FA2AF1901986596213E441C4459AF2BB3C3C1936B317B7994AE1`.
+    Debug and Release each passed 2,896 tests. The ZIP passed 38 isolated
+    AutoCAD 2022 Core Console checks. See the [command review](COMMAND-LOGIC.md).
+  - The previous 4.0.0.0 bundle and public ZIP were backed up and verified.
+    `VerifyUser` passed and all 49 installed files matched the candidate.
+    An isolated copy from the installation passed eight Core Console checks
+    covering module loading, search, workbench, tracing, line entry, batch
+    printing and layout. Desktop startup has not been checked interactively.
 - Published [UNCAD 4.0](https://github.com/sumce/UNCAD/releases/tag/v4.0.0)
   on 2026-12-26 (UTC+8), DLL `4.0.0.0`, tag `v4.0.0`, commit `bc9b886`,
   [PR #74](https://github.com/sumce/UNCAD/pull/74). The [user guide](RELEASE-4.0.0.md)

@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Autodesk.Windows;
 using UNCAD.Infra;
 
@@ -10,6 +12,8 @@ namespace UNCAD.UI
     {
         public const string TabId = "UNCAD.Ribbon.Tab";
         public const string TabTitle = "UNCAD";
+        // 给四字标题留出边距，同时让前三组工具可在 1024 DIP 下展开。
+        private const double LargeButtonMinWidth = 58;
         private static readonly ICommand CommandHandler = new CadRibbonCommandHandler();
         private static bool _eventsAttached;
         private static bool _idleAttached;
@@ -117,51 +121,72 @@ namespace UNCAD.UI
         private static RibbonPanel BuildPanel(RibbonPanelDefinition definition)
         {
             var source = new RibbonPanelSource { Title = definition.Title };
-            RibbonItemSize size = definition.Title == "清单"
-                ? RibbonItemSize.Large : RibbonItemSize.Standard;
-            foreach (RibbonItemDefinition item in definition.Items)
+            // 读取宿主实际文字明暗，不修改 AutoCAD 主题或 WPF 全局资源。
+            var theme = ComponentManager.CurrentTheme;
+            bool lightBackground = theme != null && theme.CheckAccess()
+                && theme.Ribbon?.ItemStyle?.TextForeground is SolidColorBrush ink
+                && (299 * ink.Color.R + 587 * ink.Color.G + 114 * ink.Color.B) < 128000;
+            foreach (var column in definition.Columns)
             {
-                source.Items.Add(item.IsMenu
-                    ? (RibbonItem)CreateMenuButton(item, size)
-                    : CreateButton(item, size));
+                if (column.Count == 1)
+                {
+                    source.Items.Add(CreateButton(column[0], RibbonItemSize.Large, lightBackground));
+                    continue;
+                }
+
+                var rows = new RibbonRowPanel { SubPanelResizeStyle = RibbonRowPanelResizeStyle.NeverHideText };
+                foreach (var item in column)
+                {
+                    if (rows.Items.Count > 0) rows.Items.Add(new RibbonRowBreak());
+                    rows.Items.Add(CreateButton(item, RibbonItemSize.Standard, lightBackground));
+                }
+                source.Items.Add(rows);
             }
-            return new RibbonPanel { Source = source };
+            return new RibbonPanel { Source = source, ResizeStyle = RibbonResizeStyles.NeverHideText };
         }
 
-        private static RibbonButton CreateButton(RibbonItemDefinition definition, RibbonItemSize size)
+        private static RibbonButton CreateButton(RibbonItemDefinition definition, RibbonItemSize size,
+            bool lightBackground)
         {
-            return new RibbonButton
+            RibbonButton button;
+            if (definition.IsMenu)
             {
-                Text = definition.Text,
-                ShowText = true,
-                ShowImage = true,
-                CommandParameter = definition.Command,
-                CommandHandler = CommandHandler,
-                Size = size,
-                ToolTip = definition.ToolTip,
-                Image = RibbonIconFactory.Create(definition.IconCommand, 16),
-                LargeImage = RibbonIconFactory.Create(definition.IconCommand, 32)
-            };
-        }
+                var menu = new RibbonSplitButton
+                {
+                    IsSplit = false,
+                    IsSynchronizedWithCurrentItem = false,
+                    ListStyle = RibbonSplitButtonListStyle.List,
+                    ListImageSize = RibbonImageSize.Standard
+                };
+                foreach (var child in definition.Children)
+                    menu.Items.Add(CreateButton(child, RibbonItemSize.Standard, lightBackground));
+                button = menu;
+            }
+            else
+            {
+                button = new RibbonButton
+                {
+                    CommandParameter = definition.Command,
+                    CommandHandler = CommandHandler
+                };
+            }
 
-        private static RibbonSplitButton CreateMenuButton(RibbonItemDefinition definition,
-            RibbonItemSize size)
-        {
-            var menu = new RibbonSplitButton
+            button.Text = definition.Caption;
+            button.ShowText = true;
+            button.ShowImage = true;
+            button.Size = size;
+            button.Orientation = size == RibbonItemSize.Large ? Orientation.Vertical : Orientation.Horizontal;
+            if (size == RibbonItemSize.Large) button.MinWidth = LargeButtonMinWidth;
+            button.ToolTip = new RibbonToolTip
             {
-                Text = definition.Text,
-                ShowText = true,
-                ShowImage = true,
-                Size = size,
-                ToolTip = definition.ToolTip,
-                IsSplit = false,
-                IsSynchronizedWithCurrentItem = false,
-                Image = RibbonIconFactory.Create(definition.IconCommand, 16),
-                LargeImage = RibbonIconFactory.Create(definition.IconCommand, 32)
+                Title = definition.Text,
+                Command = definition.Command,
+                Content = definition.ToolTip,
+                IsProgressive = false
             };
-            foreach (RibbonItemDefinition child in definition.Children)
-                menu.Items.Add(CreateButton(child, RibbonItemSize.Standard));
-            return menu;
+            button.Image = RibbonIconFactory.Create(definition.IconCommand, 16, lightBackground);
+            button.LargeImage = RibbonIconFactory.Create(definition.IconCommand, 32, lightBackground);
+            return button;
         }
 
         private sealed class CadRibbonCommandHandler : ICommand
