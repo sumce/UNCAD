@@ -142,7 +142,14 @@ namespace UNCAD.Features.XLayout
             var context = new XLayoutArrangeContext();
             if (summaries != null)
                 foreach (XLayoutMachineSummary summary in summaries.Values)
+                {
                     context.ReadinessRank[summary.MachineId] = summary.ReadinessRank;
+                    if (summary.StatusKnown) continue;
+                    foreach (XLayoutFrameRow frame in summary.Frames)
+                        if (frame.UpstreamSource == XLayoutUpstreamSource.Pending
+                            && !string.IsNullOrWhiteSpace(frame.Handle))
+                            context.PendingHandles.Add(frame.Handle);
+                }
             if (workbook == null || !workbook.Available) return context;
             int order = 0;
             foreach (MachineRow row in workbook.RowsInOrder)

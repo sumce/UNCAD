@@ -17,6 +17,7 @@ namespace UNCAD.UI
         private IReadOnlyList<TraceFrame> _all = Array.Empty<TraceFrame>();
         private string _notice = "", _block = "", _feedback = "";
         private bool _binding, _busy, _active = true, _canBack, _focusParts, _returnToList;
+        private TraceFilter _filter;
         private TraceEvidence _lastLocated;
         private string _unmatchedSource;
         private TraceEvidence _unmatchedPart;
@@ -132,11 +133,11 @@ namespace UNCAD.UI
             LocateFrame.IsEnabled = Select.IsEnabled = Export.IsEnabled = fresh;
             History.IsEnabled = !_busy && Current?.History.Count > 0;
             Locate.IsEnabled = fresh && CurrentPart?.CanLocate == true;
-            Next.IsEnabled = fresh && (Mode == TraceMode.Changes || VisibleFrames.Any(f => f.Parts.Any(Navigable)));
+            Next.IsEnabled = fresh && _filter.CanNavigate;
             Select.Content = "图上选中 " + VisibleFrames.Count + " 张";
             Next.Content = Mode == TraceMode.Issues ? "下个问题" : Mode == TraceMode.Changes ? "下张变化" : "下一处";
             Next.ToolTip = Mode == TraceMode.Changes ? "F3 定位下一个有变化的图框，Shift+F3 返回上一个"
-                : "F3 向后，Shift+F3 向前。需核对视图逐项检查问题，全部视图逐项定位明细";
+                : "F3 向后，Shift+F3 向前。有明细关键词时只定位命中项，「需核对」只定位问题。";
             string tip = ShowingHistory ? "图框最近保存的字段变更。按时间倒序显示，Ctrl+C 复制本表。"
                 : CurrentPart?.IsIssue == true ? CurrentPart.Note : "";
             if (tip.Length == 0) tip = Current == null ? "切换上方筛选可查看其他图框。" : "双击定位    F3 下一处    Ctrl+C 复制明细    F5 刷新";
@@ -149,7 +150,8 @@ namespace UNCAD.UI
         private void Filter(string previous = null, string source = null, TraceEvidence previousPart = null)
         {
             _binding = true;
-            VisibleFrames = TraceFilter.Apply(_all, Mode, Query.Text);
+            _filter = new TraceFilter(_all, Mode, Query.Text);
+            VisibleFrames = _filter.Frames;
             _lastFrame = null;
             _lastLocated = null;
             _feedback = "";
@@ -191,7 +193,9 @@ namespace UNCAD.UI
             {
                 var matches = f.Parts.Where(p => p.RefersTo(source));
                 first = Mode == TraceMode.Issues ? matches.FirstOrDefault(p => p.IsIssue) :
-                    matches.FirstOrDefault(p => p.Millimeters.HasValue);
+                    matches.FirstOrDefault(p => p.Handle.Equals(source, StringComparison.OrdinalIgnoreCase) && p.Millimeters.HasValue)
+                    ?? matches.FirstOrDefault(p => p.Kind == TraceKind.Cable)
+                    ?? matches.FirstOrDefault(p => p.Millimeters.HasValue);
                 first ??= matches.FirstOrDefault();
                 if (first == null)
                 {
@@ -213,9 +217,13 @@ namespace UNCAD.UI
             }
             else
             {
-                first = (Mode == TraceMode.Changes ? f?.Parts.FirstOrDefault(p => p.Kind == TraceKind.Field) : null)
+                var hit = _filter.FirstHit(f);
+                first = hit ??
+                    (Mode == TraceMode.Changes ? f?.Parts.FirstOrDefault(p => p.Kind == TraceKind.Field) : null)
                     ?? (Mode == TraceMode.Issues ? f?.Parts.FirstOrDefault(p => p.IsIssue) : f?.Parts.FirstOrDefault(p => !p.IsIssue && p.CanLocate))
                     ?? f?.Parts.FirstOrDefault();
+                if (hit?.CanLocate == false)
+                    _feedback = "命中明细没有可定位的图面对象，可定位所属图框。";
             }
             Parts.SelectedItem = first;
             if (first != null) Parts.ScrollIntoView(first);
@@ -250,7 +258,6 @@ namespace UNCAD.UI
             return $"{label}   {previous}  →  {current} m     ({delta})";
         }
 
-        private bool Navigable(TraceEvidence part) => part.CanLocate && (Mode != TraceMode.Issues || part.IsIssue);
         private void Navigate(bool reverse)
         {
             if (!Next.IsEnabled) return;
@@ -274,7 +281,7 @@ namespace UNCAD.UI
                 if (start && ReferenceEquals(CurrentPart, _lastLocated)) i += step;
                 for (; i >= 0 && i < f.Parts.Count; i += step)
                 {
-                    if (!Navigable(f.Parts[i])) continue;
+                    if (!_filter.Navigable(f, f.Parts[i])) continue;
                     Frames.SelectedItem = f;
                     Frames.ScrollIntoView(f);
                     Parts.SelectedIndex = i;

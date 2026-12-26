@@ -7,6 +7,7 @@ using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using UNCAD.Core.QuickLine;
 using UNCAD.Core.Geometry;
+using UNCAD.Core.Text;
 using UNCAD.Infra;
 
 namespace UNCAD.Cad.QuickLine
@@ -532,9 +533,11 @@ namespace UNCAD.Cad.QuickLine
                 options.StaleAssociationMaximumDistance,
                 unresolvedAssociationLabels, assignedLines, assignedLabels,
                 additionalLabels);
-            // 关联已死的文字（没被上面的合并线恢复认领的）回到几何配对。
+            // 同一线的第二个活关联必须留给诊断，不能靠邻接顺序或距离抢占别的线。
+            // 无关联、已拆成多腿的宿主、已证实死亡的关联才可按位置重配。
             List<LabelSnapshot> matchableTextLabels = textLabels
-                .Where(item => !unresolvedAssociationLabels.Contains(item.Id)
+                .Where(item => string.IsNullOrEmpty(item.AssociatedLineHandle)
+                    || splitHandles.Contains(item.AssociatedLineHandle)
                     || deadAssociationLabels.Contains(item.Id))
                 .ToList();
 
@@ -586,6 +589,7 @@ namespace UNCAD.Cad.QuickLine
             // exposing the observed value to the 3D editor.
             var observationLines = lines.Where(line =>
                     assignedLines.TryGetValue(line.Key, out LabelSnapshot current)
+                    && !current.HasCompletionMarker
                     && QuickLineMillimeterText.IsPlaceholder(current.Text))
                 .ToList();
             var observationLabels = matchableTextLabels.Where(label =>
@@ -619,6 +623,9 @@ namespace UNCAD.Cad.QuickLine
             // is copied onto the DBText/MTEXT/attribute snapshot while the
             // writable target id is retained.  This is what makes an ordinary
             // DIMALIGNED/DIMLINEAR annotation visible in U1LX immediately.
+            // U1DT 保留尺寸界线作为几何证据，但抑制了原尺寸文字，不能再拿隐藏的
+            // Measurement 覆盖可编辑单行文字，也不能把它作为 U1LX 的写入目标。
+            dimensionLabels.RemoveAll(item => DimensionTextFormatter.IsSuppressed(item.Text));
             var assignedDimensions = new Dictionary<LineKey, LabelSnapshot>();
             AssignRemainingLabels(lines, dimensionLabels,
                 options.LabelSearchDistance, assignedDimensions,
@@ -634,7 +641,8 @@ namespace UNCAD.Cad.QuickLine
             foreach (LineSnapshot line in lines)
             {
                 assignedLines.TryGetValue(line.Key, out LabelSnapshot label);
-                if (assignedDimensions.TryGetValue(line.Key,
+                // 已经由 U1LX 确认的数值不能在复扫时被旧尺寸的自动测量值覆盖。
+                if (label?.HasCompletionMarker != true && assignedDimensions.TryGetValue(line.Key,
                         out LabelSnapshot dimension))
                 {
                     label = label == null
@@ -925,7 +933,7 @@ namespace UNCAD.Cad.QuickLine
         /// 语义与 <see cref="TryLinkLineAndLabel"/> 一致。
         /// </summary>
         internal static bool TryLinkOpenLabel(CadContext ctx,
-            Transaction transaction, ObjectId lineId, Entity label)
+            Transaction transaction, ObjectId lineId, Entity label, bool confirm = false)
         {
             if (ctx == null || transaction == null || lineId.IsNull
                 || !lineId.IsValid || label == null || label.IsErased)
@@ -933,7 +941,7 @@ namespace UNCAD.Cad.QuickLine
             try
             {
                 if (!label.IsWriteEnabled) label.UpgradeOpen();
-                return WriteLineAssociation(ctx, transaction, lineId, label);
+                return WriteLineAssociation(ctx, transaction, lineId, label, confirm);
             }
             catch
             {
@@ -942,9 +950,9 @@ namespace UNCAD.Cad.QuickLine
         }
 
         private static bool WriteLineAssociation(CadContext ctx,
-            Transaction transaction, ObjectId lineId, Entity label)
+            Transaction transaction, ObjectId lineId, Entity label, bool confirm = false)
         {
-            bool completed = QuickLineMetadataStore.HasCompletionMarker(label);
+            bool completed = confirm || QuickLineMetadataStore.HasCompletionMarker(label);
             if (!QuickLineMetadataStore.EnsureApplication(ctx.Db, transaction)) return false;
             label.XData = QuickLineMetadataStore.Build(label,
                 lineId.Handle.ToString(), completed);
@@ -1161,7 +1169,8 @@ namespace UNCAD.Cad.QuickLine
                     // drawing the label. Restricted or legacy drawings may reject RegApp
                     // registration; keep the visible measurement and let the next scan
                     // fall back to geometric matching.
-                    if (!TryLinkLineAndLabel(ctx, tr, segment.LineId, label.Id))
+                    // 与更新旧标一致，U1LX 新建的数值已经确认，尾数 00 也不再是占位值。
+                    if (!TryLinkOpenLabel(ctx, tr, segment.LineId, label, confirm: true))
                         Log.Warn("U1LX 无法写入线段关联元数据，已保留毫米标注: "
                             + segment.LineId.Handle);
                     tr.Commit();

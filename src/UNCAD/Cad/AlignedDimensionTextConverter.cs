@@ -69,6 +69,14 @@ namespace UNCAD.Cad
                     alreadyConverted++;
                     continue;
                 }
+                double rotation = dimension.TextRotation;
+                // TextRotation 为 0 时可能是随尺寸线倾斜的自动排版。Measurement
+                // 已含 DIMLFAC，不再另乘比例。优先保留尺寸样式实际显示的精度及前后缀。
+                if (TryReadDisplay(dimension, out string displayed, out double angle))
+                {
+                    dimensionText = displayed;
+                    rotation = angle;
+                }
                 if (!DimensionTextFormatter.TryBuildSingleLine(dimensionText,
                         dimension.Dimpost, dimension.Measurement, out string textValue))
                 {
@@ -77,7 +85,6 @@ namespace UNCAD.Cad
                 }
 
                 Point3d position = dimension.TextPosition;
-                double rotation = dimension.TextRotation;
                 if (!IsFinite(position) || double.IsNaN(rotation)
                     || double.IsInfinity(rotation))
                 {
@@ -103,6 +110,40 @@ namespace UNCAD.Cad
                 created.Add(text.Id);
             }
             return new DimensionTextConversionResult(created, alreadyConverted, skipped);
+        }
+
+        private static bool TryReadDisplay(AlignedDimension dimension,
+            out string text, out double rotation)
+        {
+            text = null;
+            rotation = 0;
+            using (var parts = new DBObjectCollection())
+            {
+                try
+                {
+                    // Explode 只创建临时对象，不炸开源尺寸。只接受唯一可读的尺寸文字。
+                    dimension.Explode(parts);
+                    foreach (DBObject part in parts)
+                    {
+                        if (!(part is MText label) || string.IsNullOrWhiteSpace(label.Text)) continue;
+                        if (text != null) return false;
+                        text = label.Text;
+                        Vector3d direction = label.Direction.TransformBy(Matrix3d.WorldToPlane(dimension.Normal));
+                        rotation = Math.Atan2(direction.Y, direction.X);
+                    }
+                    return text != null && IsFinite(rotation);
+                }
+                catch (Autodesk.AutoCAD.Runtime.Exception ex)
+                    when (ex.ErrorStatus != Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak)
+                {
+                    // 新建或旧版尺寸的显示块尚未生成时，仍使用原始属性。
+                    return false;
+                }
+                finally
+                {
+                    foreach (DBObject part in parts) part.Dispose();
+                }
+            }
         }
 
         private static bool IsFinite(Point3d point)

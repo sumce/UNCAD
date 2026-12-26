@@ -55,7 +55,7 @@ namespace UNCAD.Features.Unq
                 : content.IndexOf("400*", System.StringComparison.Ordinal) >= 0
                     ? CommandIds.Tray400 : CommandIds.Tray200;
             double hgt = Settings.GetDouble(ConfigKeys.UnqHeight, 180.0);
-            double lineOff = Settings.GetNonNegativeDouble(ConfigKeys.UnqLineOff, 15.0);
+            double lineOff = Settings.GetDouble(ConfigKeys.UnqLineOff, 15.0);
             double textOff = Settings.GetNonNegativeDouble(ConfigKeys.UnqTextOff, 0.0);
             string side = Settings.Get(ConfigKeys.UnqSide, "1");
             ProductMetadata.EnsureCommandAllowed(commandName);
@@ -65,6 +65,7 @@ namespace UNCAD.Features.Unq
             if (!BridgeLabelFormatter.TryParseMillimetreLabel(content, out string spec,
                 out double millimetres))
             {
+                ctx.Operation?.Fail("无法解析桥架规格 " + content);
                 ctx.Write("\n[" + commandName + "] 无法解析桥架规格“" + content
                     + "”，已取消。");
                 return;
@@ -74,6 +75,7 @@ namespace UNCAD.Features.Unq
             string model = BoqFeatureName.Extract(catalogItem?.Feature);
             if (catalogItem == null || model.Length == 0)
             {
+                ctx.Operation?.Fail("固定清单缺少可标注桥架规格 " + spec);
                 ctx.Write("\n[" + commandName + "] 固定清单中没有桥架规格“" + spec
                     + "”的可标注项目，已取消。请在固定清单中补充对应项目后重试。");
                 return;
@@ -85,13 +87,14 @@ namespace UNCAD.Features.Unq
                         System.Globalization.CultureInfo.InvariantCulture)));
             if (ids == null || ids.Length == 0)
             {
+                ctx.Operation?.Cancel("未选择可用的桥架基准线。");
                 ctx.Write("\n[" + commandName
                     + "] 未找到可处理的独立直线/二维多段线，已取消（块内线段、三维多段线或无效预选不可直接偏移）。");
                 return;
             }
 
             ConfigPrinter.Print(ctx, commandName,
-                ("规格", "\"" + content + "\""),
+                ("规格", "\"" + spec + "\""),
                 ("清单型号", "\"" + model + "\""),
                 ("高度", TextFormatter.FormatNum(hgt)),
                 ("红线偏移", TextFormatter.FormatNum(lineOff)),
@@ -123,10 +126,10 @@ namespace UNCAD.Features.Unq
                         BridgeLabelFormatter.FormatLengthText(estimated));
                 });
 
-            SelectionService.ClearPickFirst(ctx);
+            if (count == 0) ctx.Operation?.Fail("未生成桥架标注，图纸未修改。");
             ctx.Write(count > 0
                 ? "\n[" + commandName + "] 桥架标注生成完成：" + count + " 趟。"
-                : "\n[" + commandName + "] 警告：未处理任何受支持的直线/二维多段线。");
+                : "\n[" + commandName + "] 未生成桥架标注，图纸未修改。");
         }
     }
 }

@@ -56,6 +56,18 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void FallbackMovesEachOutputOnce()
+        {
+            string feature = Source("src", "UNCAD", "Features", "XAuto", "XAutoFeature.cs");
+            Assert.Contains("entity is Polyline3d || entity is Spline", feature);
+            Assert.Contains("isSpline: item.LineId.ObjectClass.DxfName == \"SPLINE\"", feature);
+            Assert.Contains("!(label is AttributeReference)", feature);
+            Assert.Contains("outputs.Where(translated.Add)", feature);
+            Assert.Contains("CollectLabelsByLineHandle(ctx, tr)", feature);
+            Assert.Contains("opened += pair.Value.Centers.Count", feature);
+        }
+
+        [Fact]
         public void XAuto_NeverTouchesLabelTextFrameRecordsOrNetwork()
         {
             string feature = Source("src", "UNCAD", "Features", "XAuto",

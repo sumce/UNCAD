@@ -48,18 +48,21 @@ namespace UNCAD.Features.Unl
             catch (Autodesk.AutoCAD.Runtime.Exception ex)
                 when (ex.ErrorStatus == ErrorStatus.UserBreak)
             {
+                ctx.Operation?.Cancel("已取消选择毫米标");
                 return;
             }
             if (selected == null || selected.Length == 0)
             {
                 ctx.Write("\n[U1UL] 未选择对象，图纸未修改。");
+                ctx.Operation?.Cancel("未选择对象");
                 return;
             }
 
             // 选了图框就按图框边界取线段；否则按直接选中的线段、以及选中毫米标
             // 所关联的线段。预选集不过滤类型，这里逐个认。
             FrameRectangle[] boundaries = null;
-            var ownerHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var selectedLines = new HashSet<ObjectId>();
+            var selectedLabels = new Dictionary<ObjectId, string>();
             using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
             {
                 FrameRegionCollection regions = FrameRegionCollector.Collect(ctx, selected);
@@ -79,11 +82,11 @@ namespace UNCAD.Features.Unl
                     }
                     if (entity == null || entity.IsErased) continue;
                     if (entity is Curve)
-                        ownerHandles.Add(entity.Handle.ToString());
+                        selectedLines.Add(id);
                     else if (entity is DBText || entity is MText)
                     {
                         string owner = QuickLineMetadataStore.ReadAssociatedLineHandle(entity);
-                        if (!string.IsNullOrWhiteSpace(owner)) ownerHandles.Add(owner);
+                        if (!string.IsNullOrWhiteSpace(owner)) selectedLabels[id] = owner;
                     }
                 }
                 transaction.Commit();
@@ -98,11 +101,15 @@ namespace UNCAD.Features.Unl
                 });
             List<QuickLineCadSegment> targets = wholeFrames
                 ? scanned.ToList()
-                : scanned.Where(item => ownerHandles.Contains(
-                    item.LineId.Handle.ToString())).ToList();
+                // 点选文字时同时核对实际文字和线的关联。重复标、无效标不能代选同线的另一标。
+                : scanned.Where(item => selectedLines.Contains(item.LineId)
+                    || (selectedLabels.TryGetValue(item.LabelId, out string owner)
+                        && string.Equals(owner, item.LineId.Handle.ToString(),
+                            StringComparison.OrdinalIgnoreCase))).ToList();
             if (targets.Count == 0)
             {
                 ctx.Write("\n[U1UL] 未找到可归位的线段，图纸未修改。旧标请改选相邻线段或所在图框。");
+                ctx.Operation?.Fail("未找到可归位的线段");
                 return;
             }
 
@@ -115,9 +122,11 @@ namespace UNCAD.Features.Unl
                 targets, settings.CableTextOffset, centered, defaultAbove);
             if (result == null)
             {
-                ctx.Write("\n[U1UL] 有线段的位置无法计算，图纸未修改。");
+                ctx.Write("\n[U1UL] 毫米标定位或写入失败，图纸未修改。");
+                ctx.Operation?.Fail("毫米标定位或写入失败，图纸未修改");
                 return;
             }
+            ctx.Operation?.Transaction(OperationTransactionResult.Committed);
             ctx.Write("\n[U1UL] 已归位 " + result.Moved + " 个毫米标（离线距离、角度随线段，"
                 + "所在侧保持不变）；另有 " + result.Unchanged + " 个已在位未动。"
                 + (result.MovedByPosition > 0
@@ -135,6 +144,8 @@ namespace UNCAD.Features.Unl
                     + (result.SkippedHandles.Count > HandlesShown
                         ? " 等 " + result.SkippedHandles.Count + " 段" : string.Empty));
             }
+            ctx.Operation?.Complete("归位 " + result.Moved + " 个，已在位 " + result.Unchanged
+                + " 个，位置不符 " + result.PositionRejected + " 个，无标 " + result.WithoutLabel + " 段");
         }
     }
 }

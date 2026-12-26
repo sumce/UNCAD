@@ -75,6 +75,7 @@ namespace UNCAD.Features.XAuto
             if (selected == null || selected.Length == 0)
             {
                 ctx.Write("\n[Xauto] 未选择任何对象，未执行。");
+                ctx.Operation?.Cancel("未选择图框或线路");
                 return;
             }
 
@@ -90,6 +91,7 @@ namespace UNCAD.Features.XAuto
             if (regions.Groups.Count == 0 && directCurveIds.Count == 0)
             {
                 ctx.Write("\n[Xauto] 未找到可优化的图框或 U1L 线段。");
+                ctx.Operation?.Fail("未找到可优化的图框或 U1L 线段");
                 return;
             }
 
@@ -125,6 +127,7 @@ namespace UNCAD.Features.XAuto
             if (frames.Count == 0 || frames.All(f => f.Segments.Count == 0))
             {
                 ctx.Write("\n[Xauto] 选中范围内没有 U1L 线段。");
+                ctx.Operation?.Fail("选中范围内没有 U1L 线段");
                 return;
             }
 
@@ -148,6 +151,7 @@ namespace UNCAD.Features.XAuto
             // 3.2.0.1（D-053 修订）：短段下限必须放得下自己的毫米标文字
             // （宽≈0.9×字高×字符数），1.5×洞径只保洞放得下不够。
             double textHeight = Settings.GetDouble(ConfigKeys.UnlHeight, 180.0);
+            double fillRatio = Settings.GetDouble(ConfigKeys.XAutoFillRatio, 0.88);
             foreach (FramePlan frame in frames)
             {
                 if (frame.Segments.Count == 0) continue;
@@ -158,7 +162,8 @@ namespace UNCAD.Features.XAuto
                     item.LabelMillimetres, item.HasCompletionMarker,
                     QuickLineMillimeterText.IsPlaceholder(item.LabelText),
                     EstimateLabelWidthUnits(item.LabelText, textHeight),
-                    item.IsPolyline, item.IsBridgePolyline))
+                    item.IsPolyline, item.IsBridgePolyline,
+                    isSpline: item.LineId.ObjectClass.DxfName == "SPLINE"))
                     .ToList();
                 // 3.2.0.1（D-053 修订）：重排目标 = 图框可用空间——草图整体按
                 // 毫米比例铺进该空间并联合居中，分量相对位置不变；3.2.0.3 起
@@ -168,7 +173,7 @@ namespace UNCAD.Features.XAuto
                 frame.Proportion = SketchProportionPlanner.Plan(inputs,
                     minFinalUnits, 1.0,
                     BuildFrameTarget(frame.Boundary, frame.TableRects, diameter),
-                    Settings.GetDouble(ConfigKeys.XAutoFillRatio, 0.88),
+                    fillRatio,
                     compressDynamicRange: true);
                 foreach (SketchSegmentMove move in frame.Proportion.Moves)
                     frame.MovesById[move.Id] = move;
@@ -200,16 +205,19 @@ namespace UNCAD.Features.XAuto
                     foreach (string diagnostic in diagnostics)
                         ctx.Write("\n[Xauto] " + diagnostic);
                 ctx.Write("\n[Xauto] 没有需要处理的线路。");
+                ctx.Operation?.Complete("重排 0 段，开洞 0 个，提示 " + diagnostics.Count + " 条");
                 return;
             }
             if (!Confirm(ctx, diagnostics))
             {
                 ctx.Write("\n[Xauto] 已取消，图纸未修改。");
+                ctx.Operation?.Cancel("已取消重排，图纸未修改");
                 return;
             }
 
             XAutoParallelMigrator.MigrationStats migrationStats = null;
             int movedEndpointBlocks = 0;
+            int opened;
             using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
             {
                 try
@@ -231,15 +239,17 @@ namespace UNCAD.Features.XAuto
                         movedHandles, postMoveMidpoints);
                     movedEndpointBlocks = XAutoEndpointBlockMigrator.MoveConnectedBlocks(
                         ctx, tr, frames.Select(f => f.ToScopeDescriptor()).ToList());
-                    ApplyHops(ctx, tr, frames, crossing, diameter, fallbackOutputs,
+                    opened = ApplyHops(ctx, tr, frames, crossing, diameter, fallbackOutputs,
                         hopHandleMap, postMoveMidpoints);
                     migrationStats = parallelMigrator.MigrateAfterRelayoutAndHops(
                         ctx, tr, movedHandles, hopHandleMap, postMoveMidpoints);
                     tr.Commit();
+                    ctx.Operation?.Transaction(OperationTransactionResult.Committed);
                 }
                 catch
                 {
                     tr.Abort();
+                    ctx.Operation?.Transaction(OperationTransactionResult.RolledBack);
                     throw;
                 }
             }
@@ -250,14 +260,15 @@ namespace UNCAD.Features.XAuto
                 ctx.Write("\n[Xauto] " + diagnostic);
             int migratedRuns = (migrationStats?.TaggedRunsMigrated ?? 0)
                 + (migrationStats?.LegacyRunsMigrated ?? 0);
-            ctx.Write("\n[Xauto] 完成：重排 " + totalMoves + " 段，拱桥 "
-                + crossing.HopCount + " 个"
+            string summary = "重排 " + totalMoves + " 段，拱桥 " + opened + " 个"
                 + (movedEndpointBlocks > 0
                     ? "，同步移动设备/上游块 " + movedEndpointBlocks + " 个" : "")
                 + (migratedRuns > 0 ? "，迁移桥架/线管 " + migratedRuns + " 趟" : "")
                 + ((migrationStats?.LegacyTextsMoved ?? 0) > 0
                     ? "，平移独立标注文字 " + migrationStats.LegacyTextsMoved + " 处" : "")
-                + "（一次 U 可整体撤销）。");
+                + "（一次 U 可整体撤销）。";
+            ctx.Write("\n[Xauto] 完成：" + summary);
+            ctx.Operation?.Complete(summary);
         }
 
         private const int PreviewLimit = 3;
@@ -352,7 +363,8 @@ namespace UNCAD.Features.XAuto
                     catch { continue; }
                     if (entity == null || entity.IsErased) continue;
 
-                    if ((entity is Line || entity is Polyline)
+                    // 不可移动的多段线和样条也要进连通图，否则只会移动与它们相接的直线。
+                    if ((entity is Line || entity is Polyline || entity is Polyline3d || entity is Spline)
                         && !ParallelAnnotationMetadata.TryRead(entity, out _, out _))
                     {
                         directCurveIds.Add(id);
@@ -532,6 +544,8 @@ namespace UNCAD.Features.XAuto
             HashSet<string> movedHandles,
             Dictionary<string, Point3d> postMoveMidpoints)
         {
+            // 兜底输出按 SOURCE 和所有 RUN 成员倒排，同一实体只随首个移动成员平移一次。
+            var translated = new HashSet<ObjectId>();
             foreach (FramePlan frame in frames)
             {
                 int labelSkipped = 0;
@@ -543,7 +557,8 @@ namespace UNCAD.Features.XAuto
 
                     var line = tr.GetObject(segment.LineId, OpenMode.ForWrite)
                         as Line;
-                    if (line == null || line.IsErased) continue;
+                    if (line == null || line.IsErased)
+                        throw new InvalidOperationException("待重排线段 " + id + " 不可写，已停止以保留端点连接。");
                     double startZ = line.StartPoint.Z;
                     double endZ = line.EndPoint.Z;
                     line.StartPoint = new Point3d(move.NewStart.X,
@@ -563,9 +578,11 @@ namespace UNCAD.Features.XAuto
                     if (!segment.LabelId.IsNull && segment.LabelId.IsValid)
                     {
                         Entity label = tr.GetObject(segment.LabelId,
-                            OpenMode.ForWrite, false) as Entity;
-                        if (label is DBText || label is MText)
+                            OpenMode.ForRead, false) as Entity;
+                        // 属性也是 DBText 子类，只能随所属块一起移动。
+                        if (!(label is AttributeReference) && (label is DBText || label is MText))
                         {
+                            if (!label.IsWriteEnabled) label.UpgradeOpen();
                             label.TransformBy(Matrix3d.Displacement(
                                 newMid - oldMid));
                         }
@@ -578,7 +595,7 @@ namespace UNCAD.Features.XAuto
                     // U1Q/U1C 仍能按 SOURCE/RUN 认出并整趟替换成重排后的新几何）。
                     if (parallelOutputs != null
                         && parallelOutputs.TryGetValue(id, out List<ObjectId> outputs))
-                        ParallelCurveAnnotator.TranslateOutputs(tr, outputs,
+                        ParallelCurveAnnotator.TranslateOutputs(tr, outputs.Where(translated.Add),
                             newMid - oldMid);
                 }
                 if (labelSkipped > 0)
@@ -587,12 +604,15 @@ namespace UNCAD.Features.XAuto
             }
         }
 
-        private static void ApplyHops(CadContext ctx, Transaction tr,
+        private static int ApplyHops(CadContext ctx, Transaction tr,
             List<FramePlan> frames, RouteCrossingPlan crossing, double diameter,
             Dictionary<string, List<ObjectId>> parallelOutputs,
             Dictionary<string, string> hopHandleMap,
             Dictionary<string, Point3d> postMoveMidpoints)
         {
+            if (crossing.HopCount == 0) return 0;
+            int opened = 0;
+            var labelsByLine = QuickLineCadService.CollectLabelsByLineHandle(ctx, tr);
             var hopById = crossing.Hops.ToDictionary(item => item.SegmentId,
                 StringComparer.OrdinalIgnoreCase);
             var segmentById = new Dictionary<string, QuickLineCadSegment>(
@@ -651,6 +671,7 @@ namespace UNCAD.Features.XAuto
                         (start.Z + end.Z) / 2.0);
                 }
                 line.Erase();
+                opened += pair.Value.Centers.Count;
 
                 // 3.2.0.6：旧线的 U1Q/U1C 输出元数据改挂到新 Polyline——旧
                 // SOURCE/RUN 指向已删句柄，不改挂则重跑 U1Q/U1C 也无法回收
@@ -667,15 +688,21 @@ namespace UNCAD.Features.XAuto
                 // 预留标（D-043，关联是复制残留的 "0"/悬空）。旧实现无条件补写
                 // 关联，预留标从此被 U1F/U1U 的排除口当在役标注，不再吸收。
                 // 无关联/垃圾关联的文字保持原样，下次扫描照旧按几何配对。
-                if (!segment.LabelId.IsNull && segment.LabelId.IsValid)
+                // 同一线可能有多份显式关联，扫描只挑一个主标，换线时全部跟随。
+                if (!labelsByLine.TryGetValue(pair.Key, out List<ObjectId> labels))
+                    labels = new List<ObjectId>();
+                if (!segment.LabelId.IsNull && !labels.Contains(segment.LabelId))
+                    labels.Add(segment.LabelId);
+                foreach (ObjectId labelId in labels)
                 {
                     HopLabelRelinkResult relink = RelinkHopLabel(ctx, tr,
-                        pair.Key, merged.Id, segment.LabelId);
+                        pair.Key, merged.Id, labelId);
                     if (relink == HopLabelRelinkResult.Failed)
                         Log.Warn("[Xauto] 线段 " + pair.Key
                             + " 毫米标注重挂失败，其元数据仍指向已删除的线。");
                 }
             }
+            return opened;
         }
 
         /// <summary>开洞换线后 U1LX 关联改挂的结果。</summary>

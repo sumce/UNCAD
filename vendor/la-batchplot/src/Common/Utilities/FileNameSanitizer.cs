@@ -14,6 +14,21 @@ public static class FileNameSanitizer
     private const int LegacyMaxPathLength = 240;
     private static readonly char[] InvalidChars = Path.GetInvalidFileNameChars();
 
+    /// <summary>单张打印仅生成 PDF，拒绝把手填的源图或其它类型文件当作目标。</summary>
+    public static string RequirePdfPath(string value)
+    {
+        var entered = (value ?? "").Trim().Trim('"').Trim();
+        if (entered.Length == 0 || string.IsNullOrWhiteSpace(Path.GetFileName(entered)))
+            throw new ArgumentException("请选择 PDF 保存位置并填写文件名。");
+        if (Path.GetExtension(entered).Length == 0) entered = entered.TrimEnd('.') + ".pdf";
+        if (!string.Equals(Path.GetExtension(entered), ".pdf", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(entered)))
+            throw new ArgumentException("输出文件名应以 .pdf 结尾。");
+        var fullPath = Path.GetFullPath(entered);
+        if (Directory.Exists(fullPath)) throw new ArgumentException("保存位置是文件夹，请填写 PDF 文件名。");
+        return fullPath;
+    }
+
     public static string Clean(string value)
     {
         var cleaned = new string((value ?? "").Select(ch => InvalidChars.Contains(ch) ? '_' : ch).ToArray()).Trim();

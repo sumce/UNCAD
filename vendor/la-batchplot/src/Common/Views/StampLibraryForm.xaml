@@ -262,7 +262,7 @@
                 </Button>
 
                 <Button x:Name="_openFolderButton" Style="{DynamicResource PluginFlatButtonStyle}"
-                        ToolTip="打开插件目录下的「签章」图片文件夹；插件目录不可写时自动改用用户数据目录。">
+                        ToolTip="打开「签章」图片文件夹。">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource GlyphFolderGeometry}"
                               Stroke="{DynamicResource PluginGlyphGreenBrush}" StrokeThickness="1.4"

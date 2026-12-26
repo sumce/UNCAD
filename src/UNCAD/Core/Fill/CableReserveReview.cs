@@ -207,6 +207,24 @@ namespace UNCAD.Core.Fill
             return true;
         }
 
+        /// <summary>与图框汇总共用预留模型。手工指定的总长小于预留时不展示不成立的等式。</summary>
+        internal static string CompletionText(CableReserveInfo reserve)
+        {
+            if (reserve == null) return "";
+            double extra = reserve.PanelReserveMillimeters + reserve.DeviceReserveMillimeters
+                + reserve.OwnerReserveMillimeters;
+            if (extra <= 0d) return "";
+            string label = string.IsNullOrWhiteSpace(reserve.PanelReserveLabel)
+                ? "上游" : reserve.PanelReserveLabel;
+            string parts = label + " " + TextFormatter.FormatNum(reserve.PanelReserveMillimeters)
+                + " mm，设备内 " + TextFormatter.FormatNum(reserve.DeviceReserveMillimeters)
+                + " mm，业主 " + TextFormatter.FormatNum(reserve.OwnerReserveMillimeters) + " mm";
+            string length = "电缆总长 " + TextFormatter.FormatNum(reserve.TotalMeters) + " m";
+            return Math.Abs(reserve.MeasuredMeters + extra / 1000d - reserve.TotalMeters) <= 0.000001d
+                ? length + "（不含预留 " + TextFormatter.FormatNum(reserve.MeasuredMeters) + " m，" + parts + "）。"
+                : length + "（手工确认，预留设置为" + parts + "）。";
+        }
+
         public static void SyncCableReserveTotal(CableReserveInfo reserve, string cableMeters)
         {
             if (reserve == null) return;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Cad;
@@ -18,7 +19,7 @@ namespace UNCAD.Features.Fill
     /// <summary>单次只读快照。命令线程内读取 CAD，关闭事务后仅保留值、定位 ID 和台账代次。</summary>
     internal sealed class TraceRead
     {
-        private readonly TraceTargets _targets = new TraceTargets();
+        private readonly TraceTargets _targets;
         private readonly List<TraceFrame> _frames = new List<TraceFrame>();
         private readonly FillRuntimeOptions _fill;
         private readonly StatisticsSettingsSnapshot _stats;
@@ -28,6 +29,7 @@ namespace UNCAD.Features.Fill
             Action<int, int> progress = null, MachineWorkbookSnapshotStore store = null)
         {
             Settings = settings;
+            _targets = new TraceTargets(_frames);
             _fill = fill;
             _stats = stats;
             ReportContext = new TraceReportContext(ctx.Doc.Name, DateTimeOffset.Now,
@@ -42,7 +44,7 @@ namespace UNCAD.Features.Fill
                 .ToDictionary(r => r.Handle, StringComparer.OrdinalIgnoreCase);
             progress?.Invoke(0, ids.Length);
             var routes = Settings.Trace.CheckRoutes
-                ? new TraceRoutes(ctx, regions.Groups.Select(r => r.Boundary).ToArray()) : null;
+                ? new TraceRoutes(ctx, regions.Groups) : null;
             foreach (var region in regions.Groups)
             {
                 var row = rows[region.Handle];
@@ -102,7 +104,7 @@ namespace UNCAD.Features.Fill
             void Record(ObjectId source, string text, StatContribution hit)
             {
                 string line = "";
-                if (lines != null && hit.Kind == StatKind.Cable) lines.TryGetValue(source, out line);
+                lines?.TryGetValue((source, hit.Kind), out line);
                 parts.Add(TraceEvidence.From(hit, _targets.Register(source), text, line));
             }
             var result = FillStatisticsModule.Execute(ctx, tr, selection.TextIds, _fill.MmPerGrid,
@@ -111,10 +113,21 @@ namespace UNCAD.Features.Fill
             foreach (ObjectId block in selection.RuanguanBlockIds.Distinct())
             {
                 var handle = _targets.Register(block);
-                var lengths = FillSelectionCollector.ReadRuanguanLengthMillimeters(tr, new[] { block });
-                if (lengths.Length == 0)
-                    parts.Add(new TraceEvidence(TraceKind.Issue, "软管长度缺失", "请检查 Ruanguan 块属性。", handle: handle));
-                else parts.Add(new TraceEvidence(TraceKind.Hose, "软管长度", "Ruanguan 块属性", lengths[0], handle));
+                try
+                {
+                    var lengths = FillSelectionCollector.ReadRuanguanLengthMillimeters(tr, new[] { block });
+                    if (lengths.Length == 0)
+                        parts.Add(new TraceEvidence(TraceKind.Issue, "软管长度缺失", "请检查 Ruanguan 块属性。", handle: handle));
+                    else parts.Add(new TraceEvidence(TraceKind.Hose, "软管长度", "Ruanguan 块属性", lengths[0], handle));
+                }
+                catch (Exception ex) when (!Cancelled(ex))
+                {
+                    // 多个属性长度冲突时不任选一个，也不能丢弃同框已取得的电缆和其它软管依据。
+                    Log.Warn("软管块 " + handle + " 读取失败 " + ex.GetType().Name);
+                    parts.Add(new TraceEvidence(TraceKind.Issue, "软管长度异常",
+                        ex is InvalidDataException ? ex.Message : "请核对 Ruanguan 块中的长度属性。",
+                        handle: handle));
+                }
             }
             return TraceFrame.Create(row, Settings.Trace, parts, result.Statistics, plan, _fill);
         }

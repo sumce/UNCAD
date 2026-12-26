@@ -210,10 +210,12 @@ namespace UNCAD.Cad.QuickLine
                     double parameter = polyline.GetParameterAtPoint(closest);
                     Vector3d tangent = polyline.GetFirstDerivative(parameter);
                     if (tangent.Length <= 1e-9) return null;
-                    lineStart = new QuickLinePoint(closest.X - tangent.X,
-                        closest.Y - tangent.Y);
-                    lineEnd = new QuickLinePoint(closest.X + tangent.X,
-                        closest.Y + tangent.Y);
+                    // 首末端的切线不能向外延伸，否则线外旧标也会被误认在沿线范围内。
+                    var foot = new QuickLinePoint(closest.X, closest.Y);
+                    lineStart = parameter <= polyline.StartParam + 1e-9 ? foot
+                        : new QuickLinePoint(closest.X - tangent.X, closest.Y - tangent.Y);
+                    lineEnd = parameter >= polyline.EndParam - 1e-9 ? foot
+                        : new QuickLinePoint(closest.X + tangent.X, closest.Y + tangent.Y);
                 }
                 else
                 {

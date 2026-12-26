@@ -21,6 +21,7 @@ namespace UNCAD.Cad
             bool includeMText, bool includeDimension, ICollection<string> lines)
         {
             if (entity == null || entity.IsErased || lines == null) return;
+            if (HoseCadService.IsHoseLabel(entity)) return;
             if (includeText && entity is DBText text)
             {
                 lines.Add(text.TextString);

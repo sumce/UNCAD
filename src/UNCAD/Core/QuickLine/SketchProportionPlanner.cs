@@ -10,7 +10,7 @@ namespace UNCAD.Core.QuickLine
         public SketchProportionInput(string id, QuickLinePoint start,
             QuickLinePoint end, double? labelMillimetres, bool completed,
             bool placeholderLabel, double labelWidthUnits = 0.0,
-            bool isPolyline = false, bool isBridgePolyline = false)
+            bool isPolyline = false, bool isBridgePolyline = false, bool isSpline = false)
         {
             if (string.IsNullOrWhiteSpace(id))
                 throw new ArgumentException("A segment id is required.", "id");
@@ -23,6 +23,7 @@ namespace UNCAD.Core.QuickLine
             LabelWidthUnits = labelWidthUnits;
             IsPolyline = isPolyline;
             IsBridgePolyline = isBridgePolyline;
+            IsSpline = isSpline;
         }
 
         public string Id { get; }
@@ -42,6 +43,8 @@ namespace UNCAD.Core.QuickLine
         public bool IsPolyline { get; }
         /// <summary>带 bulge 的开洞 Polyline（U1R/Xauto 开洞产物）。</summary>
         public bool IsBridgePolyline { get; }
+        /// <summary>样条弦可用于预览，但不能当独立直线移动端点。</summary>
+        public bool IsSpline { get; }
         /// <summary>
         /// Estimated final drawn width of this segment's mm label text (drawing
         /// units). 3.2.0.1（D-053 修订）：短段下限除 1.5×洞径外还必须放得下
@@ -342,9 +345,9 @@ namespace UNCAD.Core.QuickLine
                         + segment.Id + "，整分量未重排（开洞几何不参与比例重排）。");
                     return null;
                 }
-                if (current.IsPolyline)
+                if (current.IsPolyline || current.IsSpline)
                 {
-                    diagnostics.Add("分量包含多段线 " + segment.Id
+                    diagnostics.Add("分量包含" + (current.IsSpline ? "样条曲线 " : "多段线 ") + segment.Id
                         + "，整分量未重排（重排只搬独立 Line）。");
                     return null;
                 }

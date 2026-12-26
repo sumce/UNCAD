@@ -325,7 +325,78 @@ namespace UNCAD.CadIntegration
 
             // ---- 8) XL-011 旋转 UCS：拾取点按 UCS→WCS 转换；边界/位移为 WCS。 ----
             AssertUcsOriginContract();
+            Require(XLayoutFeature.ShouldRetryAfterCollision(PromptStatus.OK, "R")
+                && XLayoutFeature.ShouldRetryAfterCollision(PromptStatus.Keyword, "r")
+                && !XLayoutFeature.ShouldRetryAfterCollision(PromptStatus.OK, "C")
+                && !XLayoutFeature.ShouldRetryAfterCollision(PromptStatus.None, "")
+                && !XLayoutFeature.ShouldRetryAfterCollision(PromptStatus.Cancel, "R"),
+                "retry only when R is explicitly selected");
             AssertMarkerColors(ctx, fixture, options);
+            AssertStationaryBounds(ctx, definition);
+        }
+
+        private static void AssertStationaryBounds(CadContext ctx, ObjectId definition)
+        {
+            ObjectId selected, rotated, shared, local, openBorder, ownTable, overlapTable;
+            using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                selected = AddFrame(ctx, tr, definition, 200000, 0, 0);
+                rotated = AddFrame(ctx, tr, definition, 201000, 0, 0);
+                ((BlockReference)tr.GetObject(rotated, OpenMode.ForWrite)).Rotation = Math.PI / 2;
+                // 旋转后静止框覆盖 X=200400..201000，Y=0..1000。
+                shared = AddLine(ctx, tr, new Point3d(200500, 100, 0), new Point3d(200700, 100, 0));
+                local = AddLine(ctx, tr, new Point3d(200010, 100, 0), new Point3d(200100, 100, 0));
+                ObjectId AddTable(double x)
+                {
+                    var table = new Table();
+                    table.SetDatabaseDefaults(ctx.Db);
+                    table.SetSize(3, 2);
+                    table.SetColumnWidth(60);
+                    table.SetRowHeight(30);
+                    table.Position = new Point3d(x, 400, 0);
+                    table.Cells[2, 1].TextString = "1.5";
+                    table.GenerateLayout();
+                    return ctx.AddToCurrentSpace(tr, table);
+                }
+                ownTable = AddTable(200100);
+                overlapTable = AddTable(200500);
+
+                var blocks = (BlockTable)tr.GetObject(ctx.Db.BlockTableId, OpenMode.ForWrite);
+                var malformed = new BlockTableRecord { Name = FrameRegionCollector.XFrameName };
+                ObjectId id = blocks.Add(malformed);
+                tr.AddNewlyCreatedDBObject(malformed, true);
+                var diagonal = new Line(Point3d.Origin, new Point3d(400, 300, 0));
+                malformed.AppendEntity(diagonal);
+                tr.AddNewlyCreatedDBObject(diagonal, true);
+                openBorder = AddFrame(ctx, tr, id, 220000, 0, 0);
+                tr.Commit();
+            }
+            var regions = FrameRegionCollector.CollectForLayoutSafe(ctx, new[] { selected });
+            var active = regions.Groups.Single();
+            Require(active.EntityIds.Contains(local) && !active.EntityIds.Contains(shared),
+                "rotated stationary frame protects its contents");
+            var stationary = regions.StationaryFrames;
+            AssertRect(stationary.Single(x => x.FrameId == rotated).Boundary,
+                200400, 0, 201000, 1000, "rotated stationary frame");
+            AssertRect(stationary.Single(x => x.FrameId == openBorder).Boundary,
+                220000, 0, 220400, 300, "stationary insert extents");
+            var placements = XLayoutLayout.Arrange(new[] { Item(active, "Test") });
+            bool Collision(double x) => XLayoutMovePlan.Build(placements, x, 600, 0,
+                stationary.Select(f => new XLayoutStationaryFrame(f.Handle, f.Boundary))).HasCollisions;
+            Require(Collision(200700) && Collision(220000) && !Collision(210000),
+                "protect only occupied destinations");
+            var invalid = FrameRegionCollector.CollectForLayoutSafe(ctx, new[] { rotated, openBorder });
+            Require(invalid.Groups.Count == 0 && invalid.RejectedFrames.Count == 2,
+                "stationary bounds must not authorize moving invalid frames");
+            var mixed = new[] { selected, rotated, openBorder };
+            var stats = FrameRegionCollector.CollectForStatistics(ctx, mixed);
+            var valid = stats.Groups.Single();
+            Require(stats.SelectedFrameCount == 3 && stats.RejectedFrames.Count == 2
+                && valid.EntityIds.Contains(ownTable) && !valid.EntityIds.Contains(overlapTable),
+                "XSTS must keep the valid table without counting the overlap");
+            var write = FrameRegionCollector.Collect(ctx, mixed);
+            Require(write.Errors.Count == 2 && !write.Groups.Single().EntityIds.Contains(ownTable),
+                "mixed invalid selection must still stop the write path");
         }
 
         // 同一对实际图框连续重排。读回每张图框的四条 LINE，覆盖配对、着色与旧线清理。

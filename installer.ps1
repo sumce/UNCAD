@@ -34,7 +34,7 @@ function Test-IsAdministrator {
 }
 
 function Assert-BundleChecksums {
-    param([string]$BundlePath, [string[]]$AllowedPayloadFiles)
+    param([string]$BundlePath, [string[]]$AllowedPayloadFiles, [string[]]$RecoveryImages)
     $checksumPath = Join-Path $BundlePath "checksums.sha256"
     if (-not (Test-Path $checksumPath -PathType Leaf)) {
         throw "Bundle checksum manifest is missing: checksums.sha256"
@@ -65,7 +65,7 @@ function Assert-BundleChecksums {
     }
 
     $actualFiles = @(Get-ChildItem -LiteralPath $BundlePath -File -Recurse |
-        Where-Object { $_.FullName -ne $checksumPath })
+        Where-Object { $_.FullName -ne $checksumPath -and $RecoveryImages -notcontains $_.FullName })
     foreach ($file in $actualFiles) {
         $relative = $file.FullName.Substring($root.Length)
         if ($AllowedPayloadFiles -notcontains $relative) {
@@ -132,7 +132,7 @@ function Assert-PackageCommands {
 }
 
 function Get-PackageInfo {
-    param([string]$BundlePath, [switch]$AllowMissingChecksums, [switch]$ExistingInstallation)
+    param([string]$BundlePath, [switch]$AllowMissingChecksums, [switch]$ExistingInstallation, [string]$RecoveryDestination)
     if (-not (Test-Path $BundlePath -PathType Container)) { throw "Bundle folder not found: $BundlePath" }
     $manifestPath = Join-Path $BundlePath "PackageContents.xml"
     if (-not (Test-Path $manifestPath -PathType Leaf)) { throw "PackageContents.xml is missing." }
@@ -207,9 +207,14 @@ function Get-PackageInfo {
     foreach ($file in $payloadFiles) {
         if (-not (Test-Path (Join-Path $BundlePath $file) -PathType Leaf)) { throw "Required file is missing: $file" }
     }
+    # 仅在中断恢复或回滚旧安装时识别其已预检的图片。新包、暂存与 Verify 仍严格校验全部文件。
+    $recoveryImages = @()
+    if ($ExistingInstallation -and $AllowMissingChecksums -and $RecoveryDestination) {
+        $recoveryImages = @(Save-InstalledPlotAssets $BundlePath $RecoveryDestination -CheckOnly)
+    }
     $checksumPath = Join-Path $BundlePath "checksums.sha256"
     if (Test-Path $checksumPath -PathType Leaf) {
-        Assert-BundleChecksums $BundlePath $payloadFiles
+        Assert-BundleChecksums $BundlePath $payloadFiles -RecoveryImages $recoveryImages
     }
     elseif (-not $AllowMissingChecksums) {
         throw "Bundle checksum manifest is missing: checksums.sha256"
@@ -323,6 +328,86 @@ function Assert-NoScopeConflict {
     }
 }
 
+# D-062：旧版曾在 DLL 旁创建两类用户图片。仅在旧目录即将清理时保留，
+# 不改变暂存目录、发行包清单和卸载行为。整目录同卷移动可保留原 ACL 及附带文件。
+function Save-InstalledPlotAssets {
+    param([string]$BundlePath, [string]$Destination, [switch]$CheckOnly, [ref]$SavedArchive)
+
+    if ($Destination -notin @($UserBundle, $MachineBundle) -or
+        ($BundlePath -ne $Destination -and $BundlePath -notmatch ('^' + [regex]::Escape($Destination) + '\.backup\.[0-9]{14}$'))) {
+        throw "Invalid UNCAD installation path for signature preservation."
+    }
+    if (-not [IO.Directory]::Exists($BundlePath)) { return }
+    $bundle = [IO.DirectoryInfo]::new($BundlePath)
+    $link = [IO.FileAttributes]::ReparsePoint
+    if (($bundle.Attributes -band $link) -or ($bundle.Parent.Attributes -band $link)) {
+        throw "Cannot preserve signatures through a directory link."
+    }
+    $folders = @($bundle.GetFileSystemInfos() | Where-Object { $_.Name -in @('签名', '签章') })
+    if (-not $folders.Count) { return }
+    foreach ($marker in 'PackageContents.xml', 'UNCAD.dll', 'UNCAD.BatchPlot.dll') {
+        $path = Join-Path $BundlePath $marker
+        if (-not [IO.File]::Exists($path) -or ([IO.File]::GetAttributes($path) -band $link)) {
+            throw "Cannot identify the previous UNCAD installation. Its signature folders were preserved in place."
+        }
+    }
+
+    $files = @{}
+    foreach ($folder in $folders) {
+        if ($folder -isnot [IO.DirectoryInfo] -or ($folder.Attributes -band $link)) {
+            throw "Signature folders must be ordinary directories."
+        }
+        foreach ($file in $folder.GetFileSystemInfos()) {
+            if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band $link)) {
+                throw "Move nested directories or links out of the signature folders before upgrading."
+            }
+            $files[(Join-Path $folder.Name $file.Name)] = $file.FullName
+        }
+    }
+    if (-not $files.Count) { return }
+
+    # 机器级只保留在原机器级父目录，绝不复制到提权账户的个人库。
+    $data = if ($Destination -eq $UserBundle) { Join-Path $env:APPDATA 'AcadBatchPlot' } else { $bundle.Parent.FullName }
+    $archive = Join-Path $data 'UNCAD-PlotAssets'
+    foreach ($dir in $data, $archive) {
+        if ([IO.Directory]::Exists($dir) -and ([IO.File]::GetAttributes($dir) -band $link)) {
+            throw "Signature archive cannot be a directory link."
+        }
+    }
+    if ($CheckOnly) {
+        return $files.Values | Where-Object { [IO.Path]::GetExtension($_) -in '.png','.jpg','.jpeg','.bmp','.gif','.tif','.tiff' }
+    }
+
+    $target = Join-Path $archive ([guid]::NewGuid().ToString('N'))
+    $hashes = @{}
+    foreach ($name in $files.Keys) {
+        $hashes[$name] = (Get-FileHash -LiteralPath $files[$name] -Algorithm SHA256 -ErrorAction Stop).Hash
+    }
+    [void][IO.Directory]::CreateDirectory($target)
+    $moved = @()
+    try {
+        foreach ($folder in $folders) {
+            $to = Join-Path $target $folder.Name
+            [IO.Directory]::Move($folder.FullName, $to)
+            $moved += $folder.Name
+        }
+        foreach ($name in $hashes.Keys) {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $target $name) -Algorithm SHA256 -ErrorAction Stop).Hash
+            if (-not $hash -or $hash -ne $hashes[$name]) { throw "Signature archive verification failed." }
+        }
+        Write-SetupLog "Previous UNCAD signature folders preserved and verified: $target" DarkGray
+        if ($SavedArchive) { $SavedArchive.Value = $target }
+    }
+    catch {
+        $failure = $_
+        foreach ($name in $moved) {
+            try { [IO.Directory]::Move((Join-Path $target $name), (Join-Path $BundlePath $name)) }
+            catch { throw "Signature rollback incomplete. Preserve $target and $BundlePath. $($_.Exception.Message)" }
+        }
+        throw $failure
+    }
+}
+
 function Recover-InterruptedInstall {
     param([string]$Parent, [string]$Destination)
 
@@ -336,7 +421,7 @@ function Recover-InterruptedInstall {
     $destinationValid = $false
     if (Test-Path $Destination) {
         try {
-            Get-PackageInfo $Destination -AllowMissingChecksums -ExistingInstallation | Out-Null
+            Get-PackageInfo $Destination -AllowMissingChecksums -ExistingInstallation -RecoveryDestination $Destination | Out-Null
             $destinationValid = $true
         }
         catch { }
@@ -346,14 +431,15 @@ function Recover-InterruptedInstall {
             try {
                 $allowMissing = $candidate.Name -like "UNCAD.bundle.backup.*"
                 Get-PackageInfo $candidate.FullName `
-                    -AllowMissingChecksums:$allowMissing -ExistingInstallation:$allowMissing | Out-Null
+                    -AllowMissingChecksums:$allowMissing -ExistingInstallation:$allowMissing -RecoveryDestination $Destination | Out-Null
                 if (Test-Path $Destination) {
                     Assert-TargetUnlocked $Destination 60
+                    Save-InstalledPlotAssets $Destination $Destination
                     Remove-Item -LiteralPath $Destination -Recurse -Force
                 }
                 Move-Item -LiteralPath $candidate.FullName -Destination $Destination
                 Get-PackageInfo $Destination `
-                    -AllowMissingChecksums:$allowMissing -ExistingInstallation:$allowMissing | Out-Null
+                    -AllowMissingChecksums:$allowMissing -ExistingInstallation:$allowMissing -RecoveryDestination $Destination | Out-Null
                 Write-SetupLog "Recovered interrupted installation from $($candidate.Name)." Yellow
                 $destinationValid = $true
                 break
@@ -367,7 +453,12 @@ function Recover-InterruptedInstall {
     if ($destinationValid) {
         foreach ($candidate in $candidates) {
             if (Test-Path $candidate.FullName) {
-                try { Remove-Item -LiteralPath $candidate.FullName -Recurse -Force }
+                try {
+                    if ($candidate.Name -like "UNCAD.bundle.backup.*") {
+                        Save-InstalledPlotAssets $candidate.FullName $Destination
+                    }
+                    Remove-Item -LiteralPath $candidate.FullName -Recurse -Force
+                }
                 catch { Write-SetupLog "Could not remove stale installer directory $($candidate.FullName): $($_.Exception.Message)" DarkYellow }
             }
         }
@@ -425,10 +516,12 @@ function Install-Bundle {
     $destination = if ($Scope -eq "User") { $UserBundle } else { $MachineBundle }
     $parent = Split-Path -Parent $destination
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    Save-InstalledPlotAssets $destination $destination -CheckOnly | Out-Null
     Recover-InterruptedInstall $parent $destination
     Assert-TargetUnlocked $destination
     $stage = Join-Path $parent ("UNCAD.bundle.installing." + $PID)
     $backup = Join-Path $parent ("UNCAD.bundle.backup." + (Get-Date -Format "yyyyMMddHHmmss"))
+    $savedArchive = $null
     $oldMoved = $false
     $newPlaced = $false
     Write-SetupLog "Package: $($sourceInfo.Name) $($sourceInfo.Version)" Cyan
@@ -452,7 +545,10 @@ function Install-Bundle {
         Unblock-BundleFiles $destination
         Get-PackageInfo $destination | Out-Null
         Compare-BundleFiles $SourceBundle $destination
-        if ($oldMoved -and (Test-Path $backup)) { Remove-Item $backup -Recurse -Force }
+        if ($oldMoved -and (Test-Path $backup)) {
+            Save-InstalledPlotAssets $backup $destination -SavedArchive ([ref]$savedArchive)
+            Remove-Item -LiteralPath $backup -Recurse -Force
+        }
         Write-SetupLog "INSTALLATION SUCCESSFUL: UNCAD $($sourceInfo.Version)" Green
         Write-SetupLog "Downloaded-file security marks were removed from the installed bundle." Green
         Write-SetupLog $(if ($Scope -eq "User") {
@@ -475,12 +571,21 @@ function Install-Bundle {
         if ($oldMoved -and (Test-Path $backup)) {
             try {
                 Assert-TargetUnlocked $backup 60
+                # 校验已通过，但清理旧备份失败时，旧插件仍依赖 DLL 旁的原路径。
+                if ($savedArchive) {
+                    foreach ($folder in '签名', '签章') {
+                        $from = Join-Path $savedArchive $folder
+                        if ([IO.Directory]::Exists($from)) {
+                            [IO.Directory]::Move($from, (Join-Path $backup $folder))
+                        }
+                    }
+                }
                 if (Test-Path $destination) {
                     Assert-TargetUnlocked $destination 60
                     Remove-Item -LiteralPath $destination -Recurse -Force -ErrorAction Stop
                 }
                 Move-Item -LiteralPath $backup -Destination $destination -ErrorAction Stop
-                Get-PackageInfo $destination -AllowMissingChecksums -ExistingInstallation | Out-Null
+                Get-PackageInfo $destination -AllowMissingChecksums -ExistingInstallation -RecoveryDestination $Destination | Out-Null
                 Write-SetupLog "Previous installation was restored and verified." Yellow
             }
             catch { $rollbackErrors.Add("回滚失败：$($_.Exception.Message)") }

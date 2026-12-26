@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Security.Cryptography;
+using UNCAD.Core.IO;
 using UNCAD.Core.Submission;
 using UNCAD.Infra;
 using Xunit;
@@ -9,6 +10,103 @@ namespace UNCAD.Tests
 {
     public sealed class FileBatchRollbackTests
     {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Rollback_ReplaceAfterFingerprintCheckPreservesExternalRevision(bool existed)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad_undo_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, "M1.dwg");
+            string save = Path.Combine(folder, "save.tmp");
+            try
+            {
+                if (existed) File.WriteAllText(target, "original");
+                using var batch = new FileBatchRollback(new[] { target });
+                batch.WriteStaged(target, stage => File.WriteAllText(stage, "published"));
+                File.WriteAllText(save, "external");
+                // 此刻首轮指纹已通过，另存替换不会改变刚读完的旧文件句柄。
+                AggregateException error = Assert.Throws<AggregateException>(() =>
+                    batch.Rollback(path => File.Replace(save, path, null)));
+                Assert.Contains("外部修改", error.Message);
+                Assert.Contains(target, error.Message);
+                Assert.Equal("external", File.ReadAllText(target));
+                Assert.Empty(Directory.GetFiles(folder, ".uncad-undo-*"));
+                if (existed)
+                    Assert.Equal("original", File.ReadAllText(Assert.Single(
+                        Directory.GetFiles(folder, "*.uncad-batch-*.bak"))));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Fact]
+        public void UndoPublishNew_AnotherSaveDuringRecoveryKeepsBothExternalVersions()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad_undo_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, "M1.xlsx");
+            try
+            {
+                File.WriteAllText(target, "first external save");
+                IOException failure = Assert.Throws<IOException>(() =>
+                    AtomicFileWriter.UndoPublishNew(target, stream =>
+                    {
+                        File.WriteAllText(target, "second external save");
+                        throw new IOException("外部修改");
+                    }));
+                string retained = Assert.Single(Directory.GetFiles(folder, ".uncad-undo-*.bak"));
+                Assert.Contains(retained, failure.Message);
+                Assert.Equal("first external save", File.ReadAllText(retained));
+                Assert.Equal("second external save", File.ReadAllText(target));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Rollback_WithoutWriterHandoffCannotClaimChangedTarget(bool existed)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad_no_handoff_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, "M1.xlsx");
+            try
+            {
+                if (existed) File.WriteAllText(path, "original");
+                using var batch = new FileBatchRollback(new[] { path });
+                batch.BeginWrite(path);
+                File.WriteAllText(path, "external");
+                Assert.Throws<AggregateException>(() => batch.Rollback());
+                Assert.Equal("external", File.ReadAllText(path));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
+        [Fact]
+        public void TryWriteStaged_UnfinishedProducerDiscardsOnlyItsTemporaryFile()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad_partial_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, "first.pdf");
+            try
+            {
+                File.WriteAllText(path, "before");
+                using (var batch = new FileBatchRollback(new[] { path }))
+                {
+                    Assert.False(batch.TryWriteStaged(path, stage =>
+                    {
+                        File.WriteAllText(stage, "partial");
+                        File.WriteAllText(path, "external");
+                        return false;
+                    }));
+                    batch.Rollback();
+                }
+                Assert.Equal("external", File.ReadAllText(path));
+                Assert.Equal(path, Assert.Single(Directory.GetFiles(folder)));
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
         [Fact]
         public void Rollback_HoldsReusableWriterLockAndRestoresWorkbook()
         {

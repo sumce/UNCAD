@@ -94,6 +94,7 @@ namespace UNCAD.Features.DwgExport
                 IdentityTextNormalizer.Comparer).ToList();
             var paths = machineGroups.Select(machine => OutputLayout.ComposeDwgPath(
                 outputRoot, machine.Key)).ToList();
+            ValidateSourcePath(ctx.Db.Filename, paths);
             // 写占用预检：目标 DWG 可能正被另一台 AutoCAD/看图程序打开。
             OutputLayout.ValidateNotLocked(paths);
             // FileBatchRollback also protects first-time outputs that do not exist yet. Ensure
@@ -141,6 +142,17 @@ namespace UNCAD.Features.DwgExport
                 FrameCount = frames.Count,
                 Machines = exported
             };
+        }
+
+        // 已导出的机台文件本身也可以作为输入。只读打开或文件句柄释放后，
+        // 占用预检未必会拦住源图，不能把选中的部分图框写回它。
+        internal static void ValidateSourcePath(string sourcePath, IEnumerable<string> targets)
+        {
+            if (string.IsNullOrWhiteSpace(sourcePath)) return;
+            string source = Path.GetFullPath(sourcePath);
+            if (targets.Any(path => string.Equals(Path.GetFullPath(path), source,
+                StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("导出目标与当前源图相同，请在 U1SET 更改输出目录：" + source);
         }
 
         internal static List<string> CircuitLabels(IEnumerable<DwgExportFrame> machine)

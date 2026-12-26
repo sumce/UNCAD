@@ -1,11 +1,10 @@
 using System;
 using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
-using UNCAD.Cad;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Text;
 
-namespace UNCAD.Features.Fill
+namespace UNCAD.Cad
 {
     /// <summary>
     /// Writes the mapped hose diameter into the visible length attribute of a
@@ -18,11 +17,6 @@ namespace UNCAD.Features.Fill
         {
             "LABEL", "TEXT", "MODEL", "型号", "标注", "说明"
         };
-
-        public static FillWriteResult FillModelAndLength(CadContext ctx,
-            ObjectId[] blockIds, string diameter)
-            => RunStandalone(ctx, transaction => FillModelAndLength(ctx, transaction,
-                blockIds, diameter));
 
         internal static FillWriteResult FillModelAndLength(CadContext ctx,
             Transaction transaction, ObjectId[] blockIds, string diameter)
@@ -184,18 +178,6 @@ namespace UNCAD.Features.Fill
             attribute.UpgradeOpen();
             attribute.TextString = value ?? "";
             attribute.AdjustAlignment(ctx.Db);
-        }
-
-        private static FillWriteResult RunStandalone(CadContext ctx,
-            Func<Transaction, FillWriteResult> write)
-        {
-            if (ctx == null || write == null) return FillWriteResult.Empty;
-            using (Transaction transaction = ctx.Db.TransactionManager.StartTransaction())
-            {
-                FillWriteResult result = write(transaction);
-                transaction.Commit();
-                return result;
-            }
         }
     }
 }

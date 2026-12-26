@@ -35,7 +35,7 @@ namespace UNCAD.UI
                 SetCompact(e.NewSize.Height < 570);
                 bool small = e.NewSize.Height < 390;
                 DetailScroll.MaxHeight = small ? 21 : _compact ? 44 : 95;
-                BatchReview.MaxHeight = small ? 34 : _compact ? 60 : 108;
+                BatchReview.MaxHeight = small ? 36 : _compact ? 54 : 108;
                 Guidance.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
                 FrameGrid.ColumnHeaderHeight = small ? 24 : _compact ? 28 : double.NaN;
                 DwgButton.Content = e.NewSize.Width < 535 ? "DWG" : "导出 DWG";
@@ -95,13 +95,14 @@ namespace UNCAD.UI
             _active = active;
             _canRestore = canRestore;
             _block = reason ?? "";
-            if (_block.Length > 0) _confirm = null;
+            if (!active || _block.Length > 0) _confirm = null;
             EnableActions();
         }
 
         internal void SetBusy(bool value)
         {
             _busy = value;
+            if (value) _confirm = null;
             EnableActions();
             if (value || !_returnToList) return;
             _returnToList = false;
@@ -130,7 +131,7 @@ namespace UNCAD.UI
             _notice = message ?? "";
             Batch = new WorkBatch(_machines, m, (WorkRange)Math.Max(0, RangeBox.SelectedIndex));
             BatchReview.ItemsSource = Batch.Review;
-            if (BatchReview.Items.Count != 0) BatchReview.ScrollIntoView(BatchReview.Items[0]);
+            BatchTitle.Text = $"批次核对  ·  {Batch.Review.Count} 台";
             UpdateCounts();
             Guidance.Text = m.Guidance;
             Guidance.ToolTip = m.Guidance;
@@ -199,8 +200,10 @@ namespace UNCAD.UI
             ConfirmBar.Visibility = _confirm == null ? Visibility.Collapsed : Visibility.Visible;
             ConfirmBar.IsEnabled = hasPick;
             bool preview = _confirm.HasValue && Batch.Range != WorkRange.Current;
-            BatchReview.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
-            DetailScroll.Visibility = preview ? Visibility.Collapsed : Visibility.Visible;
+            BatchReview.Visibility = BatchTools.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
+            DetailScroll.Visibility = FrameTools.Visibility = preview ? Visibility.Collapsed : Visibility.Visible;
+            BatchReview.IsEnabled = preview && valid;
+            UpdateReviewActions();
             string feedback = _busy ? "正在处理，请留意 CAD 命令行…" : _block.Length > 0 ? _block :
                 _confirm.HasValue ? ConfirmText(_confirm.Value) :
                 _notice.Length > 0 ? _notice :
@@ -259,15 +262,19 @@ namespace UNCAD.UI
 
         private void OnGridKey(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Space) Toggle(FocusRow);
-            else if (e.Key == Key.Enter && LocateButton.IsEnabled) Request(WorkAction.Locate);
-            else return;
+            if (e.Key != Key.Space && e.Key != Key.Enter) return;
             e.Handled = true;
+            // 从确认清单按住回车返回时，不把重复键当作定位请求。
+            if (e.IsRepeat) return;
+            if (e.Key == Key.Space) Toggle(FocusRow);
+            else if (LocateButton.IsEnabled) Request(WorkAction.Locate);
         }
 
         private void OnKey(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.F5 && RefreshButton.IsEnabled) Request(WorkAction.Refresh);
+            else if (e.Key == Key.F3 && BatchReview.IsEnabled)
+                NextMachine((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1);
             else if (e.Key == Key.F3 && NextButton.IsEnabled)
                 NextIssue((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1);
             else if (e.Key == Key.Escape && !_busy)
@@ -319,9 +326,83 @@ namespace UNCAD.UI
             _confirm = action;
             ConfirmButton.Content = label;
             EnableActions();
+            if (BatchReview.IsEnabled)
+                SelectReview(Batch.Review.FirstOrDefault(r => r.NeedsReview) ?? Batch.Review.First(r => r.Machine == Current));
         }
 
-        private void OnCancel(object sender, RoutedEventArgs e)
+        private void SelectReview(WorkReviewItem row)
+        {
+            BatchReview.SelectedItem = row;
+            // 刚展开时先生成列表容器，避免 ScrollIntoView 异步执行后焦点仍停在列表本身。
+            BatchReview.UpdateLayout();
+            BatchReview.ScrollIntoView(row);
+            // 滚动到虚拟化列表外的机台后，方向键也要从新行继续。
+            BatchReview.UpdateLayout();
+            var item = BatchReview.ItemContainerGenerator.ContainerFromItem(row) as ListBoxItem;
+            FocusManager.SetFocusedElement(this, item ?? (IInputElement)BatchReview);
+        }
+
+        private void OnNextMachine(object sender, RoutedEventArgs e) => NextMachine(1);
+
+        private void NextMachine(int direction)
+        {
+            if (!NextMachineButton.IsEnabled) return;
+            var rows = Batch.Review;
+            int index = BatchReview.SelectedIndex;
+            if (index < 0 && direction < 0) index = 0;
+            for (int i = 0; i < rows.Count; ++i)
+            {
+                index = (index + direction + rows.Count) % rows.Count;
+                if (!rows[index].NeedsReview) continue;
+                SelectReview(rows[index]);
+                return;
+            }
+        }
+
+        private void OnReviewSelection(object sender, SelectionChangedEventArgs e) => UpdateReviewActions();
+
+        private void UpdateReviewActions()
+        {
+            var selected = BatchReview.SelectedItem as WorkReviewItem;
+            OpenMachineButton.IsEnabled = BatchReview.IsEnabled && selected != null;
+            NextMachineButton.IsEnabled = BatchReview.IsEnabled && Batch.Review.Any(r => r.NeedsReview && r != selected);
+        }
+
+        private void OnReviewKey(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled = true;
+            if (!e.IsRepeat) OpenMachine();
+        }
+
+        private void OnReviewDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (!BatchReview.IsEnabled || !UiShell.TrySelectClickedListBoxItem(BatchReview, e)) return;
+            e.Handled = true;
+            OpenMachine();
+        }
+
+        private void OnOpenMachine(object sender, RoutedEventArgs e) => OpenMachine();
+
+        private void OpenMachine()
+        {
+            if (!OpenMachineButton.IsEnabled || !(BatchReview.SelectedItem is WorkReviewItem row)
+                || !Batch.Review.Contains(row) || !_machines.Contains(row.Machine)) return;
+            // 即便查看的就是当前机台，也须退出确认，绝不把查看动作交给 CAD。
+            CancelReview();
+            MachineBox.SelectedItem = row.Machine;
+            FocusManager.SetFocusedElement(this, FrameGrid);
+        }
+
+        private void OnConfirmPress(object sender, MouseButtonEventArgs e)
+        {
+            // 操作按钮与确认按钮会占用同一位置，双击操作的第二下不能直接交付。
+            if (e.ClickCount > 1) e.Handled = true;
+        }
+
+        private void OnCancel(object sender, RoutedEventArgs e) => CancelReview();
+
+        private void CancelReview()
         {
             _confirm = null;
             EnableActions();

@@ -66,30 +66,12 @@ namespace UNCAD.Cad
             }
         }
 
-        /// <summary>
-        /// 当前命令名：优先取 AutoCAD 正在执行的命令（一次类里可能注册多个命令，
-        /// 例如 U1F/U1U），退回 [Feature] 的第一个命令，再退回类型名。
-        /// </summary>
         private string ResolveCommandId()
         {
-            try
-            {
-                string names = Convert.ToString(
-                    Application.GetSystemVariable("CMDNAMES")) ?? "";
-                foreach (string name in names.Split(';'))
-                {
-                    string candidate = name.Trim().ToUpperInvariant();
-                    if (candidate.Length > 0) return candidate;
-                }
-            }
-            catch { /* 系统变量不可用时走特性回退 */ }
-            FeatureAttribute attribute = GetFeatureAttribute(GetType());
-            if (attribute != null && !string.IsNullOrWhiteSpace(attribute.Commands))
-            {
-                string first = attribute.Commands.Split(';')[0].Trim();
-                if (first.Length > 0) return first;
-            }
-            return "UNKNOWN";
+            string names = "";
+            try { names = Convert.ToString(Application.GetSystemVariable("CMDNAMES")); }
+            catch { /* 系统变量不可用时走特性回退。 */ }
+            return CommandIds.ActiveName(names, GetFeatureAttribute(GetType())?.Commands);
         }
 
         private string ResolveFeatureSummary()

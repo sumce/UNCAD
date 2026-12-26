@@ -1,12 +1,72 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
 using UNCAD.Core.Stat;
 using UNCAD.Core.Text;
+using UNCAD.Features.Unadd;
+using UNCAD.Infra;
 using Xunit;
 
 namespace UNCAD.Tests
 {
+    [Collection("OperationLogDirectory")]
     public class SummationModuleTests
     {
+        [Theory]
+        [InlineData(true, "CANCELLED", "已取消放置统计结果。")]
+        [InlineData(false, "FAILED", "未找到有效长度。")]
+        public void Unadd_NoOutputDoesNotFallThroughToSuccess(bool cancelled, string result,
+            string reason)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad-unadd-" + Guid.NewGuid().ToString("N"));
+            OperationLog.SetDirectoryForTests(folder);
+            try
+            {
+                var messages = new List<string>();
+                using (var operation = OperationLog.Begin("UNADD"))
+                {
+                    UnaddFeature.StopWithoutOutput(operation, messages.Add, reason, cancelled);
+                    operation.Complete();
+                }
+                var entry = Assert.Single(OperationLog.ReadRecent());
+                Assert.Equal(result, entry.Result);
+                Assert.Equal(reason, entry.Detail);
+                Assert.Empty(entry.OutputPaths);
+                if (cancelled) Assert.Empty(messages);
+                else Assert.Contains(reason, Assert.Single(messages));
+            }
+            finally
+            {
+                OperationLog.ResetDirectoryForTests();
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
+
+        [Theory]
+        [InlineData(false, false, true, "DIMENSION")]
+        [InlineData(true, true, false, "TEXT + MTEXT")]
+        [InlineData(false, true, true, "MTEXT + DIMENSION")]
+        public void Unadd_DisplaysTheEnabledSources(bool text, bool mtext, bool dimension, string label)
+        {
+            var settings = new StatisticsSettingsSnapshot
+                { IncludeText = text, IncludeMText = mtext, IncludeDimension = dimension };
+            Assert.Equal(label, UnaddFeature.SourceLabel(settings));
+        }
+
+        [Fact]
+        public void Unadd_RepeatedMeasurementsCountOnceEachAndTheReportCannotBeResummed()
+        {
+            var result = StatCalculator.Calculate(new[] { "2500mm", "2500mm",
+                "桥架200*100 2格", "桥架200*100 1500mm", "⌀25线管 1200mm",
+                "软管长度 1500mm", "共用桥架200*100 2格" }, 250);
+            Assert.Equal(5, result.CableSum);
+            Assert.Equal(2, Assert.Single(result.Bridges).TotalM);
+            Assert.Equal(1.2, Assert.Single(result.Conduits).TotalM);
+            var replay = SummationModule.Execute(new SummationRequest(
+                StatCalculator.BuildReport(result), new StatCalculationOptions()));
+            Assert.Equal(0, replay.TotalMatchCount);
+        }
+
         [Fact]
         public void Execute_ReportsSourceAndCategoryMatchCounts()
         {

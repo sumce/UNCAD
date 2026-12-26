@@ -51,6 +51,27 @@ namespace UNCAD.CadIntegration
                         new[] { dimensionId }, 222.0);
                 if (repeated.ConvertedCount != 0 || repeated.AlreadyConvertedCount != 1)
                     throw new InvalidOperationException("Repeated U1DT created duplicate text.");
+
+                foreach (double scale in new[] { 2.0, -2.0 })
+                {
+                    var slanted = new AlignedDimension(Point3d.Origin, new Point3d(3000, 4000, 0),
+                        new Point3d(-1000, 3500, 0), "实测<>", database.Dimstyle);
+                    ObjectId id = space.AppendEntity(slanted);
+                    transaction.AddNewlyCreatedDBObject(slanted, true);
+                    slanted.Dimlfac = scale;
+                    slanted.Dimpost = "<>mm";
+                    slanted.Dimdec = 0;
+                    slanted.Dimtih = false;
+                    slanted.Dimtoh = false;
+                    slanted.RecomputeDimensionBlock(true);
+                    var converted = AlignedDimensionTextConverter.Convert(context, transaction,
+                        new[] { id, id }, 222.0);
+                    var actual = (DBText)transaction.GetObject(converted.TextIds[0], OpenMode.ForRead);
+                    if (converted.ConvertedCount != 1 || actual.TextString != (scale > 0 ? "实测10000mm" : "实测5000mm")
+                        || Math.Abs(actual.Rotation - Math.Atan2(4, 3)) > 1e-6)
+                        throw new InvalidOperationException("U1DT display mismatch: "
+                            + actual.TextString + ", angle " + actual.Rotation);
+                }
             }
 
             document.Editor.WriteMessage("\nUNCAD_U1DT_SELFTEST:PASS\n");

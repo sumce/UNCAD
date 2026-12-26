@@ -5,6 +5,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Newtonsoft.Json;
 
 // 全局 using 里 CAD 的 DatabaseServices 也有 Image（栅格图像实体），本文件只用 GDI+ 位图。
@@ -13,17 +14,8 @@ using Image = System.Drawing.Image;
 namespace ZwcadBatchPlot;
 
 /// <summary>
-/// 签名库（Signatures.json）读写与图片资源管理。
-/// <para>
-/// 图片按类型分两个文件夹放在<b>插件 DLL 所在目录</b>下：「签名」放手写签名，「签章」放印章/出图章。
-/// 好处是跟着插件走——换机器、拷给同事，整个插件目录复制过去即可，不用去 %APPDATA% 里翻。
-/// 库内只存文件名，不引用用户原始路径：桌面上的图删了、挪了，出图时也不会突然丢章。
-/// </para>
-/// <para>
-/// 插件目录不可写（装在 Program Files 且无管理员权限）时，两个文件夹自动退回用户数据目录
-/// %APPDATA%\AcadBatchPlot\ 下同名创建，功能不受影响——「图框库配置」当初就是因为这个原因
-/// 从插件目录搬走的，这里用「先探测可写性」避免重蹈覆辙。
-/// </para>
+/// 签名库（Signatures.json）与图片资源。UNCAD 内嵌版按 D-062 统一存入用户数据目录，
+/// 旧安装和升级保留目录只作兼容读取。条目和图片由 Save 一起提交。
 /// </summary>
 public static class SignatureLibraryStore
 {
@@ -33,10 +25,10 @@ public static class SignatureLibraryStore
     /// <summary>印章（签章）类资源的 Kind 值。</summary>
     public const string StampKind = "Stamp";
 
-    /// <summary>手写签名图片文件夹名（插件目录下）。</summary>
+    /// <summary>手写签名图片文件夹名。</summary>
     public const string SignatureFolderName = "签名";
 
-    /// <summary>印章图片文件夹名（插件目录下）。用户口中的「签章文件夹」。</summary>
+    /// <summary>印章图片文件夹名。用户口中的「签章文件夹」。</summary>
     public const string StampFolderName = "签章";
 
     /// <summary>旧版单目录名（%APPDATA% 下），仅用于迁移与兼容读取。</summary>
@@ -52,17 +44,23 @@ public static class SignatureLibraryStore
 
     public static string DefaultPath => Path.Combine(DefaultDirectory, "Signatures.json");
 
-    /// <summary>
-    /// 图片根目录：插件 DLL 所在目录（可写时）或用户数据目录（插件目录只读时）。
-    /// 静态初始化时就探测一次并建好两个子文件夹，用户打开插件目录能直接看到它们。
-    /// </summary>
-    public static string ImagesRoot { get; } = ResolveImagesRoot();
-
-    /// <summary>
-    /// 插件 DLL 所在目录；以内存方式加载（Assembly.Location 为空）时返回空串。
-    /// 找图时作为兜底目录用：ImagesRoot 可能因为可写性变化退到了 %APPDATA%，而图片还在插件目录里。
-    /// </summary>
     public static string PluginDirectory { get; } = ResolvePluginDirectory();
+
+    // 惰性创建，显式指定测试/离线库路径时无需探测或创建本机用户目录。
+    private static readonly Lazy<SignatureImageFiles> Storage = new(() =>
+        new SignatureImageFiles(DefaultDirectory, PluginDirectory, BatchPlotHost.HostedByUncad,
+            BatchPlotHost.HostedByUncad ? SharedArchiveParent() : null));
+
+    public static string ImagesRoot => Storage.Value.Root;
+
+    // 只有从机器级 UNCAD 安装位置运行才查找机器级旧图，绝不跨用户发现其他人的库。
+    private static string? SharedArchiveParent()
+    {
+        var parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "Autodesk", "ApplicationPlugins");
+        return string.Equals(PluginDirectory, Path.Combine(parent, "UNCAD.bundle"), StringComparison.OrdinalIgnoreCase)
+            ? parent : null;
+    }
 
     /// <summary>手写签名图片目录（「签名」）。</summary>
     public static string SignatureDirectory => Path.Combine(ImagesRoot, SignatureFolderName);
@@ -86,7 +84,7 @@ public static class SignatureLibraryStore
     }
 
     /// <summary>
-    /// 确保两个图片文件夹存在（插件初始化时调用，用户打开插件目录即可看到「签名」「签章」）。
+    /// 确保两个图片文件夹存在。
     /// 失败不抛异常：目录建不出来时导入会自己再试并给出明确报错。
     /// </summary>
     public static void EnsureStorage()
@@ -95,73 +93,11 @@ public static class SignatureLibraryStore
         TryCreateDirectory(StampDirectory);
     }
 
-    /// <summary>
-    /// 找出条目图片的真实路径：先按 Kind 找对应文件夹，再找另一个（用户手挪过），
-    /// 最后退回旧版单目录。都没有返回空串。
-    /// </summary>
-    public static string LocateImageFile(SignatureItem? item)
-    {
-        if (item == null || string.IsNullOrWhiteSpace(item.ImageFile))
-        {
-            return "";
-        }
+    /// <summary>有同名异图时返回空路径，避免打印流程选错签名或印章。</summary>
+    public static string LocateImageFile(SignatureItem? item) => LocateImageFile(item, out _);
 
-        foreach (var directory in CandidateImageDirectories(item.Kind))
-        {
-            try
-            {
-                var path = Path.Combine(directory, item.ImageFile);
-                if (File.Exists(path))
-                {
-                    return path;
-                }
-            }
-            catch
-            {
-                // 非法文件名（用户手改过 JSON）跳过，继续找下一个候选。
-            }
-        }
-
-        return "";
-    }
-
-    /// <summary>
-    /// 找图时依次尝试的目录。除了本类型/另一类型的「签名」「签章」文件夹和旧版单目录，
-    /// 还要兜住<b>图片目录和当初写入时不是同一个</b>的情况：插件目录的可写性可能在两次运行之间变化
-    /// （装了杀软、拷到 Program Files、以内存方式加载导致 Assembly.Location 为空），
-    /// 于是 ImagesRoot 一次是插件目录、一次退到 %APPDATA%，图片就"消失"了。
-    /// 这些兜底目录能让这类历史遗留的图片重新被找到。
-    /// </summary>
-    private static IEnumerable<string> CandidateImageDirectories(string? kind)
-    {
-        var normalized = NormalizeKind(kind);
-        var opposite = normalized == StampKind ? SignatureKind : StampKind;
-
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var candidates = new List<string>
-        {
-            GetDirectory(normalized),
-            GetDirectory(opposite),
-            LegacyImagesDirectory,
-            Path.Combine(DefaultDirectory, StampFolderName),
-            Path.Combine(DefaultDirectory, SignatureFolderName),
-        };
-
-        var assemblyDirectory = PluginDirectory;
-        if (!string.IsNullOrEmpty(assemblyDirectory))
-        {
-            candidates.Add(Path.Combine(assemblyDirectory, StampFolderName));
-            candidates.Add(Path.Combine(assemblyDirectory, SignatureFolderName));
-        }
-
-        foreach (var directory in candidates)
-        {
-            if (!string.IsNullOrWhiteSpace(directory) && seen.Add(directory))
-            {
-                yield return directory;
-            }
-        }
-    }
+    public static string LocateImageFile(SignatureItem? item, out bool conflict)
+        => Storage.Value.Locate(item, out conflict);
 
     /// <summary>
     /// 把旧版单目录里的图片按 Kind 复制进新的「签名」「签章」文件夹。
@@ -178,7 +114,7 @@ public static class SignatureLibraryStore
         var migrated = 0;
         foreach (var item in library.Items)
         {
-            if (item == null || string.IsNullOrWhiteSpace(item.ImageFile))
+            if (item == null || !SignatureImageFiles.IsImageName(item.ImageFile))
             {
                 continue;
             }
@@ -193,12 +129,12 @@ public static class SignatureLibraryStore
                 }
 
                 var legacy = Path.Combine(LegacyImagesDirectory, item.ImageFile);
-                if (!File.Exists(legacy))
+                if (!string.Equals(LocateImageFile(item), legacy, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
 
-                TryCreateDirectory(targetDirectory);
+                SignatureImageFiles.PrepareDirectory(targetDirectory);
                 File.Copy(legacy, target, false);
                 migrated++;
             }
@@ -229,7 +165,7 @@ public static class SignatureLibraryStore
         }
 
         var directory = GetDirectory(kind);
-        TryCreateDirectory(directory);
+        SignatureImageFiles.PrepareDirectory(directory);
         if (!Directory.Exists(directory))
         {
             return 0;
@@ -238,6 +174,9 @@ public static class SignatureLibraryStore
         var known = new HashSet<string>(
             library.Items.Where(x => x.ImageFile != null).Select(x => x.ImageFile!),
             StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in library.Items.Where(x => x.ImageProcess != null && !string.IsNullOrEmpty(x.SourceFileName)))
+            known.Add(item.SourceFileName);
 
         var added = 0;
         string[] files;
@@ -253,18 +192,12 @@ public static class SignatureLibraryStore
         foreach (var file in files)
         {
             var extension = Path.GetExtension(file).ToLowerInvariant();
-            if (Array.IndexOf(SupportedExtensions, extension) < 0)
+            if (!SignatureImageFiles.IsImageName(Path.GetFileName(file)) || !SignatureImageFiles.RegularFile(file))
             {
                 continue;
             }
 
             var fileName = Path.GetFileName(file);
-
-            // 「图片处理」会在同目录留一份原图备份 xxx.orig.png，它不是用户放的签名，不能当新条目登记。
-            if (fileName.EndsWith(OriginalBackupSuffix, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
 
             if (known.Contains(fileName))
             {
@@ -274,16 +207,14 @@ public static class SignatureLibraryStore
             try
             {
                 var storedFile = fileName;
+                var entry = new SignatureItem();
                 if (!string.Equals(extension, ".png", StringComparison.OrdinalIgnoreCase))
                 {
                     storedFile = Path.GetFileNameWithoutExtension(file) + ".png";
                     var pngPath = Path.Combine(directory, storedFile);
-                    if (!File.Exists(pngPath) && !known.Contains(storedFile))
-                    {
-                        using var source = LoadBitmap(file);
-                        using var converted = ToArgb(source);
-                        converted.Save(pngPath, ImageFormat.Png);
-                    }
+                    if (File.Exists(pngPath) || known.Contains(storedFile)) continue;
+                    using var source = LoadBitmap(file);
+                    StagePng(entry, source, storedFile);
                 }
                 else
                 {
@@ -299,15 +230,12 @@ public static class SignatureLibraryStore
                     continue;
                 }
 
-                library.Items.Add(new SignatureItem
-                {
-                    Id = "sig-" + Guid.NewGuid().ToString("N").Substring(0, 10),
-                    Kind = NormalizeKind(kind),
-                    Name = Path.GetFileNameWithoutExtension(file),
-                    ImageFile = storedFile,
-                    BackgroundRemoved = false,
-                    SourceFileName = fileName,
-                });
+                entry.Id = "sig-" + Guid.NewGuid().ToString("N");
+                entry.Kind = NormalizeKind(kind);
+                entry.Name = Path.GetFileNameWithoutExtension(file);
+                entry.ImageFile = storedFile;
+                entry.SourceFileName = fileName;
+                library.Items.Add(entry);
 
                 known.Add(storedFile);
                 added++;
@@ -321,12 +249,8 @@ public static class SignatureLibraryStore
         return added;
     }
 
-    private static readonly string[] SupportedExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" };
+    internal static readonly string[] SupportedExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" };
 
-    /// <summary>
-    /// 解析图片根目录：优先插件 DLL 所在目录，写不进就用用户数据目录。
-    /// 注意只读目录上对「已存在的子目录」调 CreateDirectory 也会成功，所以必须真写一次文件才作数。
-    /// </summary>
     /// <summary>插件 DLL 所在目录，取不到返回空串（内存加载 / 单文件打包）。</summary>
     private static string ResolvePluginDirectory()
     {
@@ -340,12 +264,11 @@ public static class SignatureLibraryStore
         }
     }
 
-    private static string ResolveImagesRoot()
+    internal static string ResolveStandaloneRoot(string assemblyDirectory, string defaultDirectory)
     {
         string? failure = null;
         try
         {
-            var assemblyDirectory = ResolvePluginDirectory();
             if (!string.IsNullOrEmpty(assemblyDirectory))
             {
                 var signatureDirectory = Path.Combine(assemblyDirectory, SignatureFolderName);
@@ -367,16 +290,16 @@ public static class SignatureLibraryStore
 
         try
         {
-            TryCreateDirectory(Path.Combine(DefaultDirectory, SignatureFolderName));
-            TryCreateDirectory(Path.Combine(DefaultDirectory, StampFolderName));
-            PluginLog.Run($"[签章] 插件目录不可写（{failure}），签名/签章图片改存 {DefaultDirectory}");
+            TryCreateDirectory(Path.Combine(defaultDirectory, SignatureFolderName));
+            TryCreateDirectory(Path.Combine(defaultDirectory, StampFolderName));
+            PluginLog.Run($"[签章] 插件目录不可写（{failure}），签名/签章图片改存 {defaultDirectory}");
         }
         catch
         {
             // 连用户目录都建不出来时也不能崩：后续导入会报具体错误。
         }
 
-        return DefaultDirectory;
+        return defaultDirectory;
     }
 
     private static void TryCreateDirectory(string? directory)
@@ -388,7 +311,7 @@ public static class SignatureLibraryStore
 
         try
         {
-            Directory.CreateDirectory(directory);
+            SignatureImageFiles.PrepareDirectory(directory!);
         }
         catch
         {
@@ -405,7 +328,7 @@ public static class SignatureLibraryStore
             {
                 return Deserialize(path);
             }
-            catch (Exception primaryError)
+            catch (JsonException primaryError)
             {
                 // 主库坏了：先试备份，都失败就隔离主库并退回空库。
                 // 以前末尾还会再 Deserialize 一次备份且不包 try —— 备份坏一次，签名库就永久加载不了。
@@ -414,7 +337,9 @@ public static class SignatureLibraryStore
                 {
                     try
                     {
-                        return Deserialize(backupPath);
+                        var recovered = Deserialize(backupPath);
+                        Edits.GetOrCreateValue(recovered).Snapshot = File.ReadAllText(path);
+                        return recovered;
                     }
                     catch (Exception backupError)
                     {
@@ -437,7 +362,9 @@ public static class SignatureLibraryStore
         {
             try
             {
-                return Deserialize(missingBackup);
+                var recovered = Deserialize(missingBackup);
+                Edits.GetOrCreateValue(recovered).Snapshot = null;
+                return recovered;
             }
             catch (Exception backupError)
             {
@@ -466,18 +393,115 @@ public static class SignatureLibraryStore
         }
     }
 
+    // 编辑期间只在内存中保留新图片；关窗、取消或导入包中途失败时不留孤图。
+    // 使用弱键避免把临时图片序列化入库，也不会持有已经关闭的管理窗口。
+    private sealed class PendingImage
+    {
+        internal string Name = "";
+        internal byte[] Bytes = Array.Empty<byte>();
+        internal byte[]? Original;
+    }
+
+    private sealed class EditState
+    {
+        internal string? Snapshot;
+        internal readonly List<SignatureItem> Removed = new();
+        internal readonly HashSet<string> SavedNames = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static readonly ConditionalWeakTable<SignatureItem, PendingImage> Pending = new();
+    private static readonly ConditionalWeakTable<SignatureLibrary, EditState> Edits = new();
+
+    /// <summary>先创建独占新图，再原子切换索引。失败只撤销本次新建的文件，旧图始终可用。</summary>
     public static void Save(SignatureLibrary library, string? path = null)
     {
-        path ??= DefaultPath;
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path))
-            ?? throw new InvalidOperationException("签名库路径无效: " + path);
-        Directory.CreateDirectory(directory);
-        // 整份覆盖保存，必须跨进程串行：两个会话各自改完条目再保存时，后写者会把前者的新增抹掉。
-        // （这只是把写串起来，长时间编辑会话的「后写者胜」语义仍然存在，需要版本号才能做合并。）
+        var index = Path.GetFullPath(path ?? DefaultPath);
+        var directory = Path.GetDirectoryName(index) ?? throw new InvalidOperationException("签名库路径无效。");
+        var storage = path == null ? Storage.Value : new SignatureImageFiles(directory, "", true);
+        SignatureImageFiles.PrepareDirectory(directory);
         CrossProcessMutex.RunOrFallback(
-            CrossProcessMutex.NameForPath("LABatchPlot_SignatureLibrary", path),
-            () => AtomicFileWriter.Write(path, JsonConvert.SerializeObject(library, Formatting.Indented)),
-            "保存签名/印章库");
+            CrossProcessMutex.NameForPath("LABatchPlot_SignatureLibrary", index),
+            () => Commit(library, index, storage), "保存签名/印章库");
+    }
+
+    private static void Commit(SignatureLibrary library, string index, SignatureImageFiles storage)
+    {
+        var state = Edits.GetOrCreateValue(library);
+        var exists = File.Exists(index);
+        if (exists && (!SignatureImageFiles.RegularFile(index) || state.Snapshot != File.ReadAllText(index))
+            || !exists && state.Snapshot != null)
+            throw new IOException("签章库已被其他窗口修改，请重新打开后再保存。");
+
+        var created = new List<string>();
+        var previous = new Dictionary<SignatureItem, string>();
+        var temp = index + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            foreach (var item in library.Items)
+            {
+                if (!Pending.TryGetValue(item, out var change)) continue;
+                var directory = storage.DirectoryFor(item.Kind);
+                SignatureImageFiles.PrepareDirectory(directory);
+                var file = Path.Combine(directory, change.Name);
+                var candidate = new SignatureItem { Kind = item.Kind, ImageFile = change.Name };
+                if (storage.Locate(candidate, out var conflict).Length != 0 || conflict)
+                    throw new IOException("签章库中已有同名图片，请更换文件名。");
+                var backup = Path.ChangeExtension(file, OriginalBackupSuffix);
+                // 不可借用同名旧备份，否则下一次「恢复原图」会切回另一枚章。
+                if (File.Exists(backup)) throw new IOException("图片备份已存在，请重新导入。");
+                WriteNew(file, change.Bytes, created);
+                if (change.Original != null) WriteNew(backup, change.Original, created);
+                previous.Add(item, item.ImageFile);
+                item.ImageFile = change.Name;
+            }
+
+            var json = JsonConvert.SerializeObject(library, Formatting.Indented);
+            // 通用 AtomicFileWriter 的最后一步允许覆盖复制；签章索引不允许半写。
+            File.WriteAllText(temp, json);
+            if (exists) File.Replace(temp, index, index + ".bak", true);
+            else File.Move(temp, index);
+            state.Snapshot = json;
+        }
+        catch
+        {
+            foreach (var pair in previous) pair.Key.ImageFile = pair.Value;
+            foreach (var file in created) TryDeleteFile(file);
+            throw;
+        }
+        finally
+        {
+            TryDeleteFile(temp);
+        }
+
+        foreach (var pair in previous)
+        {
+            Pending.Remove(pair.Key);
+            if (!string.Equals(pair.Key.ImageFile, pair.Value, StringComparison.OrdinalIgnoreCase))
+                state.Removed.Add(new SignatureItem { Kind = pair.Key.Kind, ImageFile = pair.Value });
+        }
+
+        // 删除只处理本库生成、无人再引用的图片。手放的附件、旧版原件和其他用户的图都不碰。
+        foreach (var removed in state.Removed)
+        {
+            if (!state.SavedNames.Contains(removed.ImageFile) || !SignatureImageFiles.IsManagedName(removed.ImageFile)
+                || library.Items.Any(x => string.Equals(x.ImageFile, removed.ImageFile, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            var path = Path.Combine(storage.DirectoryFor(removed.Kind), removed.ImageFile);
+            if (storage.Locate(removed, out _) != path) continue;
+            TryDeleteFile(path);
+            TryDeleteFile(Path.ChangeExtension(path, OriginalBackupSuffix));
+        }
+        state.Removed.Clear();
+        state.SavedNames.Clear();
+        state.SavedNames.UnionWith(library.Items.Select(x => x.ImageFile));
+    }
+
+    private static void WriteNew(string path, byte[] bytes, ICollection<string> created)
+    {
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        created.Add(path);
+        file.Write(bytes, 0, bytes.Length);
+        file.Flush(true);
     }
 
     /// <summary>签章图片的绝对路径；文件缺失返回空串（调用方据此跳过并告警）。</summary>
@@ -525,268 +549,114 @@ public static class SignatureLibraryStore
         }
     }
 
-    /// <summary>
-    /// 导入一张签名/印章图片：复制进库目录（统一转 PNG），可选去白底。
-    /// <returns>入库的条目；失败抛异常由调用方提示。</returns>
-    /// </summary>
+    /// <summary>准备图片和条目；调用方加入库并 Save 后才写盘。</summary>
     public static SignatureItem ImportImage(string sourcePath, string kind, string name, bool removeBackground)
     {
-        if (!File.Exists(sourcePath))
+        var item = new SignatureItem
         {
-            throw new FileNotFoundException("找不到图片文件: " + sourcePath, sourcePath);
-        }
-
-        var normalizedKind = NormalizeKind(kind);
-        var directory = GetDirectory(normalizedKind);
-        Directory.CreateDirectory(directory);
-
-        var id = "sig-" + Guid.NewGuid().ToString("N").Substring(0, 10);
-        var fileName = id + ".png";
-        var destination = Path.Combine(directory, fileName);
-
-        using (var source = LoadBitmap(sourcePath))
-        {
-            var output = removeBackground ? RemoveWhiteBackground(source) : ToArgb(source);
-            try
-            {
-                output.Save(destination, ImageFormat.Png);
-            }
-            finally
-            {
-                if (!ReferenceEquals(output, source))
-                {
-                    output.Dispose();
-                }
-            }
-        }
-
-        return new SignatureItem
-        {
-            Id = id,
-            Kind = normalizedKind,
+            Id = "sig-" + Guid.NewGuid().ToString("N"),
+            Kind = NormalizeKind(kind),
             Name = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(sourcePath) : name.Trim(),
-            ImageFile = fileName,
-            BackgroundRemoved = removeBackground,
-            SourceFileName = Path.GetFileName(sourcePath),
         };
+        item.ImageFile = item.Id + ".png";
+        StageSource(item, sourcePath, removeBackground, item.ImageFile);
+        return item;
     }
 
-    /// <summary>替换某条目的图片（保留 Id 与绑定关系）。</summary>
+    /// <summary>库包中的图片只接收实际可解码的数据，文件名由本机生成。</summary>
+    internal static void StagePackageImage(SignatureItem item, string base64)
+    {
+        using var stream = new MemoryStream(Convert.FromBase64String(base64));
+        using var image = Image.FromStream(stream, false, true);
+        using var bitmap = ToArgb(image);
+        StagePng(item, bitmap, item.ImageFile);
+    }
+
+    /// <summary>保留 Id 和槽位。换用独立图名，旧文件在索引提交前始终保持原样。</summary>
     public static void ReplaceImage(SignatureItem item, string sourcePath, bool removeBackground)
     {
-        if (item == null)
-        {
-            throw new ArgumentNullException(nameof(item));
-        }
+        if (item == null) throw new ArgumentNullException(nameof(item));
+        StageSource(item, sourcePath, removeBackground, NewName());
+        item.ImageProcess = null;
+    }
 
-        var directory = GetDirectory(item.Kind);
-        Directory.CreateDirectory(directory);
-        if (string.IsNullOrWhiteSpace(item.ImageFile))
-        {
-            item.ImageFile = item.Id + ".png";
-        }
+    private static string NewName() => "sig-" + Guid.NewGuid().ToString("N") + ".png";
 
-        // 图片可能还在另一个文件夹（旧版单目录 / 用户手挪过）：新图写进当前类型的目录后，把旧文件删掉。
-        var previousPath = LocateImageFile(item);
-        var destination = Path.Combine(directory, item.ImageFile);
-        using (var source = LoadBitmap(sourcePath))
-        {
-            var output = removeBackground ? RemoveWhiteBackground(source) : ToArgb(source);
-            try
-            {
-                output.Save(destination, ImageFormat.Png);
-            }
-            finally
-            {
-                if (!ReferenceEquals(output, source))
-                {
-                    output.Dispose();
-                }
-            }
-        }
-
+    private static void StageSource(SignatureItem item, string sourcePath, bool removeBackground, string name)
+    {
+        using var source = LoadBitmap(sourcePath);
+        using var output = removeBackground ? RemoveWhiteBackground(source) : null;
+        StagePng(item, output ?? source, name);
         item.BackgroundRemoved = removeBackground;
         item.SourceFileName = Path.GetFileName(sourcePath);
         item.UpdatedAt = DateTime.Now;
-
-        if (!string.IsNullOrEmpty(previousPath)
-            && !string.Equals(Path.GetFullPath(previousPath), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                File.Delete(previousPath);
-            }
-            catch
-            {
-                // 旧文件删不掉不影响新图生效，残留下来下次手工清理即可。
-            }
-        }
     }
 
-    /// <summary>删除条目并连带删除图片文件；被槽位或预设引用时由调用方先清理引用。</summary>
+    private static void StagePng(SignatureItem item, Image output, string name, byte[]? original = null)
+    {
+        if (!SignatureImageFiles.IsImageName(name)) throw new InvalidDataException("签章图片名称无效。");
+        using var stream = new MemoryStream();
+        output.Save(stream, ImageFormat.Png);
+        var change = Pending.GetOrCreateValue(item);
+        change.Name = name;
+        change.Bytes = stream.ToArray();
+        change.Original = original;
+    }
+
+    /// <summary>删除先改索引模型。仅提交成功后才清理已确认删除的库内图片。</summary>
     public static void DeleteItem(SignatureLibrary library, SignatureItem item)
     {
-        if (item == null)
-        {
-            return;
-        }
-
-        library.Items.Remove(item);
-        TryDeleteFile(LocateImageFile(item));
-        TryDeleteFile(GetOriginalBackupPath(item));
+        if (item != null && library.Items.Remove(item))
+            Edits.GetOrCreateValue(library).Removed.Add(item);
     }
 
-    /// <summary>
-    /// 处理前的原图备份路径（与原图同目录，文件名去扩展名 + <c>.orig.png</c>）。
-    /// 条目还没有图片文件名时返回空串。
-    /// </summary>
+    /// <summary>原图必须与已确认的图片来自同一目录，旧目录也可只读恢复。</summary>
     public static string GetOriginalBackupPath(SignatureItem? item)
     {
-        if (item == null || string.IsNullOrWhiteSpace(item.ImageFile))
-        {
-            return "";
-        }
-
-        try
-        {
-            var directory = GetDirectory(item.Kind);
-            var name = Path.GetFileNameWithoutExtension(item.ImageFile);
-            return string.IsNullOrWhiteSpace(name) ? "" : Path.Combine(directory, name + OriginalBackupSuffix);
-        }
-        catch
-        {
-            return "";
-        }
+        var current = LocateImageFile(item);
+        return current.Length == 0 ? "" : Path.ChangeExtension(current, OriginalBackupSuffix);
     }
 
-    /// <summary>是否已有原图备份（决定「图片处理」里「恢复原图」按钮是否可用）。</summary>
     public static bool HasOriginalBackup(SignatureItem? item)
-    {
-        var path = GetOriginalBackupPath(item);
-        return path.Length > 0 && File.Exists(path);
-    }
+        => SignatureImageFiles.RegularFile(GetOriginalBackupPath(item));
 
-    /// <summary>
-    /// 「图片处理」的基准图：有原图备份就用备份，否则用当前图片。
-    /// <para>
-    /// 这条是整个功能可反复调整的前提——第二次调滑块时若从已处理的图再处理，
-    /// 去底会把笔画边缘再削一轮、缩放会二次重采样，几次下来签名就糊了。
-    /// </para>
-    /// </summary>
     public static string GetProcessingBasePath(SignatureItem? item)
     {
-        if (item == null)
-        {
-            return "";
-        }
-
         var backup = GetOriginalBackupPath(item);
-        if (backup.Length > 0 && File.Exists(backup))
-        {
-            return backup;
-        }
-
-        return LocateImageFile(item);
+        return SignatureImageFiles.RegularFile(backup) ? backup : LocateImageFile(item);
     }
 
-    /// <summary>首次处理前把当前图片复制成 <c>.orig.png</c>。已存在则不动（保留最早的原图）。</summary>
+    /// <summary>保留旧版调用入口。仅允许在当前用户自己的图片目录中创建不覆盖的备份。</summary>
     public static void EnsureOriginalBackup(SignatureItem item)
     {
-        var backup = GetOriginalBackupPath(item);
-        if (backup.Length == 0 || File.Exists(backup))
-        {
-            return;
-        }
-
         var current = LocateImageFile(item);
-        if (string.IsNullOrWhiteSpace(current) || !File.Exists(current))
-        {
-            return;
-        }
-
-        try
-        {
-            var directory = Path.GetDirectoryName(backup);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            File.Copy(current, backup, false);
-        }
-        catch (Exception ex)
-        {
-            PluginLog.Error("签章", $"备份原图失败：{item.ImageFile} — {ex.Message}", ex);
-        }
+        if (current.Length == 0 || !string.Equals(Path.GetDirectoryName(current), GetDirectory(item.Kind),
+                StringComparison.OrdinalIgnoreCase)) return;
+        var backup = Path.ChangeExtension(current, OriginalBackupSuffix);
+        if (!File.Exists(backup)) File.Copy(current, backup, false);
     }
 
-    /// <summary>
-    /// 按参数重新生成条目图片（永远从原图备份重算），并把参数记进条目。
-    /// <returns>处理后的像素尺寸。</returns>
-    /// </summary>
+    /// <summary>处理与还原同样先准备新图。保留第一次处理前的原图，反复调参不叠加损失。</summary>
     public static Size ApplyImageProcessing(SignatureItem item, ImageProcessSettings settings)
     {
-        if (item == null)
+        if (item == null) throw new ArgumentNullException(nameof(item));
+        if (settings == null) throw new ArgumentNullException(nameof(settings));
+        byte[] original;
+        if (Pending.TryGetValue(item, out var pending))
+            original = pending.Original ?? pending.Bytes;
+        else
         {
-            throw new ArgumentNullException(nameof(item));
+            var basePath = GetProcessingBasePath(item);
+            if (basePath.Length == 0) throw new FileNotFoundException("未找到唯一图片，请先替换图片。");
+            original = File.ReadAllBytes(basePath);
         }
 
-        if (settings == null)
-        {
-            throw new ArgumentNullException(nameof(settings));
-        }
-
-        var basePath = GetProcessingBasePath(item);
-        if (string.IsNullOrWhiteSpace(basePath) || !File.Exists(basePath))
-        {
-            throw new FileNotFoundException("找不到要处理的图片文件，请先重新导入图片。", basePath ?? "");
-        }
-
-        // 备份必须在写目标文件之前建立：写失败也只是留下一个备份，不会丢原图。
-        EnsureOriginalBackup(item);
-
-        if (string.IsNullOrWhiteSpace(item.ImageFile))
-        {
-            item.ImageFile = item.Id + ".png";
-        }
-
-        var directory = GetDirectory(item.Kind);
-        Directory.CreateDirectory(directory);
-        var destination = Path.Combine(directory, item.ImageFile);
-
-        Size size;
-        var temp = Path.Combine(directory, "proc-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp.png");
-        try
-        {
-            using (var source = LoadBitmap(basePath))
-            using (var output = ImageProcessor.Process(source, settings))
-            {
-                size = output.Size;
-                output.Save(temp, ImageFormat.Png);
-            }
-
-            // 先写临时文件再替换：中途崩了也只是留下 tmp，不会出现半张图。
-            try
-            {
-                if (File.Exists(destination))
-                {
-                    File.Replace(temp, destination, null);
-                }
-                else
-                {
-                    File.Move(temp, destination);
-                }
-            }
-            catch (Exception)
-            {
-                // File.Replace 在某些网络盘 / 只读属性上会失败，退回直接覆盖。
-                File.Copy(temp, destination, true);
-            }
-        }
-        finally
-        {
-            TryDeleteFile(temp);
-        }
+        using var stream = new MemoryStream(original);
+        using var image = Image.FromStream(stream);
+        using var source = ToArgb(image);
+        using var output = ImageProcessor.Process(source, settings);
+        StagePng(item, output, NewName(), original);
+        var size = output.Size;
 
         item.ImageProcess = settings.Clone();
         item.BackgroundRemoved = settings.RemoveBackground;
@@ -815,29 +685,11 @@ public static class SignatureLibraryStore
         }
 
         var backup = GetOriginalBackupPath(item);
-        if (backup.Length == 0 || !File.Exists(backup))
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(item.ImageFile))
-        {
-            item.ImageFile = item.Id + ".png";
-        }
-
-        var directory = GetDirectory(item.Kind);
-        Directory.CreateDirectory(directory);
-        var destination = Path.Combine(directory, item.ImageFile);
-
-        try
-        {
-            File.Copy(backup, destination, true);
-        }
-        catch (Exception ex)
-        {
-            PluginLog.Error("签章", $"还原原图失败：{item.ImageFile} — {ex.Message}", ex);
-            return false;
-        }
+        if (!SignatureImageFiles.RegularFile(backup)) return false;
+        var original = File.ReadAllBytes(backup);
+        using var stream = new MemoryStream(original);
+        using var image = Image.FromStream(stream);
+        StagePng(item, image, NewName(), original);
 
         item.ImageProcess = null;
         item.BackgroundRemoved = false;
@@ -854,7 +706,7 @@ public static class SignatureLibraryStore
 
         try
         {
-            if (File.Exists(path))
+            if (SignatureImageFiles.RegularFile(path!))
             {
                 File.Delete(path);
             }
@@ -867,7 +719,10 @@ public static class SignatureLibraryStore
 
     private static SignatureLibrary Deserialize(string path)
     {
-        var loaded = JsonConvert.DeserializeObject<SignatureLibrary>(File.ReadAllText(path)) ?? new SignatureLibrary();
+        var json = File.ReadAllText(path);
+        var loaded = JsonConvert.DeserializeObject<SignatureLibrary>(json) ?? new SignatureLibrary();
+        var state = Edits.GetOrCreateValue(loaded);
+        state.Snapshot = json;
         loaded.Items ??= new List<SignatureItem>();
         loaded.Presets ??= new List<SignaturePreset>();
         foreach (var preset in loaded.Presets)
@@ -879,6 +734,7 @@ public static class SignatureLibraryStore
         {
             item.ImageFile ??= "";
             item.Name ??= "";
+            state.SavedNames.Add(item.ImageFile);
         }
 
         return loaded;
@@ -909,5 +765,119 @@ public static class SignatureLibraryStore
     private static Bitmap RemoveWhiteBackground(Bitmap source)
     {
         return ImageProcessor.ApplyBackgroundRemoval(source, ImageProcessor.DefaultThreshold);
+    }
+}
+
+/// <summary>
+/// 签章图片路径策略。显式根目录便于隔离库和测试，不从索引读取目录。
+/// 只接受直接子文件，遇到链接、同名异图或读取失败时不猜测图片来源。
+/// </summary>
+public sealed class SignatureImageFiles
+{
+    private readonly string _user;
+    private readonly string _plugin;
+    private readonly string? _shared;
+    private readonly bool _hosted;
+    public string Root { get; }
+
+    public SignatureImageFiles(string userDirectory, string pluginDirectory, bool hosted, string? sharedParent = null)
+    {
+        _user = userDirectory;
+        _plugin = pluginDirectory;
+        _hosted = hosted;
+        _shared = sharedParent;
+        Root = hosted ? userDirectory : SignatureLibraryStore.ResolveStandaloneRoot(pluginDirectory, userDirectory);
+    }
+
+    public string DirectoryFor(string kind) => Path.Combine(Root, Folder(kind));
+
+    private static string Folder(string kind) => SignatureLibraryStore.NormalizeKind(kind) == SignatureLibraryStore.StampKind
+        ? SignatureLibraryStore.StampFolderName : SignatureLibraryStore.SignatureFolderName;
+
+    internal static bool IsImageName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && name!.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+        && name == Path.GetFileName(name) && name.Trim() == name
+        && !name.EndsWith(SignatureLibraryStore.OriginalBackupSuffix, StringComparison.OrdinalIgnoreCase)
+        && SignatureLibraryStore.SupportedExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsManagedName(string name) => IsImageName(name)
+        && System.Text.RegularExpressions.Regex.IsMatch(name, @"^sig-(?:[a-f0-9]{10}|[a-f0-9]{32})\.png$");
+
+    private static bool Linked(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+    internal static bool RegularFile(string path) => File.Exists(path) && !Linked(path);
+
+    internal static void PrepareDirectory(string directory)
+    {
+        var parent = Path.GetDirectoryName(directory);
+        if (parent != null && Directory.Exists(parent) && Linked(parent)
+            || Directory.Exists(directory) && Linked(directory))
+            throw new IOException("签章库目录不能是链接。");
+        Directory.CreateDirectory(directory);
+    }
+
+    public string Locate(SignatureItem? item, out bool conflict)
+    {
+        conflict = false;
+        if (item == null || !IsImageName(item.ImageFile)) return "";
+        try
+        {
+            var picked = "";
+            foreach (var root in Roots().Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root) || Linked(root)) continue;
+                var first = Folder(item.Kind);
+                var other = first == SignatureLibraryStore.SignatureFolderName
+                    ? SignatureLibraryStore.StampFolderName : SignatureLibraryStore.SignatureFolderName;
+                foreach (var folder in new[] { first, other })
+                {
+                    var dir = Path.Combine(root, folder);
+                    if (!Directory.Exists(dir) || Linked(dir)) continue;
+                    var path = Path.Combine(dir, item.ImageFile);
+                    if (!RegularFile(path)) continue;
+                    if (!_hosted) return path;
+                    if (picked.Length == 0) picked = path;
+                    else if (!SameImage(picked, path))
+                    {
+                        conflict = true;
+                        return "";
+                    }
+                }
+            }
+
+            if (picked.Length > 0) return picked;
+            var legacy = Path.Combine(_user, "Signatures");
+            var old = Path.Combine(legacy, item.ImageFile);
+            return Directory.Exists(legacy) && !Linked(_user) && !Linked(legacy) && RegularFile(old) ? old : "";
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
+        {
+            return "";
+        }
+    }
+
+    private static bool SameImage(string first, string second)
+    {
+        // 只有同名时才读内容。扫描件可能很大，逐个流式计算，避免同时分配两张原图。
+        using var left = File.OpenRead(first);
+        using var right = File.OpenRead(second);
+        if (left.Length != right.Length) return false;
+        using var hash = System.Security.Cryptography.SHA256.Create();
+        return hash.ComputeHash(left).SequenceEqual(hash.ComputeHash(right));
+    }
+
+    private IEnumerable<string> Roots()
+    {
+        yield return Root;
+        yield return _user;
+        yield return _plugin;
+        if (!_hosted) yield break;
+        foreach (var parent in new[] { _user, _shared })
+        {
+            if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent) || Linked(parent!)) continue;
+            var archive = Path.Combine(parent!, "UNCAD-PlotAssets");
+            if (!Directory.Exists(archive) || Linked(archive)) continue;
+            foreach (var dir in Directory.EnumerateDirectories(archive))
+                if (Guid.TryParseExact(Path.GetFileName(dir), "N", out _)) yield return dir;
+        }
     }
 }

@@ -19,9 +19,22 @@ namespace UNCAD.Features.Fill
     /// </summary>
     internal sealed class FillPlanResult
     {
-        internal TableGenerationOutput TablePlan;
-        internal string DefaultCableMeters;
-        internal FillReviewData Review;
+        private readonly string _initialCableMeters;
+        internal FillReviewData Review { get; }
+
+        internal FillPlanResult(TableGenerationOutput tablePlan, FillReviewData review, bool updateMode)
+        {
+            Review = review;
+            // 无新测量时，U1U 窗口显示的是合并旧表后的米数。原样确认不算手工覆盖。
+            _initialCableMeters = updateMode ? review.CableMeters : tablePlan.DefaultCableMeters;
+        }
+
+        // 已套用预留时由 Core 与刚重算的总长比较。修改预留后再手填回原总长也是覆盖。
+        internal bool ApplyCableLengthOverride(CableStatResult statistics, string reviewedMeters)
+            => (!statistics.CableReserveApplied
+                    && string.Equals(_initialCableMeters, reviewedMeters, StringComparison.OrdinalIgnoreCase))
+                || CableReserveReview.ApplyCableLengthOverride(statistics, reviewedMeters);
+
         internal List<TableFillRow> ExistingOutlets;
         internal bool DeviceHasOutlet;
         internal bool DeviceOutletStateKnown;
@@ -103,7 +116,6 @@ namespace UNCAD.Features.Fill
                 ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                     + "] Downstream 状态: " + downstreamState + "；附加清单: "
                     + DescribeDownstreamExtra(downstreamEquipment, options));
-            string defaultCableMeters = tablePlan.DefaultCableMeters;
             FillReviewData review = tablePlan.CreateReview(picked, options.Planning,
                 updateMode ? originalCableModel : null);
             bool restoredHoseDiameter = false;
@@ -128,11 +140,8 @@ namespace UNCAD.Features.Fill
                 review.RequireDeviceReserveMinimum = updateMode;
             }
             ResolveMissingCableCatalog(review, catalog);
-            return new FillPlanResult
+            return new FillPlanResult(tablePlan, review, updateMode)
             {
-                TablePlan = tablePlan,
-                DefaultCableMeters = defaultCableMeters,
-                Review = review,
                 ExistingOutlets = existingOutlets,
                 DeviceHasOutlet = deviceHasOutlet,
                 DeviceOutletStateKnown = deviceOutletStateKnown,

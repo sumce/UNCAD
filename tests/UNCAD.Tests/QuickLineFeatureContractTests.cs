@@ -9,6 +9,61 @@ namespace UNCAD.Tests
     public class QuickLineFeatureContractTests
     {
         [Fact]
+        public void LegacyNamesShareTheCanonicalFlow()
+        {
+            Assert.Contains("Unl() => UncadLine()", File.ReadAllText(
+                RepoFile("src", "UNCAD", "Features", "Unl", "UnlFeature.cs")));
+            Assert.Contains("QuickLineAlias() => new QuickLineFeature().QuickLine()", File.ReadAllText(
+                RepoFile("src", "UNCAD", "Features", "Unl", "QuickLineAliasCommand.cs")));
+            Assert.Contains("Unr() => UncadArch()", File.ReadAllText(
+                RepoFile("src", "UNCAD", "Features", "Unr", "UnrFeature.cs")));
+        }
+
+        [Fact]
+        public void DrawingUsesWorldCoordinates()
+        {
+            string draw = File.ReadAllText(RepoFile("src", "UNCAD", "Cad", "InteractiveDrawer.cs"));
+            Assert.Contains("p1res.Value.TransformBy(ctx.Ed.CurrentUserCoordinateSystem)", draw);
+            Assert.Contains("pr.Value.TransformBy(ctx.Ed.CurrentUserCoordinateSystem)", draw);
+            Assert.Contains("BasePoint = pPrev.TransformBy(ctx.Ed.CurrentUserCoordinateSystem.Inverse())", draw);
+            Assert.Contains("pPrev.DistanceTo(p2) <= 1e-9", draw);
+            string annotate = File.ReadAllText(RepoFile("src", "UNCAD", "Features", "Unl", "QuickLineFeature.cs"));
+            string arch = File.ReadAllText(RepoFile("src", "UNCAD", "Features", "Unr", "UnrFeature.cs"));
+            Assert.Contains("selected.PickedPoint.TransformBy(ctx.Ed.CurrentUserCoordinateSystem)", annotate);
+            Assert.Contains("sel.PickedPoint.TransformBy(ed.CurrentUserCoordinateSystem)", arch);
+            Assert.Contains("TryReplaceLine(ctx, tr, line, picked", arch);
+            Assert.Contains("TryInsertIntoPolyline(polyline, picked", arch);
+        }
+
+        [Fact]
+        public void AlignmentChecksTheSelectedLabel()
+        {
+            string source = File.ReadAllText(RepoFile("src", "UNCAD", "Features",
+                "Unl", "QuickLineLabelAlignFeature.cs"));
+            Assert.Contains("selectedLabels.TryGetValue(item.LabelId", source);
+            Assert.Contains("string.Equals(owner, item.LineId.Handle.ToString()", source);
+            Assert.Contains("selectedLines.Contains(item.LineId)", source);
+        }
+
+        [Fact]
+        public void CancelledCommandsRecordTheirOutcome()
+        {
+            foreach (string path in new[]
+            {
+                "Cad/InteractiveDrawer.cs", "Features/Unl/QuickLineFeature.cs",
+                "Features/Unr/UnrFeature.cs", "Features/Unl/QuickLineLabelAlignFeature.cs",
+                "Features/Unl/QuickLine3dPreviewFeature.cs", "Features/Dimension/DimensionTextFeature.cs",
+                "Features/XAuto/XAutoFeature.cs"
+            })
+            {
+                string source = File.ReadAllText(RepoFile("src", "UNCAD", path));
+                Assert.Contains("ctx.Operation?.Cancel(", source);
+                Assert.Contains("ctx.Operation?.Transaction(", source);
+                Assert.Contains("ctx.Operation?.Complete(", source);
+            }
+        }
+
+        [Fact]
         public void RetainedDimensions_AreNotCountedAsWrites()
         {
             Assert.Equal("\n[U1LX] 已填写 0 / 2 段，另有 2 段保留原尺寸。",

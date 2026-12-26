@@ -8,19 +8,6 @@ using UNCAD.Core.Stat;
 
 namespace UNCAD.Features.Fill
 {
-    internal readonly struct FillWriteResult
-    {
-        public FillWriteResult(int blocks, int values)
-        {
-            Blocks = blocks;
-            Values = values;
-        }
-
-        public int Blocks { get; }
-        public int Values { get; }
-        public static FillWriteResult Empty => new FillWriteResult(0, 0);
-    }
-
     internal static class CadBlockAttributeWriter
     {
         /// <summary>

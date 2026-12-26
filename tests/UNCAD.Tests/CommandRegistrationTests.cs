@@ -10,6 +10,31 @@ namespace UNCAD.Tests
 {
     public class CommandRegistrationTests
     {
+        [Theory]
+        [InlineData("_.SCRIPT; U1U ", "U1F;U1U", "U1U")]
+        [InlineData("U1F'_.u1U", "U1F;U1U", "U1U")]
+        [InlineData("_.SCRIPT;UNLX", "U1LX;UNLX", "UNLX")]
+        [InlineData("XTRACE;XDIFF;XCHECK", "XTRACE;XDIFF;XCHECK", "XCHECK")]
+        [InlineData("Xmerge", "Xmerge", "XMERGE")]
+        [InlineData("ZOOM", "U1DWG;U1D", "U1DWG")]
+        [InlineData(null, "U1SET", "U1SET")]
+        [InlineData(null, null, "UNKNOWN")]
+        public void HistoryUsesInnermostRegisteredCommand(string stack, string feature, string expected)
+            => Assert.Equal(expected, CommandIds.ActiveName(stack, feature));
+
+        [Fact]
+        public void ClosingSettingsOrLoginDoesNotFallThroughToAutomaticSuccess()
+        {
+            string settings = File.ReadAllText(RepoFile("src", "UNCAD", "Features",
+                "ConfigCenter", "SettingsFeature.cs"));
+            string login = File.ReadAllText(RepoFile("src", "UNCAD", "Features",
+                "About", "ClientLoginFeature.cs"));
+            Assert.Matches(@"(?s)if \(!Show\(\)\).*?ctx\.Operation\?\.Cancel\(.*?return;", settings);
+            Assert.Matches(@"(?s)if \(!window\.Confirmed\) return false;.*?window\.Save\(\);.*?return true;", settings);
+            Assert.DoesNotContain("catch (", settings); // 保存异常由 CommandBase.Fail 统一处理。
+            Assert.Matches(@"(?s)if \(window\.Succeeded\).*?else\s*\{\s*ctx\.Operation\?\.Cancel\(", login);
+        }
+
         [Fact]
         public void Catalog_ContainsOnlyU1AndRetainedTraditionalCommands()
         {

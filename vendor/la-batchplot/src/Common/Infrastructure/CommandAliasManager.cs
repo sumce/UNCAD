@@ -127,34 +127,33 @@ internal static class CommandAliasManager
     /// 把别名写入 PGP 文件末尾的管理块；别名全空时只移除旧管理块。
     /// 写入后别名需执行 REINIT（勾选 PGP 文件）或重启 CAD 生效。
     /// </summary>
-    internal static bool Apply(IReadOnlyDictionary<string, string> aliases, out string message)
-    {
-        var pgpPath = LocatePgpFile();
-        if (pgpPath == null)
-        {
-            message = "设置已保存，但未找到 CAD 的 PGP 程序参数文件（acad.pgp / ZWCAD.pgp），简化命令不会生效。";
-            return false;
-        }
+    internal static bool Apply(IReadOnlyDictionary<string, string> aliases, out string message,
+        Func<string, bool>? confirm = null, Action? save = null)
+        => ApplyAt(LocatePgpFile(), aliases, confirm, save, out message);
 
+    internal static bool ApplyAt(string? pgpPath, IReadOnlyDictionary<string, string> aliases,
+        Func<string, bool>? confirm, Action? save, out string message)
+    {
+        bool saved = false;
         try
         {
-            var bytes = File.ReadAllBytes(pgpPath);
-            // 旧版本曾按单字节 ASCII 追加管理块，在 UTF-16 编码的 PGP（如部分中望版本）中不可解析，先按字节清除。
-            bytes = RemoveLegacyAsciiBlock(bytes);
-
-            // 部分中望版本的 ZWCAD.pgp 是 UTF-16（带 BOM），必须按原编码解码后再做文本处理。
-            var encoding = DetectPgpEncoding(bytes, out var bomLength);
-            var content = encoding.GetString(bytes, bomLength, bytes.Length - bomLength);
-
-            // 首次修改前保留一份原始备份，便于用户手动还原。
-            var backupPath = pgpPath + ".zbpbak";
-            if (!File.Exists(backupPath))
+            if (pgpPath == null)
             {
-                File.WriteAllBytes(backupPath, bytes);
+                save?.Invoke();
+                message = "未找到 CAD 的 PGP 程序参数文件。快捷键仅保存在批量打印设置中。";
+                return false;
             }
 
-            content = RemoveManagedBlock(content);
+            var original = File.ReadAllBytes(pgpPath);
+            var encoding = DetectPgpEncoding(original, out var bomLength);
+            // 旧版在 UTF-16 文件尾部追加了 ASCII 块。仅移除边界明确的完整尾块。
+            var bytes = encoding == Encoding.Unicode || encoding == Encoding.BigEndianUnicode
+                ? RemoveLegacyAsciiBlock(original, encoding, bomLength) : original;
+            var content = encoding.GetString(bytes, bomLength, bytes.Length - bomLength);
+            if (!encoding.GetBytes(content).SequenceEqual(bytes.Skip(bomLength)))
+                throw new InvalidDataException("PGP 编码异常，未修改原文件。");
 
+            content = RemoveManagedBlock(content);
             var entries = new List<AliasEntry>();
             foreach (var command in AliasableCommands)
             {
@@ -162,50 +161,74 @@ internal static class CommandAliasManager
                 {
                     var alias = (raw ?? "").Trim();
                     if (IsValidAlias(alias))
-                    {
                         entries.Add(new AliasEntry(alias.ToUpperInvariant(), command.CommandName));
-                    }
                 }
             }
-
             var conflicts = FindConflicts(content, entries);
-
             if (entries.Count > 0)
             {
-                var builder = new StringBuilder(content.TrimEnd('\r', '\n'));
-                builder.Append("\r\n\r\n");
+                var builder = new StringBuilder(content);
+                if (content.Length > 0 && !content.EndsWith("\n", StringComparison.Ordinal))
+                    builder.Append("\r\n");
                 builder.Append(BlockBegin).Append("\r\n");
                 foreach (var entry in entries)
-                {
                     builder.Append((entry.Alias + ",").PadRight(16)).Append('*').Append(entry.CommandName).Append("\r\n");
-                }
-
                 builder.Append(BlockEnd).Append("\r\n");
                 content = builder.ToString();
             }
 
-            // 按原编码和原 BOM 写回，保证 UTF-16 编码的 PGP 仍可被宿主正常解析。
-            var body = encoding.GetBytes(content);
-            var output = new byte[bomLength + body.Length];
-            Array.Copy(bytes, 0, output, 0, bomLength);
-            Array.Copy(body, 0, output, bomLength, body.Length);
-            File.WriteAllBytes(pgpPath, output);
-
-            message = entries.Count > 0
-                ? $"已写入 {entries.Count} 个简化命令到 PGP 文件：\n{pgpPath}\n\n请执行 REINIT 命令并勾选 PGP 文件，或重启 CAD 后生效。"
-                : "已清除 PGP 文件中的简化命令。\n\n请执行 REINIT 命令并勾选 PGP 文件，或重启 CAD 后生效。";
-            if (conflicts.Count > 0)
+            var output = original.Take(bomLength).Concat(encoding.GetBytes(content)).ToArray();
+            if (output.SequenceEqual(original))
             {
-                message += "\n\n注意：以下简化命令与 PGP 中已有别名重复，将以本次设置为准：\n" + string.Join("、", conflicts);
+                save?.Invoke();
+                message = "当前 PGP 已与快捷键设置一致，无需写入。";
+                return true;
+            }
+            var action = entries.Count > 0 ? $"更新 {entries.Count} 个批量打印快捷键" : "清除批量打印管理的快捷键";
+            var warning = conflicts.Count > 0
+                ? "\n\n以下快捷键将优先于原有命令：\n" + string.Join("\n", conflicts) : "";
+            const string reload = "请执行 REINIT 并勾选 PGP 文件，或重启 CAD 后生效。";
+            if (confirm != null && !confirm($"是否{action}？\n{pgpPath}{warning}\n\n首次修改会保留 .zbpbak 备份。{reload}"))
+            {
+                message = "";
+                return false;
             }
 
+            VerifyUnchanged(pgpPath, original);
+            save?.Invoke();
+            saved = save != null;
+            // 不直接截断原文件，保留首次修改前的原始字节（包括旧版混合编码）。
+            var staged = Path.Combine(Path.GetDirectoryName(pgpPath)!, Path.GetRandomFileName());
+            using (var temp = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                try { temp.Write(output, 0, output.Length); }
+                catch { temp.Dispose(); File.Delete(staged); throw; }
+            }
+            try
+            {
+                VerifyUnchanged(pgpPath, original);
+                if (!File.Exists(pgpPath + ".zbpbak"))
+                    File.Copy(pgpPath, pgpPath + ".zbpbak", false);
+                File.Replace(staged, pgpPath, null, true);
+            }
+            finally
+            {
+                try { File.Delete(staged); } catch (IOException) { }
+            }
+            message = $"已{action}。\n{pgpPath}\n\n{reload}";
             return true;
         }
         catch (Exception ex)
         {
-            message = "设置已保存，但写入 PGP 文件失败：\n" + ex.Message;
+            message = (saved ? "快捷键设置已保存，PGP 未应用。" : "快捷键未应用。") + "\n" + ex.Message;
             return false;
         }
+    }
+
+    private static void VerifyUnchanged(string path, byte[] original)
+    {
+        if (!File.Exists(path) || !File.ReadAllBytes(path).SequenceEqual(original))
+            throw new IOException("PGP 在确认期间发生变化，请重新打开快捷键设置。");
     }
 
     /// <summary>
@@ -276,44 +299,17 @@ internal static class CommandAliasManager
     /// 按字节清除旧版本以单字节 ASCII 形式追加的管理块（在 UTF-16 PGP 中表现为乱码尾巴）。
     /// 标记为纯 ASCII，直接字节匹配不受文件编码影响；未找到时原样返回。
     /// </summary>
-    private static byte[] RemoveLegacyAsciiBlock(byte[] bytes)
+    private static byte[] RemoveLegacyAsciiBlock(byte[] bytes, Encoding encoding, int bomLength)
     {
-        var beginIndex = IndexOf(bytes, AsciiBlockBeginBytes, 0);
-        if (beginIndex < 0)
-        {
-            return bytes;
-        }
-
-        var removeStart = beginIndex;
-        while (removeStart > 0 && bytes[removeStart - 1] != (byte)'\n')
-        {
-            removeStart--;
-        }
-
-        int removeEnd;
-        var endIndex = IndexOf(bytes, AsciiBlockEndBytes, beginIndex);
-        if (endIndex < 0)
-        {
-            removeEnd = bytes.Length;
-        }
-        else
-        {
-            removeEnd = endIndex + AsciiBlockEndBytes.Length;
-            while (removeEnd < bytes.Length && bytes[removeEnd] != (byte)'\n')
-            {
-                removeEnd++;
-            }
-
-            if (removeEnd < bytes.Length)
-            {
-                removeEnd++;
-            }
-        }
-
-        var result = new byte[bytes.Length - (removeEnd - removeStart)];
-        Array.Copy(bytes, 0, result, 0, removeStart);
-        Array.Copy(bytes, removeEnd, result, removeStart, bytes.Length - removeEnd);
-        return result;
+        int start = IndexOf(bytes, AsciiBlockBeginBytes, bomLength);
+        if (start < 0) return bytes;
+        int end = IndexOf(bytes, AsciiBlockEndBytes, start);
+        if (end < 0 || (start - bomLength) % 2 != 0
+            || (start > bomLength && encoding.GetString(bytes, start - 2, 2) != "\n")
+            || bytes.Skip(end + AsciiBlockEndBytes.Length).Any(b => b != '\r' && b != '\n')
+            || IndexOf(bytes, AsciiBlockBeginBytes, start + 1) >= 0)
+            throw new InvalidDataException("旧版 PGP 快捷键标记不完整，未修改原文件。");
+        return bytes.Take(start).ToArray();
     }
 
     private static int IndexOf(byte[] haystack, byte[] needle, int startIndex)
@@ -405,30 +401,28 @@ internal static class CommandAliasManager
         return null;
     }
 
-    /// <summary>删除 PGP 文本中的旧管理块；结束标记缺失时从起始标记所在行删到文件尾。</summary>
+    /// <summary>仅移除完整独占行的管理块。残缺、重复或嵌在备注里的标记都不动。</summary>
     private static string RemoveManagedBlock(string content)
     {
-        var beginIndex = content.IndexOf(BlockBegin, StringComparison.Ordinal);
-        if (beginIndex < 0)
-        {
-            return content;
-        }
+        int start = content.IndexOf(BlockBegin, StringComparison.Ordinal);
+        int end = content.IndexOf(BlockEnd, StringComparison.Ordinal);
+        if (start < 0 && end < 0) return content;
+        if (start < 0 || end <= start
+            || content.IndexOf(BlockBegin, start + 1, StringComparison.Ordinal) >= 0
+            || content.IndexOf(BlockEnd, end + 1, StringComparison.Ordinal) >= 0
+            || !IsMarkerLine(content, start, BlockBegin) || !IsMarkerLine(content, end, BlockEnd))
+            throw new InvalidDataException("PGP 快捷键标记不完整或重复，未修改原文件。");
 
-        // 起始标记所在行的行首。
-        var removeStart = beginIndex == 0 ? 0 : content.LastIndexOf('\n', beginIndex - 1) + 1;
-        var endIndex = content.IndexOf(BlockEnd, beginIndex, StringComparison.Ordinal);
-        int removeEnd;
-        if (endIndex < 0)
-        {
-            removeEnd = content.Length;
-        }
-        else
-        {
-            var lineEnd = content.IndexOf('\n', endIndex);
-            removeEnd = lineEnd < 0 ? content.Length : lineEnd + 1;
-        }
+        int nextLine = content.IndexOf('\n', end);
+        return content.Remove(start, (nextLine < 0 ? content.Length : nextLine + 1) - start);
+    }
 
-        return content.Remove(removeStart, removeEnd - removeStart);
+    private static bool IsMarkerLine(string text, int index, string marker)
+    {
+        int next = index + marker.Length;
+        return (index == 0 || text[index - 1] == '\n')
+            && (next == text.Length || text[next] == '\n'
+                || (text[next] == '\r' && next + 1 < text.Length && text[next + 1] == '\n'));
     }
 
     /// <summary>找出与 PGP 管理块之外已有别名重复的简化命令（PGP 后定义生效，重复仅作提示）。</summary>
@@ -438,10 +432,8 @@ internal static class CommandAliasManager
         foreach (Match match in PgpAliasLinePattern.Matches(contentWithoutBlock))
         {
             var alias = match.Groups[1].Value;
-            if (!existing.ContainsKey(alias))
-            {
-                existing[alias] = match.Groups[2].Value;
-            }
+            // PGP 同名别名以后出现的定义为准。
+            existing[alias] = match.Groups[2].Value;
         }
 
         var conflicts = new List<string>();
@@ -450,7 +442,7 @@ internal static class CommandAliasManager
             if (existing.TryGetValue(entry.Alias, out var mappedCommand)
                 && !string.Equals(mappedCommand, entry.CommandName, StringComparison.OrdinalIgnoreCase))
             {
-                conflicts.Add(entry.Alias);
+                conflicts.Add($"{entry.Alias}    {mappedCommand} → {entry.CommandName}");
             }
         }
 

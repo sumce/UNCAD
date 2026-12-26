@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using UNCAD.Core.Fill;
+using UNCAD.Core.Search;
 using UNCAD.Core.Stat;
 
 namespace UNCAD.Core.Trace
@@ -59,6 +60,15 @@ namespace UNCAD.Core.Trace
         };
         public string Source => Handle.Length == 0 ? Line : Line.Length == 0 || Handle == Line
             ? Handle : Handle + " / " + Line;
+        private string _key;
+
+        internal bool Matches(string word)
+        {
+            _key ??= SearchItem.FoldWidth(string.Join(" ", Category, Title, Note, Source,
+                Millimeters.HasValue ? Quantity : ""));
+            return _key.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         internal bool RefersTo(string handle) => !string.IsNullOrEmpty(handle) &&
             (StringComparer.OrdinalIgnoreCase.Equals(Handle, handle)
             || StringComparer.OrdinalIgnoreCase.Equals(Line.Split('/')[0], handle));

@@ -151,7 +151,8 @@ namespace UNCAD.Core.Dwg
             bool keyMapped = circuitKey.Length > 0
                 && (context.UpstreamByKey.ContainsKey(circuitKey)
                     || context.RowOrderByKey.ContainsKey(circuitKey));
-            bool ambiguous = !keyMapped && context.DuplicateNames.Contains(nameKey);
+            bool ambiguous = !keyMapped && (context.DuplicateNames.Contains(nameKey)
+                || context.PendingHandles.Contains(item.Handle));
             if (ambiguous)
             {
                 var candidates = new List<string>();

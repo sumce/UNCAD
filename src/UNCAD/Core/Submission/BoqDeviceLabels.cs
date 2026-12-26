@@ -51,11 +51,12 @@ namespace UNCAD.Core.Submission
                 record.UpstreamId = upstream;
                 bool duplicated = nameCounts.TryGetValue(NameKey(record.MachineId, name),
                     out int sameName) && sameName > 1;
-                record.DeviceLabel = !duplicated ? name
-                    : name + (upstream.Length > 0
-                        ? "（上游 " + upstream + "）" : "（上游未记录）");
+                record.DeviceLabel = !duplicated ? name : Qualified(name, upstream);
             }
         }
+
+        internal static string Qualified(string name, string upstream)
+            => name + (upstream.Length > 0 ? "（上游 " + upstream + "）" : "（上游未记录）");
 
         /// <summary>设备列的分组键：有回路身份键用键，没有退回回路名。</summary>
         public static string ColumnKey(SubmissionRecord record)

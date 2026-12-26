@@ -31,8 +31,8 @@ namespace UNCAD.Features.Unr
             ProductMetadata.EnsureCommandAllowed(CommandIds.Arch);
             var ed = ctx.Ed;
 
-            double diameter0 = Settings.GetDouble(ConfigKeys.UnrDiameter, 300.0);
-            ConfigPrinter.Print(ctx, CommandIds.Arch, ("直径", TextFormatter.FormatNum(diameter0)));
+            double diameter = Settings.GetDouble(ConfigKeys.UnrDiameter, 300.0);
+            ConfigPrinter.Print(ctx, CommandIds.Arch, ("直径", TextFormatter.FormatNum(diameter)));
 
             ed.WriteMessage("\n>> 进入连续开洞模式 (按 ESC 或空格键退出)...");
 
@@ -55,6 +55,8 @@ namespace UNCAD.Features.Unr
                 readTransaction.Commit();
             }
 
+            int opened = 0;
+            bool cancelled = false;
             while (true)
             {
                 var eopts = new PromptEntityOptions("\n点击直线或已合并线路的直线段开洞: ")
@@ -72,10 +74,15 @@ namespace UNCAD.Features.Unr
                 }
                 catch (Autodesk.AutoCAD.Runtime.Exception ex) when (ex.ErrorStatus == ErrorStatus.UserBreak)
                 {
+                    cancelled = true;
                     break;
                 }
                 if (sel.Status == PromptStatus.None) break;
-                if (sel.Status != PromptStatus.OK) break;
+                if (sel.Status != PromptStatus.OK)
+                {
+                    cancelled = true;
+                    break;
+                }
 
                 using (var tr = ctx.Db.TransactionManager.StartTransaction())
                 {
@@ -88,17 +95,17 @@ namespace UNCAD.Features.Unr
                         continue;
                     }
 
-                    double diameter = Settings.GetDouble(ConfigKeys.UnrDiameter, 300.0);
+                    Point3d picked = sel.PickedPoint.TransformBy(ed.CurrentUserCoordinateSystem);
                     bool updated;
                     string warning;
                     if (entity is Line line)
                     {
-                        updated = TryReplaceLine(ctx, tr, line, sel.PickedPoint,
+                        updated = TryReplaceLine(ctx, tr, line, picked,
                             diameter, parallelBySource, labelsByLine, out warning);
                     }
                     else if (entity is Polyline polyline)
                     {
-                        updated = TryInsertIntoPolyline(polyline, sel.PickedPoint,
+                        updated = TryInsertIntoPolyline(polyline, picked,
                             diameter, out warning);
                     }
                     else
@@ -113,9 +120,14 @@ namespace UNCAD.Features.Unr
                         continue;
                     }
                     tr.Commit();
+                    opened++;
+                    ctx.Operation?.Transaction(OperationTransactionResult.Committed);
                 }
             }
             ed.WriteMessage("\n已退出连续开洞模式。");
+            string summary = "保留已完成的 " + opened + " 个洞口";
+            if (cancelled || opened == 0) ctx.Operation?.Cancel(summary);
+            else ctx.Operation?.Complete(summary);
         }
 
         // internal：UNCAD_UNR_SELFTEST 直调真实换线路径（元数据改挂断言）。

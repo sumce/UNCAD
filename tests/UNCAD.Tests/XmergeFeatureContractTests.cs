@@ -1,10 +1,68 @@
+using System;
 using System.IO;
+using UNCAD.Features.XLayout;
+using UNCAD.Infra;
 using Xunit;
 
 namespace UNCAD.Tests
 {
+    [Collection("OperationLogDirectory")]
     public sealed class XmergeFeatureContractTests
     {
+        [Theory]
+        [InlineData(false, 1, false)]
+        [InlineData(true, 0, false)]
+        [InlineData(true, 2, true)]
+        public void Xmerge_CancelDoesNotFallThroughToCommandSuccess(bool confirmed,
+            int count, bool declined)
+        {
+            bool invoked = false;
+            var entry = Record(operation => XmergeFeature.RunSelection(operation, confirmed, count,
+                () =>
+                {
+                    invoked = true;
+                    throw new OperationCanceledException("已取消合并。打不开 broken.dwg");
+                }, () => throw new InvalidOperationException("不应刷新"), _ => { }));
+            Assert.Equal(declined, invoked);
+            Assert.Equal("CANCELLED", entry.Result);
+            if (declined) Assert.Contains("broken.dwg", entry.Detail);
+        }
+
+        [Fact]
+        public void Xmerge_RegenFailureReportsCommittedMergeAndSkippedFiles()
+        {
+            string message = "";
+            var entry = Record(operation => XmergeFeature.RunSelection(operation, true, 2,
+                () => new XmergeResult { FileCount = 1, FrameCount = 1, EntityCount = 4,
+                    SkippedFiles = new[] { "broken.dwg" } },
+                () => throw new InvalidOperationException("模拟刷新失败"), text => message = text));
+            Assert.Equal("SUCCESS", entry.Result);
+            Assert.Equal(OperationTransactionResult.Committed, entry.TransactionResult);
+            Assert.Contains("REGEN", message);
+            Assert.Contains("broken.dwg", message);
+            Assert.Contains("已合并 1 个 DWG", entry.Detail);
+        }
+
+        private static OperationLogEntry Record(Action<OperationLogScope> run)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "uncad-merge-history-" + Guid.NewGuid().ToString("N"));
+            OperationLog.SetDirectoryForTests(folder);
+            try
+            {
+                using (var operation = OperationLog.Begin("Xmerge"))
+                {
+                    run(operation);
+                    operation.Complete(); // CommandBase 正常返回的默认行为
+                }
+                return Assert.Single(OperationLog.ReadRecent(10));
+            }
+            finally
+            {
+                OperationLog.ResetDirectoryForTests();
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
+
         [Theory]
         [InlineData("frame")]
         [InlineData("frame_20260812")]

@@ -175,20 +175,20 @@ public static partial class PlotterService
         }
     }
 
-    /** Preview：当前图走单文件 Regen；外部图须已在应用上下文打开，否则走独立打开路径。 */
+    /** Preview：当前图走单文件 Regen；仅应用上下文允许补开外部图。 */
     public static void Preview(PlotJob job, string deviceName, string styleSheet, Document currentDocument)
     {
         var settings = AppSettingsStore.Load();
         EnsureTextGeometryMode(deviceName, settings.ConvertTextToGeometryWhenPlotting);
         using var variables = PlotSystemVariables.Apply(settings.PlotTransparency);
-        var active = CadApp.DocumentManager.MdiActiveDocument;
-        if (active != null && IsCurrentDocumentJob(job, active))
-        {
-            currentDocument = active;
-        }
+        // 等待打印引擎空闲会泵消息。即使同路径文件重新打开，也不能改用另一文档。
+        var documents = CadApp.DocumentManager;
+        CheckTarget(currentDocument, documents.MdiActiveDocument, currentDocument.IsDisposed);
 
         if (!IsCurrentDocumentJob(job, currentDocument))
         {
+            if (!documents.IsApplicationContext)
+                throw new InvalidOperationException("预览源文件已变更，请重新扫描后再试。");
             PreviewExternalFile(job, deviceName, styleSheet);
             return;
         }

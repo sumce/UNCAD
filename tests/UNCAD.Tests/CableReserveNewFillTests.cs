@@ -13,6 +13,25 @@ namespace UNCAD.Tests
     /// </summary>
     public sealed class CableReserveNewFillTests
     {
+        [Theory]
+        [InlineData("盘内", 1000d, 14d, "盘内 1000 mm")]
+        [InlineData("箱内", 500d, 13.5d, "箱内 500 mm")]
+        [InlineData("", 0d, 13d, "上游 0 mm")]
+        public void CompletionNamesAllReservesAndDoesNotMisstateAnOverride(string label,
+            double upstream, double total, string expected)
+        {
+            var reserve = new CableReserveInfo { MeasuredMeters = 10, PanelReserveLabel = label,
+                PanelReserveMillimeters = upstream, OwnerReserveMillimeters = 3000, TotalMeters = total };
+            string text = CableReserveReview.CompletionText(reserve);
+            Assert.Contains(expected, text);
+            Assert.Contains("业主 3000 mm", text);
+            Assert.Contains("不含预留 10 m", text);
+            Assert.Contains("电缆总长 " + TextFormatter.FormatNum(total) + " m", text);
+            CableReserveReview.SyncCableReserveTotal(reserve, "2");
+            Assert.Contains("手工确认", CableReserveReview.CompletionText(reserve));
+            Assert.Empty(CableReserveReview.CompletionText(null));
+        }
+
         private static CableStatResult Stats(double meters)
         {
             var statistics = new CableStatResult { CableSum = meters };
@@ -108,6 +127,59 @@ namespace UNCAD.Tests
         {
             Assert.Null(FillFeature.ResolveCableReserve(null,
                 new MachineRow { Next = "I-Line盘" }, new CableStatResult()));
+        }
+
+        [Theory]
+        [InlineData(true, "15", MeasurementState.Unknown, 0d)]
+        [InlineData(true, "18", MeasurementState.Measured, 18d)]
+        [InlineData(false, "15", MeasurementState.Measured, 15d)]
+        public void UnmeasuredCable_OnlyUntouchedUpdatePreservesFrameDetails(
+            bool updateMode, string confirmed, MeasurementState expectedState, double expectedTotal)
+        {
+            var statistics = new CableStatResult { CableState = MeasurementState.Unknown };
+            var rows = new System.Collections.Generic.List<TableFillRow>();
+            if (updateMode)
+                rows = FillUpdateRowMerger.MergeRows(rows,
+                    new[] { new TableFillRow { Category = TableFillCategory.Cable,
+                        Code = "1.1", CatalogMatched = true, Quantity = "15" } }, statistics);
+            var table = new TableGenerationOutput(rows, "");
+            var review = table.CreateReview(new MachineRow(), FillPlanningOptions.Default);
+            Assert.Equal(updateMode ? "15" : "", review.CableMeters);
+            var plan = new FillPlanResult(table, review, updateMode);
+            review.SetCableMeters(confirmed);
+            Assert.True(plan.ApplyCableLengthOverride(statistics, review.CableMeters));
+            Assert.Equal(expectedState, statistics.CableState);
+            Assert.Equal(expectedTotal, statistics.CableSum);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ConfirmingOriginalTotalAfterReserveEdit_KeepsFrameAndTableInSync(bool updateMode)
+        {
+            var statistics = Stats(10);
+            var machine = new MachineRow { Next = "插座盘" };
+            var reserve = FillFeature.ResolveCableReserve(null, machine, statistics);
+            var table = new TableGenerationOutput(new[] { new TableFillRow
+            {
+                Category = TableFillCategory.Cable, Code = "1.1",
+                CatalogMatched = true, Quantity = "14"
+            } }, "14");
+            var review = table.CreateReview(machine, FillPlanningOptions.Default);
+            FillFeature.InitializeReserveReview(review, reserve);
+            var plan = new FillPlanResult(table, review, updateMode);
+            review.DeviceReserveMm = "500";
+            review.SyncCableReserveMeters();
+            Assert.Equal("14.5", review.CableMeters);
+            review.SetCableMeters("14");
+            FillFeature.ApplyReviewReserve(statistics, reserve, review);
+            Assert.True(plan.ApplyCableLengthOverride(statistics, review.CableMeters));
+            FillFeature.SyncCableReserveTotal(reserve, review.CableMeters);
+            Assert.Equal("14", Assert.Single(review.SelectedRows()).Quantity);
+            Assert.Equal(14d, statistics.CableSum);
+            Assert.Equal(reserve.MeasuredMeters, statistics.MeasuredCableSum);
+            Assert.Contains("9500 +1000（盘内） +500（设备内） +3000（预留）=14000mm",
+                FrameBlockFiller.BuildValues(machine, statistics)[FrameBlockFiller.TagCable]);
         }
 
         [Fact]

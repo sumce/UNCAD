@@ -24,8 +24,10 @@ namespace UNCAD.Core.Trace
             var recorded = row.Frame.Record?.DeviceReserveMm;
             double? device = DeviceReserveMinimum.TryParseRecordedReserve(recorded);
             string source = "图框记录";
+            bool invalidCableInfo = false;
             if (!suspect && string.IsNullOrWhiteSpace(recorded)
-                && CableReserveReview.TryParseDeviceReserveMillimeters(cableInfo, out double recovered))
+                && CableReserveReview.TryParseDeviceReserveMillimeters(cableInfo, out double recovered,
+                    out invalidCableInfo))
             {
                 device = recovered;
                 source = "图框电缆信息";
@@ -51,7 +53,11 @@ namespace UNCAD.Core.Trace
             if (!result.DeviceMm.HasValue)
             {
                 if (result.Warning.Length == 0)
-                    result.Warning = "设备预留缺失或无效。请用 U1U 核对，暂不估算合计。";
+                {
+                    string reason = !string.IsNullOrWhiteSpace(recorded) ? "图框记录中的设备预留无效"
+                        : invalidCableInfo ? "图框电缆信息中的设备预留无效" : "缺少设备预留";
+                    result.Warning = reason + "。请用 U1U 核对，暂不估算合计。";
+                }
                 return result;
             }
             result.CanEstimate = row.Matched != null && result.Warning.Length == 0;

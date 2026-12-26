@@ -267,6 +267,7 @@ namespace UNCAD.Features.PdfExport
             bool plotBegun = false;
             bool documentBegun = false;
             bool pageBegun = false;
+            bool graphicsBegun = false;
             try
             {
                 if (!Step(() => { session.BeginPlot(); plotBegun = true; },
@@ -278,8 +279,10 @@ namespace UNCAD.Features.PdfExport
                     "⑨ BeginPage", diagnostics)) return false;
                 if (!Step(() => session.BeginGenerateGraphics(), "⑨ BeginGenerateGraphics",
                     diagnostics)) return false;
+                graphicsBegun = true;
                 if (!Step(() => session.EndGenerateGraphics(), "⑨ EndGenerateGraphics",
                     diagnostics)) return false;
+                graphicsBegun = false;
                 if (!Step(() => session.EndPage(), "⑨ EndPage", diagnostics)) return false;
                 pageBegun = false;
                 if (!Step(() => session.EndDocument(), "⑨ EndDocument", diagnostics)) return false;
@@ -290,6 +293,8 @@ namespace UNCAD.Features.PdfExport
             finally
             {
                 // 失败时尽力收尾，避免打印引擎停留在打开状态；清理失败不覆盖主失败原因。
+                if (graphicsBegun)
+                    Step(() => session.EndGenerateGraphics(), "⑨ EndGenerateGraphics(清理)", diagnostics);
                 if (pageBegun) Step(() => session.EndPage(), "⑨ EndPage(清理)", diagnostics);
                 if (documentBegun)
                     Step(() => session.EndDocument(), "⑨ EndDocument(清理)", diagnostics);

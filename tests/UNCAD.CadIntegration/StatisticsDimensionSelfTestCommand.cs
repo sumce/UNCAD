@@ -10,6 +10,7 @@ using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Core.Stat;
 using UNCAD.Core.Text;
+using UNCAD.Features.Unadd;
 
 namespace UNCAD.CadIntegration
 {
@@ -24,6 +25,11 @@ namespace UNCAD.CadIntegration
         {
             Document document = Application.DocumentManager.MdiActiveDocument;
             Database database = document.Database;
+            var ucs = Matrix3d.Displacement(new Vector3d(1000, 2000, 100))
+                * Matrix3d.Rotation(Math.PI / 2, Vector3d.ZAxis, Point3d.Origin);
+            Point3d anchor = UnaddFeature.ResolveReportOrigin(new Point3d(10, 20, 30), ucs);
+            if (anchor.DistanceTo(new Point3d(980, 2010, 130)) > 1e-6)
+                throw new InvalidOperationException("UNADD UCS alignment point: " + anchor);
             var context = new CadContext(document);
             using (Transaction transaction = database.TransactionManager.StartTransaction())
             {

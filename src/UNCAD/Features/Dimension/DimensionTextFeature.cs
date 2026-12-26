@@ -25,6 +25,7 @@ namespace UNCAD.Features.Dimension
             if (ids == null || ids.Length == 0)
             {
                 ctx.Write("\n[U1DT] 未选择对齐标注，未执行转换。");
+                ctx.Operation?.Cancel("未选择对齐标注");
                 return;
             }
 
@@ -35,6 +36,7 @@ namespace UNCAD.Features.Dimension
                 result = AlignedDimensionTextConverter.Convert(ctx, transaction,
                     ids, textHeight);
                 transaction.Commit();
+                ctx.Operation?.Transaction(OperationTransactionResult.Committed);
             }
 
             ctx.Write("\n[U1DT] 已将 " + result.ConvertedCount
@@ -43,6 +45,8 @@ namespace UNCAD.Features.Dimension
             if (result.AlreadyConvertedCount > 0 || result.SkippedCount > 0)
                 ctx.Write(" 已转换过 " + result.AlreadyConvertedCount
                     + " 个，非对齐标注或无效对象 " + result.SkippedCount + " 个。");
+            ctx.Operation?.Complete("新增单行文字 " + result.ConvertedCount
+                + " 个，已转换 " + result.AlreadyConvertedCount + " 个，跳过 " + result.SkippedCount + " 个");
         }
     }
 }

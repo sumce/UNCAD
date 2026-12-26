@@ -122,7 +122,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <Grid>
+            <Grid x:Name="FrameTools">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -141,6 +141,15 @@
                 <ui:Button x:Name="ResetButton" Grid.Column="4" Content="恢复初选" Click="OnReset"
                            Padding="9,4" Margin="6,0,0,0" ToolTip="撤销当前机台在工作台里的勾选变化" />
             </Grid>
+            <DockPanel x:Name="BatchTools" Visibility="Collapsed">
+                <ui:Button x:Name="OpenMachineButton" DockPanel.Dock="Right" Content="查看机台  Enter" Padding="9,4"
+                           Margin="6,0,0,0" Click="OnOpenMachine"
+                           ToolTip="回车或双击该行，返回机台核对。保留勾选和范围，取消本次确认。" />
+                <ui:Button x:Name="NextMachineButton" DockPanel.Dock="Right" Content="下个未核齐  F3" Padding="9,4"
+                           Click="OnNextMachine" ToolTip="含跳过的机台。按 F3 向后，Shift+F3 向前，仅在清单中移动。" />
+                <TextBlock x:Name="BatchTitle" Style="{DynamicResource UncadBodyStrong}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,6,0" />
+            </DockPanel>
             <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" MaxHeight="95" Margin="0,5,0,0">
                 <StackPanel>
                     <TextBlock x:Name="Detail" Style="{DynamicResource UncadCaption}" TextWrapping="Wrap" />
@@ -150,22 +159,26 @@
                 </StackPanel>
             </ScrollViewer>
             <ListBox x:Name="BatchReview" Grid.Row="1" MaxHeight="108" Visibility="Collapsed"
-                     Margin="0,5,0,0" BorderThickness="0" IsTabStop="False"
+                     Margin="0,5,0,0" BorderThickness="0" SelectionMode="Single"
+                     SelectionChanged="OnReviewSelection" MouseDoubleClick="OnReviewDoubleClick"
+                     PreviewKeyDown="OnReviewKey"
                      AutomationProperties.Name="本次操作的机台和跳过原因"
+                     AutomationProperties.HelpText="F3 切换未核齐机台，回车或双击返回机台核对。"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0">
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="{x:Type ListBoxItem}">
                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        <Setter Property="Padding" Value="3,0" />
+                        <Setter Property="Padding" Value="3,1" />
                         <Setter Property="BorderThickness" Value="0" />
-                        <Setter Property="MinHeight" Value="0" />
+                        <Setter Property="MinHeight" Value="18" />
+                        <Setter Property="VerticalContentAlignment" Value="Center" />
                         <Setter Property="Margin" Value="0" />
                     </Style>
                 </ListBox.ItemContainerStyle>
                 <ListBox.ItemTemplate>
                     <DataTemplate>
-                        <TextBlock Text="{Binding}" Style="{DynamicResource UncadCaption}" TextWrapping="NoWrap"
-                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding}" />
+                        <TextBlock Text="{Binding Text}" Style="{DynamicResource UncadCaption}" TextWrapping="NoWrap"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text}" />
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>
@@ -205,6 +218,7 @@
                 <UniformGrid x:Name="ConfirmBar" Rows="1" Columns="2" Visibility="Collapsed">
                     <ui:Button Content="返回核对" Click="OnCancel" Margin="0,0,5,0" HorizontalAlignment="Stretch"/>
                     <ui:Button x:Name="ConfirmButton" Content="确认" Appearance="Primary" Click="OnConfirm"
+                               PreviewMouseLeftButtonDown="OnConfirmPress"
                                Margin="5,0,0,0" HorizontalAlignment="Stretch" />
                 </UniformGrid>
             </StackPanel>

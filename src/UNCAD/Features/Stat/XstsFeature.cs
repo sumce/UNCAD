@@ -134,7 +134,8 @@ namespace UNCAD.Features.Stat
             {
                 string target = prepareOutput();
                 failure = "报告写入失败";
-                XstsExcelReporter.WriteToFile(report, target);
+                // 时间戳报告只新建，预检后其他进程写入同名文件也不得覆盖。
+                XstsExcelReporter.WriteToFile(report, target, requireNew: true);
                 path = target;
             }
             catch (System.Exception ex)
@@ -163,7 +164,7 @@ namespace UNCAD.Features.Stat
             }
             var perfWatch = Stopwatch.StartNew();
             var phaseWatch = Stopwatch.StartNew();
-            FrameRegionCollection regions = FrameRegionCollector.Collect(ctx, selected);
+            FrameRegionCollection regions = FrameRegionCollector.CollectForStatistics(ctx, selected);
             long collectMilliseconds = phaseWatch.ElapsedMilliseconds;
             if (regions.Errors.Count > 0)
             {

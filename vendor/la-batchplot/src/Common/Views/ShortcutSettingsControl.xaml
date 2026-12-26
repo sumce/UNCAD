@@ -18,7 +18,7 @@
 
         <!-- 说明 -->
         <TextBlock Grid.Row="0" TextWrapping="Wrap" Foreground="DimGray" Margin="0,0,0,10"
-                   Text="为常用命令设置简化命令（快捷键）。保存后在 CAD 命令行输入简化命令即可执行对应功能；留空表示不设置。简化命令需以字母开头，只含字母和数字。"/>
+                   Text="快捷键使用字母开头，最多 16 位字母或数字，留空可清除。更改会写入 CAD 的 PGP 文件，执行 REINIT 并勾选 PGP 文件或重启 CAD 后生效。"/>
 
         <!-- 列表：左列原始命令，右列简化命令输入框 -->
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">

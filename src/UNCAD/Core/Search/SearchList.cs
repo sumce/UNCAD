@@ -13,7 +13,7 @@ namespace UNCAD.Core.Search
         internal int Repeated { get; private set; }
         internal int Found => Count - Missing.Count;
         internal List<string> Missing { get; } = new List<string>();
-        internal List<SearchHit> Hits { get; } = new List<SearchHit>();
+        internal List<SearchHit> Hits { get; private set; } = new List<SearchHit>();
 
         internal static bool IsList(string text)
         {
@@ -55,7 +55,7 @@ namespace UNCAD.Core.Search
             {
                 if ((i & 255) == 0) cancellation.ThrowIfCancellationRequested();
                 if (groups[i] == null) result.Missing.Add(originals[i]);
-                else result.Hits.AddRange(groups[i]);
+                else result.Hits = DrawingSearch.AppendGroup(result.Hits, groups[i]);
             }
             return result;
         }

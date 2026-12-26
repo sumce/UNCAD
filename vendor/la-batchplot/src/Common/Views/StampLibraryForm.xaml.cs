@@ -662,9 +662,6 @@ public sealed partial class StampLibraryForm : System.Windows.Window
 
         try
         {
-            var directory = SignatureLibraryStore.StampDirectory;
-            Directory.CreateDirectory(directory);
-
             var added = 0;
             var skipped = 0;
             foreach (var source in package.Items)
@@ -678,11 +675,9 @@ public sealed partial class StampLibraryForm : System.Windows.Window
                     continue;
                 }
 
-                var id = "sig-" + Guid.NewGuid().ToString("N").Substring(0, 10);
+                var id = "sig-" + Guid.NewGuid().ToString("N");
                 var fileName = id + ".png";
-                File.WriteAllBytes(Path.Combine(directory, fileName), Convert.FromBase64String(base64));
-
-                _library.Items.Add(new SignatureItem
+                var entry = new SignatureItem
                 {
                     Id = id,
                     Kind = SignatureLibraryStore.StampKind,
@@ -700,7 +695,9 @@ public sealed partial class StampLibraryForm : System.Windows.Window
                     ValidTo = source.ValidTo ?? "",
                     CreatedAt = DateTime.Now,
                     UpdatedAt = DateTime.Now,
-                });
+                };
+                SignatureLibraryStore.StagePackageImage(entry, base64);
+                _library.Items.Add(entry);
                 added++;
             }
 
@@ -804,6 +801,7 @@ public sealed partial class StampLibraryForm : System.Windows.Window
         }
         catch (System.Exception ex)
         {
+            DiscardFailedEdit();
             MessageBox.Show(this, "扫描文件夹失败：" + ex.Message, Title,
                 MessageBoxButton.OK, MessageBoxImage.Warning);
             PluginLog.Error("签章", "扫描文件夹失败：" + ex.Message, ex);
@@ -839,10 +837,18 @@ public sealed partial class StampLibraryForm : System.Windows.Window
         return dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK ? dialog.FileName : null;
     }
 
+    // 保存或整包导入失败时丢弃未提交的内存修改，防止下一次操作意外提交。
+    private void DiscardFailedEdit()
+    {
+        try { Reload(); }
+        catch (System.Exception) { Close(); }
+    }
+
     private void ReportError(string title, System.Exception ex)
     {
         MessageBox.Show(this, $"{title}：{ex.Message}", Title, MessageBoxButton.OK, MessageBoxImage.Error);
         PluginLog.Error("签章", $"{title}：{ex.Message}", ex);
+        DiscardFailedEdit();
     }
 
     private static BitmapSource? LoadImage(string path, out string error)
@@ -923,14 +929,15 @@ public sealed partial class StampLibraryForm : System.Windows.Window
 
         public static StampRow Create(int index, SignatureItem item)
         {
-            var path = SignatureLibraryStore.LocateImageFile(item);
+            var path = SignatureLibraryStore.LocateImageFile(item, out var conflict);
             BitmapSource? preview = null;
             var detail = "";
 
             if (string.IsNullOrEmpty(path))
             {
                 // 找不到文件：把「应该在哪个目录、叫什么名字」写进提示里，用户能自己核对。
-                detail = $"未找到图片文件：{item.ImageFile}\n"
+                detail = conflict ? $"有多张内容不同的 {item.ImageFile}，已暂停使用。请右键选择「替换图片」重新确认。"
+                    : $"未找到图片文件：{item.ImageFile}\n"
                     + $"已查找：{SignatureLibraryStore.StampDirectory}";
             }
             else
@@ -977,7 +984,7 @@ public sealed partial class StampLibraryForm : System.Windows.Window
             if (preview == null)
             {
                 // 区分「文件没了」和「文件在但读不出来」——两者排查方向完全不同。
-                row.StatusText = string.IsNullOrEmpty(path) ? "图片缺失" : "读取失败";
+                row.StatusText = conflict ? "同名异图" : string.IsNullOrEmpty(path) ? "图片缺失" : "读取失败";
                 row.StatusBrush = ProblemBrush;
             }
             else if (!item.IsValidOn(DateTime.Now))

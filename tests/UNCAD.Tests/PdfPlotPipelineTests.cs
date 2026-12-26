@@ -163,6 +163,18 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void Pipeline_CleansOpenGraphicsBeforeEndingThePage()
+        {
+            var session = new FakePlotSession { ThrowOn = "EndGenerateGraphics" };
+            PdfPlotDiagnostics diagnostics = Run(session);
+
+            Assert.Equal("⑨ EndGenerateGraphics", diagnostics.FailedStep);
+            Assert.Equal(new[] { "EndGenerateGraphics", "EndGenerateGraphics",
+                "EndPage", "EndDocument", "EndPlot" },
+                session.Calls.Skip(session.Index("EndGenerateGraphics")).ToArray());
+        }
+
+        [Fact]
         public void Pipeline_ReportsFailureDetailsForTheLog()
         {
             var session = new FakePlotSession { ThrowOn = "SetWindowArea" };

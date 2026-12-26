@@ -96,10 +96,12 @@ public sealed partial class BatchPlotCommands
 
     private static void WriteProfileReport(StringBuilder report)
     {
-        var path = Path.Combine(
-            Path.GetTempPath(),
-            "zbp-rectangle-scan-profile-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt");
-        File.WriteAllText(path, report.ToString(), Encoding.UTF8);
+        if (!BatchPlotHost.TryWriteReport("zbp-rectangle-scan-profile-", report.ToString(),
+            out var path, out var error))
+        {
+            WriteDiagnosticWarning(error);
+            return;
+        }
         Console.WriteLine("ZBP_RECT_PROFILE_REPORT=" + path);
         Console.WriteLine(report.ToString());
         try

@@ -1,4 +1,3 @@
-using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Core.Contracts;
@@ -20,29 +19,25 @@ namespace UNCAD.Features.ConfigCenter
         [CommandMethod(CommandIds.Settings)]
         public void UncadSet() => Run();
 
-        protected override void Execute(CadContext ctx) => Show();
+        protected override void Execute(CadContext ctx)
+        {
+            if (!Show())
+            {
+                // 「保存来源并刷新」可在窗口内独立完成，关闭不代表撤回已执行的操作。
+                ctx.Operation?.Cancel("已关闭配置中心，未提交整页设置。");
+                return;
+            }
+            ctx.Write("\n[U1SET] 配置已保存。");
+        }
 
-        /// <summary>打开配置中心；返回是否点了保存（已写入配置）。</summary>
         internal static bool Show()
         {
-            try
-            {
-                // 确认与否用 Confirmed 表达，取消/关闭/Esc 一律 false；
-                // 写入仍集中在窗口的 Save()（Features 只读）。
-                var window = new SettingsWindow(0);
-                UNCAD.UI.ModalWindowHost.Show(window);
-                if (!window.Confirmed) return false;
-                window.Save();
-                Application.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n[U1SET] 配置已保存！");
-                return true;
-            }
-            catch (System.Exception ex)
-            {
-                Application.DocumentManager.MdiActiveDocument?.Editor.WriteMessage(
-                    "\n[U1SET] 配置保存失败: " + ex.Message);
-                Log.Error("U1SET failed", ex);
-                return false;
-            }
+            var window = new SettingsWindow(0);
+            ModalWindowHost.Show(window);
+            if (!window.Confirmed) return false;
+            // 保存异常交由 CommandBase 记录失败，不能捕获后按成功收尾。
+            window.Save();
+            return true;
         }
     }
 }

@@ -6,6 +6,25 @@ namespace UNCAD.Core.Work
 {
     internal enum WorkRange { Current, AllChecked, VerifiedOnly }
 
+    /// <summary>确认时的一行。保留机台引用和当时的判断，跳转不从显示文字反推机台。</summary>
+    internal sealed class WorkReviewItem
+    {
+        internal WorkReviewItem(WorkMachine machine, WorkRange range)
+        {
+            Machine = machine;
+            NeedsReview = !machine.ReadyForReview;
+            string action = range == WorkRange.VerifiedOnly && NeedsReview
+                ? "跳过，" : $"勾选 {machine.SelectedCount} 张 · ";
+            Text = machine.MachineId + " · " + (machine.SelectedCount == 0
+                ? "跳过，未勾选" : action + machine.ReviewSummary);
+        }
+
+        internal WorkMachine Machine { get; }
+        public bool NeedsReview { get; }
+        public string Text { get; }
+        public override string ToString() => Text;
+    }
+
     /// <summary>勾选和交付分开。快照只包含本次明确选中的机台，不向同一空间内的其他机台扩展。</summary>
     internal sealed class WorkBatch
     {
@@ -36,16 +55,7 @@ namespace UNCAD.Core.Work
                 + "  ·  " + _handles.Length + " 张";
             if (UnverifiedCount != 0 && Range != WorkRange.Current) Label += "  ·  " + UnverifiedCount + " 台未核齐";
             if (IgnoredCount > 0 && Range != WorkRange.Current) Label += "  ·  跳过 " + IgnoredCount + " 台";
-            Review = scope.Select(ReviewLine).ToArray();
-        }
-
-        private string ReviewLine(WorkMachine machine)
-        {
-            string prefix = machine.MachineId + " · ";
-            if (machine.SelectedCount == 0) return prefix + "跳过，未勾选";
-            string action = Range == WorkRange.VerifiedOnly && !machine.ReadyForReview
-                ? "跳过，" : $"勾选 {machine.SelectedCount} 张 · ";
-            return prefix + action + machine.ReviewSummary;
+            Review = scope.Select(m => new WorkReviewItem(m, Range)).ToArray();
         }
 
         internal WorkRange Range { get; }
@@ -55,7 +65,7 @@ namespace UNCAD.Core.Work
         internal int CandidateCount { get; }
         internal bool Changed { get; }
         internal IReadOnlyList<string> Handles => _handles;
-        internal IReadOnlyList<string> Review { get; }
+        internal IReadOnlyList<WorkReviewItem> Review { get; }
         internal string Label { get; }
         internal bool NeedsConfirmation => Range != WorkRange.Current || UnverifiedCount != 0;
 
@@ -74,9 +84,10 @@ namespace UNCAD.Core.Work
         internal bool IsCurrent(IReadOnlyList<WorkMachine> machines, WorkMachine current)
         {
             var now = new WorkBatch(machines, current, Range);
+            // 跳过的机台也可从确认清单打开。重读后即使同名同文案，也不能沿用旧机台引用。
             return Range == now.Range && _targets.SequenceEqual(now._targets)
                 && _handles.SequenceEqual(now._handles, StringComparer.OrdinalIgnoreCase)
-                && Review.SequenceEqual(now.Review);
+                && Review.Select(r => (r.Machine, r.Text)).SequenceEqual(now.Review.Select(r => (r.Machine, r.Text)));
         }
     }
 }

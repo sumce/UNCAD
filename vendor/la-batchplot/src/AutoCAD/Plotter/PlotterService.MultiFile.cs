@@ -31,27 +31,27 @@ public static partial class PlotterService
 {
     private const int ExternalDocumentReadyTimeoutMs = 10000;
 
+    internal static void CheckTarget<TDocument>(TDocument expected, TDocument? active, bool disposed)
+        where TDocument : class
+    {
+        if (disposed || !ReferenceEquals(expected, active))
+            throw new InvalidOperationException("批量打印关联的图纸已关闭或切换。请切回原图，或关闭面板后重新打开。");
+    }
+
     /**
      * PrepareJobDocument：确保任务源 DWG 已打开并成为活动文档。
      * 必须在应用上下文调用（非模态按钮）；文档命令里 Open 会失败。
      */
     public static Document PrepareJobDocument(PlotJob job, Document currentDocument, out bool openedByUs)
     {
+        CheckTarget(currentDocument, CadApp.DocumentManager.MdiActiveDocument, currentDocument.IsDisposed);
         if (IsCurrentDocumentJob(job, currentDocument))
         {
             openedByUs = false;
-            if (CadApp.DocumentManager.MdiActiveDocument != currentDocument)
-            {
-                ActivateExternalDocument(currentDocument, currentDocument.Name);
-            }
-
             return currentDocument;
         }
 
-        var sourceFile = RequireExistingSourceFile(job.SourceFile);
-        openedByUs = FindOpenDocument(sourceFile) == null;
-        var doc = OpenExternalDocumentForPlot(sourceFile);
-        ActivateExternalDocument(doc, sourceFile);
+        var doc = OpenAndActivateExternalDocument(job.SourceFile, out openedByUs);
         TryResolveExternalXrefs(doc);
         return doc;
     }
@@ -70,8 +70,11 @@ public static partial class PlotterService
         {
         }
 
-        TryRestoreActiveDocument(previousActive);
-        if (openedByUs && document != null && !document.IsDisposed && previousActive != document)
+        // 用户已切到第三张图时保留该选择。不能按文件名寻找替代对象来关图。
+        var current = CadApp.DocumentManager.MdiActiveDocument;
+        if (current == null || ReferenceEquals(current, document))
+            TryRestoreActiveDocument(previousActive);
+        if (openedByUs && document != null && !document.IsDisposed && !ReferenceEquals(previousActive, document))
         {
             CloseWithoutSave(document);
         }
@@ -157,12 +160,29 @@ public static partial class PlotterService
     /** AcquireExternalDocument：打开并激活外部 DWG，Dispose 时归还活动文档并按需关闭。 */
     private static ExternalDocumentScope AcquireExternalDocument(string sourceFile)
     {
+        var previousActive = CadApp.DocumentManager.MdiActiveDocument;
+        var doc = OpenAndActivateExternalDocument(sourceFile, out var openedByUs);
+        return new ExternalDocumentScope(doc, previousActive, openedByUs);
+    }
+
+    /** 打开后、激活完成前，调用方还拿不到文档，失败清理必须在这里完成。 */
+    private static Document OpenAndActivateExternalDocument(string sourceFile, out bool openedByUs)
+    {
         sourceFile = RequireExistingSourceFile(sourceFile);
         var previousActive = CadApp.DocumentManager.MdiActiveDocument;
-        var openedByUs = FindOpenDocument(sourceFile) == null;
-        var doc = OpenExternalDocumentForPlot(sourceFile);
-        ActivateExternalDocument(doc, sourceFile);
-        return new ExternalDocumentScope(doc, previousActive, openedByUs);
+        var doc = OpenExternalDocumentForPlot(sourceFile, out openedByUs);
+        try
+        {
+            // 等待管理器登记文档也可能失败，必须已经持有实际打开的文档。
+            if (openedByUs) WaitForExternalDocument(sourceFile, doc);
+            ActivateExternalDocument(doc, sourceFile);
+            return doc;
+        }
+        catch
+        {
+            ReleaseTemporaryDocument(previousActive, doc, openedByUs);
+            throw;
+        }
     }
 
     /** RequireExistingSourceFile：校验外部任务路径存在并归一化为完整路径。 */
@@ -182,34 +202,52 @@ public static partial class PlotterService
         return fullPath;
     }
 
-    /**
-     * OpenExternalDocumentForPlot：打开外部 DWG，并等到文档管理器里能按路径找到它。
-     * 禁止在异步打开未完成时回退到当前活动文档，否则会用错图的显示列表打出白页。
-     */
-    private static Document OpenExternalDocumentForPlot(string sourceFile)
+    /** 打开外部 DWG，保留实际返回对象，绝不按当前活动文档推测归属。 */
+    private static Document OpenExternalDocumentForPlot(string sourceFile, out bool openedByUs)
     {
+        openedByUs = false;
         var existing = FindOpenDocument(sourceFile);
         if (existing != null)
         {
             return existing;
         }
 
+        // Open 可能复用经其它路径打开的文档。仅以打开前的身份快照和实际返回对象判断归属。
+        var before = new List<Document>();
+        foreach (Document item in CadApp.DocumentManager) before.Add(item);
+        Document opened;
         try
         {
-            OpenDocument(sourceFile);
+            opened = OpenDocument(sourceFile);
         }
         catch (Exception ex)
         {
             throw new InvalidOperationException("无法打开外部图纸: " + sourceFile + "\n" + ex.Message, ex);
         }
 
+        openedByUs = IsNewDocument(before, opened);
+        return opened;
+    }
+
+    internal static bool IsNewDocument<TDocument>(IEnumerable<TDocument> before, TDocument opened)
+        where TDocument : class
+    {
+        foreach (var item in before)
+            if (ReferenceEquals(item, opened)) return false;
+        return true;
+    }
+
+    private static void WaitForExternalDocument(string sourceFile, Document opened)
+    {
         var waited = 0;
         while (waited < ExternalDocumentReadyTimeoutMs)
         {
             var found = FindOpenDocument(sourceFile);
             if (found != null)
             {
-                return found;
+                if (!ReferenceEquals(found, opened))
+                    throw new InvalidOperationException("打开的图纸已被替换，请重新选择: " + sourceFile);
+                return;
             }
 
             System.Windows.Forms.Application.DoEvents();

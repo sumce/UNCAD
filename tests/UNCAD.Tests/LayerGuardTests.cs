@@ -33,8 +33,7 @@ namespace UNCAD.Tests
             new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 "src/UNCAD/Features/Fill/BatchFillUpdateCoordinator.cs -> UNCAD.Features.Submit",
-                "src/UNCAD/Features/Fill/FillFeature.cs -> UNCAD.Features.Submit",
-                "src/UNCAD/Features/Conduit/ConduitFeature.cs -> UNCAD.Features.Fill"
+                "src/UNCAD/Features/Fill/FillFeature.cs -> UNCAD.Features.Submit"
             };
 
         /// <summary>

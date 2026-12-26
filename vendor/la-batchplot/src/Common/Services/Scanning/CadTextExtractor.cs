@@ -758,6 +758,13 @@ public static class CadTextExtractor
         }
     }
 
+    internal static bool MatchesScannedText(Entity entity, string original, out Point3d point)
+    {
+        point = Point3d.Origin;
+        return IsEntityVisible(entity) && TryGetText(entity, out var text, out point)
+            && string.Equals(CleanText(text), original, StringComparison.Ordinal);
+    }
+
     private static bool TryGetText(Entity entity, out string text, out Point3d point)
     {
         text = "";

@@ -299,6 +299,37 @@ namespace UNCAD.Tests
         }
 
         [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PlainTextOnlyPaste_UsesAllRowsOnlyWhenReplacingTheWholeQuery(bool partialSelection)
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XSearchWindow.Create();
+                try
+                {
+                    w.SetSnapshot(Sample, false, 7, 0);
+                    ReviewUiTest.Show(w);
+                    if (partialSelection)
+                    {
+                        w.SearchBox.Text = "M603";
+                        w.SearchBox.Select(1, 3);
+                    }
+                    var data = new DataObject(DataFormats.Text, "M604\tM603\r\nM999", false);
+                    var paste = new DataObjectPastingEventArgs(data, false, DataFormats.Text);
+                    w.SearchBox.RaiseEvent(paste);
+                    Assert.Equal(!partialSelection, paste.CommandCancelled);
+                    Assert.Equal(!partialSelection, w.ListMode.IsChecked);
+                    if (partialSelection) return;
+                    WaitFor(w, () => w.CopyMissing.IsEnabled);
+                    Assert.Equal(new[] { "M604", "M603" }, w.Results.Items.Cast<SearchHit>().Select(h => h.Item.Value));
+                    Assert.Equal("M999", w.CopyMissing.ToolTip);
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [Theory]
         [InlineData(1.0)]
         [InlineData(1.5)]
         [InlineData(2.0)]

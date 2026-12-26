@@ -21,6 +21,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="UNCAD.CadIntegration" />
+    <InternalsVisibleTo Include="UNCAD.Tests" />
     <Compile Include="..\..\vendor\la-batchplot\src\Common\**\*.cs" />
     <Compile Include="..\..\vendor\la-batchplot\src\AutoCAD\**\*.cs" />
     <Page Include="..\..\vendor\la-batchplot\src\Common\**\*.xaml">

@@ -99,9 +99,15 @@ public sealed partial class BatchPlotCommands
             backgroundOptions.Keywords.Add("Yes", "Y", "是");
             backgroundOptions.Keywords.Add("No", "N", "否");
             backgroundOptions.Keywords.Default = "Yes";
-            backgroundOptions.AllowNone = false;
+            backgroundOptions.AllowNone = true;
             var backgroundResult = editor.GetKeywords(backgroundOptions);
-            var removeBackground = backgroundResult.Status != PromptStatus.OK
+            if (backgroundResult.Status != PromptStatus.OK && backgroundResult.Status != PromptStatus.None)
+            {
+                editor.WriteMessage("\n已取消导入。");
+                return;
+            }
+
+            var removeBackground = backgroundResult.Status == PromptStatus.None
                 || !string.Equals(backgroundResult.StringResult, "No", StringComparison.OrdinalIgnoreCase);
 
             var item = SignatureLibraryStore.ImportImage(
@@ -237,15 +243,27 @@ public sealed partial class BatchPlotCommands
             var continueAdding = true;
             while (continueAdding)
             {
-                var slotNameOptions = new PromptStringOptions("\n槽位名称（如 设计 / 审核 / 出图章）")
+                var slotNameOptions = new PromptStringOptions(slots.Count == 0
+                    ? "\n槽位名称（如 设计 / 审核 / 出图章）"
+                    : "\n槽位名称（回车完成，Esc 取消本次全部录入）")
                 {
                     DefaultValue = slots.Count == 0 ? "设计" : "",
                     AllowSpaces = false,
                     UseDefaultValue = slots.Count == 0,
                 };
                 var slotNameResult = editor.GetString(slotNameOptions);
-                if (slotNameResult.Status != PromptStatus.OK
-                    || string.IsNullOrWhiteSpace(slotNameResult.StringResult))
+                // 回车结束追加。Esc 或输入失败必须放弃整批草稿，不能落入下方的同名覆盖。
+                if (slotNameResult.Status == PromptStatus.None)
+                {
+                    break;
+                }
+
+                if (slotNameResult.Status != PromptStatus.OK)
+                {
+                    return;
+                }
+
+                if (string.IsNullOrWhiteSpace(slotNameResult.StringResult))
                 {
                     break;
                 }
@@ -256,7 +274,7 @@ public sealed partial class BatchPlotCommands
                 var firstResult = editor.GetPoint(firstOptions);
                 if (firstResult.Status != PromptStatus.OK)
                 {
-                    break;
+                    return;
                 }
 
                 var secondOptions = new PromptCornerOptions(
@@ -265,7 +283,7 @@ public sealed partial class BatchPlotCommands
                 var secondResult = editor.GetCorner(secondOptions);
                 if (secondResult.Status != PromptStatus.OK)
                 {
-                    break;
+                    return;
                 }
 
                 var minX = Math.Min(firstResult.Value.X, secondResult.Value.X);
@@ -276,7 +294,7 @@ public sealed partial class BatchPlotCommands
                 var signatureId = PromptSignature(editor, library);
                 if (signatureId == null)
                 {
-                    break;
+                    return;
                 }
 
                 // 相对外框右下角的 DWG 坐标，与 FrameRightBottomDynamic 同语义，便于核对与后续 DWG 内嵌。
@@ -319,8 +337,13 @@ public sealed partial class BatchPlotCommands
                 moreOptions.Keywords.Default = "Yes";
                 moreOptions.AllowNone = true;
                 var moreResult = editor.GetKeywords(moreOptions);
-                continueAdding = moreResult.Status == PromptStatus.OK
-                    && !string.Equals(moreResult.StringResult, "No", StringComparison.OrdinalIgnoreCase);
+                if (moreResult.Status != PromptStatus.OK && moreResult.Status != PromptStatus.None)
+                {
+                    return;
+                }
+
+                continueAdding = moreResult.Status == PromptStatus.None
+                    || !string.Equals(moreResult.StringResult, "No", StringComparison.OrdinalIgnoreCase);
             }
 
             transaction.Commit();

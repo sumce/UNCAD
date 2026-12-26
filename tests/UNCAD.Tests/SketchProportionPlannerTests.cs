@@ -104,6 +104,22 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void SplineKeepsConnectedLinesFixed()
+        {
+            var joint = new QuickLinePoint(1000, 0);
+            var plan = SketchProportionPlanner.Plan(new[]
+            {
+                Input("A", new QuickLinePoint(0, 0), joint, 2000),
+                new SketchProportionInput("B", joint, new QuickLinePoint(1000, 500),
+                    1000, completed: true, placeholderLabel: false, isSpline: true)
+            }, 10.0);
+
+            Assert.Empty(plan.Moves);
+            Assert.Empty(plan.Depths);
+            Assert.Contains(plan.Diagnostics, item => item.Contains("样条曲线 B"));
+        }
+
+        [Fact]
         public void ComponentWithUnlabelledLine_IsSkippedAsAWhole()
         {
             var aEnd = new QuickLinePoint(1000 * Cos30, 1000 * Sin30);

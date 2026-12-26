@@ -144,9 +144,10 @@ namespace UNCAD.UI
         private void OnPaste(object sender, DataObjectPastingEventArgs e)
         {
             if (Listing || SearchBox.SelectionLength != SearchBox.Text.Length) return;
-            // 只接收用户这次粘贴的纯文本。不读取其他剪贴板格式或打开工作簿。
-            if (!(e.DataObject.GetData(DataFormats.UnicodeText, false) is string text) ||
-                !SearchList.IsList(text)) return;
+            // 有些表格工具只提供 Text。优先保留 Unicode 原值，禁用其他剪贴板格式的自动转换。
+            string text = e.DataObject.GetData(DataFormats.UnicodeText, false) as string
+                ?? e.DataObject.GetData(DataFormats.Text, false) as string;
+            if (!SearchList.IsList(text)) return;
             e.CancelCommand();
             _listInput = text;
             ListMode.IsChecked = true;

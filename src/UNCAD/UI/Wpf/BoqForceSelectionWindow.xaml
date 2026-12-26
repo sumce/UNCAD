@@ -12,7 +12,7 @@
     <controls:DialogFrame TitleBarTitle="U1U · 缺回路机台的 BOQ 处理"
                           CommandTag="U1U"
                           Heading="缺回路机台的 BOQ 处理"
-                          Subtitle="默认不为缺回路的机台生成 BOQ（清单会缺未画回路的工程量）。勾选「强制生成」表示接受按图面已画回路出清单，缺的行不在里面；补画后可执行 U1S 重新生成完整清单。不勾选则本次照常更新图纸、只跳过这些机台的 BOQ。"
+                          Subtitle="默认只更新图纸，跳过缺回路机台的 BOQ。勾选「强制生成」将按本次已画回路重算所选机台的清单，移除原清单中未选回路的工程量和 DATA 记录。补画后可执行 U1S 重新生成完整清单。"
                           BodyMargin="24,12,24,10">
         <controls:DialogFrame.HeaderSubContent>
             <TextBlock x:Name="HeaderText" FontSize="12.5" FontWeight="SemiBold"

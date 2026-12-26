@@ -37,13 +37,13 @@ namespace UNCAD.Features.Fill
             var session = new XTraceSession(ctx.Doc, command);
             try
             {
+                session.AttachHost();
                 session.Read(selection, mode);
                 if (_active != null && ReferenceEquals(_active._ctx.Doc, ctx.Doc))
                     session._original = _active._original;
                 _active?._window.Close();
                 session.PlaceWindow();
                 session._window.Requested += session.OnRequest;
-                session.AttachHost();
                 _active = session;
                 ModelessWindowHost.Show(session._window);
                 session.UpdateStatus();
@@ -67,14 +67,14 @@ namespace UNCAD.Features.Fill
 
         private void Read(ObjectId[] selection, TraceMode mode, bool refresh = false)
         {
+            long revision = Revision;
             TraceRead next;
             using (var progress = new ReadProgress())
                 next = new TraceRead(_ctx, selection, ReviewSettings.Current(), FillSettings.Current(),
                     StatisticsSettings.Current(), progress.Report);
-            if (Closed || !Active || next.Scope.Drawing.Space != _ctx.CurrentSpaceId)
-                throw new InvalidOperationException("核对期间图纸或空间发生变化，请重新选择。");
+            AcceptSnapshot(revision, next.Scope.Drawing.Space);
             _snapshot = next;
-            Dirty = _ledgerChanged = false;
+            _ledgerChanged = false;
             if (_original != null && !_original.IsCurrent(_ctx)) _original = null;
             _window.Present(next.Frames, next.Settings.Trace, _command, mode, next.Scope.Notice,
                 next.Scope.Drawing.PickedSource, refresh);

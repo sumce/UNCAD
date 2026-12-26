@@ -35,9 +35,9 @@ namespace UNCAD.Features.Search
             var session = new XSearchSession(ctx.Doc);
             try
             {
+                session.Attach();
                 session.Read(selection);
                 session.PlaceWindow();
-                session.Attach();
                 _active = session;
                 ModelessWindowHost.Show(session._window);
             }
@@ -51,11 +51,13 @@ namespace UNCAD.Features.Search
 
         private void Read(ObjectId[] selection)
         {
-            _review = ReviewSettings.Current();
+            long revision = Revision;
+            var review = ReviewSettings.Current();
             var snapshot = DrawingSearchReader.Read(_ctx, selection);
+            AcceptSnapshot(revision, snapshot.Space);
+            _review = review;
             _snapshot = snapshot;
             _selection = selection;
-            Dirty = false;
             if (_original != null && !_original.IsCurrent(_ctx)) _original = null;
             _window.SetSnapshot(snapshot.Items, selection != null, snapshot.Objects, snapshot.Skipped);
             UpdateStatus();
@@ -85,7 +87,7 @@ namespace UNCAD.Features.Search
 
         protected override void UpdateStatus()
         {
-            if (Closed) return;
+            if (Closed || _snapshot == null) return;
             try
             {
                 bool active = Active;

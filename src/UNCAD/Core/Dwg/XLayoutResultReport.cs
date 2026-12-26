@@ -335,7 +335,8 @@ namespace UNCAD.Core.Dwg
             int order = 0;
             foreach (MachineRow row in workbookRows)
                 built.AddRow(row, order++);
-            return built;
+            // 可用快照也可能没查到这些机台。保留本次图框之间配对出的待确认句柄。
+            return built.Rows.Count == 0 && arrangeContext != null ? arrangeContext : built;
         }
 
         private static EntryEvaluation EvaluateEntry(XLayoutFilterMatch match,

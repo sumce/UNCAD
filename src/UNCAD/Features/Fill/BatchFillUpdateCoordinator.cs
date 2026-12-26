@@ -165,8 +165,8 @@ namespace UNCAD.Features.Fill
             ctx.Write("\n[U1U] 批量预检完成，开始生成更新计划...");
 
             // D-056：同名回路指认在读事务外统一处理——弹窗确认后用所指回路
-            // 重跑该图框预检；取消则记为预检错误，走下方既有错误门。
-            int cancelledChoices = 0;
+            // 重跑该图框预检。取消只跳过本框，后续整机校验只统计成功生成的计划。
+            var skippedHandles = new List<string>();
             if (circuitAmbiguities.Count > 0)
             {
                 ctx.Write("\n[U1U] 有 " + circuitAmbiguities.Count
@@ -177,9 +177,9 @@ namespace UNCAD.Features.Fill
                         ambiguity.Identity, ambiguity.Candidates);
                     if (resolved == null)
                     {
-                        cancelledChoices++;
-                        errors.Add("图框 " + ambiguity.Region.Handle
-                            + "：已取消同名回路选择，该图框未纳入本批更新。");
+                        skippedHandles.Add(ambiguity.Region.Handle);
+                        ctx.Operation?.PendingFrame(ambiguity.Identity.MachineId, ambiguity.Region.Handle);
+                        ctx.Write("\n[U1U] 已跳过图框 " + ambiguity.Region.Handle + "，未确认同名回路。");
                         continue;
                     }
                     using (Transaction retryTransaction =
@@ -206,9 +206,17 @@ namespace UNCAD.Features.Fill
                 MessageBox.Show(Owner(), message, "U1U 批量预检",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 foreach (string error in errors) ctx.Write("\n[U1U] " + error);
-                RecordPreflightIssues(ctx.Operation, "预检", errors, cancelledChoices);
+                RecordPreflightIssues(ctx.Operation, "预检", errors);
                 return;
             }
+            if (!HasResolvedPlans(ctx.Operation, plans.Count, skippedHandles))
+            {
+                ctx.Write("\n[U1U] 本次没有可更新的图框，图纸与清单均未修改。");
+                return;
+            }
+            if (skippedHandles.Count > 0)
+                ctx.Write("\n[U1U] 跳过 " + skippedHandles.Count + " 个未确认图框，仅处理其余 "
+                    + plans.Count + " 个，按实际参与的回路核对清单。");
 
             // D-061：按恢复、吸收横排标记后的实际值核对，已记录的 0 也要进窗。
             // 无实测电缆时 Reserve 为空；复制源建议仍只在窗口预填，等用户确认。
@@ -735,7 +743,7 @@ namespace UNCAD.Features.Fill
                     {
                         automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
                             automaticExcelPath, boqPlans.Select(plan => plan.Selection.SourceIds),
-                            outputBatch, pinnedWorkbookRows);
+                            outputBatch, pinnedWorkbookRows, forcedSet);
                         readTransaction.Commit();
                     }
                     // 读清单表会触发 AutoCAD 懒重算，提交后必须再按固定行高回写一次。
@@ -900,16 +908,24 @@ namespace UNCAD.Features.Fill
         }
 
         // 进入非模态评审前，CommandBase 会给尚无终态的操作补记成功。
-        // 只有同名回路指认被取消时才算取消，混有实际校验错误仍按失败记录。
         internal static void RecordPreflightIssues(OperationLogScope operation, string stage,
-            IReadOnlyList<string> errors, int cancelledChoices = 0)
+            IReadOnlyList<string> errors)
         {
             if (errors == null || errors.Count == 0) return;
-            string details = string.Join("；", errors.Take(5));
-            if (cancelledChoices == errors.Count)
-                operation?.Cancel("已取消同名回路选择，图纸与清单均未修改：" + details);
+            operation?.Fail("U1U 批量" + stage + "失败，图纸与清单均未修改：" + string.Join("；", errors.Take(5)));
+        }
+
+        // 调用前已排除真实预检错误。剩余计划仍需全部经过正常的整机核对和批量确认。
+        internal static bool HasResolvedPlans(OperationLogScope operation, int planCount,
+            IReadOnlyList<string> skippedHandles)
+        {
+            if (planCount > 0) return true;
+            if (skippedHandles.Count > 0)
+                operation?.Cancel("已取消同名回路选择，图纸与清单均未修改。跳过图框 "
+                    + string.Join("、", skippedHandles.Take(5)));
             else
-                operation?.Fail("U1U 批量" + stage + "失败，图纸与清单均未修改：" + details);
+                operation?.Fail("批量预检未生成可用计划，图纸与清单均未修改。");
+            return false;
         }
 
         /// <summary>本批 BOQ 目标文件（仅拼路径）：失败/成功操作记录点名受影响文件用。</summary>

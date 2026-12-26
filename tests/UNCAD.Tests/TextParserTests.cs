@@ -8,6 +8,17 @@ namespace UNCAD.Tests
     /// <summary>TextParser 规则测试：与 LISP 版行为逐字对应。</summary>
     public class TextParserTests
     {
+        [Fact]
+        public void OversizedLengthsAreNotMeasurementsAndDoNotInterruptLaterRows()
+        {
+            string invalid = new string('9', 400) + "0mm";
+            Assert.Null(TextParser.ExtractCableLength(invalid));
+            Assert.Null(TextParser.ExtractConduitLength("⌀20线管 " + invalid));
+            Assert.False(TextParser.IsBareLengthToken(invalid));
+            Assert.Equal(2350d, TextParser.ExtractCableLength("2350mm"));
+            Assert.Equal(1260d, TextParser.ExtractConduitLength("线管20 1260mm"));
+        }
+
         [Theory]
         [InlineData("桥架200.0*100 2500mm", "桥架200*100")]
         [InlineData("桥架200*100.000 2500mm", "桥架200*100")]

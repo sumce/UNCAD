@@ -15,11 +15,14 @@ namespace UNCAD.Core.Report
     public static class XLayoutResultExcelReporter
     {
         public static void WriteToFile(XLayoutResultReport report, string filePath)
+            => WriteToFile(report, filePath, requireNew: false);
+
+        internal static void WriteToFile(XLayoutResultReport report, string filePath, bool requireNew)
         {
             if (report == null) throw new ArgumentNullException(nameof(report));
             if (string.IsNullOrWhiteSpace(filePath))
                 throw new ArgumentException("结果报表路径不能为空。", nameof(filePath));
-            ExcelReportWriter.WriteToFile(filePath, () => CreateWorkbook(report));
+            ExcelReportWriter.WriteToFile(filePath, () => CreateWorkbook(report), requireNew);
         }
 
         public static IWorkbook CreateWorkbook(XLayoutResultReport report)

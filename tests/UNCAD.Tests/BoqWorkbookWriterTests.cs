@@ -577,6 +577,33 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void WriteTracked_FailedFirstReadbackWithdrawsOnlyItsPublishedWorkbook()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "uncad_boq_undo_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            string template = Path.Combine(root, "template.xlsx");
+            string target = Path.Combine(root, "target.xlsx");
+            try
+            {
+                CreateWorkbook(template, 0d);
+                var progress = new BoqWorkbookWriteProgress();
+                Assert.Throws<InvalidOperationException>(() =>
+                    BoqWorkbookWriter.WriteTracked(target, template, Records("12"), false, progress,
+                        afterReplace: () => throw new InvalidOperationException("写后校验失败")));
+                Assert.Equal(BoqWorkbookWriteState.Restored, progress.State);
+                Assert.False(File.Exists(target));
+                Assert.Equal(template, Assert.Single(Directory.GetFiles(root)));
+
+                Assert.Throws<BoqExternalModificationException>(() =>
+                    BoqWorkbookWriter.WriteTracked(target, template, Records("12"), false, progress,
+                        afterReplace: () => CreateWorkbook(target, 55d)));
+                Assert.Equal(55d, ReadQuantity(target));
+                Assert.Empty(Directory.GetFiles(root, ".uncad-undo-*"));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Fact]
         public void WriteTracked_WhenReadbackFailsAndRestoreSucceeds_ReportsRestored()
         {
             string root = Path.Combine(Path.GetTempPath(), "uncad_boq_restored_"

@@ -33,25 +33,22 @@ public static class CadTextUpdater
             return false;
         }
 
-        using (doc.LockDocument())
+        try
         {
-            try
-            {
+            using (doc.LockDocument())
                 return TryUpdate(doc.Database, job, newTitle, newNumber, out message);
-            }
-            catch (Exception ex)
-            {
-                // Try 前缀约定不抛异常；如图层锁定外的意外错误也转为失败信息，避免崩溃整个批量操作。
-                message = "反写 CAD 失败: " + ex.Message;
-                return false;
-            }
+        }
+        catch (Exception ex)
+        {
+            message = "反写 CAD 失败: " + ex.Message;
+            return false;
         }
     }
 
     /// <summary>
     /// 批量反写图号（图号重排用）。逐张调用 TryUpdateOpenDocument 时，每张图框都要重复
     /// 锁文档、开事务、读图框库文件、遍历图层表解锁/恢复、全空间扫描找块，图多时会明显变慢；
-    /// 这里把这些可共享的开销合并为一次。
+    /// 这里按文档复用锁、图层状态和图框库，每张在独立子事务内写入，提交外层事务后更新基准值。
     /// </summary>
     public static int UpdateDrawingNumbers(IReadOnlyList<PlotJob> jobs, Document currentDocument, Action<string>? reportFailure = null)
     {
@@ -77,6 +74,7 @@ public static class CadTextUpdater
                     var db = doc.Database;
                     using var tr = db.TransactionManager.StartTransaction();
                     var layerStates = UnlockLayers(tr, db);
+                    var pending = new List<PlotJob>();
                     foreach (var job in group)
                     {
                         var definition = library.Blocks.FirstOrDefault(x =>
@@ -89,9 +87,12 @@ public static class CadTextUpdater
 
                         try
                         {
-                            if (TryUpdateInTransaction(tr, db, definition, job, null, job.DrawingNumber, out var message))
+                            // 单框写入异常时只撤销该框，不能把它已经改过的半份文字随外层事务提交。
+                            using var item = db.TransactionManager.StartTransaction();
+                            if (TryUpdateInTransaction(item, db, definition, job, null, job.DrawingNumber, out var message))
                             {
-                                updated++;
+                                item.Commit();
+                                pending.Add(job);
                             }
                             else
                             {
@@ -107,6 +108,8 @@ public static class CadTextUpdater
                     // 先恢复原锁定状态再提交；若中途出错，事务回滚会连同解锁一起撤销。
                     RestoreLayerLocks(tr, layerStates);
                     tr.Commit();
+                    foreach (var job in pending) job.CadDrawingNumber = job.DrawingNumber;
+                    updated += pending.Count;
                 }
             }
             catch (Exception ex)
@@ -147,7 +150,7 @@ public static class CadTextUpdater
         return true;
     }
 
-    private static bool TryUpdateInTransaction(Transaction tr, Database db, TitleBlockDefinition definition, PlotJob job, string? newTitle, string? newNumber, out string message)
+    internal static bool TryUpdateInTransaction(Transaction tr, Database db, TitleBlockDefinition definition, PlotJob job, string? newTitle, string? newNumber, out string message)
     {
         message = "";
         var blockTable = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
@@ -161,7 +164,7 @@ public static class CadTextUpdater
         var blockRef = FindBlockReference(tr, db, owner, job, definition);
         if (blockRef == null)
         {
-            message = "找不到对应图框块。";
+            message = "原图框已失效或无法唯一匹配，请重新扫描后再试。";
             return false;
         }
 
@@ -170,24 +173,28 @@ public static class CadTextUpdater
         var titleRegion = ResolveLocalRegion(definition.TitleRegion, blockRef.BlockTransform, coordinateMode, referenceFrame);
         var numberRegion = ResolveLocalRegion(definition.DrawingNumberRegion, blockRef.BlockTransform, coordinateMode, referenceFrame);
 
-        var changed = 0;
-        if (newTitle != null)
+        // 先核实两个字段，只有与扫描时原值一致且唯一的可写对象才能进入写事务。
+        var title = newTitle == null ? ObjectId.Null
+            : FindWritableText(tr, owner, blockRef, titleRegion, job.CadTitle);
+        var number = newNumber == null ? ObjectId.Null
+            : FindWritableText(tr, owner, blockRef, numberRegion, job.CadDrawingNumber);
+        if ((newTitle != null && title.IsNull) || (newNumber != null && number.IsNull) || title == number)
         {
-            changed += UpdateRegionText(tr, owner, blockRef, titleRegion, newTitle);
-        }
-
-        if (newNumber != null)
-        {
-            changed += UpdateRegionText(tr, owner, blockRef, numberRegion, newNumber);
-        }
-
-        if (changed == 0)
-        {
-            message = "未找到可写文字。若图名/图号是块定义里的固定文字，请改成属性或图框外独立文字。";
+            message = "图名或图号已变化、不可写或存在多处匹配，请重新扫描并核对字段范围。";
             return false;
         }
 
-        message = $"已反写 CAD 文字 {changed} 处。";
+        void WriteText(ObjectId id, string value)
+        {
+            var entity = tr.GetObject(id, OpenMode.ForWrite, false);
+            if (entity is DBText text) text.TextString = value;
+            else if (entity is MText multi) multi.Contents = value;
+            else throw new InvalidOperationException("原文字已失效。");
+        }
+
+        if (newTitle != null) WriteText(title, newTitle);
+        if (newNumber != null) WriteText(number, newNumber);
+        message = $"已反写 CAD 文字 {(newTitle != null && newNumber != null ? 2 : 1)} 处。";
         return true;
     }
 
@@ -250,7 +257,7 @@ public static class CadTextUpdater
         }
         catch
         {
-            // 图被编辑过导致句柄失效时，回退到全空间扫描。
+            // 扫描过的句柄失效时停止反写，不得转而修改同名块。
             return null;
         }
     }
@@ -278,92 +285,56 @@ public static class CadTextUpdater
 
     private static BlockReference? FindBlockReference(Transaction tr, Database db, BlockTableRecord owner, PlotJob job, TitleBlockDefinition definition)
     {
-        // 优先按扫描时记录的句柄直接定位，避免每张图框都把整个空间实体扫描一遍。
-        var byHandleId = FindBlockReferenceByHandle(tr, db, job);
-        if (byHandleId != null)
+        if (!string.IsNullOrWhiteSpace(job.BlockHandle))
         {
-            return byHandleId;
+            var block = FindBlockReferenceByHandle(tr, db, job);
+            return block != null && block.OwnerId == owner.ObjectId ? block : null;
         }
 
-        var matches = owner
-            .Cast<ObjectId>()
+        // 只有旧的无句柄记录可以依据原文定位。不能认领仅块名相同的图框。
+        if (string.IsNullOrWhiteSpace(job.CadDrawingNumber) && string.IsNullOrWhiteSpace(job.CadTitle))
+            return null;
+        var coordinateMode = GetCoordinateMode(definition);
+        var matches = owner.Cast<ObjectId>()
             .Select(id => tr.GetObject(id, OpenMode.ForRead, false))
             .OfType<BlockReference>()
             .Where(blockRef => CadTextExtractor.BlockNameMatches(job.BlockName, blockRef, tr))
-            .ToList();
+            .Where(blockRef =>
+            {
+                var referenceFrame = ResolveReferenceFrame(tr, definition, blockRef, coordinateMode);
+                var titleRegion = ResolveLocalRegion(definition.TitleRegion, blockRef.BlockTransform, coordinateMode, referenceFrame);
+                var numberRegion = ResolveLocalRegion(definition.DrawingNumberRegion, blockRef.BlockTransform, coordinateMode, referenceFrame);
+                return string.Equals(CadTextExtractor.ExtractRegionText(tr, blockRef, owner, numberRegion), job.CadDrawingNumber, StringComparison.Ordinal)
+                    && string.Equals(CadTextExtractor.ExtractRegionText(tr, blockRef, owner, titleRegion), job.CadTitle, StringComparison.Ordinal);
+            }).Take(2).ToArray();
 
-        var coordinateMode = GetCoordinateMode(definition);
-        var byHandle = matches.FirstOrDefault(blockRef =>
-            !string.IsNullOrWhiteSpace(job.BlockHandle)
-            && string.Equals(blockRef.Handle.ToString(), job.BlockHandle, StringComparison.OrdinalIgnoreCase));
-        var byOriginalText = matches.FirstOrDefault(blockRef =>
-        {
-            var referenceFrame = ResolveReferenceFrame(tr, definition, blockRef, coordinateMode);
-            var titleRegion = ResolveLocalRegion(definition.TitleRegion, blockRef.BlockTransform, coordinateMode, referenceFrame);
-            var numberRegion = ResolveLocalRegion(definition.DrawingNumberRegion, blockRef.BlockTransform, coordinateMode, referenceFrame);
-            return string.Equals(CadTextExtractor.ExtractRegionText(tr, blockRef, owner, numberRegion), job.CadDrawingNumber, StringComparison.Ordinal)
-                && string.Equals(CadTextExtractor.ExtractRegionText(tr, blockRef, owner, titleRegion), job.CadTitle, StringComparison.Ordinal);
-        });
-
-        return byHandle ?? byOriginalText ?? (matches.Count == 1 ? matches[0] : null);
+        return matches.Length == 1 ? matches[0] : null;
     }
 
-    private static int UpdateRegionText(Transaction tr, BlockTableRecord owner, BlockReference blockRef, LocalRectangle region, string value)
+    private static ObjectId FindWritableText(Transaction tr, BlockTableRecord owner,
+        BlockReference blockRef, LocalRectangle region, string original)
     {
-        var changed = 0;
+        if (!region.HasArea()) return ObjectId.Null;
         var inverse = blockRef.BlockTransform.Inverse();
-
-        foreach (ObjectId attributeId in blockRef.AttributeCollection)
+        ObjectId match = ObjectId.Null;
+        bool Consider(ObjectId id)
         {
-            if (!attributeId.IsValid || attributeId.IsErased)
-            {
-                continue;
-            }
-
-            if (tr.GetObject(attributeId, OpenMode.ForWrite, false) is AttributeReference attribute)
-            {
-                var local = attribute.Position.TransformBy(inverse);
-                if (IsInRegion(attribute, inverse, region, local))
-                {
-                    attribute.TextString = value;
-                    changed++;
-                }
-            }
+            if (!id.IsValid || id.IsErased || id == blockRef.ObjectId) return true;
+            if (tr.GetObject(id, OpenMode.ForRead, false) is not Entity entity
+                || entity is not (DBText or MText) || entity is AttributeDefinition
+                || !CadTextExtractor.MatchesScannedText(entity, original, out var point)
+                || !IsInRegion(entity, inverse, region, point.TransformBy(inverse))) return true;
+            if (!match.IsNull) return false;
+            match = id;
+            return true;
         }
-
+        foreach (ObjectId id in blockRef.AttributeCollection)
+            if (!Consider(id)) return ObjectId.Null;
+        // 沿用扫描器的来源优先级。图框属性优先于同位置的独立文字。
+        if (!match.IsNull) return match;
         foreach (ObjectId id in owner)
-        {
-            if (id == blockRef.ObjectId)
-            {
-                continue;
-            }
-
-            if (tr.GetObject(id, OpenMode.ForWrite, false) is not Entity entity)
-            {
-                continue;
-            }
-
-            if (entity is DBText dbText)
-            {
-                var local = dbText.Position.TransformBy(inverse);
-                if (IsInRegion(dbText, inverse, region, local))
-                {
-                    dbText.TextString = value;
-                    changed++;
-                }
-            }
-            else if (entity is MText mText)
-            {
-                var local = mText.Location.TransformBy(inverse);
-                if (IsInRegion(mText, inverse, region, local))
-                {
-                    mText.Contents = value;
-                    changed++;
-                }
-            }
-        }
-
-        return changed;
+            if (!Consider(id)) return ObjectId.Null;
+        return match;
     }
 
     private static bool IsInRegion(Entity entity, Matrix3d entityToLocal, LocalRectangle region, Point3d fallbackPoint)
@@ -566,6 +537,7 @@ public static class CadTextUpdater
 
     private static bool IsSameDocument(string sourceFile, Document doc)
     {
+        if (doc == null || doc.IsDisposed || string.IsNullOrWhiteSpace(sourceFile)) return false;
         var docFile = doc.Database.Filename;
         if (string.IsNullOrWhiteSpace(sourceFile) || string.IsNullOrWhiteSpace(docFile))
         {

@@ -36,12 +36,14 @@
 与 `scripts/check-architecture.ps1` 里的 using 文本规则是迁移期重复门禁；规则归属、
 覆盖差异与退役条件见 `tools/ArchitectureGuard/README.md`，这里只记当前债务。
 
-2026-12-15 在 `01f68dd` 的实测（72 条 UA001 / 110 条 UA002 边 / 无模块环）：
+2026-12-26 对照 `c3bcfb8` 复核 4.0.1。UA001 从 48 处降至 36 处，无新增。
+线管和填图共用的软管块写入器及计数结果现归 `Cad`，由各自命令传入事务。
+已删除原有的 `Features.Conduit -> Features.Fill` 许可项。
 
 | 规则 | 条数 | 位置 | 性质 |
 |---|---:|---|---|
-| `cross-feature` | 70 | `Features.Fill -> Features.Submit` 58（`FillFeature` 32、`BatchFillUpdateCoordinator` 26）；`Features.Conduit -> Features.Fill` 12（`ConduitFeature`） | 已知结构债（即 `LayerGuardTests.CrossFeatureWhitelist` 的三对文件/模块），非本轮引入 |
-| `ui-no-autocad` | 2 | `UI/Wpf/ModalWindowHost.cs` `Show(Window)`（全限定 `Autodesk.AutoCAD.ApplicationServices.Application.ShowModalWindow`） | 语义守卫新暴露的真实债务；旧 using 文本检查漏报；未列为豁免 |
+| `cross-feature` | 34 | `Features.Fill -> Features.Submit`，其中 `FillFeature` 19 处，`BatchFillUpdateCoordinator` 15 处 | 已知结构债，对应 `LayerGuardTests.CrossFeatureWhitelist` 中两条记录 |
+| `ui-no-autocad` | 2 | `UI/Wpf/ModalWindowHost.cs` 的 `Show(Window)` | 使用全限定的 AutoCAD 类型，仅语义守卫能识别，未列为豁免 |
 
 合法/例外：`UI/RibbonBuilder.cs` 的 Autodesk 用法是唯一 `ui-no-autocad` 豁免；
 `UI→Core`、`Cad→Core`、`UI→Infra`、`Features.*→UI` 等合法依赖不报违规。

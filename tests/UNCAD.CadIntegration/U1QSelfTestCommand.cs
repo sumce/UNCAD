@@ -93,6 +93,7 @@ namespace UNCAD.CadIntegration
                 VerifyLegacyBridgeRotation(context);
                 VerifyBatchDiagonalLines(context);
                 VerifyRunMerging(context);
+                VerifyPolylineCornerAndInterruptedBatch(context);
                 VerifyRunReplacement(context);
                 VerifyQuickLineWrites(context);
                 VerifyXAutoParallelReplacement(context);
@@ -244,6 +245,52 @@ namespace UNCAD.CadIntegration
                 all.AddRange(ReadRunGenerated(context.Db, lines));
                 all.AddRange(ReadRunGenerated(context.Db, lines, "U1C"));
                 CleanupIds(context.Db, all);
+            }
+        }
+
+        private static void VerifyPolylineCornerAndInterruptedBatch(CadContext ctx)
+        {
+            using (var tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                const double x = 87000000, y = 86000000;
+                // 折点不在等距采样点上，旧版在 50 mm 步长时漏掉首段和拐点。
+                var source = new Polyline(3);
+                source.AddVertexAt(0, new Point2d(x, y), 0, 0, 0);
+                source.AddVertexAt(1, new Point2d(x + 37, y), 0, 0, 0);
+                source.AddVertexAt(2, new Point2d(x + 37, y + 3163), 0, 0, 0);
+                var sources = new List<ObjectId> { ctx.AddToCurrentSpace(tr, source) };
+                Require(ParallelRunGeometry.TryExtractChain(tr, sources[0], out var vertices,
+                        out double length) && Math.Abs(length - 3200) < 1e-6
+                    && vertices.Count == 3 && Math.Abs(vertices[1].X - x - 37) < 1e-6
+                    && Math.Abs(vertices[1].Y - y) < 1e-6,
+                    "short first leg and original corner must survive chain extraction");
+                sources.Add(ctx.AddToCurrentSpace(tr, new Line(
+                    new Point3d(x + 500, y, 0), new Point3d(x + 2000, y, 0))));
+                var options = RunOptions("U1Q", 1, true, 15);
+                Require(ParallelCurveAnnotator.AddRuns(ctx, sources.ToArray(), options,
+                    _ => "梯形桥架200Wx100H\\P3200mm") == 2, "two independent outputs");
+                var original = ReadRunGenerated(ctx.Db, sources);
+                int attempted = 0;
+                options.TargetLayerIdFactory = _ =>
+                {
+                    if (++attempted == 2)
+                        throw new Autodesk.AutoCAD.Runtime.Exception(ErrorStatus.UserBreak);
+                    return ctx.CurrentLayerId;
+                };
+                bool cancelled = false;
+                try
+                {
+                    ParallelCurveAnnotator.AddRuns(ctx, sources.ToArray(), options,
+                        _ => "梯形桥架400Wx100H\\P3200mm");
+                }
+                catch (Autodesk.AutoCAD.Runtime.Exception ex) when (ex.ErrorStatus == ErrorStatus.UserBreak)
+                {
+                    cancelled = true;
+                }
+                Require(cancelled && original.Count == 4 && original.All(id => !id.IsErased)
+                    && ReadRunGenerated(ctx.Db, sources).Count == 4,
+                    "UserBreak on second run must roll back the first replacement");
+                tr.Abort();
             }
         }
 

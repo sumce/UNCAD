@@ -23,12 +23,30 @@ namespace UNCAD.Tests
         {
             string source = File.ReadAllText(Repo("src", "UNCAD", "Features",
                 "Conduit", "ConduitFeature.cs"));
-            Assert.Contains("Settings.GetNonNegativeDouble(ConfigKeys.ConduitLineOff, 15.0)",
+            Assert.Contains("Settings.GetDouble(ConfigKeys.ConduitLineOff, 15.0)",
                 source, StringComparison.Ordinal);
             Assert.Contains("Settings.Get(ConfigKeys.ConduitSide, \"1\")",
                 source, StringComparison.Ordinal);
             Assert.DoesNotContain("ConfigKeys.ConduitLineOff, 210.0",
                 source, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void ZeroLineOffsetUses15WhileTextCanTouchTheLine()
+        {
+            string settings = File.ReadAllText(Repo("src", "UNCAD", "UI", "Wpf",
+                "SettingsWindow.xaml.cs"));
+            foreach (string feature in new[] { "Unq", "Conduit" })
+            {
+                string source = File.ReadAllText(Repo("src", "UNCAD", "Features",
+                    feature, feature + "Feature.cs"));
+                // U1SET 提示 0 = 15，解析式偏移也要求正距离。只有文字可以贴线。
+                string line = $"Settings.GetDouble(ConfigKeys.{feature}LineOff, 15.0)";
+                Assert.Contains(line, settings);
+                Assert.Contains(line, source);
+                Assert.Contains($"Settings.GetNonNegativeDouble(ConfigKeys.{feature}TextOff, 0.0)",
+                    source);
+            }
         }
 
         [Fact]

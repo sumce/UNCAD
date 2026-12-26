@@ -332,6 +332,29 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void NoLedger_KeylessPendingFramesUseTheirOwnRowAndReportSource()
+        {
+            var items = new[] { Item("Fan", null, 0, "c", false),
+                Item("Fan", null, 1000, "d", false), Item("Fan", UpA, 2000, "e"),
+                Item("Pump", null, 3000, "f", false) };
+            var summaries = XLayoutCircuitStatus.Evaluate(items, null, null);
+            var context = XLayoutCircuitStatus.BuildArrangeContext(null, summaries);
+            var placements = XLayoutLayout.Arrange(items, context, XLayoutArrangeMode.Upstream);
+            Assert.Equal(new[] { UpA, XLayoutLayout.UnassignedUpstreamLabel,
+                XLayoutLayout.AmbiguousUpstreamLabel }, RowLabels(placements));
+            var report = XLayoutResultReport.Build(null, items, items, summaries,
+                Array.Empty<MachineRow>(), context);
+            Assert.Equal(new[] { "c", "d" }, report.FrameRows
+                .Where(row => row.UpstreamSource.Contains("待确认")).Select(row => row.FrameHandle));
+
+            // 取消勾选同名框之后重新配对，不沿用初选时的待确认。
+            var single = new[] { items[0] };
+            var final = XLayoutCircuitStatus.BuildArrangeContext(null,
+                XLayoutCircuitStatus.Evaluate(single, null, null));
+            Assert.False(XLayoutUpstreamResolver.Resolve(final, single[0]).IsPending);
+        }
+
+        [Fact]
         public void WithoutSnapshot_SameNameDifferentUpstreamIsNotADuplicate()
         {
             var unavailable = new XLayoutWorkbookContext(false,

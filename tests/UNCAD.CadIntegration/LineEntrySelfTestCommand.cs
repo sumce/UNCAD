@@ -84,6 +84,8 @@ namespace UNCAD.CadIntegration
                 && final[3].LabelMillimetres == 3700, "U1LX repeat did not preserve last manual entry");
             Require(final.Skip(1).Select(s => s.LabelId).Distinct().Count() == 3,
                 "Sequential input reused a label on another line");
+            Require(final.Skip(1).All(s => s.HasCompletionMarker),
+                "New U1LX values ending in 00 must not become Xauto placeholders");
         }
 
         private static void Require(bool value, string reason)

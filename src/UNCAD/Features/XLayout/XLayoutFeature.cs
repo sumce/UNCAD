@@ -37,8 +37,6 @@ namespace UNCAD.Features.XLayout
         private const short MachineCompleteColorIndex = 3;
         private const short MachineWarningColorIndex = 2;
         private const short MachineMissingColorIndex = 1;
-        /// <summary>本次 XLAYOUT 的排列方案（默认取上次记忆值，选择窗可改并记住）。</summary>
-        private static Core.Dwg.XLayoutArrangeMode _arrangeMode = LoadArrangeMode();
 
         private static Core.Dwg.XLayoutArrangeMode LoadArrangeMode()
         {
@@ -205,6 +203,7 @@ namespace UNCAD.Features.XLayout
             // 排版前让用户挑选机台/回路：树形勾选 + 关键词筛选（空格/逗号分隔，AND）。
             // #46：搜索只过滤列表显示，用户显式勾选的回路参与重排（与当前搜索无关）。
             IReadOnlyList<XLayoutFrameItem> arrangedItems = items;
+            XLayoutArrangeMode arrangeMode = LoadArrangeMode();
             // D-055：导入的机台/回路清单（选择窗「导入清单…」按钮；单框路径
             // 不开选择窗，清单为 null，结果导出退化为全部参与图框为纲）。
             XLayoutFilterList importedFilter = null;
@@ -214,7 +213,7 @@ namespace UNCAD.Features.XLayout
                 // 3.2.0.10：带上台账区域（U_区域）→ 选择窗可按区域筛选（现场：
                 // 手拼 AMHS 机台清单防不住同号/近名混入，区域才是可靠口径）。
                 // XL-007：带上台账对照（上游解析/清单预勾选与排列、报表同口径）。
-                var selector = new XLayoutSelectionWindow(items, _arrangeMode,
+                var selector = new XLayoutSelectionWindow(items, arrangeMode,
                     workbook.Available && workbook.RegionByMachine.Count > 0
                         ? workbook.RegionByMachine : null, arrangeContext);
                 selector.ImportListRequested = ImportFilterList;
@@ -228,9 +227,7 @@ namespace UNCAD.Features.XLayout
                 }
                 arrangedItems = selector.SelectedItems;
                 importedFilter = selector.ImportedFilter;
-                _arrangeMode = selector.ArrangeMode;
-                Settings.Set(ConfigKeys.XLayoutArrangeMode,
-                    Core.Dwg.XLayoutArrangeModes.Value(_arrangeMode));
+                arrangeMode = selector.ArrangeMode;
             }
             if (arrangedItems.Count == 0)
             {
@@ -251,7 +248,7 @@ namespace UNCAD.Features.XLayout
             prepareMilliseconds += phaseWatch.ElapsedMilliseconds;
             phaseWatch.Restart();
             IReadOnlyList<XLayoutPlacement> placements = XLayoutLayout.Arrange(
-                arrangedItems, arrangeContext, _arrangeMode, layout.Spacing);
+                arrangedItems, arrangeContext, arrangeMode, layout.Spacing);
             long arrangeMilliseconds = phaseWatch.ElapsedMilliseconds;
 
             // XL-002：事务前算好移动计划与静止图框碰撞预检。静止图框 = 未选中
@@ -351,6 +348,7 @@ namespace UNCAD.Features.XLayout
                         commitWatch.Stop();
                         commitMilliseconds = commitWatch.ElapsedMilliseconds;
                         committed = true;
+                        ctx.Operation?.Transaction(OperationTransactionResult.Committed);
                     }
                     finally
                     {
@@ -370,6 +368,15 @@ namespace UNCAD.Features.XLayout
                 + prepareMilliseconds + arrangeMilliseconds + writeMilliseconds;
             try
             {
+                // 选择窗确认后仍可能取消基点或碰撞重选。只有已提交的排版才记住选择。
+                if (items.Count > 1)
+                {
+                    try { Settings.Set(ConfigKeys.XLayoutArrangeMode, XLayoutArrangeModes.Value(arrangeMode)); }
+                    catch (System.Exception ex)
+                    {
+                        writeResult.Notes.Add("排版已提交，无法记住排列方案：" + ex.Message);
+                    }
+                }
                 if (perfTotal >= PerfThresholdMilliseconds)
                 {
                     Log.Info("[PERF] XLAYOUT total=" + perfTotal + "ms"
@@ -469,6 +476,13 @@ namespace UNCAD.Features.XLayout
                     }
                 };
                 UNCAD.UI.ModalWindowHost.Show(summaryWindow);
+                if (summaryWindow.ExportFailure != null)
+                {
+                    const string detail = "排版已提交，Excel 导出失败";
+                    Log.Error("[XLAYOUT] " + detail, summaryWindow.ExportFailure);
+                    ctx.Operation?.Fail(detail, summaryWindow.ExportFailure);
+                }
+                else ctx.Operation?.Complete("排版已提交。" + scopeNote);
             }
             catch (System.Exception ex)
             {
@@ -538,7 +552,8 @@ namespace UNCAD.Features.XLayout
                 Settings.Set(ConfigKeys.SubmitFolder, root);
             string path = ResolveResultOutputFile(root, DateTime.Now);
             OutputLayout.ValidateNotLocked(new[] { path });
-            XLayoutResultExcelReporter.WriteToFile(report, path);
+            // 时间戳报告只新建，不能覆盖预检后新出现的同名文件。
+            XLayoutResultExcelReporter.WriteToFile(report, path, requireNew: true);
             ctx.Operation?.Output("XLAYOUT结果", path);
             Log.Info("[XLAYOUT] 结果已导出：" + path);
             return path;
@@ -714,10 +729,13 @@ namespace UNCAD.Features.XLayout
             options.Keywords.Add("R", "R", "重新选点");
             options.Keywords.Add("C", "C", "取消");
             PromptResult result = ctx.Ed.GetKeywords(options);
-            return result.Status == PromptStatus.Keyword
-                && string.Equals(result.StringResult, "R",
-                    StringComparison.OrdinalIgnoreCase);
+            return ShouldRetryAfterCollision(result.Status, result.StringResult);
         }
+
+        // GetKeywords 正常选中关键词时返回 OK。仅显式选择 R 才重试，回车和 ESC 均取消。
+        internal static bool ShouldRetryAfterCollision(PromptStatus status, string answer)
+            => (status == PromptStatus.OK || status == PromptStatus.Keyword)
+                && string.Equals(answer, "R", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// XL-011 坐标契约：Editor.GetPoint 的返回值是当前 UCS 坐标，图框边界/

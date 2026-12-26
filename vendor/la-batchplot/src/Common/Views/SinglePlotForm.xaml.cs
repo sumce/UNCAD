@@ -112,11 +112,21 @@ public sealed partial class SinglePlotForm : Window
             AddExtension = true,
             DefaultExt = "pdf",
             Filter = "PDF 文件 (*.pdf)|*.pdf",
-            FileName = Path.GetFileName(_outputPath.Text),
-            InitialDirectory = Path.GetDirectoryName(_outputPath.Text),
-            OverwritePrompt = true,
+            OverwritePrompt = false, // 预览不写文件，实际打印时统一确认手填、默认和浏览选择的路径。
             Title = "选择 PDF 保存位置"
         };
+        // 手填路径可能恰好无效，此时仍要允许通过浏览选择有效位置。
+        try
+        {
+            var candidate = FileNameSanitizer.RequirePdfPath(_outputPath.Text);
+            dialog.FileName = Path.GetFileName(candidate);
+            var directory = Path.GetDirectoryName(candidate);
+            if (Directory.Exists(directory)) dialog.InitialDirectory = directory;
+        }
+        catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException)
+        {
+            dialog.FileName = "";
+        }
         if (dialog.ShowDialog(this) == true)
         {
             _outputPath.Text = dialog.FileName;
@@ -138,6 +148,22 @@ public sealed partial class SinglePlotForm : Window
 
     private void PrintButton_Click(object sender, RoutedEventArgs e)
     {
+        string target;
+        try { target = FileNameSanitizer.RequirePdfPath(_outputPath.Text); }
+        catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException)
+        {
+            MessageBox.Show(this, ex.Message, "请检查输出路径", MessageBoxButton.OK, MessageBoxImage.Warning);
+            _outputPath.Focus();
+            return;
+        }
+        _outputPath.Text = target;
+        if (File.Exists(target) && MessageBox.Show(this,
+            "打印完成后将替换已有 PDF，是否继续？\n" + target,
+            "确认替换", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+        {
+            _outputPath.Focus();
+            return;
+        }
         IsPreview = false;
         DialogResult = true;
         Close();

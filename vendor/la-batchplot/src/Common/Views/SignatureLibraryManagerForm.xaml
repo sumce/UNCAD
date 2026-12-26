@@ -251,7 +251,7 @@
 
                 <!-- 两个文件夹相关的操作放在第二组：它们不产生新条目，视觉上和上面三个按钮区分开。 -->
                 <Button x:Name="_scanFolderButton" Style="{DynamicResource PluginFlatButtonStyle}" Margin="0,0,0,8"
-                        ToolTip="把「签名」文件夹里还没入库的图片直接登记进来。往插件目录的文件夹里丢图片后点一下即可。">
+                        ToolTip="把「签名」文件夹里还没入库的图片直接登记进来。往图片文件夹里丢图片后点一下即可。">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource GlyphFolderGeometry}"
                               Stroke="{DynamicResource PluginGlyphGreenBrush}" StrokeThickness="1.4"
@@ -262,7 +262,7 @@
                 </Button>
 
                 <Button x:Name="_openFolderButton" Style="{DynamicResource PluginFlatButtonStyle}"
-                        ToolTip="打开插件目录下的「签名」文件夹；插件目录不可写时自动改用用户数据目录。">
+                        ToolTip="打开「签名」文件夹。">
                     <StackPanel Orientation="Horizontal">
                         <Path Data="{StaticResource GlyphFolderGeometry}"
                               Stroke="{DynamicResource PluginGlyphGreenBrush}" StrokeThickness="1.4"

@@ -30,7 +30,10 @@ namespace UNCAD.Features.About
             if (window.Succeeded)
                 ctx.Write("\n[UNC_LOGIN] 本机已上线，账号授权验证成功。");
             else
-                ctx.Write("\n[UNC_LOGIN] 未完成登录，授权状态未改变。");
+            {
+                ctx.Operation?.Cancel("已关闭登录窗口，未完成本机上线。");
+                ctx.Write("\n[UNC_LOGIN] 未完成本机上线，可重新运行 UNC_LOGIN。");
+            }
         }
     }
 }

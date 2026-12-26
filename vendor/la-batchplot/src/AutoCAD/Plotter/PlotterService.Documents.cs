@@ -22,7 +22,7 @@ using CadApp = Autodesk.AutoCAD.ApplicationServices.Application;
  *
  * 主要功能：
  * - FindLayoutForJob / ActivateLayout：按任务找到并激活布局
- * - PrepareOutputFile / ValidatePlotOutput：落盘前准备与落盘后校验
+ * - ValidatePlotOutput：发布前校验
  * - WaitForPlotIdle / TryPlotCleanup：等待引擎空闲与安全清理
  *
  * 核心代码：
@@ -125,28 +125,13 @@ public static partial class PlotterService
         lastSpaceKey = spaceKey;
     }
 
-    /** PrepareOutputFile：创建输出目录并删除已存在的同名文件。 */
-    private static void PrepareOutputFile(string outputPath)
-    {
-        var directory = Path.GetDirectoryName(outputPath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        if (File.Exists(outputPath))
-        {
-            File.Delete(outputPath);
-        }
-    }
-
     /** OpenDocument：打开图纸文档（用于已打开路径之外的补开）。 */
     private static Document OpenDocument(string file)
     {
 #if ACAD_CORE
         CadApp.DocumentManager.AppContextOpenDocument(file);
+        // 当前活动图可能是用户的另一张图，绝不能把它当作本次打开的文档归还。
         return FindOpenDocument(file)
-            ?? CadApp.DocumentManager.MdiActiveDocument
             ?? throw new InvalidOperationException("AutoCAD 已打开 DWG，但插件未能取得文档对象: " + file);
 #else
         return CadApp.DocumentManager.Open(file, false);

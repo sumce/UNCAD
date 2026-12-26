@@ -213,6 +213,8 @@ namespace UNCAD.CadIntegration
                     && (File.Exists(realSource) || Directory.Exists(realSource)))
                     VerifyRealSource(ctx, document.Database, tempRoot, realSource);
 
+                VerifyOtherLayoutIsProtected(tempRoot);
+                VerifySameBoundsDifferentGeometry(tempRoot);
                 VerifyUnreadableFileTolerance(ctx, document.Database, tempRoot);
                 Pass(document);
             }
@@ -227,6 +229,67 @@ namespace UNCAD.CadIntegration
             finally
             {
                 try { Directory.Delete(tempRoot, true); } catch { }
+            }
+        }
+
+        private static void VerifySameBoundsDifferentGeometry(string tempRoot)
+        {
+            string first = Path.Combine(tempRoot, "diagonal-a.dwg");
+            string second = Path.Combine(tempRoot, "diagonal-b.dwg");
+            CreateSource(first, "xframe", "DA", "DEV", diagonal: 1);
+            CreateSource(second, "xframe", "DB", "DEV", diagonal: -1);
+            using (var database = new Database(true, true))
+            {
+                XmergeResult result = XmergeService.Merge(database, new[] { first, second });
+                Require(result.FrameCount == 2, "diagonal source count");
+                using (var tr = database.TransactionManager.StartTransaction())
+                {
+                    var model = (BlockTableRecord)tr.GetObject(database.CurrentSpaceId, OpenMode.ForRead);
+                    var directions = new HashSet<int>();
+                    foreach (ObjectId id in model)
+                    {
+                        if (!(tr.GetObject(id, OpenMode.ForRead) is BlockReference frame) || frame is Table)
+                            continue;
+                        var definition = (BlockTableRecord)tr.GetObject(frame.BlockTableRecord, OpenMode.ForRead);
+                        foreach (ObjectId child in definition)
+                            if (tr.GetObject(child, OpenMode.ForRead) is Line line)
+                                directions.Add(Math.Sign(line.EndPoint.Y - line.StartPoint.Y));
+                    }
+                    Require(directions.SetEquals(new[] { -1, 1 }),
+                        "same extents hid a conflicting internal line");
+                }
+            }
+        }
+
+        private static void VerifyOtherLayoutIsProtected(string tempRoot)
+        {
+            string source = Path.Combine(tempRoot, "paper-conflict.dwg");
+            CreateSource(source, "frame", "MPAPER", "DEV1", 120d);
+            using (var database = new Database(true, true))
+            {
+                SetStandardTextStyle(database, "arial.ttf", 0.85d);
+                ObjectId definitionId = CreateCompatibleFrameDefinition(database);
+                ObjectId paperFrame;
+                using (var transaction = database.TransactionManager.StartTransaction())
+                {
+                    var blocks = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
+                    var paper = (BlockTableRecord)transaction.GetObject(blocks[BlockTableRecord.PaperSpace],
+                        OpenMode.ForWrite);
+                    var frame = new BlockReference(Point3d.Origin, definitionId);
+                    paperFrame = paper.AppendEntity(frame);
+                    transaction.AddNewlyCreatedDBObject(frame, true);
+                    transaction.Commit();
+                }
+                Require(CurrentEntityCount(database) == 0, "expected empty model space");
+                XmergeResult result = XmergeService.Merge(database, new[] { source });
+                Require(result.FrameCount == 1, "other layout prevented isolated import");
+                using (var transaction = database.TransactionManager.StartTransaction())
+                {
+                    var reference = (BlockReference)transaction.GetObject(paperFrame, OpenMode.ForRead);
+                    Require(reference.BlockTableRecord == definitionId
+                        && Math.Abs(FrameRegionCollector.ReadBoundary(transaction, reference).Width - 100d) < 1e-6,
+                        "empty model space merge overwrote paper-space geometry");
+                }
             }
         }
 
@@ -248,6 +311,21 @@ namespace UNCAD.CadIntegration
             Array.Copy(bytes, truncated, truncated.Length);
             File.WriteAllBytes(badPath, truncated);
             File.WriteAllBytes(badPath2, truncated);
+
+            // 选择窗扫描后丢失的文件也必须询问，拒绝后不能悄悄合并其余文件。
+            string missing = Path.Combine(tempRoot, "removed-after-review.dwg");
+            bool asked = false, cancelled = false;
+            try
+            {
+                XmergeService.Merge(database, new[] { goodPath, missing }, failures =>
+                {
+                    asked = failures.Count == 1 && failures[0].Path == missing;
+                    return false;
+                });
+            }
+            catch (InvalidDataException ex) { cancelled = ex.Message.Contains(missing); }
+            Require(asked && cancelled && CurrentEntityCount(database) == before,
+                "missing file was silently skipped or modified target on cancellation");
 
             // 确认回调 = true：只合并好文件，坏文件进 SkippedFiles（含文件名与原因）。
             XmergeResult partial = XmergeService.Merge(database,
@@ -297,7 +375,7 @@ namespace UNCAD.CadIntegration
         private static void CreateSource(string path, string frameName,
             string machineId, string deviceName, double width = 100d,
             bool includeFrameInfo = false, string standardFont = "arial.ttf",
-            double standardXScale = 0.85d, bool emptyText = false)
+            double standardXScale = 0.85d, bool emptyText = false, int diagonal = 0)
         {
             using (var database = new Database(true, true))
             {
@@ -322,6 +400,13 @@ namespace UNCAD.CadIntegration
                     border.AddVertexAt(3, new Point2d(0, 50), 0, 0, 0);
                     definition.AppendEntity(border);
                     transaction.AddNewlyCreatedDBObject(border, true);
+                    if (diagonal != 0)
+                    {
+                        var line = new Line(new Point3d(10, diagonal > 0 ? 10 : 40, 0),
+                            new Point3d(90, diagonal > 0 ? 40 : 10, 0));
+                        definition.AppendEntity(line);
+                        transaction.AddNewlyCreatedDBObject(line, true);
+                    }
 
                     AttributeDefinition power = AddAttribute(transaction, definition,
                         "MACHINEID-POWER", new Point3d(10, 10, 0));

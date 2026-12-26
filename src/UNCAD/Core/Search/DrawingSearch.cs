@@ -106,19 +106,26 @@ namespace UNCAD.Core.Search
                 SearchItem item = items[i];
                 if (field != SearchField.Any && field != item.Field) continue;
                 string key = item.Key;
-                bool exact = string.Equals(key, query, comparison);
+                bool exact = key.Length == query.Length && string.Equals(key, query, comparison);
                 if (whole && !exact) continue;
 
                 int start = 0, length = query.Length;
                 if (!exact)
                 {
-                    start = key.IndexOf(query, comparison);
-                    if (start < 0)
+                    // 首词是必要条件。先排除不含首词的字段，避免每次输入都在整张图上查两遍。
+                    if (key.Length < words[0].Length) continue;
+                    start = key.IndexOf(words[0], comparison);
+                    if (start < 0) continue;
+                    if (words.Length > 1)
                     {
-                        if (words.Length == 1) continue;
-                        start = key.IndexOf(words[0], comparison);
-                        if (start < 0 || !HasRemainingWords(key, words, comparison)) continue;
-                        length = words[0].Length;
+                        // 后面出现的完整短语优先于更早的单独首词。分散命中时仍按首词高亮。
+                        int phrase = key.Length - start >= query.Length ? key.IndexOf(query, start, comparison) : -1;
+                        if (phrase >= 0) start = phrase;
+                        else
+                        {
+                            if (!HasRemainingWords(key, words, comparison)) continue;
+                            length = words[0].Length;
+                        }
                     }
                 }
 
@@ -130,11 +137,18 @@ namespace UNCAD.Core.Search
                 else partial.Add(hit);
             }
 
-            content.AddRange(prefixes);
-            content.AddRange(partial);
-            content.AddRange(blocks);
-            content.AddRange(layers);
-            return content;
+            content = AppendGroup(content, prefixes);
+            content = AppendGroup(content, partial);
+            content = AppendGroup(content, blocks);
+            return AppendGroup(content, layers);
+        }
+
+        // 普通搜索和清单都按组稳定拼接。直接接管首个非空组，避免复制数万条相同图层的命中。
+        internal static List<SearchHit> AppendGroup(List<SearchHit> hits, List<SearchHit> group)
+        {
+            if (hits.Count == 0) return group;
+            hits.AddRange(group);
+            return hits;
         }
 
         private static bool HasRemainingWords(string key, string[] words, StringComparison comparison)

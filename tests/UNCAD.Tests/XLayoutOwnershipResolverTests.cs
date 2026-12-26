@@ -271,6 +271,31 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void AnchorInsideOneFrameOnAnotherBorder_IsAmbiguousBeforeAndAfterUnchecking()
+        {
+            // B 可能未初选，也可能初选后取消勾选。归属在勾选窗之前算，两条路径必须一致。
+            var anchor = Text("E1", 500, 500, 500, 450, 550, 550);
+            foreach (bool initiallySelected in new[] { true, false })
+            {
+                var frames = new[]
+                {
+                    Frame("A", 0, 0, 1000, 1000, true),
+                    Frame("B", 500, 0, 1500, 1000, initiallySelected)
+                };
+                var decision = XLayoutOwnershipResolver.Resolve(frames, anchor);
+                Assert.Equal(XLayoutOwnershipOutcome.Ambiguous, decision.Outcome);
+                Assert.False(decision.IsMovable);
+                Assert.Equal(new[] { "A", "B" }, decision.FrameHandles.ToArray());
+
+                // 文字外包框仍可跨过 B 的边，锚点明确只在 A 中时仍随 A 移动。
+                var unique = XLayoutOwnershipResolver.Resolve(frames,
+                    Text("E2", 499, 500, 499, 450, 550, 550));
+                Assert.Equal(XLayoutOwnershipOutcome.Movable, unique.Outcome);
+                Assert.Equal("A", unique.OwnerHandle);
+            }
+        }
+
+        [Fact]
         public void PointExactlyOnSharedBorder_IsAmbiguousForBothSelectedFrames()
         {
             XLayoutOwnershipFrame[] frames =

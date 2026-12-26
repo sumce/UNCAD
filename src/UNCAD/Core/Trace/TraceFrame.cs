@@ -32,17 +32,15 @@ namespace UNCAD.Core.Trace
             if (row.Matched == null)
                 Issue("回路" + row.Status, row.State == WorkState.Unverified
                     ? "没有台账基准。请用 U1DATA 刷新并核对机台号。" : row.Detail);
-            if (stats != null)
-            {
-                ReadHistory(row.Frame.Record);
-                ReadCurrent(row, stats, plan, fill);
-            }
+            // 历史基准在读取身份时已通过仲裁。图面统计失败只影响本次读数及差额。
+            ReadHistory(row.Frame.Record);
+            if (stats != null) ReadCurrent(row, stats, plan, fill);
+            else Breakdown = "本次读取失败，无法比较长度。请查看核对明细。";
             _parts = _parts.OrderByDescending(part => part.IsIssue).ToList();
             IssueCount = _parts.Count(p => p.IsIssue);
             Summary = string.Join("、", _parts.Where(p => p.IsIssue)
                 .Select(p => p.Title).Distinct().Take(3));
-            _key = SearchItem.FoldWidth(string.Join(" ", new[] { Machine, Circuit, Upstream, Handle, Status,
-                Summary, string.Join(" ", _parts.Select(p => p.Title + " " + p.Note + " " + p.Source)) }));
+            _key = SearchItem.FoldWidth(string.Join(" ", Machine, Circuit, Upstream, Handle, Status));
         }
 
         internal static TraceFrame Create(WorkRow row, TraceOptions options,
@@ -92,8 +90,8 @@ namespace UNCAD.Core.Trace
         public string Title => Machine + "   /   " + Circuit + (string.IsNullOrWhiteSpace(Upstream) ? "" : "   ·   " + Upstream);
         public string Diagnosis => HasIssues ? IssueCount + " 项 · " + Summary : "—";
         public string Breakdown { get; private set; } = "";
-        internal bool Matches(string[] words) => words.All(word =>
-            _key.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0);
+        internal bool HeaderMatches(string word) =>
+            _key.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0;
 
         private void Issue(string title, string note, string handle = "")
             => _parts.Add(new TraceEvidence(TraceKind.Issue, title, note,
@@ -161,22 +159,6 @@ namespace UNCAD.Core.Trace
             if (reference.ExceedsThreshold) Issue("领线偏差", reference.WarningMessage);
             else if (reference.HasReference && !reference.ReferenceMeters.HasValue)
                 Issue("领线长度无效", "请核对台账中的 U_电缆长度。");
-        }
-    }
-
-    internal static class TraceFilter
-    {
-        internal static IReadOnlyList<TraceFrame> Apply(IReadOnlyList<TraceFrame> frames, TraceMode mode, string query)
-        {
-            string[] words = SearchItem.FoldWidth(SearchItem.SingleLine(query))
-                .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            return frames.Where(f => (mode switch
-            {
-                TraceMode.Issues => f.HasIssues,
-                TraceMode.Changes => f.Changed,
-                TraceMode.Unknown => !f.Comparable,
-                _ => true
-            }) && (words.Length == 0 || f.Matches(words))).ToArray();
         }
     }
 }

@@ -76,7 +76,7 @@ namespace UNCAD.Features.XLayout
             var fileSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string raw in filePaths ?? Enumerable.Empty<string>())
             {
-                if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw)) continue;
+                if (string.IsNullOrWhiteSpace(raw)) continue;
                 string path = GetFullPathOrEmpty(raw);
                 if (path.Length > 0 && !string.Equals(path, activeDrawing,
                     StringComparison.OrdinalIgnoreCase)) fileSet.Add(path);
@@ -94,19 +94,35 @@ namespace UNCAD.Features.XLayout
                 // user's drawing until collection and the complete RAM layout both succeed.
                 foreach (string file in files)
                 {
+                    // 扫描完成到确认合并之间，文件可能被移走或失去权限。按 D-051
+                    // 列入确认清单，不能从用户已确认的选集中静默删除。
+                    if (!File.Exists(file))
+                    {
+                        unreadable.Add(new UnreadableDrawing
+                        {
+                            Path = file,
+                            Reason = "文件不存在或无法访问，请检查路径和读取权限"
+                        });
+                        continue;
+                    }
                     try
                     {
                         sources.Add(ReadSource(file));
                     }
                     catch (Autodesk.AutoCAD.Runtime.Exception ex)
+                        when (ex.ErrorStatus != Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak)
                     {
                         unreadable.Add(new UnreadableDrawing
                         {
                             Path = file,
                             Reason = DescribeReadFailure(ex)
                         });
-                        Log.Warn("Xmerge 跳过无法读取的源文件: " + file + " ("
+                        Log.Warn("Xmerge 无法读取源文件: " + file + " ("
                             + ex.ErrorStatus + ")");
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        unreadable.Add(new UnreadableDrawing { Path = file, Reason = ex.Message });
                     }
                 }
                 if (unreadable.Count > 0)
@@ -175,7 +191,8 @@ namespace UNCAD.Features.XLayout
                 BlockTableRecord target = transaction.GetObject(database.CurrentSpaceId,
                     OpenMode.ForRead) as BlockTableRecord;
                 if (target == null) throw new InvalidOperationException("无法打开当前图纸空间。");
-                targetHasEntities = target.Cast<ObjectId>().Any();
+                targetHasEntities = target.Cast<ObjectId>().Any()
+                    || HasContentInOtherLayouts(database, transaction, target.ObjectId);
                 transaction.Commit();
             }
 
@@ -197,6 +214,25 @@ namespace UNCAD.Features.XLayout
                 CommitPreparedOnce(database, prepared, true,
                     DuplicateRecordCloning.MangleName);
             }
+        }
+
+        // Replace 和 Standard 文字样式作用于整库。当前空间空白时，仍要保护
+        // 其它布局及模型中的图形。新建布局自带的视口本身不等于已绘图。
+        private static bool HasContentInOtherLayouts(Database database, Transaction transaction,
+            ObjectId currentSpace)
+        {
+            var layouts = (DBDictionary)transaction.GetObject(database.LayoutDictionaryId,
+                OpenMode.ForRead);
+            foreach (DBDictionaryEntry entry in layouts)
+            {
+                var layout = (Layout)transaction.GetObject(entry.Value, OpenMode.ForRead);
+                if (layout.BlockTableRecordId == currentSpace) continue;
+                var space = (BlockTableRecord)transaction.GetObject(layout.BlockTableRecordId,
+                    OpenMode.ForRead);
+                foreach (ObjectId id in space)
+                    if (!(transaction.GetObject(id, OpenMode.ForRead) is Viewport)) return true;
+            }
+            return false;
         }
 
         private static void CommitPreparedOnce(Database database, PreparedDrawing prepared,
@@ -435,11 +471,12 @@ namespace UNCAD.Features.XLayout
             ObjectIdCollection ids)
         {
             var result = new List<EntitySnapshot>();
+            var geometry = new Dictionary<ObjectId, string[]>();
             foreach (ObjectId id in ids ?? new ObjectIdCollection())
             {
                 Entity entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
                 if (entity == null || entity.IsErased) continue;
-                result.Add(EntitySnapshot.Capture(transaction, entity));
+                result.Add(EntitySnapshot.Capture(transaction, entity, geometry));
             }
             return result;
         }
@@ -536,6 +573,7 @@ namespace UNCAD.Features.XLayout
             // MangleName already isolates every conflicting definition; AutoCAD may lazily
             // regenerate dynamic-block extents after that clone even when its state is intact.
             bool compareEntityBounds = policy != DuplicateRecordCloning.MangleName;
+            var geometry = new Dictionary<ObjectId, string[]>();
             foreach (EntitySnapshot snapshot in expected ?? Array.Empty<EntitySnapshot>())
             {
                 ObjectId cloneId = MappedId(mapping, snapshot.Id, stage);
@@ -543,7 +581,7 @@ namespace UNCAD.Features.XLayout
                 if (clone == null || clone.IsErased)
                     throw new InvalidDataException(stage + " 时实体 " + snapshot.Handle
                         + " 未完整复制。");
-                EntitySnapshot actual = EntitySnapshot.Capture(transaction, clone);
+                EntitySnapshot actual = EntitySnapshot.Capture(transaction, clone, geometry);
                 if (!snapshot.Matches(actual, compareEntityBounds, out string reason))
                     throw new IncompatibleCloneException(stage + " 时实体 " + snapshot.Handle
                         + " 的同名定义不兼容（" + reason
@@ -682,7 +720,7 @@ namespace UNCAD.Features.XLayout
         {
             private EntitySnapshot(ObjectId id, string handle, string type,
                 BoundsSnapshot bounds, BoundsSnapshot frameBoundary, string blockState,
-                string styleSignature)
+                string styleSignature, string[] staticGeometry)
             {
                 Id = id;
                 Handle = handle;
@@ -691,6 +729,7 @@ namespace UNCAD.Features.XLayout
                 FrameBoundary = frameBoundary;
                 BlockState = blockState;
                 StyleSignature = styleSignature;
+                StaticGeometry = staticGeometry;
             }
 
             public ObjectId Id { get; }
@@ -700,8 +739,10 @@ namespace UNCAD.Features.XLayout
             private BoundsSnapshot FrameBoundary { get; }
             private string BlockState { get; }
             private string StyleSignature { get; }
+            private string[] StaticGeometry { get; }
 
-            public static EntitySnapshot Capture(Transaction transaction, Entity entity)
+            public static EntitySnapshot Capture(Transaction transaction, Entity entity,
+                Dictionary<ObjectId, string[]> geometry)
             {
                 BlockReference block = entity as BlockReference;
                 string state = block != null && !(entity is Table)
@@ -720,7 +761,9 @@ namespace UNCAD.Features.XLayout
                     entity.GetType().FullName ?? entity.GetType().Name,
                     BoundsSnapshot.TryCapture(entity),
                     frameBoundary, state,
-                    CaptureStyleSignature(transaction, entity));
+                    CaptureStyleSignature(transaction, entity),
+                    block == null || block is Table || block.IsDynamicBlock ? Array.Empty<string>()
+                        : CaptureStaticGeometry(transaction, block.BlockTableRecord, geometry));
             }
 
             public bool Matches(EntitySnapshot other, bool compareEntityBounds,
@@ -751,6 +794,11 @@ namespace UNCAD.Features.XLayout
                         + DescribeStateDifference(BlockState, other.BlockState);
                     return false;
                 }
+                if (compareEntityBounds && !StaticGeometry.SequenceEqual(other.StaticGeometry))
+                {
+                    reason = "同名静态块的内部图形变化";
+                    return false;
+                }
                 if (!string.Equals(StyleSignature, other.StyleSignature,
                     StringComparison.Ordinal))
                 {
@@ -761,6 +809,43 @@ namespace UNCAD.Features.XLayout
                 }
                 reason = "";
                 return true;
+            }
+
+            // 相同外框并不能证明内部图形一致。按定义缓存，避免每个参照重复
+            // 生成明细。动态块沿用属性/参数检查，新增的非常量属性定义仍兼容。
+            private static string[] CaptureStaticGeometry(Transaction transaction, ObjectId id,
+                Dictionary<ObjectId, string[]> cache)
+            {
+                if (cache.TryGetValue(id, out string[] previous)) return previous;
+                var definition = (BlockTableRecord)transaction.GetObject(id, OpenMode.ForRead);
+                var items = new List<string>();
+                foreach (ObjectId child in definition)
+                {
+                    var entity = transaction.GetObject(child, OpenMode.ForRead) as Entity;
+                    if (entity == null || entity is AttributeDefinition) continue;
+                    string shape = "";
+                    if (entity is Line line)
+                        shape = FormatValue(line.StartPoint) + "/" + FormatValue(line.EndPoint);
+                    else if (entity is Polyline poly)
+                        shape = poly.Closed + "/" + string.Join("/", Enumerable.Range(0, poly.NumberOfVertices)
+                            .Select(i => FormatValue(poly.GetPoint3dAt(i)) + "," + FormatValue(poly.GetBulgeAt(i))
+                                + "," + FormatValue(poly.GetStartWidthAt(i)) + "," + FormatValue(poly.GetEndWidthAt(i))));
+                    else if (entity is Circle circle)
+                        shape = FormatValue(circle.Center) + "/" + FormatValue(circle.Radius);
+                    else if (entity is Arc arc)
+                        shape = FormatValue(arc.Center) + "/" + FormatValue(arc.StartPoint)
+                            + "/" + FormatValue(arc.EndPoint) + "/" + FormatValue(arc.TotalAngle);
+                    else if (entity is DBText text)
+                        shape = FormatValue(text.Position) + "/" + FormatValue(text.Rotation)
+                            + "/" + FormatValue(text.Height) + "/" + text.TextString;
+                    else if (entity is MText mtext)
+                        shape = FormatValue(mtext.Location) + "/" + FormatValue(mtext.Rotation)
+                            + "/" + FormatValue(mtext.TextHeight) + "/" + mtext.Contents;
+                    items.Add(entity.GetType().Name + "|" + LogicalName(entity.Layer) + "|"
+                        + entity.ColorIndex + "|" + CaptureStyleSignature(transaction, entity) + "|" + shape);
+                }
+                items.Sort(StringComparer.Ordinal);
+                return cache[id] = items.ToArray();
             }
 
             private static string DescribeStateDifference(string expected, string actual)

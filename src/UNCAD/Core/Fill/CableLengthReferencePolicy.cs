@@ -160,9 +160,9 @@ namespace UNCAD.Core.Fill
             public string Resolve(string machineId, string circuitName,
                 string upstreamId, string circuitKey = null)
             {
-                string key = !string.IsNullOrWhiteSpace(circuitKey)
-                    ? circuitKey
-                    : (!string.IsNullOrWhiteSpace(upstreamId)
+                // 旧三参调用可从上游推导键。XSTS/BOQ 明传空串表示仲裁后无可用键，
+                // 不能再用图面上游重建它，否则待确认图框会显示另一条同名回路的领线长度。
+                string key = circuitKey ?? (!string.IsNullOrWhiteSpace(upstreamId)
                         ? CircuitIdentityKey.Of(machineId, circuitName, upstreamId)
                         : "");
                 if (key.Length > 0 && _duplicateKeys.Contains(key)) return "";

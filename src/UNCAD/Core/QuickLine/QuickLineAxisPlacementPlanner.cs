@@ -69,6 +69,14 @@ namespace UNCAD.Core.QuickLine
             int maxNumber = int.MinValue;
             foreach (QuickLineAxisPlacementInput input in values)
             {
+                // 共享轴网 PlanCombined 的零点是所有有效上下游轴的最小值。
+                // 仍用下游轴放置图框，但上游轴更小时不能让整批路线相对轴网错位。
+                if (input != null && QuickLineAxisGridPlanner.TryParseAxis(input.UpstreamAxis,
+                    out QuickLineAxisCoordinate upstream))
+                {
+                    minNumber = Math.Min(minNumber, upstream.Number);
+                    minLetter = Math.Min(minLetter, upstream.LetterIndex);
+                }
                 if (input == null || string.IsNullOrWhiteSpace(input.Id)
                     || !QuickLineAxisGridPlanner.TryParseAxis(input.DownstreamAxis,
                         out QuickLineAxisCoordinate axis))
@@ -103,7 +111,7 @@ namespace UNCAD.Core.QuickLine
                     + "”无法解析，已使用临时排列位置。");
                 double fallbackX = maxNumber == int.MinValue
                     ? fallbackIndex * spacingMillimetres * 2.0
-                    : (maxNumber - minNumber + 1 + fallbackIndex)
+                    : ((double)maxNumber - minNumber + 1 + fallbackIndex)
                         * spacingMillimetres;
                 result.Add(new QuickLineAxisPlacement(input.Id,
                     fallbackX, 0.0,

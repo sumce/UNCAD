@@ -143,6 +143,82 @@ namespace UNCAD.CadIntegration
                 });
             Require(Find(legacy, dimension) == null,
                 "dimension segments stay off for the default U1LX scan");
+
+            // 同一个横排毫米标，写入 U1LX 的在役线关联后不能再被吸收为预留。
+            foreach (QuickLineCadSegment segment in new[] { p3dSegment, splineSegment })
+            {
+                var ids = new[] { segment.LabelId };
+                Require(DeviceReserveMarkerReader.CollectInSelection(ctx, ids).Hits.Count == 1,
+                    "unlinked horizontal text has reserve marker form: " + segment.LabelText);
+                using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
+                {
+                    Require(QuickLineCadService.TryLinkLineAndLabel(ctx, tr,
+                        segment.LineId, segment.LabelId), "link curve: " + segment.LabelText);
+                    tr.Commit();
+                }
+                Require(DeviceReserveMarkerReader.CollectInSelection(ctx, ids).Hits.Count == 0,
+                    "linked curve label must stay a cable length: " + segment.LabelText);
+            }
+            VerifyDuplicateAssociation(ctx, o + 100000);
+            VerifySuppressedDimension(ctx, o + 200000);
+        }
+
+        private static void VerifySuppressedDimension(CadContext ctx, double origin)
+        {
+            var a = new Point3d(origin, origin, 0);
+            var b = a + new Vector3d(3000, 0, 0);
+            ObjectId dimension, label;
+            using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                dimension = ctx.AddToCurrentSpace(tr, new AlignedDimension(a, b,
+                    a + new Vector3d(1500, 500, 0), " ", ctx.Db.Dimstyle));
+                label = Label(ctx, tr, "2600mm", origin + 1500, origin + 200);
+                tr.Commit();
+            }
+            var scan = QuickLineCadService.ScanDetailed(ctx, new QuickLineScanOptions
+            {
+                IncludeDimensionSegments = true,
+                FrameBoundaries = new[] { new FrameRectangle("converted", origin - 1000,
+                    origin - 1000, origin + 4000, origin + 1000) }
+            });
+            var segment = Find(scan, dimension);
+            Require(segment != null && segment.IsDimension && segment.LabelId == label
+                && segment.LabelMillimetres == 2600,
+                "suppressed U1DT geometry must not replace the editable label with its 3000 measurement");
+        }
+
+        private static void VerifyDuplicateAssociation(CadContext ctx, double origin)
+        {
+            var a = new Point3d(origin, origin, 0);
+            var b = a + new Vector3d(3000, 0, 0);
+            var c = b + new Vector3d(3000, 0, 0);
+            ObjectId first, second, original, duplicate;
+            using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                first = ctx.AddToCurrentSpace(tr, new Line(a, b));
+                original = Label(ctx, tr, "2000mm", a.X + 1500, a.Y);
+                second = ctx.AddToCurrentSpace(tr, new Line(b, c));
+                duplicate = Label(ctx, tr, "3400mm", b.X + 1500, b.Y);
+                foreach (ObjectId label in new[] { original, duplicate })
+                    Require(QuickLineCadService.TryLinkLineAndLabel(ctx, tr, first, label),
+                        "two labels explicitly reference the first line");
+                ctx.AddToCurrentSpace(tr, new AlignedDimension(a, b,
+                    a + new Vector3d(1500, 500, 0), "", ctx.Db.Dimstyle));
+                tr.Commit();
+            }
+
+            QuickLineScanResult Scan() => QuickLineCadService.ScanDetailed(ctx,
+                new QuickLineScanOptions { RootLineId = first, IncludeUnlabelled = true });
+            QuickLineScanResult scan = Scan();
+            Require(Find(scan, first).LabelId == original
+                && Find(scan, second).LabelId.IsNull
+                && scan.UnboundLabels.Any(label => label.EntityId == duplicate),
+                "a duplicate live association must not migrate to the next line");
+            Require(QuickLineCadService.TryWriteSegmentMillimetre(ctx, Find(scan, first), 4200),
+                "explicit U1LX entry must succeed");
+            QuickLineCadSegment updated = Find(Scan(), first);
+            Require(updated.HasCompletionMarker && updated.LabelMillimetres == 4200,
+                "an old dimension must not override the confirmed measurement");
         }
 
         private static QuickLineCadSegment Find(QuickLineScanResult scan, ObjectId id)
@@ -152,10 +228,10 @@ namespace UNCAD.CadIntegration
             => string.Equals(handle, id.Handle.ToString(),
                 StringComparison.OrdinalIgnoreCase);
 
-        private static void Label(CadContext ctx, Transaction tr, string text,
+        private static ObjectId Label(CadContext ctx, Transaction tr, string text,
             double x, double y)
         {
-            ctx.AddToCurrentSpace(tr, new DBText
+            return ctx.AddToCurrentSpace(tr, new DBText
             {
                 TextString = text,
                 Height = 180,

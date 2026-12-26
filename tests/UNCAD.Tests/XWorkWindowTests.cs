@@ -168,6 +168,176 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void DoubleClickOnActionCannotFallThroughToConfirmationAndReadyListNeedsNoNextIssue()
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XWorkWindow.Create();
+                var requests = new List<WorkAction>();
+                w.Requested += (action, _, _) => requests.Add(action);
+                try
+                {
+                    var machines = WorkMachine.Create(new[]
+                    {
+                        WorkMachineTests.Frame("A", "泵", "P1", "M1"),
+                        WorkMachineTests.Frame("B", "灯", "P2", "M2")
+                    }, new[] { "A", "B" }, new[]
+                    {
+                        new MachineRow { MachineId = "M1", CircuitName = "泵", Fr = "P1" },
+                        new MachineRow { MachineId = "M2", CircuitName = "灯", Fr = "P2" }
+                    });
+                    w.Present(machines, "");
+                    ReviewUiTest.Show(w);
+                    w.RangeBox.SelectedIndex = (int)WorkRange.AllChecked;
+                    w.MachineBox.SelectedIndex = 1;
+                    ReviewUiTest.Click(w.DwgButton);
+                    Assert.Equal(1, w.BatchReview.SelectedIndex);
+                    Assert.False(w.NextMachineButton.IsEnabled);
+                    Assert.True(w.OpenMachineButton.IsEnabled);
+                    // WPF 仅允许输入管理器写 ClickCount，离屏测试模拟落在同一坐标的第二下。
+                    var second = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                    {
+                        RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent
+                    };
+                    typeof(MouseButtonEventArgs).GetProperty(nameof(second.ClickCount)).SetValue(second, 2);
+                    w.ConfirmButton.RaiseEvent(second);
+                    Assert.True(second.Handled);
+                    Assert.True(w.ConfirmBar.IsVisible);
+                    Assert.Empty(requests);
+                    w.SetBusy(true);
+                    w.SetBusy(false);
+                    Assert.False(w.ConfirmBar.IsVisible || w.OpenMachineButton.IsEnabled);
+                    ReviewUiTest.Click(w.ConfirmButton);
+                    Assert.Empty(requests);
+                    ReviewUiTest.Click(w.DwgButton);
+                    ReviewUiTest.Click(w.ConfirmButton);
+                    Assert.Equal(WorkAction.Dwg, Assert.Single(requests));
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [Fact]
+        public void ReviewDoubleClickUsesOnlyTheClickedMachineAndInvalidationCannotReviveConfirmation()
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XWorkWindow.Create();
+                var requests = new List<WorkAction>();
+                w.Requested += (action, _, _) => requests.Add(action);
+                try
+                {
+                    var machines = Example();
+                    w.Present(machines, "");
+                    ReviewUiTest.Show(w);
+                    w.RangeBox.SelectedIndex = (int)WorkRange.AllChecked;
+                    ReviewUiTest.Click(w.DwgButton);
+                    ReviewUiTest.Settle(w);
+                    var item = (ListBoxItem)w.BatchReview.ItemContainerGenerator.ContainerFromIndex(1);
+                    Assert.NotNull(item);
+                    void DoubleClick(object source, MouseButton button) =>
+                        w.BatchReview.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, button)
+                        {
+                            RoutedEvent = Control.MouseDoubleClickEvent, Source = source
+                        });
+                    DoubleClick(item, MouseButton.Right);
+                    DoubleClick(w.BatchReview, MouseButton.Left);
+                    Assert.Same(machines[0], w.Current);
+                    Assert.True(w.ConfirmBar.IsVisible);
+                    DoubleClick(item, MouseButton.Left);
+                    Assert.Same(machines[1], w.Current);
+                    Assert.False(w.ConfirmBar.IsVisible);
+                    Assert.Equal(WorkRange.AllChecked, w.Batch.Range);
+                    ReviewUiTest.Click(w.ConfirmButton);
+                    ReviewUiTest.Click(w.DwgButton);
+                    w.BatchReview.SelectedIndex = -1;
+                    Assert.False(w.OpenMachineButton.IsEnabled);
+                    w.BatchReview.SelectedIndex = 1;
+                    ReviewUiTest.Click(w.OpenMachineButton);
+                    Assert.Same(machines[1], w.Current);
+                    Assert.False(w.ConfirmBar.IsVisible);
+                    ReviewUiTest.Click(w.SubmitButton);
+                    w.SetAvailability("图纸已修改", true, false);
+                    Assert.False(w.BatchReview.IsEnabled || w.NextMachineButton.IsEnabled || w.OpenMachineButton.IsEnabled);
+                    w.SetAvailability("", true, false);
+                    ReviewUiTest.Click(w.OpenMachineButton);
+                    ReviewUiTest.Click(w.ConfirmButton);
+                    Assert.Same(machines[1], w.Current);
+                    Assert.False(w.ConfirmBar.IsVisible);
+                    Assert.Empty(requests);
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1.5)]
+        [InlineData(2.0)]
+        public void LargeBatchKeyboardReviewFindsSkippedMachinesWithoutChangingHandoff(double scale)
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XWorkWindow.Create();
+                var requests = new List<WorkAction>();
+                w.Requested += (action, _, _) => requests.Add(action);
+                try
+                {
+                    UiShell.ApplyFluentTheme(w, scale > 1 ? ApplicationTheme.Dark : ApplicationTheme.Light);
+                    if (scale > 1) w.Width = w.MinWidth;
+                    var ids = Enumerable.Range(1, 100).Select(i => $"生产线 · M{i:000}").ToArray();
+                    var frames = ids.Select((id, i) => WorkMachineTests.Frame((i + 1).ToString("X"), "泵", "P1", id)).ToArray();
+                    var rows = ids.Select(id => new MachineRow { MachineId = id, CircuitName = "泵", Fr = "P1" })
+                        .Append(new MachineRow { MachineId = ids[63], CircuitName = "照明", Fr = "P2" });
+                    var machines = WorkMachine.Create(frames, frames.Select(f => f.Item.Handle), rows);
+                    machines[89].Toggle(frames[89].Item.Handle);
+                    w.Present(machines, "");
+                    ReviewUiTest.Show(w, scale);
+                    w.RangeBox.SelectedIndex = (int)WorkRange.VerifiedOnly;
+                    var handles = w.Batch.Handles.ToArray();
+                    Assert.Equal(98, handles.Length);
+                    ReviewUiTest.Click(w.SubmitButton);
+                    ReviewUiTest.Settle(w);
+                    Assert.Equal(63, w.BatchReview.SelectedIndex);
+                    Assert.True(w.OpenMachineButton.IsVisible && w.OpenMachineButton.IsEnabled);
+                    Assert.True(w.NextMachineButton.IsVisible && w.NextMachineButton.IsEnabled);
+                    Assert.True(w.NextMachineButton.TranslatePoint(new Point(), w).X >= 0);
+                    Assert.True(w.OpenMachineButton.TranslatePoint(new Point(w.OpenMachineButton.ActualWidth, 0), w).X <= w.ActualWidth);
+                    Assert.True(w.FrameGrid.ActualHeight >= (scale > 1.5 ? 54 : 120), $"Grid {w.FrameGrid.ActualHeight}");
+                    Assert.True(w.ConfirmButton.TranslatePoint(new Point(w.ConfirmButton.ActualWidth,
+                        w.ConfirmButton.ActualHeight), w).Y < w.ActualHeight);
+                    var item = (ListBoxItem)w.BatchReview.ItemContainerGenerator.ContainerFromIndex(63);
+                    Assert.NotNull(item);
+                    Assert.Same(item, FocusManager.GetFocusedElement(w));
+                    Assert.InRange(item.TranslatePoint(new Point(), w.BatchReview).Y, 0,
+                        w.BatchReview.ActualHeight - item.ActualHeight);
+                    Capture(w, "large-batch-" + (int)(scale * 100));
+                    void KeyDown(Key key) => w.BatchReview.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+                        PresentationSource.FromVisual(w), 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    ReviewUiTest.Click(w.NextMachineButton);
+                    Assert.Equal(89, w.BatchReview.SelectedIndex);
+                    KeyDown(Key.F3);
+                    Assert.Equal(63, w.BatchReview.SelectedIndex);
+                    Assert.Same(machines[0], w.Current);
+                    KeyDown(Key.Enter);
+                    Assert.Same(machines[63], w.Current);
+                    Assert.Equal(WorkState.Missing, ((WorkRow)w.FrameGrid.SelectedItem).State);
+                    Assert.Same(w.FrameGrid, FocusManager.GetFocusedElement(w));
+                    Assert.False(w.ConfirmBar.IsVisible);
+                    Assert.Equal(WorkRange.VerifiedOnly, w.Batch.Range);
+                    Assert.Equal(handles, w.Batch.Handles);
+                    Assert.Empty(machines[89].SelectedHandles);
+                    ReviewUiTest.Click(w.ConfirmButton);
+                    Assert.Empty(requests);
+                    ReviewUiTest.Click(w.SubmitButton);
+                    ReviewUiTest.Click(w.ConfirmButton);
+                    Assert.Equal(WorkAction.Submit, Assert.Single(requests));
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [Fact]
         public void PreviewRestoreAndHandoffUseCurrentMachineOnly()
         {
             ReviewUiTest.Run(() =>

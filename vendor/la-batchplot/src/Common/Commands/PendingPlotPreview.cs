@@ -1,4 +1,8 @@
 using System;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Threading;
 #if AUTOCAD
 using Autodesk.AutoCAD.ApplicationServices;
@@ -14,95 +18,107 @@ using CadApp = ZwSoft.ZwCAD.ApplicationServices.Application;
 
 namespace ZwcadBatchPlot;
 
-/**
- * @file PendingPlotPreview.cs
- * @description 非模态批打窗把预览请求交给内部命令执行时的暂存区。
- *
- * AutoCAD PlotEngine 交互预览必须在命令/文档上下文中启动；按钮事件处于应用上下文，
- * 直接 Preview 会出现「假启动」（画面出来但滚轮仍归主编辑器）。
- *
- * 外部图不能在文档命令里 Open。Start 先在应用上下文打开并激活源 DWG，
- * 再对该文档 SendStringToExecute；预览结束后在 Idle 里归还/关闭。
- */
+/// <summary>
+/// 两个非模态面板共用一个打印引擎。只共享占用状态，文档、回调和清理由本次预览独占。
+/// </summary>
 internal static class PendingPlotPreview
 {
-    private static readonly object Gate = new();
-    private static Request? _pending;
+    private static int _busy;
 
-    /**
-     * @description 一次待执行的打印预览请求。
-     */
-    internal sealed class Request
+    public static Task StartAsync(Window panel, Document source, PlotJob job, string device,
+        string style, Action preparePaper)
     {
-        public PlotJob Job { get; set; } = null!;
-        public string DeviceName { get; set; } = "";
-        public string StyleSheet { get; set; } = "";
-        public Document Document { get; set; } = null!;
-        public Action? OnFinally { get; set; }
-        public Action<Exception>? OnError { get; set; }
+        var documents = CadApp.DocumentManager;
+        var wasVisible = panel.IsVisible;
+        var closed = false;
+        var openedByUs = false;
+        Document? target = null;
+        void OnClosed(object sender, EventArgs args) => closed = true;
+
+        void CheckDocument(Document expected)
+        {
+            if (closed) throw new OperationCanceledException();
+            PlotterService.CheckTarget(expected, documents.MdiActiveDocument, source.IsDisposed || expected.IsDisposed);
+        }
+
+        void Prepare()
+        {
+            CheckDocument(source);
+            if (!documents.IsApplicationContext || !string.IsNullOrEmpty(source.CommandInProgress))
+                throw new InvalidOperationException("请先结束正在执行的 CAD 命令，再启动打印预览。");
+
+            panel.Closed += OnClosed;
+            // 隐藏窗口会泵消息，可能重入另一面板、切图或关闭窗口。
+            CadWindowFocus.HideForCadInput(panel);
+            CheckDocument(source);
+            preparePaper();
+            CheckDocument(source);
+            target = PlotterService.PrepareJobDocument(job, source, out openedByUs);
+            CheckDocument(target);
+        }
+
+        async Task Dispatch(Action execute) => await documents.ExecuteInCommandContextAsync(_ =>
+        {
+            execute();
+            return Task.CompletedTask;
+        }, null);
+
+        void Preview()
+        {
+            CheckDocument(target!);
+            BatchPlotCommands.RunInternalPreview(() =>
+            {
+                // 授权期间也可能切图，禁止把已关闭的 DWG 当成重新打开的同名图。
+                CheckDocument(target!);
+                PlotterService.Preview(job, device, style, target!);
+            });
+        }
+
+        // 必须等文档命令退回应用上下文才能关图。即使关图失败也要恢复窗口。
+        Task Finish() => panel.Dispatcher.InvokeAsync(() =>
+        {
+            try
+            {
+                if (target != null) PlotterService.ReleaseTemporaryDocument(source, target, openedByUs);
+            }
+            finally
+            {
+                panel.Closed -= OnClosed;
+                if (!closed && wasVisible && !panel.IsVisible) CadWindowFocus.RestoreDialog(panel);
+            }
+        }, DispatcherPriority.ApplicationIdle).Task;
+
+        return RunAsync(Prepare, Dispatch, Preview, Finish);
     }
 
-    /**
-     * Start：应用上下文准备源文档，再投递文档上下文预览命令。
-     * dispatcher 用于预览命令结束后再关本次打开的 DWG。
-     */
-    public static void Start(Request request, Dispatcher dispatcher)
+    internal static async Task RunAsync(Action prepare, Func<Action, Task> dispatch, Action preview, Func<Task> finish)
     {
-        var oldActive = CadApp.DocumentManager.MdiActiveDocument;
-        var openedByUs = false;
-        Document? previewDoc = null;
+        // 先占用再隐藏、注册纸张和开图。忙时不触碰正在运行的请求，也不执行本次清理。
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+            throw new InvalidOperationException("已有打印预览正在进行，请在预览结束后重试。");
+
+        var invoked = false;
         try
         {
-            previewDoc = PlotterService.PrepareJobDocument(request.Job, request.Document, out openedByUs);
-            request.Document = previewDoc;
-            var userFinally = request.OnFinally;
-            var docToRelease = previewDoc;
-            request.OnFinally = () =>
+            prepare();
+            ExceptionDispatchInfo? failure = null;
+            await dispatch(() =>
             {
-                try
-                {
-                    userFinally?.Invoke();
-                }
-                finally
-                {
-                    dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
-                    {
-                        PlotterService.ReleaseTemporaryDocument(oldActive, docToRelease, openedByUs);
-                    }));
-                }
-            };
-            Queue(request);
-            previewDoc.SendStringToExecute("_ZBP_INTERNAL_PREVIEW ", true, false, false);
+                // 异常不能逸出 AutoCAD 命令回调。延迟至退出命令上下文再交给面板报告。
+                if (invoked) return;
+                invoked = true;
+                try { preview(); }
+                catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
+            });
+            if (!invoked) throw new InvalidOperationException("CAD 未执行打印预览，请重试。");
+            failure?.Throw();
         }
-        catch
+        finally
         {
-            Take();
-            if (previewDoc != null)
-            {
-                PlotterService.ReleaseTemporaryDocument(oldActive, previewDoc, openedByUs);
-            }
-
-            throw;
-        }
-    }
-
-    /** Queue：覆盖写入下一次内部预览命令要消费的请求。 */
-    public static void Queue(Request request)
-    {
-        lock (Gate)
-        {
-            _pending = request;
-        }
-    }
-
-    /** Take：取出并清空待执行请求；无请求时返回 null。 */
-    public static Request? Take()
-    {
-        lock (Gate)
-        {
-            var request = _pending;
-            _pending = null;
-            return request;
+            // 投递失败后迟到的回调不能再访问已释放的文档。
+            invoked = true;
+            try { await finish(); }
+            finally { Interlocked.Exchange(ref _busy, 0); }
         }
     }
 }

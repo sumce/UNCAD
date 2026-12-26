@@ -85,6 +85,29 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void ReferenceLookup_DroppedIdentityCannotRebindThroughPhysicalUpstream()
+        {
+            var first = new MachineRow { MachineId = "M1", CircuitName = "Fan",
+                Fr = "PP-1", CableLength = "20m" };
+            var second = new MachineRow { MachineId = "M1", CircuitName = "Fan",
+                Fr = "PP-2", CableLength = "30000mm" };
+            var copied = FrameIdentityArbiter.Decide(
+                new ExistingFillIdentity { MachineId = "M1", DeviceName = "Fan",
+                    UpstreamId = "PP-1", CircuitKey = CircuitIdentityKey.Of(first) },
+                new ExistingFillIdentity { MachineId = "M1", DeviceName = "Fan", UpstreamId = "PP-2" },
+                out bool physicalWins, out _);
+            Assert.True(physicalWins);
+            Assert.Equal("", copied.CircuitKey);
+            var lookup = CableLengthReferencePolicy.BuildLookup(new[] { first, second });
+            Assert.Equal("", lookup.Resolve(copied.MachineId, copied.DeviceName,
+                copied.UpstreamId, copied.CircuitKey));
+            Assert.Equal("30", lookup.Resolve("M1", "Fan", "PP-2"));
+            Assert.Equal("30", lookup.Resolve("M1", "Fan", "PP-2", CircuitIdentityKey.Of(second)));
+            var unique = CableLengthReferencePolicy.BuildLookup(new[] { first });
+            Assert.Equal("20", unique.Resolve("M1", "Fan", "PP-2", ""));
+        }
+
+        [Fact]
         public void CableLengthReferencePolicy_ThresholdSuppressesSmallDifferencesAndFlagsLargeOnes()
         {
             CableLengthReferenceEvaluation small = CableLengthReferencePolicy.Evaluate("25m", "26.5", 2.0);

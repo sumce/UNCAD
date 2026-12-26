@@ -24,7 +24,7 @@ namespace UNCAD.Features.BatchPlot
             // 注入 UNCAD 授权门禁，并让 LA 上游的菜单/自动加载安装器保持关闭。
             // 兼容命令 ZBP_* 在门禁注入前也会通过反射走同一授权检查。
             ZwcadBatchPlot.BatchPlotHost.Configure(command =>
-                ProductMetadata.EnsureCommandAllowed(command));
+                ProductMetadata.EnsureCommandAllowed(command), BatchPlotOutput.Publish);
             var commands = new ZwcadBatchPlot.BatchPlotCommands();
             commands.ShowBatchPlotWindow();
         }

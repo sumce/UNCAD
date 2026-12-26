@@ -237,6 +237,12 @@ namespace UNCAD.Core.Dwg
                 frame.State = duplicate ? (surplus.Contains(drawn) ? "重复" : "重复组")
                     : extra.Contains(drawn) ? "多出" : match.HasBaseline ? "已核实" : "无基准";
                 if (unresolved) frame.State = duplicate ? "待确认 · 重复" : "待确认";
+                if (unresolved && !match.HasBaseline)
+                {
+                    // 此时上游解析器没有台账可用，只有整组配对后才知道两端都待确认。
+                    frame.UpstreamSource = XLayoutUpstreamSource.Pending;
+                    frame.UpstreamNote = "无台账基准，同名回路待确认";
+                }
                 if (frame.UpstreamConflict)
                 {
                     frame.State = duplicate ? "上游冲突 · " + frame.State : "上游冲突";

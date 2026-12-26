@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
-using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Cad.QuickLine;
@@ -20,7 +19,7 @@ using UNCAD.UI;
 namespace UNCAD.Features.Unl
 {
     /// <summary>
-    /// Collects one complete frame, reconstructs its U1L routes and shows the
+    /// Collects complete frames, reconstructs their U1L routes and shows the
     /// last refreshed machine axes in a read-only 3D preview.
     /// </summary>
     [Feature("unl-3d-preview", "U1L 三维预览",
@@ -36,8 +35,7 @@ namespace UNCAD.Features.Unl
                 () => AnnotationModelIndex.Build(ListItemReader.ReadEmbedded()), true);
 
         // 3.3.8（用户指令「U1L3D 这个删掉 一个也不留」）：单图框预览命令
-        // U1L3D 已整体摘除；本特性只保留批量 U13D（逐图框预览）。场景构建
-        /// 与 U1F/U1U 上传共用的链路全部保留。
+        // U1L3D 已整体摘除；批量 U13D 预览仅使用本地绘图和快照。
         [CommandMethod(CommandIds.Line3dBatchPreview, CommandFlags.UsePickSet)]
         public void BatchPreview() => Run(true);
 
@@ -61,11 +59,13 @@ namespace UNCAD.Features.Unl
         private static void ExecuteBatch(CadContext ctx)
         {
             ProductMetadata.EnsureCommandAllowed(CommandIds.Line3dBatchPreview);
+            ctx.Operation?.Transaction(OperationTransactionResult.NotApplicable);
             ObjectId[] selected = SelectionService.PickFirstOrPrompt(ctx,
                 "\n[U13D] 框选多个完整图框: ", new TypedValue(0, "INSERT"));
             if (selected == null || selected.Length == 0)
             {
                 ctx.Write("\n[U13D] 未选择图框，未生成预览。");
+                ctx.Operation?.Cancel("未选择图框");
                 return;
             }
 
@@ -78,6 +78,7 @@ namespace UNCAD.Features.Unl
             if (regions.Groups.Count == 0)
             {
                 ctx.Write("\n[U13D] 未找到完整的 frame/frame_20260812/xframe/xframe_v2 图框。");
+                ctx.Operation?.Fail("未找到完整图框");
                 return;
             }
 
@@ -137,6 +138,8 @@ namespace UNCAD.Features.Unl
             long inspectMilliseconds = perfWatch.ElapsedMilliseconds;
 
             perfWatch.Restart();
+            double gapTolerance = QuickLineRouteSettings.GapTolerance();
+            LoadMachines(frames);
             foreach (BatchFrameData frame in frames)
             {
                 if (frame.Labelled.Count == 0)
@@ -148,8 +151,9 @@ namespace UNCAD.Features.Unl
                 {
                     // 一个图框只建一次端点图：场景、路线端点锚定和路线分组
                     // 以前各自重建同一张图（每帧 3 次多余的全量图构建）。
-                    frame.Graph = BuildRouteGraph(frame.Labelled);
+                    frame.Graph = BuildRouteGraph(frame.Labelled, gapTolerance);
                     frame.Scene = BuildScene(frame.Labelled, frame.Graph);
+                    frame.Diagnostics.AddRange(frame.Scene.Diagnostics);
                 }
                 catch (System.Exception ex)
                 {
@@ -157,20 +161,15 @@ namespace UNCAD.Features.Unl
                 }
                 if (frame.Scene != null)
                     frame.RouteAnchors = ResolveRouteAnchorPositions(
-                        frame.Labelled, frame.Scene, frame.Graph,
+                        frame.Scene, frame.Graph,
                         frame.DownstreamAnchor, frame.UpstreamAnchor,
                         frame.Diagnostics);
-                var machineDiagnostics = new List<string>();
-                if (frame.Identity != null)
-                    frame.Machine = ReadMachine(frame.Identity, out machineDiagnostics);
-                else
-                    frame.Machine = null;
-                if (frame.Machine == null) frame.Diagnostics.AddRange(machineDiagnostics);
             }
 
             if (frames.All(item => item.Scene == null))
             {
                 ctx.Write("\n[U13D] 选中的图框内没有可识别的等测 U1L 路由。");
+                ctx.Operation?.Fail("选中的图框内没有可识别的等测 U1L 路由");
                 return;
             }
 
@@ -192,12 +191,13 @@ namespace UNCAD.Features.Unl
                     + " scanned=" + scanned.Count);
             }
             UNCAD.UI.ModalWindowHost.Show(new QuickLine3dWindow(envelope));
+            ctx.Operation?.Complete("只读预览 " + frames.Count(item => item.Scene != null)
+                + " / " + frames.Count + " 个图框");
         }
 
         private static QuickLineIsometricScene BuildScene(
-            IReadOnlyList<QuickLineCadSegment> labelled, QuickLineGraph graph = null)
+            IReadOnlyList<QuickLineCadSegment> labelled, QuickLineGraph graph)
         {
-            graph = graph ?? BuildRouteGraph(labelled);
             var distances = labelled.ToDictionary(
                 item => item.LineId.Handle.ToString(),
                 item => item.LabelMillimetres.Value,
@@ -255,13 +255,13 @@ namespace UNCAD.Features.Unl
         /// D-058：与 U1U 预览同一口径——带毫米标的线段按 U1SET 断口容差相接。
         /// </summary>
         private static QuickLineGraph BuildRouteGraph(
-            IReadOnlyList<QuickLineCadSegment> labelled)
+            IReadOnlyList<QuickLineCadSegment> labelled, double gapTolerance)
             => QuickLineRouteConnector.Build((labelled ?? Array.Empty<QuickLineCadSegment>())
                 .Select(item => new QuickLineSegment(
                     item.LineId.Handle.ToString(),
                     new QuickLinePoint(item.StartPoint.X, item.StartPoint.Y),
                     new QuickLinePoint(item.EndPoint.X, item.EndPoint.Y))),
-                QuickLineRouteSettings.GapTolerance()).Graph;
+                gapTolerance).Graph;
 
         private static Dictionary<string, string> BuildRouteGroupIds(
             IReadOnlyList<QuickLineCadSegment> labelled, QuickLineGraph graph)
@@ -288,40 +288,40 @@ namespace UNCAD.Features.Unl
             return result;
         }
 
-        private static MachineRow ReadMachine(ExistingFillIdentity identity,
-            out List<string> diagnostics)
+        // 一次批量取本地快照，避免同一预览中不同图框读到刷新前后的不同版本。
+        private static void LoadMachines(IEnumerable<BatchFrameData> frames)
         {
-            diagnostics = new List<string>();
-            if (identity == null)
-            {
-                diagnostics.Add("图框没有可用的机台身份。");
-                return null;
-            }
+            var targets = frames.Where(frame => frame.Identity != null && frame.Labelled.Count > 0)
+                .ToList();
+            if (targets.Count == 0) return;
             string source = Settings.Get(ConfigKeys.FillExcelPath, "").Trim();
-            if (source.Length == 0)
-            {
-                diagnostics.Add("尚未配置机台工作簿；请在 U1SET 中配置并刷新数据。");
-                return null;
-            }
+            string failure;
             try
             {
-                if (!MachineWorkbookSource.TryGetSnapshot(source, out _))
+                if (source.Length == 0)
+                    failure = "尚未配置机台工作簿；请在 U1SET 中配置并刷新数据。";
+                else if (!MachineWorkbookSource.TryGetSnapshot(source, out var snapshot))
+                    failure = "机台工作簿尚无成功的 SQLite 快照；请执行 U1DATA 刷新。";
+                else
                 {
-                    diagnostics.Add("机台工作簿尚无成功的 SQLite 快照；请执行 U1DATA 刷新。");
-                    return null;
+                    var store = MachineWorkbookSnapshotStore.Default;
+                    var rows = store.ReadRowsForMachines(source, targets.Select(frame => frame.Identity.MachineId))
+                        .ToLookup(row => row.MachineId, IdentityTextNormalizer.Comparer);
+                    store.ValidateSnapshot(source, snapshot);
+                    foreach (var frame in targets)
+                    {
+                        frame.Machine = ExistingFillIdentityResolver.MatchMachine(frame.Identity,
+                            rows[frame.Identity.MachineId], out string error);
+                        if (frame.Machine == null) frame.Diagnostics.Add(error);
+                    }
+                    return;
                 }
-                List<MachineRow> rows = MachineWorkbookSnapshotStore.Default
-                    .ReadRowsForMachines(source, new[] { identity.MachineId });
-                MachineRow machine = ExistingFillIdentityResolver.MatchMachine(
-                    identity, rows, out string error);
-                if (machine == null) diagnostics.Add(error);
-                return machine;
             }
             catch (System.Exception ex)
             {
-                diagnostics.Add("读取机台 SQLite 快照失败：" + ex.Message);
-                return null;
+                failure = "读取机台 SQLite 快照失败：" + ex.Message;
             }
+            foreach (var frame in targets) frame.Diagnostics.Add(failure);
         }
 
         private static List<BridgePreviewInfo> ReadBridges(Transaction transaction,
@@ -345,10 +345,11 @@ namespace UNCAD.Features.Unl
                 }
                 if (entity == null || entity.IsErased) continue;
 
-                ParallelAnnotationMetadata.TryRead(entity, out string kind,
+                bool tagged = ParallelAnnotationMetadata.TryRead(entity, out string kind,
                     out string sourceHandle);
                 bool generated = string.Equals(kind, "U1Q",
                     StringComparison.OrdinalIgnoreCase);
+                if (tagged && !generated) continue;
                 if (generated && entity is Curve curve)
                 {
                     BridgePreviewInfo bridge = GetOrCreateBridge(bySource,
@@ -481,7 +482,7 @@ namespace UNCAD.Features.Unl
 
                 string framePrefix = "F" + (++frameIndex) + "_";
                 Dictionary<string, string> routeGroups = frame.Graph == null
-                    ? BuildRouteGroupIds(frame.Labelled, BuildRouteGraph(frame.Labelled))
+                    ? new Dictionary<string, string>()
                     : BuildRouteGroupIds(frame.Labelled, frame.Graph);
                 double sceneOffsetX = placement.OffsetXMillimetres;
                 double sceneOffsetY = placement.OffsetYMillimetres;
@@ -644,8 +645,8 @@ namespace UNCAD.Features.Unl
             /// <summary>本帧唯一的端点图，场景/锚定/路线分组共用。</summary>
             public QuickLineGraph Graph { get; set; }
             public QuickLineIsometricScene Scene { get; set; }
-            public Point2d? DownstreamAnchor { get; set; }
-            public Point2d? UpstreamAnchor { get; set; }
+            public QuickLinePoint? DownstreamAnchor { get; set; }
+            public QuickLinePoint? UpstreamAnchor { get; set; }
             public IReadOnlyDictionary<string, QuickLineSpatialPoint> RouteAnchors
                 { get; set; }
             public List<BridgePreviewInfo> Bridges { get; set; }
@@ -664,12 +665,23 @@ namespace UNCAD.Features.Unl
                 ? LabelLengthMm : GeometryLengthMm;
         }
 
-        private static IReadOnlyList<object> BuildDirectionMarkers(
+        internal static IReadOnlyList<object> BuildDirectionMarkers(
             string frameId, string frameLabel, string circuitName,
             QuickLineAxisGrid axes, double offsetX, double offsetY,
             IReadOnlyDictionary<string, QuickLineSpatialPoint> routeAnchors = null)
         {
             var result = new List<object>();
+            // 快照缺失或轴位无效并不影响由连接块唯一确定的两个真实端点。
+            if (routeAnchors != null
+                && routeAnchors.TryGetValue("downstream", out QuickLineSpatialPoint device)
+                && routeAnchors.TryGetValue("upstream", out QuickLineSpatialPoint panel))
+            {
+                result.Add(DirectionMarker("downstream", "下游", axes?.DownstreamAxis,
+                    frameId, frameLabel, circuitName, offsetX + device.X, offsetY + device.Y, device.Z));
+                result.Add(DirectionMarker("upstream", "上游", axes?.UpstreamAxis,
+                    frameId, frameLabel, circuitName, offsetX + panel.X, offsetY + panel.Y, panel.Z));
+                return result;
+            }
             if (axes == null
                 || !QuickLineAxisGridPlanner.TryParseAxis(axes.DownstreamAxis,
                     out QuickLineAxisCoordinate downstream)
@@ -685,30 +697,12 @@ namespace UNCAD.Features.Unl
                 downstream.Letter);
             double upstreamY = FindAxisOffset(axes.AlphabeticMarks,
                 upstream.Letter);
-            double downstreamZ = 0.0;
-            double upstreamZ = 0.0;
-            if (routeAnchors != null
-                && routeAnchors.TryGetValue("downstream",
-                    out QuickLineSpatialPoint downstreamPoint))
-            {
-                downstreamX = downstreamPoint.X;
-                downstreamY = downstreamPoint.Y;
-                downstreamZ = downstreamPoint.Z;
-            }
-            if (routeAnchors != null
-                && routeAnchors.TryGetValue("upstream",
-                    out QuickLineSpatialPoint upstreamPoint))
-            {
-                upstreamX = upstreamPoint.X;
-                upstreamY = upstreamPoint.Y;
-                upstreamZ = upstreamPoint.Z;
-            }
             result.Add(DirectionMarker("downstream", "下游",
                 axes.DownstreamAxis, frameId, frameLabel, circuitName,
-                offsetX + downstreamX, offsetY + downstreamY, downstreamZ));
+                offsetX + downstreamX, offsetY + downstreamY));
             result.Add(DirectionMarker("upstream", "上游",
                 axes.UpstreamAxis, frameId, frameLabel, circuitName,
-                offsetX + upstreamX, offsetY + upstreamY, upstreamZ));
+                offsetX + upstreamX, offsetY + upstreamY));
             return result;
         }
 
@@ -742,7 +736,7 @@ namespace UNCAD.Features.Unl
             };
         }
 
-        private static Point2d? ReadAnchorPoint(Transaction transaction,
+        private static QuickLinePoint? ReadAnchorPoint(Transaction transaction,
             IEnumerable<ObjectId> primary, IEnumerable<ObjectId> fallback)
         {
             if (transaction == null) return null;
@@ -764,7 +758,7 @@ namespace UNCAD.Features.Unl
                 if (block == null || block.IsErased) continue;
                 try
                 {
-                    return new Point2d(block.Position.X, block.Position.Y);
+                    return new QuickLinePoint(block.Position.X, block.Position.Y);
                 }
                 catch
                 {
@@ -774,100 +768,48 @@ namespace UNCAD.Features.Unl
             return null;
         }
 
-        private static IReadOnlyDictionary<string, QuickLineSpatialPoint>
-            ResolveRouteAnchorPositions(
-                IReadOnlyList<QuickLineCadSegment> labelled,
-                QuickLineIsometricScene scene,
-                QuickLineGraph graph,
-                Point2d? downstreamAnchor,
-                Point2d? upstreamAnchor,
-                ICollection<string> diagnostics)
+        internal static IReadOnlyDictionary<string, QuickLineSpatialPoint> ResolveRouteAnchorPositions(
+            QuickLineIsometricScene scene, QuickLineGraph graph,
+            QuickLinePoint? downstreamAnchor, QuickLinePoint? upstreamAnchor,
+            ICollection<string> diagnostics)
         {
-            var result = new Dictionary<string, QuickLineSpatialPoint>(
-                StringComparer.OrdinalIgnoreCase);
-            if (scene == null || labelled == null || labelled.Count == 0)
+            var result = new Dictionary<string, QuickLineSpatialPoint>(StringComparer.OrdinalIgnoreCase);
+            if (downstreamAnchor == null && upstreamAnchor == null)
+            {
+                diagnostics.Add("图框没有可定位的设备块或上游块，标记按轴位显示。");
                 return result;
-            // 上下游两个锚点共用同一张端点图和同一份场景索引；旧实现每个锚点
-            // 都重建一张图并线性查找场景线段（每帧 2 次多余建图 + O(线段²)）。
-            graph = graph ?? BuildRouteGraph(labelled);
-            var segmentById = new Dictionary<string, QuickLineIsometricSegment>(
-                StringComparer.OrdinalIgnoreCase);
+            }
+
+            var terminals = new List<QuickLineRouteEndpointCandidate>();
             foreach (QuickLineIsometricSegment segment in scene.Segments)
-                if (!segmentById.ContainsKey(segment.Id)) segmentById[segment.Id] = segment;
-            var nodeById = new Dictionary<string, QuickLineSpatialPoint>(
-                StringComparer.OrdinalIgnoreCase);
-            foreach (QuickLineIsometricNode node in scene.Nodes)
-                if (!nodeById.ContainsKey(node.Id)) nodeById[node.Id] = node.Position;
-
-            if (downstreamAnchor.HasValue)
             {
-                string nodeId = FindNearestRouteNode(labelled, graph, segmentById,
-                    downstreamAnchor.Value, diagnostics);
-                if (!string.IsNullOrWhiteSpace(nodeId)
-                    && nodeById.TryGetValue(nodeId, out QuickLineSpatialPoint point))
-                    result["downstream"] = point;
-                else
-                    diagnostics?.Add("未找到靠近设备块的 U1L 端点，下游标记按轴位显示。");
-            }
-            else
-                diagnostics?.Add("图框没有可定位的设备块，下游标记按轴位显示。");
-
-            if (upstreamAnchor.HasValue)
-            {
-                string nodeId = FindNearestRouteNode(labelled, graph, segmentById,
-                    upstreamAnchor.Value, diagnostics);
-                if (!string.IsNullOrWhiteSpace(nodeId)
-                    && nodeById.TryGetValue(nodeId, out QuickLineSpatialPoint point))
-                    result["upstream"] = point;
-                else
-                    diagnostics?.Add("未找到靠近上游块的 U1L 端点，上游标记按轴位显示。");
-            }
-            else
-                diagnostics?.Add("图框没有可定位的上游块，上游标记按轴位显示。");
-
-            if (result.TryGetValue("downstream",
-                    out QuickLineSpatialPoint downstream)
-                && result.TryGetValue("upstream",
-                    out QuickLineSpatialPoint upstream)
-                && downstream.DistanceTo(upstream) < 1.0)
-                diagnostics?.Add("上下游定位到了同一个 U1L 端点，请检查图框内设备块和上游块。");
-            return result;
-        }
-
-        private static string FindNearestRouteNode(
-            IReadOnlyList<QuickLineCadSegment> labelled,
-            QuickLineGraph graph,
-            IReadOnlyDictionary<string, QuickLineIsometricSegment> segmentById,
-            Point2d anchor, ICollection<string> diagnostics)
-        {
-            var terminalCandidates = new List<QuickLineRouteEndpointCandidate>();
-            var allCandidates = new List<QuickLineRouteEndpointCandidate>();
-            foreach (QuickLineCadSegment line in labelled)
-            {
-                if (line == null) continue;
-                if (!segmentById.TryGetValue(line.LineId.Handle.ToString(),
-                        out QuickLineIsometricSegment segment)) continue;
-                var start = new QuickLineRouteEndpointCandidate(
-                    segment.Id, segment.StartNodeId,
-                    new QuickLinePoint(line.StartPoint.X, line.StartPoint.Y));
-                allCandidates.Add(start);
+                QuickLineSegment line = graph.GetSegment(segment.Id);
                 if (graph.GetConnections(segment.Id, QuickLineEndpoint.Start).Count == 0)
-                    terminalCandidates.Add(start);
-
-                var end = new QuickLineRouteEndpointCandidate(
-                    segment.Id, segment.EndNodeId,
-                    new QuickLinePoint(line.EndPoint.X, line.EndPoint.Y));
-                allCandidates.Add(end);
+                    terminals.Add(new QuickLineRouteEndpointCandidate(
+                        segment.Id, segment.StartNodeId, line.Start));
                 if (graph.GetConnections(segment.Id, QuickLineEndpoint.End).Count == 0)
-                    terminalCandidates.Add(end);
+                    terminals.Add(new QuickLineRouteEndpointCandidate(
+                        segment.Id, segment.EndNodeId, line.End));
             }
-            if (terminalCandidates.Count == 0)
+
+            // D-026：不传闭环折点作为候选。U13D 的轴位回退由共享轴网负责；
+            // 这里只按块匹配开口末端，一端缺块时允许两端点路线唯一补全。
+            var direction = QuickLineRouteDirectionPlanner.ResolveFromAnchors(scene, terminals,
+                Array.Empty<QuickLineRouteEndpointCandidate>(),
+                upstreamAnchor.HasValue ? new[] { upstreamAnchor.Value } : null,
+                downstreamAnchor.HasValue ? new[] { downstreamAnchor.Value } : null, null, null);
+            if (!direction.IsResolved)
             {
-                diagnostics?.Add("路由没有可识别的末端，已按全部线段端点回退。");
-                terminalCandidates = allCandidates;
+                foreach (string reason in direction.Diagnostics) diagnostics.Add(reason);
+                diagnostics.Add("不能唯一定位上下游端点，标记按轴位显示。");
+                return result;
             }
-            return QuickLineRouteAnchorPlanner.FindNearestNode(terminalCandidates,
-                new QuickLinePoint(anchor.X, anchor.Y));
+            foreach (QuickLineIsometricNode node in scene.Nodes)
+            {
+                if (node.Id == direction.DownstreamNodeId) result["downstream"] = node.Position;
+                if (node.Id == direction.UpstreamNodeId) result["upstream"] = node.Position;
+            }
+            return result;
         }
 
     }

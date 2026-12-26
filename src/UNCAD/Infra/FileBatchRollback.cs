@@ -58,20 +58,28 @@ namespace UNCAD.Infra
         /// 回滚不得触碰它。发布成功后以临时文件指纹登记，避免认领别人后写的版本。
         /// </summary>
         internal void WriteStaged(string path, Action<string> saveTemporary)
-        {
-            Entry entry = Find(path);
-            string temporary = entry.Target + "." + Guid.NewGuid().ToString("N")
-                + Path.GetExtension(entry.Target);
-            try
+            => TryWriteStaged(path, temporary =>
             {
                 saveTemporary(temporary);
+                return true;
+            });
+
+        /// <summary>生成器报告未完成时清理临时文件，不发布，也不在回滚时认领目标。</summary>
+        internal bool TryWriteStaged(string path, Func<string, bool> saveTemporary)
+        {
+            Entry entry = Find(path);
+            string temporary = AtomicFileWriter.TemporarySibling(entry.Target + "." + Guid.NewGuid().ToString("N")
+                + Path.GetExtension(entry.Target));
+            try
+            {
+                if (!saveTemporary(temporary)) return false;
                 byte[] written = ComputeFingerprint(temporary);
                 if (!entry.Existed)
                 {
                     // 批次准备后由外部创建的目标必须保留。PublishNew 不允许覆盖。
                     AtomicFileWriter.PublishNew(entry.Target, temporary);
                     MarkWritten(path, written);
-                    return;
+                    return true;
                 }
 
                 // 原文件的最终指纹校验与替换期间拒绝原地写入。允许删除共享才能做
@@ -96,6 +104,7 @@ namespace UNCAD.Infra
                     throw new IOException("发布未正常完成，请核对实际被替换的备份：" + displaced, ex);
                 }
                 FileCleanup.TryDelete(displaced);
+                return true;
             }
             finally { FileCleanup.TryDelete(temporary); }
         }
@@ -144,7 +153,10 @@ namespace UNCAD.Infra
             entry.WrittenFingerprint = null;
         }
 
-        public void Rollback()
+        public void Rollback() => Rollback(null);
+
+        // 文件级故障注入：在初次核对后模拟另一程序另存替换，无需依赖线程时序。
+        internal void Rollback(Action<string> beforeRestore)
         {
             // Complete() 已经删除了备份并释放了锁；此时再回滚只会拿已删除的备份
             // 去覆盖输出文件，产生一条假的"无法完整恢复"失败，把完好的现场报成
@@ -158,21 +170,34 @@ namespace UNCAD.Infra
                 if (!entry.WriteStarted) continue;
                 try
                 {
-                    if (entry.WriteCompleted && !StillMatchesWrittenFile(entry))
+                    // BeginWrite 并不证明目标来自本批。没有发布指纹时只能核对原状，
+                    // 若有变化则保留现场及原始快照，不能直接删除或用备份覆盖。
+                    if (!entry.WriteCompleted)
+                    {
+                        ValidateInitialSnapshot(entry);
+                        continue;
+                    }
+                    if (!StillMatchesWrittenFile(entry))
                         throw new IOException("输出文件在 UNCAD 写入后又被外部修改，"
                             + "未使用旧备份覆盖最新版：" + entry.Target);
+                    beforeRestore?.Invoke(entry.Target);
                     if (entry.Existed)
                     {
                         RestoreExisting(entry);
                     }
-                    else if (File.Exists(entry.Target))
+                    else if (entry.WrittenFileExists)
                     {
-                        File.Delete(entry.Target);
+                        AtomicFileWriter.UndoPublishNew(entry.Target, stream =>
+                        {
+                            using (SHA256 sha = SHA256.Create())
+                                if (!SameFingerprint(entry.WrittenFingerprint, sha.ComputeHash(stream)))
+                                    throw new IOException("回滚期间输出文件被外部修改，已保留最新版：" + entry.Target);
+                        });
                     }
                 }
                 catch (Exception ex)
                 {
-                    failures.Add(new IOException("无法恢复输出文件：" + entry.Target, ex));
+                    failures.Add(new IOException("无法恢复输出文件：" + entry.Target + "。" + ex.Message, ex));
                     failedTargets.Add(entry.Target);
                 }
             }
@@ -193,10 +218,13 @@ namespace UNCAD.Infra
                     if (failedTargets.Contains(entry.Target)
                         && !string.IsNullOrEmpty(entry.Backup))
                         retained.Add(entry.Backup);
+                // .NET Framework 的 AggregateException.Message 不展开内部异常。
+                // 命令窗口只取 Message，也必须让操作者找到冲突时另存的实际版本。
                 throw new AggregateException(
                     "批次输出失败后无法完整恢复原文件。"
+                    + string.Join("；", failures.Select(failure => failure.Message))
                     + (retained.Count > 0
-                        ? "以下旧版备份已保留，可用其手工恢复："
+                        ? "。以下旧版备份已保留，可用其手工恢复："
                         + string.Join("；", retained)
                         : ""), failures);
             }
@@ -207,15 +235,15 @@ namespace UNCAD.Infra
             // Never truncate the current output in place. Keep the original snapshot
             // until the staged restore has succeeded; keep the actually displaced
             // file as well if an external rename raced the restoration.
-            string temporary = entry.Target + ".uncad-batch-restore-"
-                + Guid.NewGuid().ToString("N") + ".tmp";
+            string temporary = AtomicFileWriter.TemporarySibling(entry.Target + ".uncad-batch-restore-"
+                + Guid.NewGuid().ToString("N") + ".tmp");
             string displaced = temporary + ".bak";
             try
             {
                 File.Copy(entry.Backup, temporary, false);
                 if (!File.Exists(entry.Target))
                 {
-                    if (entry.WriteCompleted && entry.WrittenFileExists)
+                    if (entry.WrittenFileExists)
                         throw new IOException("回滚前输出文件被外部删除：" + entry.Target);
                     AtomicFileWriter.PublishNew(entry.Target, temporary);
                     return;
@@ -225,12 +253,12 @@ namespace UNCAD.Infra
                     FileShare.Read | FileShare.Delete))
                 using (SHA256 sha = SHA256.Create())
                 {
-                    if (entry.WriteCompleted && (!entry.WrittenFileExists
-                        || !SameFingerprint(entry.WrittenFingerprint, sha.ComputeHash(guard))))
+                    if (!entry.WrittenFileExists
+                        || !SameFingerprint(entry.WrittenFingerprint, sha.ComputeHash(guard)))
                         throw new IOException("回滚前输出文件被外部修改：" + entry.Target);
                     AtomicFileWriter.ReplaceExisting(entry.Target, temporary, displaced);
                 }
-                if (entry.WriteCompleted && !SameFingerprint(entry.WrittenFingerprint,
+                if (!SameFingerprint(entry.WrittenFingerprint,
                     ComputeFingerprint(displaced)))
                     throw new IOException("回滚替换期间发生外部修改，已保留实际被替换版本：" + displaced);
                 FileCleanup.TryDelete(displaced);
@@ -311,8 +339,8 @@ namespace UNCAD.Infra
             {
                 if (entry.Existed)
                 {
-                    entry.Backup = fullPath + ".uncad-batch-"
-                        + Guid.NewGuid().ToString("N") + ".bak";
+                    entry.Backup = AtomicFileWriter.TemporarySibling(fullPath + ".uncad-batch-"
+                        + Guid.NewGuid().ToString("N") + ".bak");
                     File.Copy(fullPath, entry.Backup, false);
                     entry.InitialFingerprint = ComputeFingerprint(entry.Backup);
                 }

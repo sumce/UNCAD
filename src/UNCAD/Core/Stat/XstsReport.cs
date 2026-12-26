@@ -167,7 +167,7 @@ namespace UNCAD.Core.Stat
         public int UnknownMachineCount => Machines.Count(item => !item.ExpectedDataAvailable);
         /// <summary>有同名回路待确认图框的机台数。</summary>
         public int MachinesWithUnresolvedCount => Machines.Count(item =>
-            item.ExpectedDataAvailable && item.UnresolvedCircuitCount > 0);
+            item.UnresolvedCircuitCount > 0);
         /// <summary>回路齐全（无缺、无多出、无待确认）的机台数——只统计有 Excel 基准的机台。</summary>
         public int CompleteMachineCount => Machines.Count(item =>
             item.ExpectedDataAvailable && item.MissingCircuitCount == 0

@@ -14,6 +14,34 @@ namespace UNCAD.Tests
     public sealed class XLayoutOperationTests
     {
         [Fact]
+        public void NoLedger_BothPendingHandlesAreLoggedWithoutAConfirmedCircuit()
+        {
+            XLayoutFrameItem Frame(string handle) => new XLayoutFrameItem("M1", "Fan",
+                new FrameRectangle(handle, 0, 0, 800, 400), handle);
+            var items = new[] { Frame("A1"), Frame("A2") };
+            var context = XLayoutCircuitStatus.BuildArrangeContext(null,
+                XLayoutCircuitStatus.Evaluate(items, null, null));
+            string folder = Path.Combine(Path.GetTempPath(), "uncad-layout-" + Guid.NewGuid().ToString("N"));
+            OperationLog.SetDirectoryForTests(folder);
+            try
+            {
+                using (var operation = OperationLog.Begin("XLAYOUT"))
+                {
+                    XLayoutFeature.RegisterParticipants(operation, items, context);
+                    operation.Complete();
+                }
+                var entry = Assert.Single(OperationLog.ReadRecent());
+                Assert.Equal(0, entry.CircuitCount);
+                Assert.Equal(new[] { "A1", "A2" }, entry.PendingFrameHandles);
+            }
+            finally
+            {
+                OperationLog.ResetDirectoryForTests();
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
+
+        [Fact]
         public void SameNameParticipantsUseResolvedUpstreamAndPendingHandles()
         {
             var context = new XLayoutArrangeContext();

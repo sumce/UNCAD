@@ -98,21 +98,12 @@ namespace UNCAD.Core.Dwg
         public XLayoutOwnershipOutcome Outcome { get; set; }
         public IReadOnlyList<string> FrameHandles { get; set; } = Array.Empty<string>();
         public string Message { get; set; } = "";
-        /// <summary>未参与图框自身无法纳入索引（旋转/边界读取失败）的提醒。</summary>
+        /// <summary>未参与图框自身无法纳入索引（边框和实体范围均不可用）的提醒。</summary>
         public bool IsStationaryFrameWarning { get; set; }
     }
 
     internal static class XLayoutOwnershipGeometry
     {
-        public static bool ContainsStrict(FrameRectangle boundary, double x, double y)
-        {
-            if (boundary == null) return false;
-            double tolerance = Math.Max(1e-6,
-                Math.Max(boundary.Width, boundary.Height) * 1e-9);
-            return x > boundary.MinX + tolerance && x < boundary.MaxX - tolerance
-                && y > boundary.MinY + tolerance && y < boundary.MaxY - tolerance;
-        }
-
         /// <summary>
         /// 与图框内部相交：有面积的图元要求正面积重叠（相邻图框共享边界时，
         /// 本框内贴边的图元不会被误判成跨入邻框）；线/点这类退化外包框在某个
@@ -165,7 +156,7 @@ namespace UNCAD.Core.Dwg
             if (entity.HasAnchor && entity.AnchorIsAuthoritative)
             {
                 XLayoutOwnershipFrame[] atAnchor = OwnersAtPoint(all, entity.AnchorX, entity.AnchorY);
-                if (atAnchor.Length > 0) return DecideAtAnchor(atAnchor, entity);
+                if (atAnchor.Length > 0) return DecideAtAnchor(atAnchor);
             }
 
             if (entity.HasBounds)
@@ -179,7 +170,7 @@ namespace UNCAD.Core.Dwg
             if (entity.HasAnchor)
             {
                 XLayoutOwnershipFrame[] atAnchor = OwnersAtPoint(all, entity.AnchorX, entity.AnchorY);
-                if (atAnchor.Length > 0) return DecideAtAnchor(atAnchor, entity);
+                if (atAnchor.Length > 0) return DecideAtAnchor(atAnchor);
             }
             return Unassigned();
         }
@@ -188,8 +179,7 @@ namespace UNCAD.Core.Dwg
             XLayoutOwnershipFrame[] frames, double x, double y)
             => frames.Where(frame => frame.Boundary.Contains(x, y)).ToArray();
 
-        private static XLayoutOwnershipDecision DecideAtAnchor(
-            XLayoutOwnershipFrame[] owners, XLayoutOwnershipEntity entity)
+        private static XLayoutOwnershipDecision DecideAtAnchor(XLayoutOwnershipFrame[] owners)
         {
             XLayoutOwnershipFrame[] stationary = owners.Where(frame => !frame.IsSelected).ToArray();
             if (stationary.Length > 0)
@@ -206,13 +196,8 @@ namespace UNCAD.Core.Dwg
                         stationary.Select(frame => frame.Handle)) + "）");
             }
 
-            // 全为参与图框：若锚点严格落在其中一张内部（只是擦到另一张的
-            // 容差边界），按严格内部图框归属；否则视为重叠歧义。
-            XLayoutOwnershipFrame[] strict = owners
-                .Where(frame => XLayoutOwnershipGeometry.ContainsStrict(
-                    frame.Boundary, entity.AnchorX, entity.AnchorY)).ToArray();
-            if (strict.Length == 1)
-                return Movable(strict[0].Handle);
+            // 归属在最终勾选前判定。锚点在 A 内但也落在 B 边界时，B 仍可能
+            // 被取消勾选；与一开始就没选 B 一样，留在原位并报告歧义（D-066）。
             if (owners.Length == 1) return Movable(owners[0].Handle);
             return new XLayoutOwnershipDecision(XLayoutOwnershipOutcome.Ambiguous, "",
                 owners.Select(frame => frame.Handle), "锚点位于重叠图框内");
@@ -286,7 +271,7 @@ namespace UNCAD.Core.Dwg
             string normalized = string.IsNullOrWhiteSpace(handle) ? "未知" : handle.Trim();
             return "未参与图框（句柄 " + normalized + "）未纳入归属/碰撞预检："
                 + (string.IsNullOrWhiteSpace(reason) ? "边界读取失败" : reason.Trim())
-                + "；该框及其内容仍不会被移动，请人工核对目标位置。";
+                + "；该图框本身不移动，请人工核对框内图元归属和排版目标位置。";
         }
     }
 }

@@ -72,13 +72,11 @@ public static class PdfDocumentService
             }
         }
 
-        var fullOutputPath = Path.GetFullPath(outputPath);
-        var directory = Path.GetDirectoryName(fullOutputPath)
-            ?? throw new InvalidOperationException("合并 PDF 输出路径无效: " + outputPath);
-        Directory.CreateDirectory(directory);
-
-        var temporaryOutput = fullOutputPath + "." + Guid.NewGuid().ToString("N") + ".tmp.pdf";
-        try
+        var fullOutputPath = FileNameSanitizer.RequirePdfPath(outputPath);
+        if (inputFiles.Any(file => string.Equals(Path.GetFullPath(file.FilePath), fullOutputPath,
+            StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("合并 PDF 不能覆盖输入文件，请更换输出文件名。");
+        BatchPlotHost.PublishOutput(fullOutputPath, temporaryOutput =>
         {
             using (var output = new PdfDocument())
             {
@@ -123,20 +121,7 @@ public static class PdfDocumentService
             }
 
             Validate(temporaryOutput);
-            if (File.Exists(fullOutputPath))
-            {
-                File.Delete(fullOutputPath);
-            }
-
-            File.Move(temporaryOutput, fullOutputPath);
-        }
-        finally
-        {
-            if (File.Exists(temporaryOutput))
-            {
-                File.Delete(temporaryOutput);
-            }
-        }
+        });
     }
 
     public static IReadOnlyList<PdfMergePlan> PlanMerges(

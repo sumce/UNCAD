@@ -1,13 +1,29 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UNCAD.Core.Dwg;
 using UNCAD.Core.Geometry;
+using UNCAD.Features.DwgExport;
 using Xunit;
 
 namespace UNCAD.Tests
 {
     public class DwgExportLayoutTests
     {
+        [Fact]
+        public void Export_RejectsAnyTargetMatchingSourceEvenWhenItIsUnlocked()
+        {
+            string root = Path.GetTempPath();
+            string source = Path.Combine(root, "M01", "M01.dwg");
+            string other = Path.Combine(root, "M02", "M02.dwg");
+            var alias = Path.Combine(root, "m01", ".", "m01.DWG");
+            var error = Assert.Throws<IOException>(() =>
+                DwgFrameExportService.ValidateSourcePath(source, new[] { other, alias }));
+            Assert.Contains(source, error.Message);
+            DwgFrameExportService.ValidateSourcePath(source, new[] { other });
+            DwgFrameExportService.ValidateSourcePath("", new[] { alias });
+        }
+
         [Fact]
         public void Arrange_PlacesFramesInOneRowWith10000Gap()
         {

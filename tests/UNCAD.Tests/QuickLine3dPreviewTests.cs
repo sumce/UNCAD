@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using UNCAD.Core.QuickLine;
+using UNCAD.Features.Unl;
 using Xunit;
 
 namespace UNCAD.Tests
@@ -82,6 +83,18 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void GridOriginIncludesLowerUpstreamAxes()
+        {
+            var inputs = new[] { new QuickLineAxisPlacementInput("A", "56/Z", "54/W") };
+            var grid = QuickLineAxisGridPlanner.PlanCombined(inputs);
+            var frame = Assert.Single(QuickLineAxisPlacementPlanner.Plan(inputs));
+            Assert.Equal(grid.NumericMarks.Single(mark => mark.Label == "56").OffsetMillimetres,
+                frame.OffsetXMillimetres);
+            Assert.Equal(grid.AlphabeticMarks.Single(mark => mark.Label == "Z").OffsetMillimetres,
+                frame.OffsetYMillimetres);
+        }
+
+        [Fact]
         public void AxisPlacement_InvalidAxisGetsVisibleFallback()
         {
             QuickLineAxisPlacement placement = Assert.Single(
@@ -123,6 +136,29 @@ namespace UNCAD.Tests
                 grid.AlphabeticMarks.Select(item => item.Label));
             Assert.Equal(new[] { 0d, 4800d, 9600d, 14400d },
                 grid.AlphabeticMarks.Select(item => item.OffsetMillimetres));
+        }
+
+        [Fact]
+        public void MarkersRequireDistinctOpenEnds()
+        {
+            var a = new QuickLinePoint(0, 0);
+            var b = new QuickLinePoint(1000, 0);
+            var graph = QuickLineGraph.Build(new[] { new QuickLineSegment("A", a, b) });
+            var scene = QuickLineIsometricSceneBuilder.BuildMetricPreview(graph,
+                new Dictionary<string, double> { ["A"] = 1000 }, new HashSet<string>());
+            var notes = new List<string>();
+            Assert.Empty(QuickLine3dPreviewFeature.ResolveRouteAnchorPositions(scene, graph, a, a, notes));
+            Assert.NotEmpty(notes);
+
+            var oneBlock = QuickLine3dPreviewFeature.ResolveRouteAnchorPositions(scene, graph, a, null, notes);
+            Assert.Equal(1000, oneBlock["downstream"].DistanceTo(oneBlock["upstream"]), 6);
+            Assert.Equal(2, QuickLine3dPreviewFeature.BuildDirectionMarkers("F", "M", "C",
+                null, 0, 0, oneBlock).Count);
+
+            // 两条重合直线的每个端点都已连接。闭合路线不能拿折点代替开口。
+            var closed = QuickLineGraph.Build(new[] { new QuickLineSegment("A", a, b),
+                new QuickLineSegment("B", b, a) });
+            Assert.Empty(QuickLine3dPreviewFeature.ResolveRouteAnchorPositions(scene, closed, a, b, notes));
         }
 
         [Fact]

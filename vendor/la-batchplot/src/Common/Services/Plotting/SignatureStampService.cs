@@ -18,7 +18,7 @@ public static class SignatureStampService
     /// 对一张已出好的 PDF 盖章。任何前置条件不满足都静默跳过（只记日志）——
     /// 签章是可选增强，不能因为它让整批出图失败。
     /// </summary>
-    public static void Apply(PlotJob job, AppSettings settings)
+    public static void Apply(PlotJob job, AppSettings settings, string? stagedPath = null)
     {
         if (job == null || settings == null)
         {
@@ -50,7 +50,8 @@ public static class SignatureStampService
             return;
         }
 
-        if (!File.Exists(job.OutputPath))
+        string pdf = stagedPath ?? job.OutputPath;
+        if (!File.Exists(pdf))
         {
             PluginLog.Timing($"[签章] 输出 PDF 不存在（{job.OutputPath}），跳过盖章");
             StampSkipNotices.Add(job, "输出 PDF 不存在，未盖章");
@@ -89,7 +90,7 @@ public static class SignatureStampService
                 return;
             }
 
-            var applied = PdfStampService.TryApply(job.OutputPath, placements, job, out var message);
+            var applied = PdfStampService.TryApply(pdf, placements, job, out var message);
             if (!applied)
             {
                 StampSkipNotices.Add(job, string.IsNullOrWhiteSpace(message) ? "PDF 盖章未成功" : message);

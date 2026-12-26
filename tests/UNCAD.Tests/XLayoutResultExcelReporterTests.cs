@@ -11,6 +11,24 @@ namespace UNCAD.Tests
     public sealed class XLayoutResultExcelReporterTests
     {
         [Fact]
+        public void TimestampCollision_DoesNotReplaceAnExistingReport()
+        {
+            string directory = Path.Combine(Path.GetTempPath(),
+                "uncad_layout_collision_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string path = Path.Combine(directory, "existing.xlsx");
+                File.WriteAllText(path, "并发写入");
+                Assert.ThrowsAny<IOException>(() => XLayoutResultExcelReporter.WriteToFile(
+                    new XLayoutResultReport(), path, requireNew: true));
+                Assert.Equal("并发写入", File.ReadAllText(path));
+                Assert.Single(Directory.GetFiles(directory));
+            }
+            finally { Directory.Delete(directory, true); }
+        }
+
+        [Fact]
         public void WriteToFile_ProducesFilterAndFrameSheetsWithDoneAndNotFound()
         {
             var report = new XLayoutResultReport

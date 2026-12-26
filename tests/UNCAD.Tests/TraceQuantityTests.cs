@@ -80,7 +80,7 @@ namespace UNCAD.Tests
                 Assert.Equal("A1", p.Handle);
                 Assert.Contains("台账第 23 行", p.Note);
             });
-            Assert.Single(TraceFilter.Apply(new[] { frame }, TraceMode.Changes, "设备楼层 ３Ｆ"));
+            Assert.Single(new TraceFilter(new[] { frame }, TraceMode.Changes, "设备楼层 ３Ｆ").Frames);
             Assert.Empty(TraceRecordReview.Compare(record, null, "A1"));
             Assert.Empty(TraceRecordReview.Compare(null, row.Matched, "A1"));
             Assert.Empty(TraceRecordReview.Compare(Frame(warning: "复制框").Frame.Record, row.Matched, "A1"));
@@ -272,15 +272,37 @@ namespace UNCAD.Tests
             Assert.True(Calculate(Frame(reference: "17m")).HasIssues);
         }
 
+        [Theory]
+        [InlineData("", "", "缺少")]
+        [InlineData("", "-500（设备内）", "图框电缆信息")]
+        [InlineData("100001", "2500（设备内）", "图框记录")]
+        [InlineData("NaN", "2500（设备内）", "图框记录")]
+        public void UnusableReserveNamesTheSourceWithoutReplacingItWithZeroOrFallback(
+            string device, string info, string expected)
+        {
+            var row = Frame(device: device);
+            var f = Calculate(row, info: info);
+            Assert.Equal(5.1, f.Measured);
+            Assert.Null(f.Total);
+            Assert.Null(f.TotalDelta);
+            Assert.DoesNotContain(f.Parts, p => p.Kind == TraceKind.Reserve);
+            Assert.Contains(expected, Assert.Single(f.Parts, p => p.Title == "设备预留待核对").Note);
+            // D-043 的唯一有效标记优先，不能继续用旧记录的诊断压住本次估算。
+            var marker = new DeviceReserveMarkerHit("D3", "1200mm", 1200);
+            var replaced = Calculate(row, info: info, markers: new[] { marker });
+            Assert.Equal(10.3, replaced.Total);
+            Assert.DoesNotContain(replaced.Parts, p => p.Title == "设备预留待核对");
+        }
+
         [Fact]
         public void SearchCombinesIssueFilterAndFullWidthWordsIncludingSourceHandles()
         {
             var result = new[] { Calculate(Frame()), Calculate(Frame(device: "0")),
                 Calculate(Frame("", "")) };
-            Assert.Same(result[1], Assert.Single(TraceFilter.Apply(result, TraceMode.Issues, "ｓｐ８  ff")));
-            Assert.Same(result[2], Assert.Single(TraceFilter.Apply(result, TraceMode.Unknown, "M-1")));
-            Assert.Equal(2, TraceFilter.Apply(result, TraceMode.Changes, "").Count);
-            Assert.Empty(TraceFilter.Apply(result, TraceMode.All, "other"));
+            Assert.Same(result[1], Assert.Single(new TraceFilter(result, TraceMode.Issues, "ｓｐ８  ff").Frames));
+            Assert.Same(result[2], Assert.Single(new TraceFilter(result, TraceMode.Unknown, "M-1").Frames));
+            Assert.Equal(2, new TraceFilter(result, TraceMode.Changes, "").Frames.Count);
+            Assert.Empty(new TraceFilter(result, TraceMode.All, "other").Frames);
         }
 
         [Fact]
@@ -289,6 +311,12 @@ namespace UNCAD.Tests
             var f = TraceFrame.Failed(Frame(), new TraceOptions(), "失败说明");
             Assert.False(f.Changed);
             Assert.True(f.HasIssues);
+            Assert.Equal(3.1, f.PreviousMeasured);
+            Assert.Equal(9.1, f.PreviousTotal);
+            Assert.Equal("2026-12-21T01:02:03Z", f.LastUpdated);
+            Assert.Null(f.Measured);
+            Assert.Null(f.Total);
+            Assert.False(f.Comparable);
             Assert.Equal("失败说明", Assert.Single(f.Parts).Note);
             Assert.Equal("A1", f.Handle);
         }

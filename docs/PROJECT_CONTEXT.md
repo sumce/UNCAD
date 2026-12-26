@@ -5,6 +5,10 @@ shorter than the historical release notes.
 
 ## Status
 
+- Local candidate [UNCAD 4.0.1](RELEASE-4.0.1.md) is under verification on
+  `codex/uncad-4-0-1-review`. See the [command review](COMMAND-LOGIC.md)
+  for the compiled entry points, effects and verification scope. The public
+  release and the current Windows installation remain at the version below.
 - Published [UNCAD 4.0](https://github.com/sumce/UNCAD/releases/tag/v4.0.0)
   on 2026-12-26 (UTC+8), DLL `4.0.0.0`, tag `v4.0.0`, commit `bc9b886`,
   [PR #74](https://github.com/sumce/UNCAD/pull/74). The [user guide](RELEASE-4.0.0.md)

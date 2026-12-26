@@ -167,44 +167,36 @@ public static class PdfRasterExport
 
             foreach (var result in results)
             {
-                var imagePath = originalPaths[result.Job];
-                var pdfPath = tempPaths[result.Job];
-                try
-                {
-                    if (result.Succeeded)
-                    {
-                        ConvertPdfToImage(pdfPath, imagePath, dpi, jpegQuality);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    result.Error = ex;
-                    TryDeleteFile(imagePath);
-                }
-                finally
-                {
-                    TryDeleteFile(pdfPath);
-                    result.Job.OutputPath = imagePath;
-                }
+                FinishImage(result, tempPaths[result.Job], originalPaths[result.Job], dpi, jpegQuality);
             }
-
             return results;
-        }
-        catch
-        {
-            foreach (var job in jobs)
-            {
-                if (originalPaths.TryGetValue(job, out var originalPath))
-                {
-                    job.OutputPath = originalPath;
-                }
-            }
-
-            throw;
         }
         finally
         {
+            // 被取消的任务未必出现在结果列表中。全部恢复用户选择的路径。
+            foreach (var pair in originalPaths)
+                pair.Key.OutputPath = pair.Value;
             TryDeleteDirectory(tempDirectory);
+        }
+    }
+
+    internal static void FinishImage(PlotterService.PlotJobResult result, string pdfPath, string imagePath,
+        int dpi, int jpegQuality)
+    {
+        try
+        {
+            if (result.Succeeded)
+                ConvertPdfToImage(pdfPath, imagePath, dpi, jpegQuality);
+        }
+        catch (Exception ex)
+        {
+            // 失败时暂存器已丢弃半成品。正式路径可能是原图或外部程序的最新文件。
+            result.Error = ex;
+        }
+        finally
+        {
+            TryDeleteFile(pdfPath);
+            result.Job.OutputPath = imagePath;
         }
     }
 
@@ -296,8 +288,7 @@ public static class PdfRasterExport
         var extension = Path.GetExtension(imagePath);
         var isJpeg = extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
                       || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase);
-        var stagingPath = imagePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
+        BatchPlotHost.PublishOutput(imagePath, stagingPath =>
         {
             using (var docReader = DocLib.Instance.GetDocReader(pdfBytes, new PageDimensions(dpi / 72.0)))
             {
@@ -332,21 +323,10 @@ public static class PdfRasterExport
             {
                 throw new InvalidOperationException("转图结果为空。");
             }
-
-            if (File.Exists(imagePath))
-            {
-                File.Delete(imagePath);
-            }
-
-            File.Move(stagingPath, imagePath);
-        }
-        finally
-        {
-            TryDeleteFile(stagingPath);
-        }
+        });
     }
 
-    /// <summary>把 Docnet 返回的 BGRA 像素写入 32 位位图，按行复制以兼容 stride 填充。</summary>
+    /// <summary>逐行复制以兼容 stride 填充。</summary>
     private static void CopyBgra(Bitmap bitmap, byte[] bgra)
     {
         var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);

@@ -179,59 +179,15 @@ public sealed partial class BatchPlotCommands : IExtensionApplication
 
     public void RectangleBatchPlotLegacy() { BatchPlotHost.EnsureAllowed("_ZBP_INTERNAL_RECTANGLE_BATCH_PLOT"); ShowRectangleBatchPlotCore(); }
 
-    /**
-
-     * 非模态窗预览入口：由 SendStringToExecute 拉起，确保 PlotEngine 在文档命令上下文中启动。
-
-     * 必须保持文档上下文（不要加 Session），否则预览窗会「假启动」、滚轮仍归主编辑器。
-
-     * 外部图须先在应用上下文 PrepareJobDocument，再对本命令投递；此处禁止 Open/切文档。
-
-     * NoHistory：不污染用户命令历史。
-
-     */
-
+    // 手输兼容命令没有附带请求，仍须经过授权，不能取走任一面板的预览。
     [CommandMethod("_ZBP_INTERNAL_PREVIEW", CommandFlags.NoHistory)]
+    public void InternalPreview() => RunInternalPreview(null);
 
-    public void InternalPreview()
-
+    // 非模态面板由 ExecuteInCommandContextAsync 进入文档上下文，保留交互预览的鼠标滚轮。
+    internal static void RunInternalPreview(Action? preview)
     {
         BatchPlotHost.EnsureAllowed("_ZBP_INTERNAL_PREVIEW");
-
-        var request = PendingPlotPreview.Take();
-
-        if (request == null)
-
-        {
-
-            return;
-
-        }
-
-        try
-
-        {
-
-            PlotterService.Preview(request.Job, request.DeviceName, request.StyleSheet, request.Document);
-
-        }
-
-        catch (System.Exception ex)
-
-        {
-
-            request.OnError?.Invoke(ex);
-
-        }
-
-        finally
-
-        {
-
-            request.OnFinally?.Invoke();
-
-        }
-
+        preview?.Invoke();
     }
 
     [CommandMethod("ZBP_OPEN_CONFIG")]
@@ -241,15 +197,35 @@ public sealed partial class BatchPlotCommands : IExtensionApplication
     {
         BatchPlotHost.EnsureAllowed("ZBP_OPEN_CONFIG");
 
-        Directory.CreateDirectory(TitleBlockLibraryStore.DefaultDirectory);
-
-        System.Diagnostics.Process.Start(TitleBlockLibraryStore.DefaultDirectory);
+        OpenConfigDirectoryCore();
 
     }
 
     [CommandMethod("_ZBP_INTERNAL_OPEN_CONFIG")]
 
-    public void OpenConfigDirectoryLegacy() { BatchPlotHost.EnsureAllowed("_ZBP_INTERNAL_OPEN_CONFIG"); OpenConfigDirectory(); }
+    public void OpenConfigDirectoryLegacy() { BatchPlotHost.EnsureAllowed("_ZBP_INTERNAL_OPEN_CONFIG"); OpenConfigDirectoryCore(); }
+
+    private static void OpenConfigDirectoryCore()
+    {
+        try
+        {
+            Directory.CreateDirectory(TitleBlockLibraryStore.DefaultDirectory);
+            System.Diagnostics.Process.Start(TitleBlockLibraryStore.DefaultDirectory);
+        }
+        catch (System.Exception ex)
+        {
+            WriteDiagnosticWarning("无法打开批打配置目录。" + ex.Message);
+        }
+    }
+
+    private static void WriteDiagnosticWarning(string message)
+    {
+        var text = "[ZBP] " + message;
+        try { CadApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n" + text + "\n"); }
+        catch (System.Exception) { /* 命令行上下文已关闭 */ }
+        try { Console.Error.WriteLine(text); }
+        catch (IOException) { System.Diagnostics.Trace.WriteLine(text); }
+    }
 
     [CommandMethod("ZBP_MANAGE_LIBRARY", CommandFlags.Session)]
 
@@ -544,35 +520,13 @@ public sealed partial class BatchPlotCommands : IExtensionApplication
 
             form.Aliases.ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase));
 
-        try
-
-        {
-
-            AppSettingsStore.Save(settings);
-
-        }
-
-        catch (System.Exception ex)
-
-        {
-
-            // 快捷键未能保存时不应用到当前会话，避免重启后与界面显示不一致。
-
-            MessageBox.Show(
-
-                AppSettingsStore.FormatSaveError(ex),
-
-                "快捷键设置",
-
-                MessageBoxButton.OK,
-
-                MessageBoxImage.Error);
-
-            return;
-
-        }
-
-        var applied = CommandAliasManager.Apply(settings.CommandAliases, out var message);
+        var applied = CommandAliasManager.Apply(settings.CommandAliases, out var message,
+            BatchPlotHost.HostedByUncad
+                ? text => MessageBox.Show(text, "确认修改 CAD 快捷键", MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes
+                : null,
+            () => AppSettingsStore.Save(settings));
+        if (message.Length == 0) return;
 
         MessageBox.Show(
 

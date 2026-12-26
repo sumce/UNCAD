@@ -324,6 +324,11 @@ namespace UNCAD.Tests
                     Assert.Contains("磁盘已满", window.ExportPathText.Text,
                         StringComparison.Ordinal);
                     Assert.True(window.ExportButton.IsEnabled);
+                    Assert.IsType<IOException>(window.ExportFailure);
+                    window.ExportRequested = () => @"C:\out\retry.xlsx";
+                    Click(window.ExportButton);
+                    Assert.Null(window.ExportFailure);
+                    Assert.False(window.ExportButton.IsEnabled);
                     window.Close();
                 }
                 catch (Exception ex) { failure = ex; }

@@ -64,7 +64,7 @@
                 </StackPanel>
                 <ui:TextBox x:Name="Query" Icon="{ui:SymbolIcon Search24}" ClearButtonEnabled="True"
                             Height="34" VerticalContentAlignment="Center" TextChanged="OnQuery"
-                            AutomationProperties.Name="筛选图框和明细" ToolTip="Ctrl+F 输入关键词，空格分隔多个条件"
+                            AutomationProperties.Name="筛选图框和明细" ToolTip="Ctrl+F 输入关键词，空格分隔多个条件。F3 逐个定位命中明细，导出保留整框内容"
                             PlaceholderText="筛选机台、回路、上游、句柄或标注" />
             </DockPanel>
             <DockPanel x:Name="FilterBar" Margin="0,7,0,0">

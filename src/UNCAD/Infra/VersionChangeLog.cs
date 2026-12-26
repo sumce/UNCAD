@@ -31,6 +31,13 @@ namespace UNCAD.Infra
         public static readonly IReadOnlyList<VersionChangeLogEntry> Entries =
                 new List<VersionChangeLogEntry>
             {
+                new VersionChangeLogEntry("4.0.1", "2026-12-25",
+                    "开屏改为三条走线绘出立体 U。点击或按键可立即跳过，系统关闭动画时直接显示完整画面。",
+                    "XSEARCH 支持更多来源的多行粘贴。XWORK 跨机台确认时，按 F3 查看未核齐机台，回车返回该机台核对。",
+                    "XTRACE 输入关键词后按 F3 只定位命中明细，导出仍保留所列图框的全部依据。核对期间改图会提示重新读取。",
+                    "U1F、U1U 保护已关联的曲线标注。U1U 勾选强制生成时，缺回路机台的清单和 DATA 仅计算本次已画回路。",
+                    "XLAYOUT 保留重叠边界上归属不明的对象。旋转坐标系下，绘线、软管和排版按实际拾取位置生成。",
+                    "批量打印先生成临时文件，再替换原件。取消图号编辑不反写 CAD，签章图片独立于安装包保存。启动跳过 PGP，手动修改前可查看冲突。"),
                 new VersionChangeLogEntry("4.0.0", "2026-12-25",
                     "新增 XWORK 机台工作台。点选图框，查看当前空间同机台的其他图框。补选仅勾选能唯一核实的遗漏项，重复、上游冲突和待确认分别列出。",
                     "可切换到跨机台或仅已核齐，逐台核对张数与跳过原因，再选核对、更新、提交、DWG 或 PDF。原命令保留各自的确认与检查。",
@@ -57,7 +64,7 @@ namespace UNCAD.Infra
                     "在 XSTS 中查找异常并定位到图框。U1U、U1DWG 和 U1PDF 结果页支持搜索和复制，筛选只影响当前显示。U1PDF 进度窗显示所处阶段、耗时和异常数量。"),
                 new VersionChangeLogEntry("3.9.0", "2026-12-08",
                     "新增（D-062）：U1BP 批量打印——把 LA 批量打印（MIT，v1.15.14）内嵌进 UNCAD。清单面板新增「U1BP 批量打印」按钮：图框信息库（图名/图号/图幅/比例）、矩形框扫描、单张打印；输出 PDF/PNG/JPG/DWF 或按图框拆 DWG；支持跨文件批量扫描与批打、PDF 合并、图纸目录、图框库/签章/三点库，以及随包 PIA2/PIA3 绘图仪（首次加载自动安装到当前 CAD 的 Plotters 目录）。",
-                    "集成口径：U1BP 是 UNCAD 唯一公开入口，统一走在线授权；LA 原有 ZBP_* 兼容命令保留但不在 UNCAD 帮助/审计内，且同样受在线授权约束。LA 的「安装自动加载 / 安装 Ribbon」在 UNCAD 内自动跳过（安装包与 Ribbon 由 UNCAD 统一管理），菜单与 PGP 快捷键写入不再执行；图框库、签章库、设置与日志仍保存在 %AppData%\\AcadBatchPlot，暂未并入 U1SET（后续任务）。",
+                    "集成口径：U1BP 是 UNCAD 唯一公开入口，统一走在线授权；LA 原有 ZBP_* 兼容命令保留但不在 UNCAD 帮助/审计内，且同样受在线授权约束。LA 的「安装自动加载 / 安装 Ribbon」在 UNCAD 内自动跳过（安装包与 Ribbon 由 UNCAD 统一管理），启动时不再自动写入菜单和 PGP 快捷键；图框库、签章库、设置与日志仍保存在 %AppData%\\AcadBatchPlot，暂未并入 U1SET（后续任务）。",
                     "包体与许可：安装包新增 UNCAD.BatchPlot.dll、PianNoCN、Newtonsoft.Json、PDFsharp、QRCoder、Docnet.Core、pdfium.dll（约 8 MB 未压缩）与 Plotters 模板；MIT 许可声明随包（LICENSE-LA-BatchPlot.txt），上游来源与改动清单见 vendor/la-batchplot/README.md。锁死：BatchPlotIntegrationContractTests（命令面/授权门禁/Bundle 第二组件/发布负载）+ CommandIds/Ribbon/Help/审计同步。"),
                 new VersionChangeLogEntry("3.8.0", "2026-12-05",
                     "新增（3.8.0.17）：U1U 设备内预留最少 100mm 提醒（D-061）——现场口径设备内预留最少 100mm。U1U 单框与批量在设备内预留为 0（没有 frameinfo_json 记录 / 没有吸收到横排标记 / 留空）或低于 100mm 时提醒：①单框清单确认窗「电缆与预留」的设备内预留框下方黄字实时提示（输入 ≥100 立即消失），确认后命令行与日志按最终值再提示一次；②批量首次设备内预留窗底部黄条实时点名「有 N 行低于最少要求的 100mm（留空按 0）」，确认后每个低预留图框进结果窗备注与日志。只提醒、不自动填值、不阻止写入（预留公式 / CABLE_INFO / frameinfo_json 不变）；U1F 重定义口径不变。锁死：DeviceReserveMinimumTests 10 条 + FillReviewWindow/DeviceReserveWindow 窗口用例 + 接线契约；全量 2,033/2,033。",

@@ -112,10 +112,10 @@ namespace UNCAD.Features.Submit
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, Transaction transaction,
             string filePath, IEnumerable<ObjectId[]> sourceGroups, FileBatchRollback batch,
-            List<MachineRow> pinnedWorkbookRows = null)
+            List<MachineRow> pinnedWorkbookRows = null, ISet<string> partialMachines = null)
             // Batch U1U follows the same post-edit contract as single-frame U1U.
             => WriteCore(ctx, transaction, filePath, sourceGroups, batch, false, true,
-                pinnedWorkbookRows);
+                pinnedWorkbookRows, partialMachines);
 
         public static IReadOnlyList<string> TargetPaths(string outputRoot,
             IEnumerable<string> machineIds)
@@ -200,7 +200,8 @@ namespace UNCAD.Features.Submit
         private static AutomaticSubmissionWriteResult WriteCore(CadContext ctx,
             Transaction transaction, string filePath, IEnumerable<ObjectId[]> sourceGroups,
             FileBatchRollback externalBatch, bool inferLegacySocketPanels,
-            bool allowEmptyMaterials = false, List<MachineRow> pinnedWorkbookRows = null)
+            bool allowEmptyMaterials = false, List<MachineRow> pinnedWorkbookRows = null,
+            ISet<string> partialMachines = null)
         {
             if (ctx == null) throw new ArgumentNullException(nameof(ctx));
             if (string.IsNullOrWhiteSpace(filePath))
@@ -274,7 +275,7 @@ namespace UNCAD.Features.Submit
                 BoqTitleTemplates titles = FillSettings.BoqTitles();
                 BoqBatchWriteCounts counts = WriteMachineGroups(outputRoot, machineGroups,
                     template, allowEmptyMaterials, batch, titles,
-                    (done, total) => ReportBoqProgress(ctx, done, total));
+                    (done, total) => ReportBoqProgress(ctx, done, total), partialMachines);
                 result.AddedCount += counts.Added;
                 result.ReplacedCount += counts.Replaced;
             };
@@ -314,7 +315,8 @@ namespace UNCAD.Features.Submit
         internal static BoqBatchWriteCounts WriteMachineGroups(string outputRoot,
             IEnumerable<IGrouping<string, SubmissionRecord>> machineGroups,
             string template, bool allowEmptyMaterials, FileBatchRollback batch,
-            BoqTitleTemplates titles, Action<int, int> reportProgress = null)
+            BoqTitleTemplates titles, Action<int, int> reportProgress = null,
+            ISet<string> partialMachines = null)
         {
             List<IGrouping<string, SubmissionRecord>> groups = (machineGroups
                     ?? Enumerable.Empty<IGrouping<string, SubmissionRecord>>())
@@ -337,7 +339,8 @@ namespace UNCAD.Features.Submit
                 try
                 {
                     BoqWorkbookWriter.WriteTracked(target, template, machineGroup,
-                        allowEmptyMaterials, progress, null, null, titles);
+                        allowEmptyMaterials, progress, null, null, titles,
+                        replaceCircuits: partialMachines?.Contains(machineGroup.Key) == true);
                     batch?.MarkWritten(target, progress.WrittenFingerprint);
                 }
                 catch (BoqExternalModificationException)

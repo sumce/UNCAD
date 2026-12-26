@@ -39,11 +39,11 @@ namespace UNCAD.Features.Work
             var session = new XWorkSession(ctx.Doc);
             try
             {
+                session.AttachHost();
                 session.Read(selection, false);
                 _active?._window.Close();
                 session.PlaceWindow();
                 session._window.Requested += session.OnRequest;
-                session.AttachHost();
                 _active = session;
                 ModelessWindowHost.Show(session._window);
             }
@@ -72,6 +72,7 @@ namespace UNCAD.Features.Work
 
         private void Read(ObjectId[] selection, bool refresh)
         {
+            long revision = Revision;
             var settings = ReviewSettings.Current();
             var scope = new WorkScope(_ctx, selection, Source);
             var ledger = scope.Ledger;
@@ -92,11 +93,12 @@ namespace UNCAD.Features.Work
                 if (scope.Notice.Length > 0) message = reset ? message + " " + scope.Notice : "";
             }
 
+            AcceptSnapshot(revision, scope.Drawing.Space);
             _review = settings;
             _drawing = scope.Drawing;
             _ledger = ledger;
             _machines = machines;
-            _refreshFailed = _ledgerChanged = Dirty = false;
+            _refreshFailed = _ledgerChanged = false;
             if (_original != null && !_original.IsCurrent(_ctx)) _original = null;
             _window.Present(machines, scope.Notice, message, keepRange);
             UpdateStatus();
@@ -113,7 +115,7 @@ namespace UNCAD.Features.Work
 
         protected override void UpdateStatus()
         {
-            if (Closed) return;
+            if (Closed || _drawing == null) return;
             try
             {
                 bool active = Active;

@@ -32,15 +32,24 @@ namespace UNCAD.Features.Unadd
             if (stat.CableSum <= 0 && stat.Bridges.Count == 0
                 && stat.Conduits.Count == 0)
             {
-                ctx.Write("\n[UNADD] 未找到可统计的电缆、桥架或线管标注，未生成 0M 汇总文字。");
+                StopWithoutOutput(ctx.Operation, ctx.Write,
+                    "未找到可统计的电缆、桥架或线管标注，未生成 0M 汇总文字。");
                 return;
             }
 
             IReadOnlyList<string> report = StatCalculator.BuildReport(stat);
             var pointOptions = new PromptPointOptions("\n请点击指定统计结果放置位置: ");
             var pointResult = ctx.Ed.GetPoint(pointOptions);
-            if (pointResult.Status != PromptStatus.OK) return;
+            if (pointResult.Status != PromptStatus.OK)
+            {
+                bool cancelled = pointResult.Status == PromptStatus.Cancel
+                    || pointResult.Status == PromptStatus.None;
+                StopWithoutOutput(ctx.Operation, ctx.Write, cancelled
+                    ? "已取消放置统计结果。" : "放置点读取失败，未生成汇总文字。", cancelled);
+                return;
+            }
 
+            Point3d origin = ResolveReportOrigin(pointResult.Value, ctx.Ed.CurrentUserCoordinateSystem);
             double height = Settings.GetDouble(ConfigKeys.UnaddHeight, 180.0);
             using (var transaction = ctx.Db.TransactionManager.StartTransaction())
             {
@@ -49,15 +58,30 @@ namespace UNCAD.Features.Unadd
                 double lineSpacing = height * 1.5;
                 for (int i = 0; i < report.Count; i++)
                 {
-                    var point = new Point3d(pointResult.Value.X,
-                        pointResult.Value.Y - i * lineSpacing, pointResult.Value.Z);
+                    var point = new Point3d(origin.X, origin.Y - i * lineSpacing, origin.Z);
                     var text = EntityFactory.DBText(ctx, report[i], point, height, 0.0,
                         AttachmentPoint.TopLeft, textStyleId: styleId);
                     ctx.AddToCurrentSpace(transaction, text);
                 }
                 transaction.Commit();
             }
-            ctx.Write("\n[UNADD] 汇总结果已成功生成！");
+            ctx.Operation?.Transaction(OperationTransactionResult.Committed);
+            string summary = "已生成 " + report.Count + " 行汇总文字。";
+            ctx.Operation?.Complete(summary);
+            ctx.Write("\n[UNADD] " + summary);
+        }
+
+        // GetPoint 返回 UCS 点，DBText 的对齐点是 WCS。保留原有的世界坐标水平行。
+        internal static Point3d ResolveReportOrigin(Point3d point, Matrix3d ucs)
+            => point.TransformBy(ucs);
+
+        // 普通 return 会被命令基类补记为成功。明确区分用户取消和无有效数据。
+        internal static void StopWithoutOutput(OperationLogScope operation,
+            System.Action<string> write, string message, bool cancelled = false)
+        {
+            if (cancelled) operation?.Cancel(message);
+            else operation?.Fail(message);
+            if (!cancelled) write("\n[UNADD] " + message);
         }
 
         /// <summary>选择文字并按当前统计设置汇总；用户取消时返回 null。</summary>
@@ -66,13 +90,15 @@ namespace UNCAD.Features.Unadd
             StatisticsSettingsSnapshot settings = StatisticsSettings.Current();
             if (settings.SelectionFilter.Length == 0)
             {
-                ctx.Write("\n[UNADD] 文字来源（TEXT/MTEXT）均已关闭，请先在配置中心开启。");
+                StopWithoutOutput(ctx.Operation, ctx.Write,
+                    "文字来源（TEXT/MTEXT/DIMENSION）均已关闭，请先在配置中心开启。");
                 return null;
             }
             if (!settings.Calculation.IncludeCable && !settings.Calculation.IncludeBridge
                 && !settings.Calculation.IncludeConduit)
             {
-                ctx.Write("\n[UNADD] 电缆、桥架和线管统计均已关闭，请先在配置中心开启。");
+                StopWithoutOutput(ctx.Operation, ctx.Write,
+                    "电缆、桥架和线管统计均已关闭，请先在配置中心开启。");
                 return null;
             }
             ConfigPrinter.Print(ctx, CommandIds.LegacyStatistics,
@@ -81,7 +107,11 @@ namespace UNCAD.Features.Unadd
                 ("桥架每格", TextFormatter.FormatNum(settings.Calculation.MmPerGrid) + " mm"));
             var ids = SelectionService.PickFirstOrPrompt(ctx, "请框选需要统计的文字: ",
                 new TypedValue(0, settings.SelectionFilter));
-            if (ids == null) return null;
+            if (ids == null || ids.Length == 0)
+            {
+                StopWithoutOutput(ctx.Operation, ctx.Write, "未选择统计文字。", cancelled: true);
+                return null;
+            }
 
             List<string> rawLines = ModuleRunner.Run(SummationModule.Descriptor,
                 "读取图中文字", () =>
@@ -109,11 +139,8 @@ namespace UNCAD.Features.Unadd
             return output.Statistics;
         }
 
-        private static string SourceLabel(StatisticsSettingsSnapshot settings)
-        {
-            if (settings.IncludeText && settings.IncludeMText) return "TEXT/DIMENSION + MTEXT";
-            return settings.IncludeText ? "TEXT/DIMENSION" : "MTEXT";
-        }
+        internal static string SourceLabel(StatisticsSettingsSnapshot settings)
+            => settings.SelectionFilter.Replace(",", " + ");
 
         private static string CategoryLabel(StatCalculationOptions options)
         {

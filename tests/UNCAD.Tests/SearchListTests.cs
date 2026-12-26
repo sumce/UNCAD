@@ -30,6 +30,16 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void LeadingMissAndRepeatedHits_KeepListOrderWithoutRankingByField()
+        {
+            var items = new[] { Item("M2"), Item("M1", SearchField.Layer), Item("Ｍ１", SearchField.Block), Item("m2") };
+            var result = SearchList.Find(items, "M0\tm1\nM3\nM2\tＭ１", SearchField.Any, false);
+            Assert.Equal(new[] { "M0", "M3" }, result.Missing);
+            Assert.Equal(1, result.Repeated);
+            Assert.Equal(new[] { 1, 2, 0, 3 }, result.Hits.Select(hit => hit.Index));
+        }
+
+        [Fact]
         public void CaseTypeAndEmptyScopeUseTheSameRulesForHitsAndMissingItems()
         {
             var items = new[] { Item("M603"), Item("m603", SearchField.Block) };

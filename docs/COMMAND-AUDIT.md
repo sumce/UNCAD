@@ -1,6 +1,8 @@
 ﻿# UNCAD 命令审计矩阵
 
-> 注册矩阵更新至 **4.0.0**。矩阵全量审计于 **2.10.0** 时点完成，下文“本轮”均指该轮。
+4.0.1 的逐项核查见 [命令逻辑复核](COMMAND-LOGIC.md)，包含编译产物核对、写入边界及批打组件附录。下文保留主命令的注册约定和历史审计。
+
+> 注册矩阵更新至 **4.0.1**。矩阵全量审计于 **2.10.0** 时点完成，下文“本轮”均指该轮。
 > 3.0 起的行为变更以各命令行内 D-0xx 标注补充，不重写 2.10.0 审计结论。
 > `CommandIds.Registered` 共 **43 条**公开命令（29 条主命令、1 条别名、6 条命令族或扩展命令、7 条兼容旧名）。
 > 依据：`AGENTS.md`、`docs/PROJECT_CONTEXT.md`、`docs/DECISIONS.md`、`docs/DEVELOPMENT.md`；以源码与测试作为观察实现。
@@ -98,11 +100,11 @@ Ribbon 覆盖全部 29 条 `CommandIds.Canonical`、命令族 `U1C20/25/38/51`�
 | `U1R` / `UNR` | 每次点击一个事务（替换 Line 或插入 Polyline 顶点）；Esc 退出但已开洞口保留 | 非 LINE/二维 Polyline、共面、长度不足、靠近端点等情况提示并跳过，不写半成品 | `UnrDiameter` | `GeoMathArchTests` |
 | `U1B` | **一个**事务生成软管（闭合轮廓+可选引线/文字）；取点不足 2 点礼貌退出不画；标注阶段取消=只留管子（3.3.3，D-054 Amendment） | 路径退化（重复/共线点过多）→ 提示并退出；直径/字高非法 → 回退默认并提示；扫描器不认 U1B 实体当电缆路由 | `HoseDiameter`（默认 100）、`UnlHeight` | `HoseOutlinePlannerTests`、`HoseAnnotationDefaultsTests`、`LayerGovernorContractTests` |
 | `UNADD` | 一个事务写入汇总 DBText 行 | 无命中/统计类别全关 → 不生成 0M 文字并提示；字高非法回退默认 | `UnaddHeight` + 统计开关整组 | `SummationModuleTests`、`StatCalculatorTests`、`TextParserTests` |
-| `U1SET` | 无 CAD 写入；点“确定”后由窗体统一 `SetMany` 保存（失败按快照回滚并提示） | 取消不保存；路径/数值校验失败切页签并保留输入；保存异常写日志+命令行 | 全配置键（含 `LogLevel`、`LogRetentionDays`、`HistoryRetentionMonths`、输出结构、预留值） | `UnifiedSettingsFormTests`、`ConfigKeysTests` |
+| `U1SET` | 无 CAD 写入；点“确定”后由窗体统一 `SetMany` 保存（失败按快照回滚并提示） | 取消不提交整页，不撤销已保存来源等独立操作。路径和数值校验失败保留输入，保存异常记失败 | 全配置键（含 `LogLevel`、`LogRetentionDays`、`HistoryRetentionMonths`、输出结构、预留值） | `UnifiedSettingsFormTests`、`ConfigKeysTests` |
 | `U1DATA` | 无 CAD 写入；后台刷新一次，失败保留旧 SQLite 快照 | 未配置数据源/已在刷新 → 明确提示；解析失败保留旧快照并提示 | `FillExcelPath` | `MachineDataRefreshCoordinatorTests`、`MachineWorkbookSourceTests` |
 | `U1HELP` | 只读；用 `CommandHelpCatalog.All` 渲染只读窗体 | 无失败副作用；**不做授权拦截是设计行为**（授权过期仍可查看帮助） | 无 | `CommandHelpCatalogTests`、`CommandAuditTests` |
 | `U1A` | 只读；“关于与授权”对话框 | 无失败副作用；**不做授权拦截是设计行为** | 无 | `ProductMetadataTests`、`LicenseUxContractTests` |
-| `UNC_LOGIN` | 无 CAD 写入；登录窗口 + 心跳校验（账号 + 单设备在线） | 取消不改变授权状态；**必须永不调用 `EnsureCommandAllowed`**，否则过期用户无法重新登录（`ClientLoginFeature` 注释+契约测试锁定） | `OnlineAuthorizationCode`（账号语义） | `ClientLoginContractTests`、`OnlineLicenseMonitorTests` |
+| `UNC_LOGIN` | 无 CAD 写入；登录窗口 + 心跳校验（账号 + 单设备在线） | 未完成登录记取消，账号可能已单独保存。**必须永不调用 `EnsureCommandAllowed`**，否则过期用户无法重新登录（`ClientLoginFeature` 注释+契约测试锁定） | `OnlineAuthorizationCode`（账号语义） | `ClientLoginContractTests`、`OnlineLicenseMonitorTests` |
 
 ## 4. 发现与处理
 

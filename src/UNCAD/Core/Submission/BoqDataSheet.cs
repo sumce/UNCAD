@@ -14,7 +14,7 @@ namespace UNCAD.Core.Submission
     ///
     /// 更新语义与 BOQ 设备列保持一致：按「机台ID + 回路名 + 上游编号」定位——
     /// 有则更新、无则追加，同机台其它回路的行保留不动。因此重复执行 U1F/U1U
-    /// 只刷新那一行，不会累积重复行。
+    /// 只刷新那一行，不会累积重复行。D-048 明确勾选强制生成时，仅保留机台本次提交的回路记录。
     ///
     /// D-057：行键加上游编号。旧版只按「机台ID + 回路名」，同机台同名回路
     /// （上游编号不同）互相覆盖、只留最后一行。旧工作簿里没有上游编号的行
@@ -67,8 +67,29 @@ namespace UNCAD.Core.Submission
                 new Dictionary<string, int>(IdentityTextNormalizer.Comparer);
         }
 
+        /// <summary>用已有 DATA 明细证明列的归属。兼容旧版无上游和新版有上游的列名。</summary>
+        internal static HashSet<string> PreviousDeviceLabels(IWorkbook workbook, string machine)
+        {
+            var sheet = workbook.GetSheet(SheetName);
+            var header = sheet?.GetRow(HeaderRowIndex);
+            if (header == null || CellText(header.GetCell(MachineIdIndex)) != Headers[MachineIdIndex]
+                || CellText(header.GetCell(DeviceNameIndex)) != Headers[DeviceNameIndex]) return null;
+            var labels = new HashSet<string>(IdentityTextNormalizer.Comparer);
+            for (int i = HeaderRowIndex + 1; i <= sheet.LastRowNum; i++)
+            {
+                var row = sheet.GetRow(i);
+                if (row == null || !IdentityTextNormalizer.Comparer.Equals(machine,
+                    CellText(row.GetCell(MachineIdIndex)))) continue;
+                string name = CellText(row.GetCell(DeviceNameIndex));
+                if (name.Length == 0) continue;
+                labels.Add(name);
+                labels.Add(BoqDeviceLabels.Qualified(name, CellText(row.GetCell(UpstreamIdIndex))));
+            }
+            return labels;
+        }
+
         internal static void Write(IWorkbook workbook, IEnumerable<SubmissionRecord> records,
-            DateTime updatedAt)
+            DateTime updatedAt, bool replaceCircuits = false)
         {
             if (workbook == null) throw new ArgumentNullException(nameof(workbook));
             List<SubmissionRecord> source = (records ?? Enumerable.Empty<SubmissionRecord>())
@@ -84,6 +105,7 @@ namespace UNCAD.Core.Submission
             if (created || headerMissing) StyleNewSheet(workbook, sheet);
 
             SheetIndex index = FindRows(sheet);
+            var written = replaceCircuits ? new HashSet<int>() : null;
             string timestamp = updatedAt.ToString("yyyy-MM-dd HH:mm:ss",
                 CultureInfo.InvariantCulture);
             foreach (SubmissionRecord record in source)
@@ -114,6 +136,7 @@ namespace UNCAD.Core.Submission
                     }
                     index.Rows[key] = rowIndex;
                 }
+                written?.Add(rowIndex);
                 IRow row = sheet.GetRow(rowIndex) ?? sheet.CreateRow(rowIndex);
                 SetText(row, UpdatedAtIndex, timestamp);
                 SetText(row, MachineIdIndex, machineId);
@@ -134,6 +157,20 @@ namespace UNCAD.Core.Submission
                         .ToString(CultureInfo.InvariantCulture));
                 SetText(row, UpstreamIdIndex, upstream);
                 SetNumber(row, ReferenceCableMetersIndex, record.ReferenceCableMeters);
+            }
+            if (written == null) return;
+            // 只清理原机台未再写入的记录，包含曾经出现的重复行。保留追加的自定义列，
+            // 不挪动其它记录，也不按回路名猜测同名回路的所属行。
+            string machine = (source[0].MachineId ?? "").Trim();
+            for (int i = sheet.LastRowNum; i > HeaderRowIndex; --i)
+            {
+                IRow row = sheet.GetRow(i);
+                if (row == null || written.Contains(i)
+                    || !IdentityTextNormalizer.Comparer.Equals(machine, CellText(row.GetCell(MachineIdIndex)))
+                    || CellText(row.GetCell(DeviceNameIndex)).Length == 0) continue;
+                foreach (var cell in row.Cells.Where(c => c.ColumnIndex < Headers.Length).ToArray())
+                    row.RemoveCell(cell);
+                if (row.PhysicalNumberOfCells == 0) sheet.RemoveRow(row);
             }
         }
 

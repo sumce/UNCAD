@@ -19,7 +19,9 @@ namespace UNCAD.Features.Shared
         private bool _queued;
         protected readonly CadContext _ctx;
         protected readonly T _window;
-        protected bool Dirty { get; set; }
+        private DrawingChanges _changes;
+        protected bool Dirty => _changes.Dirty;
+        protected long Revision => _changes.Revision;
         protected bool Busy { get; private set; }
         protected bool Closed { get; private set; }
 
@@ -63,11 +65,7 @@ namespace UNCAD.Features.Shared
         {
             _window.Activated += OnActivated;
             _window.Closed += OnClosed;
-            _db.ObjectModified += OnChange;
-            _db.ObjectAppended += OnChange;
-            _db.ObjectUnappended += OnChange;
-            _db.ObjectReappended += OnChange;
-            _db.ObjectErased += OnErase;
+            _changes = new DrawingChanges(_db, QueueStatus);
             AcApp.DocumentManager.DocumentToBeDestroyed += OnDestroy;
             AcApp.DocumentManager.DocumentActivated += OnDocument;
             _ctx.Doc.CommandEnded += OnCommand;
@@ -85,11 +83,7 @@ namespace UNCAD.Features.Shared
             // 销毁文档时 CAD 可能已经释放原生包装器。一个注销失败不能留下全局静态订阅。
             TryRemove(() => AcApp.DocumentManager.DocumentToBeDestroyed -= OnDestroy);
             TryRemove(() => AcApp.DocumentManager.DocumentActivated -= OnDocument);
-            TryRemove(() => _db.ObjectModified -= OnChange);
-            TryRemove(() => _db.ObjectAppended -= OnChange);
-            TryRemove(() => _db.ObjectUnappended -= OnChange);
-            TryRemove(() => _db.ObjectReappended -= OnChange);
-            TryRemove(() => _db.ObjectErased -= OnErase);
+            _changes?.Dispose();
             TryRemove(() => _ctx.Doc.CommandEnded -= OnCommand);
             TryRemove(() => _ctx.Doc.CommandCancelled -= OnCommand);
             TryRemove(() => _ctx.Doc.CommandFailed -= OnCommand);
@@ -112,16 +106,12 @@ namespace UNCAD.Features.Shared
         private void OnActivated(object sender, EventArgs e) => QueueStatus();
         private void OnDocument(object sender, DocumentCollectionEventArgs e) => QueueStatus();
         private void OnCommand(object sender, CommandEventArgs e) => QueueStatus();
-        private void OnChange(object sender, ObjectEventArgs e) => Invalidate(e.DBObject);
-        private void OnErase(object sender, ObjectErasedEventArgs e) => Invalidate(e.DBObject);
 
-        private void Invalidate(DBObject obj)
+        protected void AcceptSnapshot(long revision, ObjectId space)
         {
-            if (Dirty || Closed || obj is Viewport or ViewTableRecord or ViewportTableRecord) return;
-            if (!(obj is Entity or LayerTableRecord or BlockTableRecord or DimStyleTableRecord or TextStyleTableRecord))
-                return;
-            Dirty = true;
-            QueueStatus();
+            if (Closed || !Active || space != _ctx.CurrentSpaceId)
+                throw new InvalidOperationException("读取期间图纸或空间已切换，请重新选择。");
+            _changes.Accept(revision);
         }
 
         // 原生数据库回调中不访问图纸、不更新 WPF，合并一次编辑触发的多条通知。

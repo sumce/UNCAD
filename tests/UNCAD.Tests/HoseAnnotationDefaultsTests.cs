@@ -101,6 +101,25 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void U1B_OnlyEnterAcceptsACollectedPath()
+        {
+            string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
+                "..", "..", "..", "..", ".."));
+            string source = File.ReadAllText(Path.Combine(root, "src", "UNCAD",
+                "Features", "Hose", "HoseFeature.cs"));
+            int confirm = source.IndexOf("if (result.Status == PromptStatus.None) return points;",
+                StringComparison.Ordinal);
+            Assert.True(confirm >= 0);
+            Assert.Contains("if (result.Status != PromptStatus.OK) return null;", source.Substring(confirm));
+            int guard = source.IndexOf("if (points == null)", StringComparison.Ordinal);
+            int begin = source.IndexOf("StartTransaction()", StringComparison.Ordinal);
+            Assert.True(guard >= 0 && begin > guard);
+            Assert.Contains("ctx.Operation?.Cancel(", source.Substring(guard, begin - guard));
+            Assert.Contains("ctx.Ed.CurrentUserCoordinateSystem", source.Substring(guard, begin - guard));
+            Assert.Contains("path, diameter, planeToWorld)", source.Substring(begin));
+        }
+
+        [Fact]
         public void DefaultFixedText_Uses1500mmAndU1F_U1U_SyncU1bDiameters()
         {
             Assert.Equal(1500.0, HoseAnnotationDefaults.DefaultFixedLengthMillimetres);

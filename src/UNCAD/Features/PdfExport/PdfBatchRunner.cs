@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using UNCAD.Core.IO;
 using UNCAD.Core.Submission;
+using UNCAD.Infra;
 
 namespace UNCAD.Features.PdfExport
 {
@@ -74,14 +75,39 @@ namespace UNCAD.Features.PdfExport
         private PdfRenderResult RenderFile(PdfOutputFile file, Action<int, int, string> progress,
             Action<string> merging)
         {
-            // 单页直接走现有校验与原子替换，多页只渲染到本次专用临时路径。
+            // 一份 PDF 从第一页开始保护目标版本。出图期间他人新增/修改/移除的
+            // 文件不能被最后的替换覆盖。每份单独提交，失败不撤销其它已完成文件。
+            using (var batch = new FileBatchRollback(new[] { file.FilePath }))
+            {
+                try
+                {
+                    PdfRenderResult result = null;
+                    bool published = batch.TryWriteStaged(file.FilePath, staged =>
+                    {
+                        result = RenderPages(file, staged, progress, merging);
+                        return result.Ok;
+                    });
+                    batch.Complete();
+                    return published ? PdfRenderResult.Success(file.FilePath) : result;
+                }
+                catch
+                {
+                    batch.Rollback();
+                    throw;
+                }
+            }
+        }
+
+        private PdfRenderResult RenderPages(PdfOutputFile file, string staged,
+            Action<int, int, string> progress, Action<string> merging)
+        {
             bool multi = file.Pages.Count > 1;
             var temporary = new List<string>();
             try
             {
                 var coordinator = new PdfExportCoordinator(page =>
                 {
-                    string path = file.FilePath;
+                    string path = staged;
                     if (multi)
                     {
                         path = Path.Combine(Path.GetTempPath(), "uncad-page-" + Guid.NewGuid().ToString("N") + ".pdf");
@@ -92,9 +118,9 @@ namespace UNCAD.Features.PdfExport
                 var pages = coordinator.Run(file.Pages, progress);
                 if (pages.Failed != 0)
                     return PdfRenderResult.Fail(pages.Failures[0], pages.FirstFailureDetails);
-                if (!multi) return PdfRenderResult.Success(file.FilePath);
+                if (!multi) return PdfRenderResult.Success(staged);
                 merging?.Invoke(Path.GetFileName(file.FilePath));
-                return _publish(file.FilePath, temporary);
+                return _publish(staged, temporary);
             }
             finally
             {

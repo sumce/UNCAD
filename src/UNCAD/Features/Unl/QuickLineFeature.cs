@@ -43,9 +43,14 @@ namespace UNCAD.Features.Unl
             catch (Autodesk.AutoCAD.Runtime.Exception ex)
                 when (ex.ErrorStatus == ErrorStatus.UserBreak)
             {
+                ctx.Operation?.Cancel("已取消选择起始线段");
                 return;
             }
-            if (selected == null || selected.Status != PromptStatus.OK) return;
+            if (selected == null || selected.Status != PromptStatus.OK)
+            {
+                ctx.Operation?.Cancel("未选择起始线段");
+                return;
+            }
             IReadOnlyList<QuickLineCadSegment> scanned = QuickLineCadService.Scan(ctx,
                 new QuickLineScanOptions
                 {
@@ -56,6 +61,7 @@ namespace UNCAD.Features.Unl
             if (scanned.Count == 0)
             {
                 ctx.Write("\n[U1LX] 选中的线段无效或不在当前空间。");
+                ctx.Operation?.Fail("选中的线段无效或不在当前空间");
                 return;
             }
             QuickLineCadSegment start = scanned.FirstOrDefault(item =>
@@ -63,6 +69,7 @@ namespace UNCAD.Features.Unl
             if (start == null)
             {
                 ctx.Write("\n[U1LX] 该线段不在扫描结果中,请重试。");
+                ctx.Operation?.Fail("未扫描到起始线段");
                 return;
             }
 
@@ -75,8 +82,12 @@ namespace UNCAD.Features.Unl
             string startId = start.LineId.Handle.ToString();
 
             QuickLineTraversalPlan plan = BuildPlan(graph, startId, start,
-                selected.PickedPoint, ctx);
-            if (plan == null || plan.Steps.Count == 0) return;
+                selected.PickedPoint.TransformBy(ctx.Ed.CurrentUserCoordinateSystem), ctx);
+            if (plan == null || plan.Steps.Count == 0)
+            {
+                ctx.Operation?.Cancel("未选择填写方向");
+                return;
+            }
 
             var byId = scanned.ToDictionary(
                 item => item.LineId.Handle.ToString(), StringComparer.OrdinalIgnoreCase);
@@ -114,7 +125,10 @@ namespace UNCAD.Features.Unl
                     if (skip) entry.Skip();
                     else if (QuickLineCadService.TryWriteSegmentMillimetre(ctx, segment, entered,
                             out bool keptDimension))
+                    {
                         entry.Accept(entered, keptDimension);
+                        if (!keptDimension) ctx.Operation?.Transaction(OperationTransactionResult.Committed);
+                    }
                     else
                     {
                         ctx.Write("\n[U1LX] " + QuickLineCadService.DescribeWriteFailure(ctx, segment)
@@ -142,7 +156,11 @@ namespace UNCAD.Features.Unl
                     { ctx.Write("\n[U1LX] 无法返回原视图，已填写内容保留。"); }
                 }
             }
-            ctx.Write(CompletionMessage(entry.Written, entry.KeptDimensions, segments.Count, entry.Skipped));
+            string summary = CompletionMessage(entry.Written, entry.KeptDimensions, segments.Count, entry.Skipped);
+            ctx.Write(summary);
+            if (entry.Written + entry.KeptDimensions + entry.Skipped < segments.Count)
+                ctx.Operation?.Cancel(summary.Trim());
+            else ctx.Operation?.Complete(summary.Trim());
             return entry;
         }
 

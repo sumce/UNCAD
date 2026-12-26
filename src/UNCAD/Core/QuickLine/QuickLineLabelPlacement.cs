@@ -56,7 +56,7 @@ namespace UNCAD.Core.QuickLine
 
         /// <summary>
         /// D-059（U1UL）：一个没有关联元数据的毫米标是不是贴在这条线段旁——沿线
-        /// 范围之内（两端各让 2%）、离线不超过 max(4 倍字高, 300)、与线段夹角
+        /// 范围之内（含端点，不延长）、离线不超过 max(4 倍字高, 300)、与线段夹角
         /// 10° 以内。用户会沿线挪毫米标、换侧、角度差几度，这些都不影响认领。
         /// </summary>
         public static bool SitsBesideLine(double anchorX, double anchorY,
@@ -73,7 +73,8 @@ namespace UNCAD.Core.QuickLine
             double offsetX = anchorX - lineStart.X;
             double offsetY = anchorY - lineStart.Y;
             double parameter = (offsetX * dx + offsetY * dy) / lengthSquared;
-            if (parameter < -0.02 || parameter > 1.02) return false;
+            // 线越长，按比例放宽越容易抢到下一段的手工文字。
+            if (!(parameter >= 0.0 && parameter <= 1.0)) return false;
             double perpendicular = Math.Abs(offsetX * dy - offsetY * dx) / length;
             if (perpendicular > Math.Max(height * PositionMatchHeightFactor,
                 PositionMatchMinimumDistance)) return false;

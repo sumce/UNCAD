@@ -10,12 +10,12 @@ namespace UNCAD.Tests
     public sealed class BatchFillUpdateContractTests
     {
         [Theory]
-        [InlineData("图框分区", 0, "FAILED")]
-        [InlineData("确认", 0, "FAILED")]
-        [InlineData("预检", 1, "FAILED")]
-        [InlineData("预检", 2, "CANCELLED")]
-        public void BatchPreflightStopsSurviveCommandCompletion(string stage,
-            int cancelledChoices, string expected)
+        [InlineData("图框分区", "FAILED")]
+        [InlineData("确认", "FAILED")]
+        [InlineData("预检", "FAILED")]
+        [InlineData("全部跳过", "CANCELLED")]
+        [InlineData("部分跳过", "SUCCESS")]
+        public void BatchPreflightDoesNotDiscardOtherPlansForASkippedFrame(string stage, string expected)
         {
             string folder = Path.Combine(Path.GetTempPath(), "uncad-preflight-" + Guid.NewGuid().ToString("N"));
             OperationLog.SetDirectoryForTests(folder);
@@ -23,13 +23,20 @@ namespace UNCAD.Tests
             {
                 using (var operation = OperationLog.Begin("U1U"))
                 {
-                    BatchFillUpdateCoordinator.RecordPreflightIssues(operation, stage,
-                        new[] { "图框 A", "图框 B" }, cancelledChoices);
+                    var frames = new[] { "图框 A", "图框 B" };
+                    // 跳过的框不能阻止已解析的图框继续复核。真正的错误仍须整批中止。
+                    if (stage == "全部跳过")
+                        Assert.False(BatchFillUpdateCoordinator.HasResolvedPlans(operation, 0, frames));
+                    else if (stage == "部分跳过")
+                        Assert.True(BatchFillUpdateCoordinator.HasResolvedPlans(operation, 1, frames));
+                    else
+                        BatchFillUpdateCoordinator.RecordPreflightIssues(operation, stage, frames);
                     // 模拟未进入非模态主评审时 CommandBase 的收尾，不能把提前退出改记成成功。
                     operation.Complete();
                 }
                 var entry = Assert.Single(OperationLog.ReadRecent());
                 Assert.Equal(expected, entry.Result);
+                if (stage == "部分跳过") return;
                 Assert.Contains("图框 A", entry.Detail);
                 Assert.Contains("图框 B", entry.Detail);
                 Assert.Contains(expected == "FAILED" ? stage + "失败" : "取消同名回路选择", entry.Detail);
@@ -69,7 +76,15 @@ namespace UNCAD.Tests
             Assert.Contains("ctx.Operation?.Cancel(", blocked);
             Assert.Contains("ctx.Operation?.Fail(", blocked);
             Assert.Contains("RecordPreflightIssues(ctx.Operation, \"图框分区\", regions.Errors)", source);
-            Assert.Contains("RecordPreflightIssues(ctx.Operation, \"预检\", errors, cancelledChoices)", source);
+            Assert.Contains("RecordPreflightIssues(ctx.Operation, \"预检\", errors)", source);
+            int skip = source.IndexOf("if (resolved == null)", StringComparison.Ordinal);
+            int next = source.IndexOf("continue;", skip, StringComparison.Ordinal);
+            string branch = source.Substring(skip, next - skip);
+            Assert.Contains("PendingFrame(", branch);
+            Assert.DoesNotContain("errors.Add(", branch);
+            int gate = source.IndexOf("HasResolvedPlans(ctx.Operation, plans.Count, skippedHandles)", StringComparison.Ordinal);
+            Assert.True(gate > next && source.IndexOf("FillCoverageGate.EvaluateAndReport(", StringComparison.Ordinal) > gate);
+            Assert.Contains("plans.Select(plan =>", source.Substring(gate));
             int capacity = source.IndexOf("if (plan.Rows.Count > capacity)", StringComparison.Ordinal);
             Assert.True(capacity >= 0);
             Assert.Contains("RecordPreflightIssues(ctx.Operation, \"确认\", errors)",
@@ -87,6 +102,33 @@ namespace UNCAD.Tests
             Assert.Contains("ctx.Operation?.Fail(\"更新对比读取失败", single);
             Assert.Contains("ctx.Operation?.Cancel(\"已取消清空模板数据区", review);
             Assert.Contains("ctx.Operation?.Fail(\"清单表格容量不足", review);
+        }
+
+        [Theory]
+        [InlineData("if (selection.IsEmpty)", "Cancel")]
+        [InlineData("if (!selection.HasWriteTargets)", "Fail")]
+        [InlineData("if (selection.TableIds.Length > 1", "Fail")]
+        [InlineData("if (path == null)", "Cancel", "cancelledSource")]
+        [InlineData("if (workbook == null)", "Fail")]
+        [InlineData("if (!FillSelectionCollector.TryReadExistingIdentity(", "Fail")]
+        [InlineData("if (picked == null)", "Cancel", "cancelledChoice")]
+        [InlineData("if (!FillRuanguanStage.Apply(", "Fail")]
+        public void SingleFramePreflightStopsBeforeCommandBaseCanRecordSuccess(
+            string branch, string outcome, string cancellationFlag = null)
+        {
+            string source = Read("src", "UNCAD", "Features", "Fill", "FillFeature.cs");
+            int start = source.IndexOf(branch, StringComparison.Ordinal);
+            Assert.True(start >= 0);
+            int end = source.IndexOf("return;", start, StringComparison.Ordinal);
+            Assert.True(end > start);
+            string stop = source.Substring(start, end - start);
+            Assert.Contains("ctx.Operation?." + outcome + "(", stop);
+            if (cancellationFlag != null)
+            {
+                Assert.Contains("out bool " + cancellationFlag, source.Substring(0, start));
+                Assert.Contains("if (" + cancellationFlag + ")", stop);
+                Assert.Contains("ctx.Operation?.Fail(", stop);
+            }
         }
 
         [Fact]

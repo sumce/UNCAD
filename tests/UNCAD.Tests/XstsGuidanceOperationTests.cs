@@ -113,6 +113,24 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void TimestampCollision_PreservesEvenAnUnlockedExternalFile()
+        {
+            string target = Path.Combine(_directory, "external.xlsx");
+            File.WriteAllText(target, "并发写入");
+            using (var operation = OperationLog.Begin("XSTS"))
+            {
+                Assert.False(XstsFeature.TryExportReport(MixedReport(), operation,
+                    () => target, out string path, out _));
+                Assert.Empty(path);
+            }
+            var entry = Assert.Single(OperationLog.ReadRecent());
+            Assert.Equal("FAILED", entry.Result);
+            Assert.Empty(entry.OutputPaths);
+            Assert.Equal("并发写入", File.ReadAllText(target));
+            Assert.Empty(Directory.GetFiles(_directory, "*.tmp-*"));
+        }
+
+        [Fact]
         public void RepeatedWorkbookIdentity_ReportsRowsButCountsOneConfirmedCircuit()
         {
             var report = XstsReportBuilder.Build(

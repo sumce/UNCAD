@@ -38,9 +38,10 @@ namespace UNCAD.Features.Fill
         /// 命中；同名歧义弹窗指认；取消返回 null（error 已给中文提示）。
         /// </summary>
         internal static MachineRow MatchOrPrompt(ExistingFillIdentity identity,
-            IReadOnlyList<MachineRow> candidates, out string error,
+            IReadOnlyList<MachineRow> candidates, out string error, out bool cancelled,
             bool preferWorkbookCircuitName = false)
         {
+            cancelled = false;
             MachineRow match = ExistingFillIdentityResolver.MatchMachine(identity,
                 candidates, preferWorkbookCircuitName,
                 out IReadOnlyList<MachineRow> ambiguous, out error);
@@ -48,6 +49,7 @@ namespace UNCAD.Features.Fill
             match = Resolve(identity, ambiguous);
             if (match == null)
             {
+                cancelled = true;
                 error = "已取消同名回路选择，本次不更新该图框。";
                 return null;
             }

@@ -19,6 +19,15 @@ namespace ZwcadBatchPlot;
 
 public static class DirectoryTableGenerator
 {
+    private static bool CheckDocument(Document document, out string message)
+    {
+        message = "";
+        if (!document.IsDisposed && ReferenceEquals(document, Application.DocumentManager.MdiActiveDocument))
+            return true;
+        message = "图纸已切换或关闭，未生成目录。请切回原图，或关闭批量打印面板后重新打开。";
+        return false;
+    }
+
     public static bool PromptAndGenerate(Document document, IReadOnlyList<PlotJob> jobs, AppSettings settings, out string message)
     {
         message = "";
@@ -35,8 +44,11 @@ public static class DirectoryTableGenerator
             return false;
         }
 
+        // 非模态面板与原图绑定，取点、取距离都可能让用户切图或关闭原图。
+        if (!CheckDocument(document, out message)) return false;
         var editor = document.Editor;
         var pointResult = editor.GetPoint(new PromptPointOptions("\n指定图纸目录左上角基点: "));
+        if (!CheckDocument(document, out message)) return false;
         if (pointResult.Status != PromptStatus.OK)
         {
             message = "已取消生成目录。";
@@ -53,6 +65,7 @@ public static class DirectoryTableGenerator
                 UseDefaultValue = false
             };
             var distanceResult = editor.GetDistance(distanceOptions);
+            if (!CheckDocument(document, out message)) return false;
             if (distanceResult.Status == PromptStatus.Cancel)
             {
                 message = "已取消生成目录。";

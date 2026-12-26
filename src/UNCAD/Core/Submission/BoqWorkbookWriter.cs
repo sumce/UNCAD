@@ -65,6 +65,7 @@ namespace UNCAD.Core.Submission
         public const string SheetName = "Sheet1";
         public const string OutputPrefix = "[BOQ]";
         private const int FirstDeviceColumn = 11;
+        private const string DeviceGroupTitle = "各设备工程量";
         private const int DeviceHeaderGroupRow = 3;
         private const int DeviceHeaderNamesRow = 4;
         public const string TemplateFileName = "BOQ模板.xlsx";
@@ -213,17 +214,18 @@ namespace UNCAD.Core.Submission
         internal static void WriteTracked(string targetPath, string templatePath,
             IEnumerable<SubmissionRecord> records, bool allowEmptyMaterials,
             BoqWorkbookWriteProgress progress, Action beforeReplace = null,
-            Action afterReplace = null, UNCAD.Core.Fill.BoqTitleTemplates titles = null)
+            Action afterReplace = null, UNCAD.Core.Fill.BoqTitleTemplates titles = null,
+            bool replaceCircuits = false)
         {
             if (progress == null) throw new ArgumentNullException(nameof(progress));
             WriteCore(targetPath, templatePath, records, allowEmptyMaterials,
-                beforeReplace, afterReplace, progress, titles);
+                beforeReplace, afterReplace, progress, titles, replaceCircuits);
         }
 
         private static void WriteCore(string targetPath, string templatePath,
             IEnumerable<SubmissionRecord> records, bool allowEmptyMaterials,
             Action beforeReplace, Action afterReplace, BoqWorkbookWriteProgress progress,
-            UNCAD.Core.Fill.BoqTitleTemplates titles = null)
+            UNCAD.Core.Fill.BoqTitleTemplates titles = null, bool replaceCircuits = false)
         {
             if (string.IsNullOrWhiteSpace(targetPath))
                 throw new ArgumentException("BOQ 输出文件路径为空。", nameof(targetPath));
@@ -258,7 +260,7 @@ namespace UNCAD.Core.Submission
             string fullPath = Path.GetFullPath(targetPath);
             string folder = Path.GetDirectoryName(fullPath);
             Directory.CreateDirectory(folder);
-            string temporary = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string temporary = AtomicFileWriter.TemporarySibling(fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp");
             bool existedBeforeWrite = false;
             byte[] originalFingerprint = null;
             string verificationBackup = null;
@@ -276,7 +278,7 @@ namespace UNCAD.Core.Submission
                 existedBeforeWrite = File.Exists(fullPath);
                 originalFingerprint = existedBeforeWrite ? ComputeFingerprint(fullPath) : null;
                 verificationBackup = existedBeforeWrite
-                    ? fullPath + ".uncad-verify-" + Guid.NewGuid().ToString("N") + ".bak"
+                    ? AtomicFileWriter.TemporarySibling(fullPath + ".uncad-verify-" + Guid.NewGuid().ToString("N") + ".bak")
                     : null;
                 workbook = Load(fullPath, templatePath);
                 // D-057：清单标题三行按 U1SET 模板重写（留空的行用模板 xlsx/文件里现有的文字）。
@@ -284,7 +286,13 @@ namespace UNCAD.Core.Submission
                     Environment.UserName);
                 ISheet sheet = workbook.GetSheet(SheetName) ?? workbook.GetSheetAt(0);
                 Dictionary<string, int> rows = FindItemRows(sheet);
+                var previous = BoqDataSheet.PreviousDeviceLabels(workbook, machineIds[0]);
                 Dictionary<string, int> deviceColumns = FindDeviceColumns(sheet);
+                if (replaceCircuits && existedBeforeWrite && (previous == null || previous.Count == 0)
+                    && deviceColumns.Keys.Any(key => !labels.Contains(key)))
+                    throw new InvalidDataException("BOQ 旧设备列缺少对应的 DATA 明细，无法确认归属。"
+                        + "请先核对原清单或更换输出目录，已保留原文件。");
+                var reserved = PreserveManualColumns(sheet, rows.Values, deviceColumns, previous, labels);
                 var expected = new Dictionary<string, Dictionary<string, decimal>>(
                     IdentityTextNormalizer.Comparer);
                 // D-057：设备列按回路身份分组（有键用键，无键退回回路名）——同机台
@@ -298,7 +306,7 @@ namespace UNCAD.Core.Submission
                     if (deviceLabel.Length == 0)
                         throw new InvalidDataException("BOQ 设备名称不能为空，不能创建设备列。");
                     int deviceColumn = GetOrCreateDeviceColumn(sheet, deviceColumns,
-                        deviceLabel, lead.DeviceName.Trim());
+                        deviceLabel, lead.DeviceName.Trim(), reserved);
                     // Legacy column migration can also alias two distinct labels.
                     if (!usedColumns.Add(deviceColumn))
                         throw new InvalidDataException("BOQ 不同回路对应同一设备列：" + deviceLabel
@@ -312,16 +320,28 @@ namespace UNCAD.Core.Submission
                     foreach (KeyValuePair<string, decimal> item in deviceQuantities)
                         SetNumber(GetOrCreateCell(sheet.GetRow(rows[item.Key]), deviceColumn), item.Value);
                 }
-                int lastDeviceColumn = deviceColumns.Values.Max();
-                string firstColumn = ColumnName(FirstDeviceColumn);
-                string lastColumn = ColumnName(lastDeviceColumn);
+                // D-048 仅显式强制的机台以本次图框为准。保留别的工作表、样式、手工备注
+                // 和仍在使用的列位置；只移除旧设备表头与材料行，避免 SUM 把旧值算回来。
+                if (replaceCircuits)
+                {
+                    foreach (var old in deviceColumns.Where(p => !usedColumns.Contains(p.Value)).ToArray())
+                    {
+                        RemoveCell(sheet.GetRow(DeviceHeaderNamesRow), old.Value);
+                        if (CellText(sheet.GetRow(DeviceHeaderGroupRow)?.GetCell(old.Value)) == DeviceGroupTitle)
+                            RemoveCell(sheet.GetRow(DeviceHeaderGroupRow), old.Value);
+                        foreach (int index in rows.Values) RemoveCell(sheet.GetRow(index), old.Value);
+                        deviceColumns.Remove(old.Key);
+                    }
+                }
+                var runs = DeviceRuns(deviceColumns.Values);
+                ResizeDeviceHeader(sheet, runs);
                 foreach (KeyValuePair<string, int> item in rows)
                 {
                     IRow row = GetOrCreateRow(sheet, item.Value);
                     ICell totalCell = GetOrCreateCell(row, 4);
-                    totalCell.SetCellFormula(
-                        "SUM(" + firstColumn + (item.Value + 1) + ":" + lastColumn
-                        + (item.Value + 1) + ")");
+                    string number = (item.Value + 1).ToString(CultureInfo.InvariantCulture);
+                    totalCell.SetCellFormula("SUM(" + string.Join(",", runs.Select(run =>
+                        ColumnName(run.First) + number + ":" + ColumnName(run.Last) + number)) + ")");
                     // NPOI only writes the formula text.  SetCellValue on a formula cell
                     // stores its pre-calculated result, so viewers that do not recalculate
                     // (including WPS preview/data_only readers) still see the real total.
@@ -329,7 +349,7 @@ namespace UNCAD.Core.Submission
                 }
                 // DATA 工作表：一行一个回路（电缆/软管/桥架/线管/轴位/更新时间）。
                 // 与 BOQ 设备列相同的更新语义：按「机台ID+回路」定位，有则更新、无则追加。
-                BoqDataSheet.Write(workbook, sourceRecords, DateTime.Now);
+                BoqDataSheet.Write(workbook, sourceRecords, DateTime.Now, replaceCircuits);
                 ((XSSFWorkbook)workbook).SetForceFormulaRecalculation(true);
 
                 using (var stream = new FileStream(temporary, FileMode.CreateNew,
@@ -362,7 +382,7 @@ namespace UNCAD.Core.Submission
                 afterReplace?.Invoke();
                 // 写后回读硬对账:逐设备列核对非零工程量与内存聚合一致,
                 // 不一致(写入失败/外部改动)立即报错并回滚整个批次。
-                VerifyWrittenWorkbook(fullPath, templatePath, expected);
+                VerifyWrittenWorkbook(fullPath, templatePath, expected, replaceCircuits, reserved);
                 if (!File.Exists(fullPath)
                     || !SameFingerprint(writtenFingerprint, ComputeFingerprint(fullPath)))
                     throw new BoqExternalModificationException(
@@ -408,8 +428,18 @@ namespace UNCAD.Core.Submission
                             }
                             finally { FileCleanup.TryDelete(restore); }
                         }
-                        else if (!existedBeforeWrite && File.Exists(fullPath))
-                            File.Delete(fullPath);
+                        else
+                        {
+                            // 上面的预检读到的是旧句柄。另存替换可发生在读完与撤销之间，
+                            // 因而必须再核对实际移出的文件，不能按工作簿路径直接删除。
+                            AtomicFileWriter.UndoPublishNew(fullPath, stream =>
+                            {
+                                using (SHA256 sha = SHA256.Create())
+                                    if (!SameFingerprint(writtenFingerprint, sha.ComputeHash(stream)))
+                                        throw new BoqExternalModificationException(
+                                            "BOQ 回滚期间文件被外部修改，已保留最新版。");
+                            });
+                        }
                         progress?.MarkRestored();
                     }
                     catch (BoqExternalModificationException conflict)
@@ -425,7 +455,8 @@ namespace UNCAD.Core.Submission
                         keepVerificationBackup = true;
                         throw new AggregateException(
                             "BOQ 写入校验失败且原文件恢复失败。"
-                            + (verificationBackup == null ? "" : " 原版备份：" + verificationBackup),
+                            + (verificationBackup == null ? "" : " 原版备份：" + verificationBackup)
+                            + " " + restoreError.Message,
                             error, restoreError);
                     }
                 }
@@ -448,7 +479,7 @@ namespace UNCAD.Core.Submission
 
         /// <summary>写后回读:重新打开目标文件,逐设备列核对每个项目编码的工程量。</summary>
         private static void VerifyWrittenWorkbook(string fullPath, string templatePath,
-            Dictionary<string, Dictionary<string, decimal>> expected)
+            Dictionary<string, Dictionary<string, decimal>> expected, bool replaceCircuits, ISet<int> reserved)
         {
             IWorkbook workbook = Load(fullPath, templatePath);
             try
@@ -456,6 +487,8 @@ namespace UNCAD.Core.Submission
                 ISheet sheet = workbook.GetSheet(SheetName) ?? workbook.GetSheetAt(0);
                 Dictionary<string, int> rows = FindItemRows(sheet);
                 Dictionary<string, int> deviceColumns = FindDeviceColumns(sheet);
+                if (replaceCircuits && deviceColumns.Values.Count(column => !reserved.Contains(column)) != expected.Count)
+                    throw new InvalidDataException("BOQ 写后校验失败：强制生成的设备列与本次图框不一致。");
                 foreach (KeyValuePair<string, Dictionary<string, decimal>> device in expected)
                 {
                     if (!deviceColumns.TryGetValue(device.Key, out int column))
@@ -542,7 +575,7 @@ namespace UNCAD.Core.Submission
         /// 数量随后按本回路清零重写；第二条同名回路另起一列。
         /// </summary>
         private static int GetOrCreateDeviceColumn(ISheet sheet,
-            Dictionary<string, int> deviceColumns, string deviceName, string legacyName)
+            Dictionary<string, int> deviceColumns, string deviceName, string legacyName, ISet<int> reserved)
         {
             if (deviceColumns.TryGetValue(deviceName, out int existing)) return existing;
             if (!string.IsNullOrEmpty(legacyName)
@@ -555,7 +588,7 @@ namespace UNCAD.Core.Submission
                 return legacyColumn;
             }
             int column = FirstDeviceColumn;
-            while (deviceColumns.Values.Contains(column)) column++;
+            while (reserved.Contains(column) || deviceColumns.Values.Contains(column)) column++;
             IRow groupHeader = GetOrCreateRow(sheet, DeviceHeaderGroupRow);
             IRow namesHeader = GetOrCreateRow(sheet, DeviceHeaderNamesRow);
             ICell groupCell = groupHeader.GetCell(column) ?? groupHeader.CreateCell(column);
@@ -565,23 +598,91 @@ namespace UNCAD.Core.Submission
             if (groupStyle != null) groupCell.CellStyle = groupStyle.CellStyle;
             if (nameStyle != null) nameCell.CellStyle = nameStyle.CellStyle;
             nameCell.SetCellValue(deviceName);
-            groupCell.SetCellValue("各设备工程量");
+            groupCell.SetCellValue(DeviceGroupTitle);
             sheet.SetColumnWidth(column, Math.Max((int)sheet.GetColumnWidth(10), 18 * 256));
             deviceColumns[deviceName] = column;
-            int lastColumn = deviceColumns.Values.Max();
-            for (int mergeIndex = sheet.NumMergedRegions - 1; mergeIndex >= 0; mergeIndex--)
-            {
-                NPOI.SS.Util.CellRangeAddress range = sheet.GetMergedRegion(mergeIndex);
-                if (range.FirstRow == DeviceHeaderGroupRow
-                    && range.LastRow == DeviceHeaderGroupRow
-                    && range.FirstColumn >= FirstDeviceColumn)
-                    sheet.RemoveMergedRegion(mergeIndex);
-            }
-            if (lastColumn > FirstDeviceColumn)
-                sheet.AddMergedRegion(new NPOI.SS.Util.CellRangeAddress(
-                    DeviceHeaderGroupRow, DeviceHeaderGroupRow,
-                    FirstDeviceColumn, lastColumn));
             return column;
+        }
+
+        private static void RemoveCell(IRow row, int column)
+        {
+            ICell cell = row?.GetCell(column);
+            if (cell != null) row.RemoveCell(cell);
+        }
+
+        // 回路以外的文字、数值、公式及合并单元格属于用户。不得改列名、覆盖、合并或计入 SUM。
+        private static HashSet<int> PreserveManualColumns(ISheet sheet, IEnumerable<int> rows,
+            Dictionary<string, int> columns, HashSet<string> previous, ISet<string> selected)
+        {
+            var reserved = new HashSet<int>();
+            if (previous != null)
+            {
+                foreach (var pair in columns.Where(p => !previous.Contains(p.Key) && !selected.Contains(p.Key)).ToList())
+                {
+                    reserved.Add(pair.Value);
+                    columns.Remove(pair.Key);
+                }
+            }
+            var managed = new HashSet<int>(columns.Values);
+            foreach (int index in rows.Concat(new[] { DeviceHeaderGroupRow, DeviceHeaderNamesRow }))
+            {
+                var row = sheet.GetRow(index);
+                if (row == null) continue;
+                foreach (var cell in row.Cells)
+                {
+                    if (cell.ColumnIndex < FirstDeviceColumn || managed.Contains(cell.ColumnIndex)) continue;
+                    if (CellText(cell).Length > 0 || cell.CellComment != null || cell.CellType == CellType.Formula)
+                        reserved.Add(cell.ColumnIndex);
+                }
+            }
+            for (int i = sheet.NumMergedRegions - 1; i >= 0; i--)
+            {
+                var region = sheet.GetMergedRegion(i);
+                if (region.LastColumn < FirstDeviceColumn || region.FirstRow > DeviceHeaderNamesRow
+                    || region.LastRow < DeviceHeaderGroupRow) continue;
+                if (region.FirstRow == DeviceHeaderGroupRow && region.LastRow == DeviceHeaderGroupRow
+                    && region.FirstColumn >= FirstDeviceColumn && managed.Contains(region.FirstColumn)
+                    && CellText(sheet.GetRow(DeviceHeaderGroupRow)?.GetCell(region.FirstColumn)) == DeviceGroupTitle)
+                {
+                    sheet.RemoveMergedRegion(i);
+                    continue;
+                }
+                for (int column = Math.Max(FirstDeviceColumn, region.FirstColumn); column <= region.LastColumn; column++)
+                {
+                    if (managed.Contains(column))
+                        throw new InvalidDataException("BOQ 设备列和自定义合并表头重叠，请先核对原清单。");
+                    reserved.Add(column);
+                }
+            }
+            return reserved;
+        }
+
+        // 一次生成连续的设备区间，表头和公式共用，避免中间的手工数字参与求和。
+        private static List<(int First, int Last)> DeviceRuns(IEnumerable<int> columns)
+        {
+            var result = new List<(int First, int Last)>();
+            foreach (int col in columns.OrderBy(c => c))
+            {
+                int i = result.Count - 1;
+                if (i >= 0 && result[i].Last + 1 == col) result[i] = (result[i].First, col);
+                else result.Add((col, col));
+            }
+            return result;
+        }
+
+        private static void ResizeDeviceHeader(ISheet sheet, List<(int First, int Last)> runs)
+        {
+            IRow group = GetOrCreateRow(sheet, DeviceHeaderGroupRow);
+            foreach (var run in runs)
+            {
+                var cell = GetOrCreateCell(group, run.First);
+                if (CellText(cell).Length == 0) cell.SetCellValue(DeviceGroupTitle);
+                if (run.First != run.Last && CellText(cell) == DeviceGroupTitle
+                    && group.Cells.Where(c => c.ColumnIndex > run.First && c.ColumnIndex <= run.Last)
+                        .All(c => CellText(c).Length == 0 || CellText(c) == DeviceGroupTitle))
+                    sheet.AddMergedRegion(new NPOI.SS.Util.CellRangeAddress(
+                        DeviceHeaderGroupRow, DeviceHeaderGroupRow, run.First, run.Last));
+            }
         }
 
         private static Dictionary<string, decimal> ReadQuantities(

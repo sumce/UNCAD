@@ -18,6 +18,8 @@ namespace UNCAD.Cad
         public FrameRectangle Boundary { get; set; }
         /// <summary>图框当前 WCS 标高（块插入点 Z）；XLAYOUT 绝对目标 Z 位移的源值。</summary>
         public double Elevation { get; set; }
+        /// <summary>仅用于 XSTS 避让无法正常读取的图框，不参与回路或清单统计。</summary>
+        internal bool IsStatisticsExclusion { get; set; }
         public List<ObjectId> EntityIds { get; } = new List<ObjectId>();
     }
 
@@ -114,7 +116,7 @@ namespace UNCAD.Cad
         /// normally occupies only one or two cells, so the common path now checks a tiny
         /// candidate set while preserving exact boundary checks below.
         /// </summary>
-        private sealed class FrameBoundaryIndex
+        internal sealed class FrameBoundaryIndex
         {
             private const int MaxIndexedCells = 256;
             private readonly double _cellWidth;
@@ -298,6 +300,11 @@ namespace UNCAD.Cad
         public static FrameRegionCollection Collect(CadContext ctx, ObjectId[] selectedIds)
             => CollectCore(ctx, selectedIds, false, true);
 
+        /// <summary>XSTS 按框保留错误，仍为有效图框读取上游、设备和清单。写命令沿用整批失败规则。</summary>
+        internal static FrameRegionCollection CollectForStatistics(CadContext ctx, ObjectId[] selectedIds)
+            => ctx == null ? new FrameRegionCollection()
+                : CollectCore(ctx.Db, ctx.CurrentSpaceId, selectedIds, false, true, statisticsOnly: true);
+
         /// <summary>只读反查采用填图的标注锚点。边界重合时留给用户指定图框。</summary>
         internal static ObjectId UniqueOwner(Transaction tr, ObjectId spaceId, ObjectId picked,
             IReadOnlyList<FrameRegionGroup> groups)
@@ -397,7 +404,8 @@ namespace UNCAD.Cad
         private static FrameRegionCollection CollectCore(Database database, ObjectId spaceId,
             ObjectId[] selectedIds, bool includeAllEntities, bool useAnchorOwnership,
             bool selectedIdsAreFrames = false, bool safeLayoutOwnership = false,
-            ISet<ObjectId> managedHelperIds = null, bool identityOnly = false)
+            ISet<ObjectId> managedHelperIds = null, bool identityOnly = false,
+            bool statisticsOnly = false)
         {
             var result = new FrameRegionCollection();
             if (database == null || spaceId.IsNull || selectedIds == null
@@ -431,7 +439,10 @@ namespace UNCAD.Cad
                 }
 
                 if (result.Groups.Count == 0) return result;
-                if (result.Errors.Count > 0 && !identityOnly) return result;
+                if (result.Errors.Count > 0 && !identityOnly && !statisticsOnly) return result;
+                if (statisticsOnly && result.RejectedFrames.Count > 0)
+                    // 坏框保留在 RejectedFrames 中，下方按未参与框处理，防止把内容算进邻框。
+                    selectedFrames.IntersectWith(result.Groups.Select(group => group.FrameId));
 
                 BlockTableRecord space = transaction.GetObject(spaceId,
                     OpenMode.ForRead) as BlockTableRecord;
@@ -472,7 +483,20 @@ namespace UNCAD.Cad
                         if (frame == null || frame is Table
                             || !IsSupportedFrame(transaction, frame)) continue;
                         ownershipFrameIds.Add(id);
+                        int count = ownership.Groups.Count;
                         AddFrame(ownership, transaction, frame, boundaryCache);
+                        if (statisticsOnly && ownership.Groups.Count == count)
+                        {
+                            // 仅把坏框的可读范围加入避让索引，不允许其参与身份匹配。
+                            FrameRectangle bounds;
+                            try { bounds = ReadStationaryBoundary(transaction, frame, boundaryCache); }
+                            catch { continue; } // 选中的坏框已在 RejectedFrames 保留原始原因。
+                            ownership.Groups.Add(new FrameRegionGroup
+                            {
+                                FrameId = id, Handle = SafeHandle(frame), Boundary = bounds,
+                                IsStatisticsExclusion = true
+                            });
+                        }
                     }
                     groups = ownership.Groups.ToArray();
                 }
@@ -582,8 +606,8 @@ namespace UNCAD.Cad
                 groupByHandle[group.Handle] = group;
             }
 
-            // 未选中的受支持图框：静止归属边界 + 目标碰撞预检对象。读不出边界/
-            // 旋转框只记提示，不写入 Errors——未选中框不应让整次排版失败。
+            // 静止图框无需平移。即使旋转过，也可用变换后四角的外包框保护其内容与占地。
+            // 仅当边框与实体范围都读不出时提示，避免远处一个坏框阻断整次排版。
             foreach (ObjectId id in space)
             {
                 if (selectedFrames.Contains(id)) continue;
@@ -597,24 +621,9 @@ namespace UNCAD.Cad
                     || !IsSupportedFrame(transaction, block)) continue;
                 frameIds.Add(id);
                 string handle = SafeHandle(block);
-                if (Math.Abs(block.Rotation) > 0.0000001)
-                {
-                    result.OwnershipIssues.Add(new XLayoutOwnershipIssue
-                    {
-                        Handle = handle,
-                        EntityType = "INSERT",
-                        Outcome = XLayoutOwnershipOutcome.Unassigned,
-                        FrameHandles = string.IsNullOrEmpty(handle)
-                            ? new string[0] : new[] { handle },
-                        IsStationaryFrameWarning = true,
-                        Message = XLayoutOwnershipDiagnostics.DescribeStationaryFrameWarning(
-                            handle, "图框已旋转，不能使用轴对齐边界")
-                    });
-                    continue;
-                }
                 try
                 {
-                    FrameRectangle boundary = ReadBorderBoundary(transaction, block, boundaryCache);
+                    FrameRectangle boundary = ReadStationaryBoundary(transaction, block, boundaryCache);
                     var stationary = new FrameRegionGroup
                     {
                         FrameId = id,
@@ -702,6 +711,20 @@ namespace UNCAD.Cad
                     FrameHandles = decision.FrameHandles,
                     Message = XLayoutOwnershipDiagnostics.Describe(candidate, decision)
                 });
+            }
+        }
+
+        private static FrameRectangle ReadStationaryBoundary(Transaction transaction,
+            BlockReference block, Dictionary<ObjectId, FrameBorderBounds> boundaryCache)
+        {
+            try { return ReadBorderBoundary(transaction, block, boundaryCache); }
+            catch (System.Exception)
+            {
+                // 无闭合边框的非参与块只作保守避让，不把外包框当作可写图框的边界。
+                if (TryBounds(block, out double minX, out double minY, out double maxX,
+                        out double maxY, includeAllEntities: true) && maxX > minX && maxY > minY)
+                    return new FrameRectangle(SafeHandle(block), minX, minY, maxX, maxY);
+                throw;
             }
         }
 
@@ -1547,6 +1570,9 @@ namespace UNCAD.Cad
             if (!IsFinite(anchor)) return false;
             List<FrameRegionGroup> owners;
             FrameRegionGroup owner = FindAnchorOwner(boundaryIndex, anchor, out owners);
+            // 落在坏框范围的锚点不能按最近中心猜测归属，也不能再回退到外包框。
+            if (owner?.IsStatisticsExclusion == true
+                || (owners != null && owners.Any(group => group.IsStatisticsExclusion))) return true;
             FrameRegionGroup selected = owners == null
                 ? owner : SelectAnchorOwner(owners, anchor);
             if (selected == null) return false;

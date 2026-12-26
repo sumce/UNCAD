@@ -8,7 +8,6 @@ using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Cad.Frame;
-using UNCAD.Features.Fill;
 
 namespace UNCAD.CadIntegration
 {

@@ -15,6 +15,7 @@ namespace UNCAD.Cad
         public ObjectId OutlineId { get; set; }
         public ObjectId LeaderId { get; set; }
         public ObjectId TextId { get; set; }
+        internal Matrix3d PlaneToWorld { get; set; } = Matrix3d.Identity;
         /// <summary>中心线折线长度（图形单位=毫米口径），供标注默认值取整。</summary>
         public double CenterlineLength { get; set; }
     }
@@ -35,12 +36,34 @@ namespace UNCAD.Cad
         /// <summary>软管实体色（ACI 3 绿，与 U_HOSE 图层默认色同族）。</summary>
         public const short HoseColorIndex = UncadLayerStandard.HoseColorIndex;
 
+        // 标注可被用户改成裸毫米数。仍然按原归属排除，不按文本或图层猜测。
+        internal static bool IsHoseLabel(Entity entity)
+            => (entity is DBText || entity is MText)
+                && ParallelAnnotationMetadata.TryRead(entity, out string kind, out _)
+                && string.Equals(kind, UncadLayerStandard.HoseAnnotationKind,
+                    StringComparison.OrdinalIgnoreCase);
+
+        private static void SetOwnership(Entity entity, string source)
+        {
+            ParallelAnnotationMetadata.Set(entity, UncadLayerStandard.HoseAnnotationKind,
+                source);
+            // Set 兼容可选元数据，写失败时不会抛错。U1B 缺归属会把引线混入
+            // 电缆扫描，因此写后读回，任一失败交由外层事务一起回滚。
+            if (!ParallelAnnotationMetadata.TryRead(entity, out string kind, out string actual)
+                || kind != UncadLayerStandard.HoseAnnotationKind || actual != source)
+                throw new InvalidOperationException("软管归属写入失败，已放弃绘制。");
+        }
+
         /// <summary>
         /// 生成软管轮廓（不含标注）。path 至少 2 点；规划失败（退化路径/非法直径）
         /// 返回 null——调用方礼貌退出。事务归调用方。
         /// </summary>
         public static HoseDrawResult DrawOutline(CadContext ctx, Transaction transaction,
             IReadOnlyList<QuickLinePoint> path, double diameter)
+            => DrawOutline(ctx, transaction, path, diameter, Matrix3d.Identity);
+
+        internal static HoseDrawResult DrawOutline(CadContext ctx, Transaction transaction,
+            IReadOnlyList<QuickLinePoint> path, double diameter, Matrix3d planeToWorld)
         {
             if (ctx == null || transaction == null) return null;
             if (!HoseOutlinePlanner.TryPlan(path, diameter,
@@ -50,8 +73,8 @@ namespace UNCAD.Cad
             // U_HOSE 缺层幂等创建；失败回退当前图层（不让图层规范阻断绘制）。
             ObjectId hoseLayerId = LayerGovernorService.EnsureLayer(ctx, transaction,
                 UncadLayerStandard.HoseLayerName);
-            bool metadataReady =
-                ParallelAnnotationMetadata.EnsureApplication(ctx.Db, transaction);
+            if (!ParallelAnnotationMetadata.EnsureApplication(ctx.Db, transaction))
+                throw new InvalidOperationException("无法登记软管归属，已放弃绘制。");
 
             var polyline = new Polyline(outline.Count);
             polyline.SetDatabaseDefaults(ctx.Db);
@@ -63,17 +86,14 @@ namespace UNCAD.Cad
             polyline.ColorIndex = HoseColorIndex;
             if (!hoseLayerId.IsNull) polyline.LayerId = hoseLayerId;
             ObjectId outlineId = ctx.AddToCurrentSpace(transaction, polyline);
+            polyline.TransformBy(planeToWorld);
 
-            // SOURCE=轮廓自身句柄：U1B 没有宿主电缆线，自引用把一趟输出组在
-            // 一起；宿主解析（MapHostSegments）在扫描段池里找不到它，输出自然
-            // 不属于任何图框——与「宿主已删/未知即跳过」同口径，不猜。
-            if (metadataReady)
-                ParallelAnnotationMetadata.Set(polyline,
-                    UncadLayerStandard.HoseAnnotationKind,
-                    outlineId.Handle.ToString());
+            // U1B 没有宿主电缆线，SOURCE 用轮廓自身句柄把三个实体归为一组。
+            SetOwnership(polyline, outlineId.Handle.ToString());
             return new HoseDrawResult
             {
                 OutlineId = outlineId,
+                PlaneToWorld = planeToWorld,
                 CenterlineLength = length
             };
         }
@@ -93,8 +113,6 @@ namespace UNCAD.Cad
 
             ObjectId hoseLayerId = LayerGovernorService.EnsureLayer(ctx, transaction,
                 UncadLayerStandard.HoseLayerName);
-            bool metadataReady =
-                ParallelAnnotationMetadata.EnsureApplication(ctx.Db, transaction);
             ObjectId styleId = StyleManager.GetDrawingStandardStyle(ctx, transaction);
 
             QuickLinePoint mid = HoseOutlinePlanner.PointAtDistance(path,
@@ -105,21 +123,18 @@ namespace UNCAD.Cad
             };
             if (!hoseLayerId.IsNull) leader.LayerId = hoseLayerId;
             result.LeaderId = ctx.AddToCurrentSpace(transaction, leader);
+            leader.TransformBy(result.PlaneToWorld);
 
             var text = EntityFactory.DBText(ctx, labelText, labelPoint,
                 textHeight, 0.0, AttachmentPoint.BottomCenter, HoseColorIndex,
                 styleId);
             if (!hoseLayerId.IsNull) text.LayerId = hoseLayerId;
             result.TextId = ctx.AddToCurrentSpace(transaction, text);
+            text.TransformBy(result.PlaneToWorld);
 
-            if (metadataReady)
-            {
-                string source = result.OutlineId.Handle.ToString();
-                ParallelAnnotationMetadata.Set(leader,
-                    UncadLayerStandard.HoseAnnotationKind, source);
-                ParallelAnnotationMetadata.Set(text,
-                    UncadLayerStandard.HoseAnnotationKind, source);
-            }
+            string source = result.OutlineId.Handle.ToString();
+            SetOwnership(leader, source);
+            SetOwnership(text, source);
         }
 
         /// <summary>

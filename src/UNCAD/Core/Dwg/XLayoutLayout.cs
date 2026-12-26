@@ -153,6 +153,10 @@ namespace UNCAD.Core.Dwg
         public ISet<string> DuplicateNames { get; }
             = new HashSet<string>(IdentityTextNormalizer.Comparer);
 
+        // 无台账时，同名组里可能还包含可识别的上游。只传递本次配对判为待确认的句柄。
+        internal ISet<string> PendingHandles { get; }
+            = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// XL-007/XL-008：本次读到的全部台账行（保持 Excel 行序）。结果报表按它
         /// 核对同机台同名回路的完整覆盖（指定上游条目只核对被指定的那一条），

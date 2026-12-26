@@ -154,6 +154,7 @@ public sealed partial class RectangleBatchPlotForm : Window
     }
 
     private readonly Document _document;
+    private bool _closed;
     private readonly AppSettings _settings;
     private readonly TemporarySequenceOverlay _overlay;
     /// <summary>CAD 红框高亮的任务；按引用保存，表头排序或删行后不会错位。</summary>
@@ -220,6 +221,7 @@ public sealed partial class RectangleBatchPlotForm : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _closed = true;
         _overlayScheduleGeneration++;
         _highlightTimer?.Stop();
         // 关闭窗口时只清理临时红框和序号，不再退订或接管 CAD 删除命令。
@@ -285,9 +287,8 @@ public sealed partial class RectangleBatchPlotForm : Window
             return;
         }
 
-        // 对应原 TextBox.Modified：用户手动输入时置位。
+        // 输入中路径可能尚不完整，失焦或打印时再统一分配文件名。
         _outputDirectoryModified = true;
-        RefreshOutputPaths();
     }
 
     private void OutputDirectory_LostFocus(object sender, RoutedEventArgs e)
@@ -599,7 +600,6 @@ public sealed partial class RectangleBatchPlotForm : Window
         ApplyPrintSelectionToHighlightedRows(row);
         RemoveUnselectedRows();
         RefreshFileNames();
-        RefreshOutputPaths();
         UpdateVisuals();
     }
 
@@ -636,12 +636,11 @@ public sealed partial class RectangleBatchPlotForm : Window
             row.RefreshFromJob();
             RerecognizeIdentitiesAfterPaperChange(new[] { row });
             RefreshFileNames();
-            RefreshOutputPaths();
             UpdateVisuals();
         }
     }
 
-    private void PreviewButton_Click(object sender, RoutedEventArgs e)
+    private async void PreviewButton_Click(object sender, RoutedEventArgs e)
     {
         if (((Button)sender).DataContext is not Row row)
         {
@@ -663,13 +662,9 @@ public sealed partial class RectangleBatchPlotForm : Window
         }
 
         // 红框/序号在不打印层，预览不必取消表格选中或改 CAD 高亮。
-        // 非模态按钮处于应用上下文；PlotEngine 交互预览必须进命令上下文，否则会「假启动」。
-        CadWindowFocus.HideForCadInput(this);
-        try
+        void PreparePaper()
         {
             SaveCurrentPlotOptions();
-            row.Job.LeavePaperMargin = SupportsLeaveMargin && _leaveMargin.IsChecked == true;
-            row.Job.PaperMarginMm = ReadMarginValue(_marginInput);
             // 预览当前行时同时准备已勾选图纸的全部任意尺寸；当前行未勾选也不能漏掉。
             var previewJobs = _rows
                 .Where(candidate => candidate.Selected || ReferenceEquals(candidate, row))
@@ -678,26 +673,17 @@ public sealed partial class RectangleBatchPlotForm : Window
             // 同步留白设置到所有准备作业，保证扩大/缩比例模式即时生效。
             ApplyLeaveMarginSelection(previewJobs);
             CustomPaperBatchPreparer.Prepare(previewJobs, device);
+        }
 
-            PendingPlotPreview.Start(new PendingPlotPreview.Request
-            {
-                Job = row.Job,
-                DeviceName = device,
-                StyleSheet = PlotStyleManager.ResolveJobStyle(row.Job, SelectedStyle()),
-                Document = _document,
-                OnFinally = () => CadWindowFocus.RestoreDialog(this),
-                OnError = ex => MessageBox.Show(
-                    "打印预览失败: " + ex.Message,
-                    Title,
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error)
-            }, Dispatcher);
+        try
+        {
+            var style = PlotStyleManager.ResolveJobStyle(row.Job, SelectedStyle());
+            await PendingPlotPreview.StartAsync(this, _document, row.Job, device, style, PreparePaper);
         }
         catch (Exception ex)
         {
-            PendingPlotPreview.Take();
+            if (_closed) return;
             MessageBox.Show("打印预览失败: " + ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error);
-            CadWindowFocus.RestoreDialog(this);
         }
     }
 
@@ -768,9 +754,7 @@ public sealed partial class RectangleBatchPlotForm : Window
     /// <summary>把最终行集合绑定到清单：重算属性命名模式、列可见性，并按位置排序和命名。</summary>
     private void ApplyLoadedRows(List<Row> rows)
     {
-        _hasAttributeIdentity = rows.Any(row =>
-            !string.IsNullOrWhiteSpace(row.Job.CadDrawingNumber)
-            || !string.IsNullOrWhiteSpace(row.Job.CadTitle));
+        _hasAttributeIdentity = rows.Any(RowHasAttributeIdentity);
         if (_hasAttributeIdentity)
         {
             // 进入属性命名模式后，图号/图名只保留识别结果，避免文件名规则混入 DWG 名或序号。
@@ -800,133 +784,70 @@ public sealed partial class RectangleBatchPlotForm : Window
         _titleColumn.Visibility = visibility;
     }
 
-    private void RefreshFileNames()
+    private bool RefreshFileNames()
     {
-        if (_hasAttributeIdentity)
+        var rows = _rows.Where(row => row.Selected).ToList();
+        if (rows.Count == 0) return true;
+        var jobs = rows.Select(row => row.Job).ToList();
+        var currentFile = _document.Database.Filename;
+        if (string.IsNullOrWhiteSpace(currentFile)) currentFile = _document.Name;
+
+        if (!_hasAttributeIdentity)
         {
-            RefreshAttributeIdentityFileNames();
-            return;
+            var digits = Math.Max(1, Math.Min(10, _settings.FileNameSequenceDigits));
+            for (var i = 0; i < jobs.Count; i++)
+                jobs[i].DrawingNumber = (i + 1).ToString($"D{digits}");
         }
 
-        var fallbackStem = GetDocumentFileStem();
-        var digits = Math.Max(1, Math.Min(10, _settings.FileNameSequenceDigits));
-        var printIndex = 0;
-        for (var i = 0; i < _rows.Count; i++)
+        IReadOnlyList<string> fullPaths;
+        try
         {
-            if (!_rows[i].Selected)
-            {
-                continue;
-            }
-
-            printIndex++;
-            var stem = GetJobFileStem(_rows[i].Job, fallbackStem);
-            _rows[i].Job.DrawingNumber = printIndex.ToString($"D{digits}");
-            _rows[i].FileName = $"{stem}{printIndex.ToString($"D{digits}")}{SelectedOutputExtension}";
-            _rows[i].RefreshFromJob();
+            fullPaths = PlanOutputPaths(jobs, _settings, SelectedOutputExtension, currentFile, GetOutputDirectory);
         }
-
-        RefreshOutputPaths();
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
+        {
+            _status.Text = "请检查输出目录和文件名。 " + ex.Message;
+            return false;
+        }
+        for (var i = 0; i < rows.Count; i++)
+        {
+            rows[i].Job.OutputPath = fullPaths[i];
+            rows[i].FileName = Path.GetFileName(fullPaths[i]);
+            rows[i].RefreshFromJob();
+        }
+        return true;
     }
 
-    /// <summary>
-    /// 本批有属性识别时：有图号/图名的行走设置文件名规则；
-    /// 无属性的行仍按原规则 {DWG名}{序号}，避免出现「_.pdf」这类空占位结果。
-    /// </summary>
-    private void RefreshAttributeIdentityFileNames()
+    /// <summary>有属性和仅有序号的图框共用最终目录去重。切换指定目录后原本分开的同名文件会相撞。</summary>
+    internal static IReadOnlyList<string> PlanOutputPaths(IReadOnlyList<PlotJob> jobs, AppSettings settings,
+        string extension, string currentFile, Func<PlotJob, string> getDirectory)
     {
-        var stem = GetDocumentFileStem();
-        var legacyDigits = Math.Max(1, Math.Min(10, _settings.FileNameSequenceDigits));
-        var selectedCount = _rows.Count(row => row.Selected);
+        var stem = Path.GetFileNameWithoutExtension(currentFile);
+        var legacyDigits = Math.Max(1, Math.Min(10, settings.FileNameSequenceDigits));
         var patternDigits = FileNameSanitizer.ResolveSequenceDigits(
-            _settings.AutoFileNameSequenceDigits,
-            _settings.FileNameSequenceDigits,
-            _settings.FileNameSequenceStartNumber,
-            selectedCount);
-        var namedRows = new List<Row>();
-        var requests = new List<BatchFileNameRequest>();
-        var selectedIndex = 0;
-        var printIndex = 0;
-        foreach (var row in _rows)
+            settings.AutoFileNameSequenceDigits,
+            settings.FileNameSequenceDigits,
+            settings.FileNameSequenceStartNumber,
+            jobs.Count);
+        var requests = new List<BatchFileNameRequest>(jobs.Count);
+        for (var i = 0; i < jobs.Count; i++)
         {
-            if (!row.Selected)
-            {
-                continue;
-            }
-
-            var sequenceNumber = _settings.FileNameSequenceStartNumber + selectedIndex;
-            selectedIndex++;
-            printIndex++;
-
-            string baseName;
-            if (RowHasAttributeIdentity(row))
-            {
-                baseName = FileNameSanitizer.FormatFileNamePattern(
-                    _settings.PdfFileNamePattern,
-                    row.Job,
-                    sequenceNumber,
-                    patternDigits,
-                    _settings.LongPaperNameFormat,
-                    _settings.LongPaperSnapToleranceMm);
-            }
-            else
-            {
-                // 该框未识别到图号/图名：与整批无属性时一致，用 DWG 名 + 勾选序号。
-                var jobStem = GetJobFileStem(row.Job, stem);
-                baseName = $"{jobStem}{printIndex.ToString($"D{legacyDigits}")}";
-            }
-
-            var outputDirectory = GetOutputDirectory(row.Job);
-            if (string.IsNullOrWhiteSpace(outputDirectory))
-            {
-                outputDirectory = ".";
-            }
-            else if (IsDwgOutput)
-            {
-                try
-                {
-                    outputDirectory = Path.GetFullPath(outputDirectory);
-                }
-                catch
-                {
-                    // 无效路径留待拆图前统一校验拦截。
-                }
-            }
-
-            namedRows.Add(row);
-            requests.Add(new BatchFileNameRequest(outputDirectory, baseName));
+            var job = jobs[i];
+            var baseName = HasAttributeIdentity(job)
+                ? FileNameSanitizer.FormatFileNamePattern(
+                    settings.PdfFileNamePattern, job, settings.FileNameSequenceStartNumber + i,
+                    patternDigits, settings.LongPaperNameFormat, settings.LongPaperSnapToleranceMm)
+                : GetJobFileStem(job, stem) + (i + 1).ToString($"D{legacyDigits}");
+            var directory = getDirectory(job);
+            requests.Add(new BatchFileNameRequest(
+                Path.GetFullPath(string.IsNullOrWhiteSpace(directory) ? "." : directory), baseName));
         }
 
-        var reservedPaths = IsDwgOutput
-            ? DwgSplitBatchPathGuard.CollectBatchSourcePaths(
-                namedRows.Select(row => row.Job).ToList(),
-                _document.Database.Filename)
+        var reservedPaths = string.Equals(extension, ".dwg", StringComparison.OrdinalIgnoreCase)
+            ? DwgSplitBatchPathGuard.CollectBatchSourcePaths(jobs, currentFile)
             : null;
-        // 整批一次性命名：本批重名的输出全部从 _1 起编号，唯一名称不加后缀。
-        var fullPaths = FileNameSanitizer.MakeUniqueBatch(
-            requests,
-            reservedPaths: reservedPaths,
-            _settings.AddSequenceWhenPdfExists,
-            SelectedOutputExtension,
-            createDirectory: false);
-        for (var i = 0; i < namedRows.Count; i++)
-        {
-            namedRows[i].FileName = Path.GetFileName(fullPaths[i]);
-            namedRows[i].RefreshFromJob();
-        }
-
-        RefreshOutputPaths();
-    }
-
-    /// <summary>当前文档用于默认文件名的主文件名（无扩展名）。</summary>
-    private string GetDocumentFileStem()
-    {
-        var stem = Path.GetFileNameWithoutExtension(_document.Database.Filename);
-        if (string.IsNullOrWhiteSpace(stem))
-        {
-            stem = Path.GetFileNameWithoutExtension(_document.Name);
-        }
-
-        return stem ?? "";
+        return FileNameSanitizer.MakeUniqueBatch(
+            requests, reservedPaths, settings.AddSequenceWhenPdfExists, extension, createDirectory: false);
     }
 
     /// <summary>多文件批打时优先用任务 SourceFile 作为文件名主干。</summary>
@@ -945,9 +866,11 @@ public sealed partial class RectangleBatchPlotForm : Window
     }
 
     /// <summary>该行是否识别到非空图号或图名属性。</summary>
-    private static bool RowHasAttributeIdentity(Row row)
-        => !string.IsNullOrWhiteSpace(row.Job.CadDrawingNumber)
-           || !string.IsNullOrWhiteSpace(row.Job.CadTitle);
+    private static bool RowHasAttributeIdentity(Row row) => HasAttributeIdentity(row.Job);
+
+    private static bool HasAttributeIdentity(PlotJob job)
+        => !string.IsNullOrWhiteSpace(job.CadDrawingNumber)
+           || !string.IsNullOrWhiteSpace(job.CadTitle);
 
     private void ReloadFrames()
     {
@@ -1724,20 +1647,6 @@ public sealed partial class RectangleBatchPlotForm : Window
         }
     }
 
-    private void RefreshOutputPaths()
-    {
-        if (_updating)
-        {
-            return;
-        }
-
-        foreach (var row in _rows)
-        {
-            var directory = GetOutputDirectory(row.Job);
-            row.Job.OutputPath = Path.Combine(directory, row.FileName);
-        }
-    }
-
     private void ApplyPrintSelectionToHighlightedRows(Row changedRow)
     {
         var targetRows = _pendingPrintToggleRows ?? HighlightedRows();
@@ -1879,7 +1788,6 @@ public sealed partial class RectangleBatchPlotForm : Window
 
         RerecognizeIdentitiesAfterPaperChange(rows);
         RefreshFileNames();
-        RefreshOutputPaths();
         UpdateVisuals();
     }
 
@@ -1929,7 +1837,6 @@ public sealed partial class RectangleBatchPlotForm : Window
 
         RerecognizeIdentitiesAfterPaperChange(rows);
         RefreshFileNames();
-        RefreshOutputPaths();
         UpdateVisuals();
     }
 
@@ -2219,7 +2126,9 @@ public sealed partial class RectangleBatchPlotForm : Window
     private void Print()
     {
         _grid.CommitEdit(DataGridEditingUnit.Row, true);
-        RefreshOutputPaths();
+        // 按最终目录重算，清单生成后出现的同名文件也要遵守自动加序号设置。
+        ApplyManuallyEnteredOutputDirectory();
+        if (!RefreshFileNames()) return;
         if (IsDwgOutput)
         {
             SplitDwgs();
@@ -2880,7 +2789,7 @@ public sealed partial class RectangleBatchPlotForm : Window
             _outputDirectoryIsCustom = true;
             SetOutputDirectoryText(dialog.SelectedPath);
             SaveCurrentPlotOptions();
-            RefreshOutputPaths();
+            RefreshFileNames();
         }
     }
 
@@ -2926,7 +2835,7 @@ public sealed partial class RectangleBatchPlotForm : Window
         }
 
         SaveCurrentPlotOptions();
-        RefreshOutputPaths();
+        RefreshFileNames();
     }
 
     private void RefreshSavePathModeOptions(bool preserveSelection)
@@ -2983,7 +2892,7 @@ public sealed partial class RectangleBatchPlotForm : Window
         }
 
         SaveCurrentPlotOptions();
-        RefreshOutputPaths();
+        RefreshFileNames();
         UpdateVisuals();
     }
 
@@ -3128,7 +3037,7 @@ public sealed partial class RectangleBatchPlotForm : Window
         _settings.GroupPdfByInfo1Folder = enabled;
         // 分文件夹开关变化会影响每张图的输出目录，刷新清单里的输出路径。
         SaveCurrentPlotOptions();
-        RefreshOutputPaths();
+        RefreshFileNames();
     }
     // ===== [二开-B] 新增结束 =====
 
@@ -3317,16 +3226,23 @@ public sealed partial class RectangleBatchPlotForm : Window
         ApplyDirectorySettings(AppSettingsStore.Load());
         var ok = false;
         var message = "";
-        CadWindowFocus.HideForCadInput(this);
         try
         {
+            CadWindowFocus.HideForCadInput(this);
+            if (_closed) return;
             ok = DirectoryTableGenerator.PromptAndGenerate(_document, jobs, _settings, out message);
+        }
+        catch (Exception ex)
+        {
+            // 关图可能直接中断 CAD 的取点调用，异常不应越过 WPF 事件边界。
+            message = "图纸目录操作中断，请检查当前图纸。 " + ex.Message;
         }
         finally
         {
-            CadWindowFocus.RestoreDialog(this);
+            if (!_closed) CadWindowFocus.RestoreDialog(this);
         }
 
+        if (_closed) return;
         MessageBox.Show(message, Title, MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
     }
 

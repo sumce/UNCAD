@@ -63,7 +63,7 @@ namespace UNCAD.Cad
             using (var transaction = ctx.Db.TransactionManager.StartTransaction())
             {
                 int count = AddRuns(ctx, transaction, ids, options, runLabelFactory);
-                transaction.Commit();
+                if (count > 0) transaction.Commit();
                 return count;
             }
         }
@@ -256,7 +256,8 @@ namespace UNCAD.Cad
                     created++;
                     if (run.Merged) mergedRuns++;
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!(ex is Autodesk.AutoCAD.Runtime.Exception cad
+                    && cad.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak))
                 {
                     skipped++;
                     if (report) ctx.Write("\n[UNCAD] 源线 " + handles
@@ -266,10 +267,10 @@ namespace UNCAD.Cad
                 }
             }
             if (report && resolvedGenerated > 0)
-                ctx.Write("\n[UNCAD] 已识别已生成的平行标注线，并回溯源线更新 "
+                ctx.Write("\n[UNCAD] 已从平行标注回溯源线，识别原趟 "
                     + resolvedGenerated + " 条。");
             if (report)
-                ctx.Write("\n[UNCAD] 本次生成 " + created + " 趟连续标注"
+                ctx.Write("\n[UNCAD] 已准备 " + created + " 趟连续标注"
                     + (mergedRuns > 0 ? "（其中 " + mergedRuns + " 趟由多段连续线合并）" : "")
                     + (skipped > 0 ? "；跳过 " + skipped + " 条不可偏移的源线。" : "。"));
             return created;

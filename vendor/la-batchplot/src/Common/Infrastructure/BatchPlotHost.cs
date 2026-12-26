@@ -21,17 +21,59 @@ public static class BatchPlotHost
     private static readonly object Sync = new object();
     private static bool? _hosted;
     private static Action<string>? _commandGate;
+    private static Action<string, Action<string>>? _publish;
 
     /// <summary>UNCAD.dll 与本插件同目录（UNCAD Bundle）或已加载时视为 UNCAD 宿主。</summary>
     public static bool HostedByUncad => _hosted ??= DetectUncad();
 
     /// <summary>由 UNCAD 命令入口注入授权门禁（抛异常即拒绝执行）。</summary>
     public static void Configure(Action<string> commandGate)
+        => Configure(commandGate, null);
+
+    public static void Configure(Action<string> commandGate, Action<string, Action<string>>? publish)
     {
         lock (Sync)
         {
             _commandGate = commandGate;
+            _publish = publish;
             _hosted = true;
+        }
+    }
+
+    /// <summary>输出到同扩展名的临时文件。完成后才发布，旧文件在生成失败时保持原样。</summary>
+    public static void PublishOutput(string path, Action<string> render)
+    {
+        var target = Path.GetFullPath(path);
+        if (HostedByUncad)
+        {
+            // 命令行可以直接调用 ZBP_*，此时 U1BP 还未注入委托。
+            var publish = _publish;
+            if (publish == null)
+            {
+                var type = Type.GetType("UNCAD.Infra.BatchPlotOutput, UNCAD", throwOnError: true);
+                var method = type!.GetMethod("Publish", BindingFlags.Public | BindingFlags.Static)
+                    ?? throw new InvalidOperationException("请检查 UNCAD 与批量打印组件版本是否一致。");
+                publish = (Action<string, Action<string>>)method.CreateDelegate(typeof(Action<string, Action<string>>));
+                _publish = publish;
+            }
+            publish(target, render);
+            return;
+        }
+
+        var directory = Path.GetDirectoryName(target)!;
+        Directory.CreateDirectory(directory);
+        var temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + Path.GetExtension(target));
+        try
+        {
+            render(temp);
+            if (new FileInfo(temp).Length == 0) throw new InvalidDataException("打印文件为空。");
+            if (File.Exists(target)) File.Replace(temp, target, null, true);
+            else File.Move(temp, target);
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch (Exception) { }
+            try { File.Delete(temp + ".bak"); } catch (Exception) { }
         }
     }
 
@@ -92,6 +134,30 @@ public static class BatchPlotHost
         }
 #endif
         return true;
+    }
+
+    /// <summary>同一秒内的多次自检各保留一份报告。目录不可用时仍可在命令行看结果。</summary>
+    internal static bool TryWriteReport(string prefix, string text, out string path, out string error,
+        string? directory = null)
+    {
+        path = "";
+        error = "";
+        try
+        {
+            string name = prefix + DateTime.Now.ToString("yyyyMMdd-HHmmss",
+                System.Globalization.CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".txt";
+            string output = Path.Combine(directory ?? Path.GetTempPath(), name);
+            using (var stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, System.Text.Encoding.UTF8))
+                writer.Write(text);
+            path = output;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "临时报告未保存，请检查临时目录及可用空间。" + ex.Message;
+            return false;
+        }
     }
 
     private static bool DetectUncad()

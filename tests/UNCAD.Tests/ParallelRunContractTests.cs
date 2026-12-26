@@ -13,6 +13,47 @@ namespace UNCAD.Tests
     /// </summary>
     public sealed class ParallelRunContractTests
     {
+        [Theory]
+        [InlineData("1", "100")]
+        [InlineData("2", "200")]
+        [InlineData("4", "400")]
+        public void TrayAliasesForwardToMatchingWidth(string suffix, string width)
+        {
+            string source = Read("src", "UNCAD", "Features", "Unq", "UnqFeature.cs");
+            Assert.Contains($"public void Unq{suffix}() => UncadTray{width}();", source);
+            Assert.Contains($"UncadTray{width}() => Run(\"桥架{width}*100 2500mm\");", source);
+        }
+
+        [Fact]
+        public void PresetsDoNotChangeDefaultDiameter()
+        {
+            string source = Read("src", "UNCAD", "Features", "Conduit", "ConduitFeature.cs");
+            Assert.Contains("UncadConduit() => Run(null)", source);
+            foreach (string diameter in new[] { "20", "25", "38", "51" })
+                Assert.Contains($"UncadConduit{diameter}() => Run(\"{diameter}\")", source);
+            Assert.DoesNotContain("Settings.Set(ConfigKeys.ConduitDiameter", source);
+        }
+
+        [Fact]
+        public void EmptySelectionAndNoOutputDoNotReportSuccess()
+        {
+            string tray = Read("src", "UNCAD", "Features", "Unq", "UnqFeature.cs");
+            string conduit = Read("src", "UNCAD", "Features", "Conduit", "ConduitFeature.cs");
+            foreach (string feature in new[] { tray, conduit })
+            {
+                int empty = feature.IndexOf("if (ids == null", StringComparison.Ordinal);
+                int generate = feature.IndexOf("ParallelCurveAnnotator.AddRuns(", StringComparison.Ordinal);
+                Assert.True(empty > 0 && generate > empty);
+                Assert.Contains("ctx.Operation?.Cancel(", feature.Substring(empty, generate - empty));
+                Assert.Contains("ctx.Operation?.Fail(", feature.Substring(generate));
+            }
+            Assert.Contains("if (count > 0 || ruanguanResult.Values > 0)", conduit);
+            Assert.Contains("else if (ruanguanResult.Blocks == 0)", conduit);
+            Assert.Contains("if (regions.Errors.Count == 0 && regions.Groups.Count == 1)", conduit);
+            Assert.Contains("if (count > 0) transaction.Commit();",
+                Read("src", "UNCAD", "Cad", "ParallelCurveAnnotator.cs"));
+        }
+
         [Fact]
         public void UnqFeature_GeneratesRuns_WithU1LDerivedLength()
         {

@@ -52,6 +52,7 @@ public sealed partial class BatchPlotForm : Window
     private bool _outputDirectoryModified;
     private bool _updatingPrintSelection;
     private bool _allowDoubleClickTextEdit;
+    private string? _identityBeforeEdit;
     private bool _uiReady;
     private bool _closed;
     private List<PlotJob>? _pendingPrintToggleJobs;
@@ -1042,10 +1043,13 @@ public sealed partial class BatchPlotForm : Window
     private void Grid_BeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
     {
         // 图号、图名只能由双击显式进入编辑；单击只负责选中/高亮，避免误触后直接改字。
-        if (IsDrawingIdentityColumn(e.Column) && !_allowDoubleClickTextEdit)
+        if (!IsDrawingIdentityColumn(e.Column)) return;
+        if (!_allowDoubleClickTextEdit || e.Row.Item is not PlotJob job)
         {
             e.Cancel = true;
+            return;
         }
+        _identityBeforeEdit = e.Column == _drawingNumberColumn ? job.DrawingNumber : job.Title;
     }
 
     private void Grid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -1071,10 +1075,11 @@ public sealed partial class BatchPlotForm : Window
 
     private void Grid_CellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
     {
-        if (e.Row?.Item is not PlotJob job)
-        {
+        if (!IsDrawingIdentityColumn(e.Column) || e.Row?.Item is not PlotJob job) return;
+        var original = _identityBeforeEdit;
+        _identityBeforeEdit = null;
+        if (original == null || !FinishIdentityEdit(job, e.Column == _drawingNumberColumn, original, e.EditAction))
             return;
-        }
 
         var titleChanged = e.Column == _titleColumn && !string.Equals(job.Title, job.CadTitle, StringComparison.Ordinal);
         var numberChanged = e.Column == _drawingNumberColumn && !string.Equals(job.DrawingNumber, job.CadDrawingNumber, StringComparison.Ordinal);
@@ -1110,6 +1115,16 @@ public sealed partial class BatchPlotForm : Window
             job.SortPriority = 0;
         }
         SortAndRefreshOutputPaths();
+    }
+
+    internal static bool FinishIdentityEdit(PlotJob job, bool number, string original, DataGridEditAction action)
+    {
+        // PropertyChanged 已把输入写入清单。Esc 要恢复进入编辑前的显示值，可能与 CAD 原文不同。
+        if (action == DataGridEditAction.Commit)
+            return !string.Equals(number ? job.DrawingNumber : job.Title, original, StringComparison.Ordinal);
+        if (number) job.DrawingNumber = original;
+        else job.Title = original;
+        return false;
     }
 
     private bool IsDrawingIdentityColumn(DataGridColumn? column)
@@ -1397,12 +1412,12 @@ public sealed partial class BatchPlotForm : Window
         // 图号重排窗口中的方向同时作为下次默认值，并与其它位置排序入口保持一致。
         _settings.SortOrderHorizontalFirst = dialog.HorizontalFirst;
         AppSettingsStore.TrySave(_settings, out _);
-        SortAndRefreshOutputPaths();
 
         // 反写 CAD 文件中的图号（批量：共享一次文档锁定/事务/图框库加载，逐张写在图多时会明显变慢）
         var updated = CadTextUpdater.UpdateDrawingNumbers(finalSorted, _currentDocument,
             failure => AppendLog("WARN", failure));
 
+        SortAndRefreshOutputPaths();
         AppendLog("INFO", $"图号重排完成，{finalSorted.Count} 张图框按布局顺序、" + (_settings.SortOrderHorizontalFirst ? "从左到右、从上到下" : "从上到下、从左到右") + $"排序，已反写 CAD {updated} 处。");
     }
 
@@ -1417,7 +1432,6 @@ public sealed partial class BatchPlotForm : Window
         for (var i = 0; i < sorted.Count; i++)
         {
             sorted[i].DrawingNumber = prefix + (start + i).ToString($"D{digits}") + suffix;
-            sorted[i].CadDrawingNumber = sorted[i].DrawingNumber;
         }
     }
 
@@ -1765,18 +1779,25 @@ public sealed partial class BatchPlotForm : Window
 
         var ok = false;
         var message = "";
-        CadWindowFocus.HideForCadInput(this);
         try
         {
+            CadWindowFocus.HideForCadInput(this);
+            if (_closed) return;
             ok = DirectoryTableGenerator.PromptAndGenerate(_currentDocument, _jobs.ToList(), _settings, out message);
             AppendLog(ok ? "INFO" : "WARN", message);
         }
+        catch (Exception ex)
+        {
+            // 关图可能直接中断 CAD 的取点调用，异常不应越过 WPF 事件边界。
+            message = "图纸目录操作中断，请检查当前图纸。 " + ex.Message;
+        }
         finally
         {
-            CadWindowFocus.RestoreDialog(this);
+            if (!_closed) CadWindowFocus.RestoreDialog(this);
         }
 
         // 主窗口恢复后再显示结果提示，避免无主提示框落到其他程序后面。
+        if (_closed) return;
         System.Windows.MessageBox.Show(message, "批量打印", MessageBoxButton.OK, ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
     }
 
@@ -2666,16 +2687,10 @@ public sealed partial class BatchPlotForm : Window
         }
     }
 
-    private void PreviewButton_Click(object sender, RoutedEventArgs e)
+    private async void PreviewButton_Click(object sender, RoutedEventArgs e)
     {
-        if (((FrameworkElement)sender).DataContext is PlotJob job)
-        {
-            PreviewJob(job);
-        }
-    }
+        if (((FrameworkElement)sender).DataContext is not PlotJob job) return;
 
-    private void PreviewJob(PlotJob job)
-    {
         // 预览必须使用当前输出格式对应的绘图器，确保纸张、旋转和实际输出效果一致。
         var device = SelectedPlotDevice;
         var style = PlotStyleManager.ResolveJobStyle(job, _styleCombo.SelectedItem?.ToString() ?? "");
@@ -2685,13 +2700,7 @@ public sealed partial class BatchPlotForm : Window
             return;
         }
 
-        job.LeavePaperMargin = SupportsLeaveMargin && _leaveMarginCheckBox.IsChecked == true;
-        job.PaperMarginMm = ReadMarginValue(_marginInput);
-        var wasVisible = IsVisible;
-        // 非模态按钮处于应用上下文；PlotEngine 交互预览必须进文档命令上下文，否则会「假启动」
-        // （预览窗出来但滚轮仍归主编辑器）。外部图先在应用上下文打开，再投递内部命令。
-        CadWindowFocus.HideForCadInput(this);
-        try
+        void PreparePaper()
         {
             // 预览任一图纸前也按当前勾选集合一次性准备全部纸张；当前行即使未勾选，也必须纳入本次准备。
             var previewJobs = _jobs
@@ -2701,40 +2710,17 @@ public sealed partial class BatchPlotForm : Window
             ApplyLeaveMarginSelection(previewJobs);
             PrepareCustomPaperRegistrations(previewJobs, device);
             AppendLog("INFO", $"CAD 内部预览 {job.DrawingNumber}_{job.Title}");
+        }
 
-            PendingPlotPreview.Start(new PendingPlotPreview.Request
-            {
-                Job = job,
-                DeviceName = device,
-                StyleSheet = style,
-                Document = _currentDocument,
-                OnFinally = () =>
-                {
-                    if (wasVisible)
-                    {
-                        CadWindowFocus.RestoreDialog(this);
-                    }
-                },
-                OnError = ex =>
-                {
-                    AppendLog("ERROR", "打印预览失败: " + ex);
-                    System.Windows.MessageBox.Show(
-                        "打印预览失败: " + ex.Message,
-                        "打印预览",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
-                }
-            }, Dispatcher);
+        try
+        {
+            await PendingPlotPreview.StartAsync(this, _currentDocument, job, device, style, PreparePaper);
         }
         catch (Exception ex)
         {
-            PendingPlotPreview.Take();
+            if (_closed) return;
             AppendLog("ERROR", "打印预览失败: " + ex);
             System.Windows.MessageBox.Show("打印预览失败: " + ex.Message, "打印预览", MessageBoxButton.OK, MessageBoxImage.Error);
-            if (wasVisible)
-            {
-                CadWindowFocus.RestoreDialog(this);
-            }
         }
     }
 

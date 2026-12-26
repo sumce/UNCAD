@@ -40,6 +40,18 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void MultiKeyword_PrefersLaterPhraseButKeepsOverlappingAndReorderedWords()
+        {
+            var items = new[] { Item("M1 备用 Ｍ１ 主电源"), Item("主电源 M1"), Item("M1 主电源"), Item("M1") };
+            var hits = DrawingSearch.Find(items, "m1 主电源");
+            Assert.Equal(new[] { 2, 0, 1 }, hits.Select(h => h.Index));
+            Assert.Equal("Ｍ１ 主电源", hits[1].Item.Display.Substring(hits[1].Start, hits[1].Length));
+            Assert.Equal("M1", hits[2].Item.Display.Substring(hits[2].Start, hits[2].Length));
+            // 两个词可命中同一段文字，不能按整句总长排除较短的图面内容。
+            Assert.Equal(2, Assert.Single(DrawingSearch.Find(new[] { Item("M1") }, "M1 M")).Length);
+        }
+
+        [Fact]
         public void WholeValueAndCase_AreIndependent()
         {
             var items = new[] { Item("M6010"), Item("Ｍ６０１"), Item("m601"), Item(" m601\t设备 ") };

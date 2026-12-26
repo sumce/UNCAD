@@ -249,6 +249,55 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void SearchNavigatesOnlyMatchedEvidenceButKeepsAllPartsAndVisibleFrames()
+        {
+            ReviewUiTest.Run(() =>
+            {
+                var w = XTraceWindow.Create();
+                try
+                {
+                    var data = Example();
+                    var located = new List<string>();
+                    w.Requested += action =>
+                    {
+                        Assert.Equal(TraceAction.Locate, action);
+                        located.Add(w.Current.Handle + "/" + w.CurrentPart.Handle);
+                    };
+                    w.Present(data, new TraceOptions(), "XTRACE", TraceMode.All, "", "");
+                    ReviewUiTest.Show(w);
+                    w.Query.Text = "Ｍ６０３ 桥架";
+                    Assert.Equal(3, w.VisibleFrames.Count);
+                    Assert.Same(data[0].Parts, w.Parts.ItemsSource);
+                    Assert.Equal(TraceKind.Bridge, w.CurrentPart.Kind);
+                    for (int i = 0; i < 4; ++i)
+                        w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+                            PresentationSource.FromVisual(w), 0, Key.F3) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Assert.Equal(new[] { "21AF/B1", "21D1/B1", "21E3/B1", "21AF/B1" }, located);
+                    w.Query.Text = "Ｍ６０３";
+                    Assert.Equal(TraceKind.Cable, w.CurrentPart.Kind);
+                    w.Query.Text = "Ｍ６０３ 图面标注 ４２４００";
+                    Assert.Same(data[0], Assert.Single(w.VisibleFrames));
+                    Assert.Equal("B0", w.CurrentPart.Handle);
+                    w.Query.Text = "M603 桥架 线管";
+                    Assert.Equal(3, w.VisibleFrames.Count);
+                    Assert.Equal(TraceKind.Bridge, w.CurrentPart.Kind);
+                    w.Next.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    w.Next.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    Assert.Equal(TraceKind.Conduit, w.CurrentPart.Kind);
+                    w.Query.Text = "M603 业主预留";
+                    Assert.Equal(TraceKind.Reserve, w.CurrentPart.Kind);
+                    Assert.False(w.Next.IsEnabled || w.Locate.IsEnabled);
+                    Assert.True(w.LocateFrame.IsEnabled && w.Export.IsEnabled);
+                    int count = located.Count;
+                    w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+                        PresentationSource.FromVisual(w), 0, Key.F3) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Assert.Equal(count, located.Count);
+                }
+                finally { w.Close(); }
+            });
+        }
+
+        [Fact]
         public void NextIssueWrapsAndNoStaleResultCanBeHandedOff()
         {
             ReviewUiTest.Run(() =>

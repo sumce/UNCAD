@@ -57,6 +57,7 @@ namespace UNCAD.Features.Fill
             {
                 ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                     + "] 未找到清单表/图框块/设备块/上下游信息块/统计文字。");
+                ctx.Operation?.Cancel("未选择有效填充对象，图纸与清单均未修改。");
                 return;
             }
             if (updateMode && BatchFillUpdateCoordinator
@@ -65,12 +66,14 @@ namespace UNCAD.Features.Fill
             {
                 ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                     + "] 已选到统计文字，但没有清单表或可写入块；本次未修改图纸。");
+                ctx.Operation?.Fail("选集缺少清单表或可写入块，图纸与清单均未修改。");
                 return;
             }
             if (selection.TableIds.Length > 1 || selection.FrameBlockIds.Length > 1)
             {
                 ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                     + "] 一次只允许一个清单表和一个目标图框块，避免批量误写。");
+                ctx.Operation?.Fail("选集包含多个清单表或图框，图纸与清单均未修改。");
                 return;
             }
 
@@ -95,13 +98,25 @@ namespace UNCAD.Features.Fill
                 + " 统计求和: " + stageClock.ElapsedMilliseconds + " ms");
             CableStatResult statistics = summation.Statistics;
 
-            string path = ResolveMachineWorkbookPath(ctx, options.MachineWorkbookPath);
-            if (path == null) return;
+            string path = FrameCircuitResolver.ResolveMachineWorkbookPath(ctx,
+                options.MachineWorkbookPath, out bool cancelledSource);
+            if (path == null)
+            {
+                if (cancelledSource)
+                    ctx.Operation?.Cancel("已取消选择机台数据源，图纸与清单均未修改。");
+                else
+                    ctx.Operation?.Fail("机台快照不可用，请在 U1SET 检查并刷新数据源，图纸与清单均未修改。");
+                return;
+            }
 
             // 阶段3：加载机台/盘柜数据（用户唯一的外部 Excel）和内嵌固定清单。
             // 清单随插件版本固化，不再检查外部清单文件；资源缺失属于程序集缺陷。
             FillWorkbookSnapshot workbook = FillWorkbookStage.Load(ctx, path, updateMode);
-            if (workbook == null) return;
+            if (workbook == null)
+            {
+                ctx.Operation?.Fail("机台快照或固定清单加载失败，图纸与清单均未修改。");
+                return;
+            }
             BoqCatalogIndex catalog = workbook.Catalog;
 
             int startRow = options.StartRow;
@@ -119,6 +134,7 @@ namespace UNCAD.Features.Fill
                     out ExistingFillIdentity identity, out string identityError))
                 {
                     ctx.Write("\n[U1U] " + identityError);
+                    ctx.Operation?.Fail("图框身份读取失败，图纸与清单均未修改。" + identityError);
                     return;
                 }
                 currentDeviceBlockName = identity?.DeviceBlockName ?? "";
@@ -126,11 +142,15 @@ namespace UNCAD.Features.Fill
                 // U1U 同步采用 Excel 表格内的规范回路名称，并在写入阶段自动更新设备块 DEVICENAME。
                 machineRows = workbook.FindRows(identity.MachineId);
                 picked = CircuitAmbiguityPrompt.MatchOrPrompt(identity,
-                    machineRows, out string matchError,
+                    machineRows, out string matchError, out bool cancelledChoice,
                     preferWorkbookCircuitName: true);
                 if (picked == null)
                 {
                     ctx.Write("\n[U1U] " + matchError);
+                    if (cancelledChoice)
+                        ctx.Operation?.Cancel(matchError);
+                    else
+                        ctx.Operation?.Fail("回路匹配失败，图纸与清单均未修改。" + matchError);
                     return;
                 }
                 if (currentDeviceBlockName.Length > 0
@@ -281,7 +301,11 @@ namespace UNCAD.Features.Fill
             // Resolve a replacement before reading Ruanguan so an initially unknown
             // cable can still create the correctly mapped hose row.
             if (!FillRuanguanStage.Apply(ctx, selection, plan.Review, catalog,
-                    options.Planning, updateMode)) return;
+                    options.Planning, updateMode))
+            {
+                ctx.Operation?.Fail("软管长度无法核对，图纸与清单均未修改。");
+                return;
+            }
             // 沿用了手填软管直径、且软管行仍在（图框没有 Ruanguan 块时上面已移除）才说明。
             if (plan.RestoredHoseDiameter && plan.Review.FlexibleConduitItem() != null)
                 FillPlanningStage.WriteRestoredHoseDiameter(ctx, plan.Review);
@@ -367,10 +391,7 @@ namespace UNCAD.Features.Fill
                 if (!FillReviewStage.ConfirmRowsAndCapacity(ctx, tableRows, selection,
                         options, out int tableCapacity)) return false;
                 string reviewedCableMeters = review.CableMeters ?? "";
-                if (!string.Equals(plan.DefaultCableMeters, reviewedCableMeters,
-                    StringComparison.OrdinalIgnoreCase)
-                    && !CableReserveReview.ApplyCableLengthOverride(statistics,
-                        reviewedCableMeters))
+                if (!plan.ApplyCableLengthOverride(statistics, reviewedCableMeters))
                     ctx.Write("\n[U1F/U1U] 电缆米数 \"" + reviewedCableMeters
                         + "\" 无法识别，已保留图上实测值。");
                 if (cableReserve != null)
@@ -593,7 +614,9 @@ namespace UNCAD.Features.Fill
                     using (Transaction readTransaction = ctx.Db.TransactionManager.StartTransaction())
                     {
                         automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
-                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, pinnedWorkbookRows);
+                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, pinnedWorkbookRows,
+                            boqForcedByUser ? new HashSet<string>(IdentityTextNormalizer.Comparer)
+                                { picked.MachineId.Trim() } : null);
                         readTransaction.Commit();
                     }
                     // 读清单表会让 AutoCAD 懒重算表几何，提交后必须再按固定行高回写一次，
@@ -692,14 +715,10 @@ namespace UNCAD.Features.Fill
                         + " 份，材料明细 " + automaticExcel.MaterialCount + " 项；文件 "
                         + automaticExcel.FilePath);
                 }
-                if (cableReserve != null
-                    && (cableReserve.PanelReserveMillimeters > 0d
-                        || cableReserve.DeviceReserveMillimeters > 0d))
+                string reserveSummary = CableReserveReview.CompletionText(cableReserve);
+                if (reserveSummary.Length > 0)
                     ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
-                        + "] 电缆预留：实测 " + TextFormatter.FormatNum(cableReserve.MeasuredMeters)
-                        + " m + 盘内 " + TextFormatter.FormatNum(cableReserve.PanelReserveMillimeters)
-                        + " mm + 设备 " + TextFormatter.FormatNum(cableReserve.DeviceReserveMillimeters)
-                        + " mm = 总长 " + TextFormatter.FormatNum(cableReserve.TotalMeters) + " m。");
+                        + "] " + reserveSummary);
                 // #34：只有走到这里才是"CAD 已提交且 BOQ 已写入（或按规则跳过）"；
                 // 缺回路跳过属于 D-044 正常业务结果；读取失败/未知机台导致的跳过是
                 // 未校验失败（不得记成功）；强制输出记录来源，避免把未校验记成已通过。

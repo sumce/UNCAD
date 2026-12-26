@@ -11,6 +11,7 @@ using UNCAD.Core.Dwg;
 using UNCAD.Core.Geometry;
 using UNCAD.Core.QuickLine;
 using UNCAD.Core.Text;
+using UNCAD.Features.Fill;
 
 namespace UNCAD.CadIntegration
 {
@@ -83,11 +84,58 @@ namespace UNCAD.CadIntegration
                 Require(VerifyDegenerateInputs(context),
                     "degenerate paths are rejected politely");
 
+                VerifyTransformedHoseAndEditedLabels(context);
+
                 Pass(document);
             }
             finally
             {
                 Cleanup(document.Database, created);
+            }
+        }
+
+        private static void VerifyTransformedHoseAndEditedLabels(CadContext context)
+        {
+            // 平移、旋转 90°，且首点所在平面有标高。验证写入世界坐标而非裸 UCS。
+            using (Transaction transaction = context.Db.TransactionManager.StartTransaction())
+            {
+                var path = new[] { new QuickLinePoint(10, 20), new QuickLinePoint(1010, 20) };
+                Matrix3d plane = Matrix3d.Displacement(new Vector3d(BaseX, BaseY, 70))
+                    * Matrix3d.Rotation(Math.PI / 2, Vector3d.ZAxis, Point3d.Origin);
+                HoseDrawResult result = HoseCadService.DrawOutline(context, transaction,
+                    path, 100, plane);
+                HoseCadService.DrawAnnotation(context, transaction, result, path,
+                    new Point3d(510, 250, 0), "1500mm", 180);
+                var outline = (Polyline)transaction.GetObject(result.OutlineId, OpenMode.ForRead);
+                var leader = (Line)transaction.GetObject(result.LeaderId, OpenMode.ForRead);
+                var label = (DBText)transaction.GetObject(result.TextId, OpenMode.ForWrite);
+                var anchor = new Point3d(BaseX - 250, BaseY + 510, 70);
+                Require(outline.GetPoint3dAt(0).DistanceTo(
+                        new Point3d(BaseX + 30, BaseY + 10, 70)) < 1e-6
+                    && leader.StartPoint.DistanceTo(
+                        new Point3d(BaseX - 20, BaseY + 510, 70)) < 1e-6
+                    && leader.EndPoint.DistanceTo(anchor) < 1e-6
+                    && label.AlignmentPoint.DistanceTo(anchor) < 1e-6,
+                    "U1B outline, leader and text must share the transformed plane");
+
+                // 同一裸长度的水平软管文字与手写文字，只有后者可统计、可吸收。
+                label.Rotation = 0;
+                var converted = new MText { Contents = "1500mm", Location = anchor };
+                ObjectId convertedId = context.AddToCurrentSpace(transaction, converted);
+                ParallelAnnotationMetadata.Set(converted, UncadLayerStandard.HoseAnnotationKind,
+                    result.OutlineId.Handle.ToString());
+                var manual = new DBText { TextString = "1500mm", Position = anchor, Height = 180 };
+                ObjectId manualId = context.AddToCurrentSpace(transaction, manual);
+                var lines = new List<string>();
+                foreach (Entity text in new Entity[] { label, converted, manual })
+                    StatisticsTextReader.AppendLines(text, true, true, true, lines);
+                Require(lines.SequenceEqual(new[] { "1500mm" }),
+                    "only the manual length may reach statistics");
+                var markers = DeviceReserveMarkerReader.Collect(transaction,
+                    new[] { result.TextId, convertedId, manualId });
+                Require(markers.EntityIds.SequenceEqual(new[] { manualId }),
+                    "edited U1B text must not be absorbed as a reserve");
+                transaction.Abort();
             }
         }
 

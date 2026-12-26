@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -31,14 +30,11 @@ namespace ZwcadBatchPlot;
 /// </summary>
 public sealed partial class BatchPlotCommands
 {
-    /// <summary>运行纸张检测与当前图扫描用例，结果写入临时报告。</summary>
+    /// <summary>运行纸张检测与隔离样图扫描用例，结果写入临时报告。</summary>
     [CommandMethod("_ZBP_INTERNAL_VERIFY_RECTANGLE_BATCH")]
     public void VerifyRectangleBatch()
     {
         BatchPlotHost.EnsureAllowed("_ZBP_INTERNAL_VERIFY_RECTANGLE_BATCH");
-        var reportPath = Path.Combine(
-            Path.GetTempPath(),
-            "zbp-rectangle-batch-verify-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt");
         var log = new StringBuilder();
         var passed = 0;
         var failed = 0;
@@ -76,7 +72,12 @@ public sealed partial class BatchPlotCommands
 
         log.AppendLine();
         log.AppendLine($"Summary: passed={passed} failed={failed} total={passed + failed}");
-        File.WriteAllText(reportPath, log.ToString(), Encoding.UTF8);
+        if (!BatchPlotHost.TryWriteReport("zbp-rectangle-batch-verify-", log.ToString(),
+            out var reportPath, out var error))
+        {
+            WriteDiagnosticWarning($"passed={passed} failed={failed}。{error}");
+            return;
+        }
 
         var doc = CadApp.DocumentManager.MdiActiveDocument;
         var ed = doc?.Editor;
@@ -92,7 +93,7 @@ public sealed partial class BatchPlotCommands
     }
 
     /// <summary>纸张候选：比例库短边匹配、长宽比任意比例及 A 系列展开。</summary>
-    private static void RunPaperDetectionCases(Action<string, bool, string> Case)
+    internal static void RunPaperDetectionCases(Action<string, bool, string> Case)
     {
         var modelOptions = PaperSizeDetector.CreateRectangleBatchOptions(
             paperMatchToleranceMm: 1d,
@@ -266,40 +267,28 @@ public sealed partial class BatchPlotCommands
         }
     }
 
-    /// <summary>在当前图模型空间写入验证矩形并扫描（含非 ISO 干扰框）。</summary>
-    private static void RunDrawingScanCases(Action<string, bool, string> Case)
+    /// <summary>在独立内存库构造并扫描样例，避免修改当前图或混入用户已有的图框。</summary>
+    internal static void RunDrawingScanCases(Action<string, bool, string> Case)
     {
-        var doc = CadApp.DocumentManager.MdiActiveDocument;
-        if (doc == null)
-        {
-            Case("drawing_scan_has_document", false, "no active document");
-            return;
-        }
-
         try
         {
-            using (doc.LockDocument())
-            using (var tr = doc.Database.TransactionManager.StartTransaction())
+            using var db = new Database(true, true);
+            using (var tr = db.TransactionManager.StartTransaction())
             {
-                var bt = (BlockTable)tr.GetObject(doc.Database.BlockTableId, OpenMode.ForRead);
+                var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                 var ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
 
-                // 写入独立图层，避免污染用户图元。
-                const string layerName = "ZBP_VERIFY_RECT";
-                EnsureLayer(tr, doc.Database, layerName);
-
-                ClearLayerEntities(tr, ms, layerName);
-
                 // A3@100、A2@100，以及一个非 ISO 矩形（应被过滤）。
-                AddContentRectangle(tr, ms, layerName, 0, 0, 42000, 29700, "A3-100");
-                AddContentRectangle(tr, ms, layerName, 50000, 0, 50000 + 59400, 42000, "A2-100");
-                AddContentRectangle(tr, ms, layerName, 120000, 0, 130000, 10000, "NONISO");
+                AddContentRectangle(tr, ms, 0, 0, 42000, 29700, "A3-100");
+                AddContentRectangle(tr, ms, 50000, 0, 50000 + 59400, 42000, "A2-100");
+                AddContentRectangle(tr, ms, 120000, 0, 130000, 10000, "NONISO");
 
                 tr.Commit();
             }
 
-            var results = RectangleFrameScanner.ScanScope(
-                doc,
+            var results = RectangleFrameScanner.ScanDatabase(
+                db,
+                "ZBP_VERIFY_RECT.dwg",
                 TitleBlockScanScope.ModelSpace,
                 paperMatchToleranceMm: 1d,
                 recognizeFourLineRectangles: false);
@@ -335,44 +324,10 @@ public sealed partial class BatchPlotCommands
         }
     }
 
-    private static void EnsureLayer(Transaction tr, Database db, string layerName)
-    {
-        var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
-        if (lt.Has(layerName))
-        {
-            return;
-        }
-
-        lt.UpgradeOpen();
-        var layer = new LayerTableRecord { Name = layerName };
-        lt.Add(layer);
-        tr.AddNewlyCreatedDBObject(layer, true);
-    }
-
-    private static void ClearLayerEntities(Transaction tr, BlockTableRecord space, string layerName)
-    {
-        var erase = new List<ObjectId>();
-        foreach (ObjectId id in space)
-        {
-            if (tr.GetObject(id, OpenMode.ForRead, false) is Entity entity
-                && string.Equals(entity.Layer, layerName, StringComparison.OrdinalIgnoreCase))
-            {
-                erase.Add(id);
-            }
-        }
-
-        foreach (var id in erase)
-        {
-            var entity = (Entity)tr.GetObject(id, OpenMode.ForWrite, false);
-            entity.Erase();
-        }
-    }
-
     /// <summary>写入带内容的闭合多段线矩形（含中心短线与文字标记），避免被空框过滤。</summary>
     private static void AddContentRectangle(
         Transaction tr,
         BlockTableRecord space,
-        string layerName,
         double minX,
         double minY,
         double maxX,
@@ -380,8 +335,7 @@ public sealed partial class BatchPlotCommands
         string tag)
     {
         var pl = new Polyline();
-        pl.SetDatabaseDefaults();
-        pl.Layer = layerName;
+        pl.SetDatabaseDefaults(space.Database);
         pl.Closed = true;
         pl.AddVertexAt(0, new Point2d(minX, minY), 0, 0, 0);
         pl.AddVertexAt(1, new Point2d(maxX, minY), 0, 0, 0);
@@ -395,14 +349,12 @@ public sealed partial class BatchPlotCommands
         var line = new Line(
             new Point3d(midX - 100d, midY, 0),
             new Point3d(midX + 100d, midY, 0));
-        line.SetDatabaseDefaults();
-        line.Layer = layerName;
+        line.SetDatabaseDefaults(space.Database);
         space.AppendEntity(line);
         tr.AddNewlyCreatedDBObject(line, true);
 
         var text = new DBText();
-        text.SetDatabaseDefaults();
-        text.Layer = layerName;
+        text.SetDatabaseDefaults(space.Database);
         text.Position = new Point3d(midX, midY + 200d, 0);
         text.Height = 200d;
         text.TextString = tag;

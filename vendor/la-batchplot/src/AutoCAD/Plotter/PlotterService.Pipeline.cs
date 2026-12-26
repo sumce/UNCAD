@@ -69,12 +69,16 @@ public static partial class PlotterService
             ObjectLineweightPlotStyle.LogEffective(plot.Settings, styleChoice, job, "");
             job.AppliedPlotRotationCcwDegrees = ToCcwDegrees(plot.Rotation);
 
-            PrepareOutputFile(job.OutputPath);
-            RunPlot(plot.Info, documentName, job.OutputPath, job.DrawingNumber);
-            tr.Commit();
-            WaitForPlotIdle();
-            ValidatePlotOutput(job.OutputPath);
-            SignatureStampService.Apply(job, settings);
+            BatchPlotHost.PublishOutput(job.OutputPath, temporary =>
+            {
+                RunPlot(plot.Info, documentName, temporary, job.DrawingNumber);
+                tr.Commit();
+                WaitForPlotIdle();
+                ValidatePlotOutput(temporary);
+                SignatureStampService.Apply(job, settings, temporary);
+                if (settings.PlotSignatureEnabled || settings.PlotStampEnabled || settings.PlotQrCodeEnabled)
+                    ValidatePlotOutput(temporary);
+            });
         }
         finally
         {

@@ -58,6 +58,8 @@ namespace UNCAD.UI
         /// 抛异常=失败（异常消息进提示文本）。UI 只消费结果，不落盘。
         /// </summary>
         public Func<string> ExportRequested { get; set; }
+        // 失败后可以在同一窗口重试，命令关闭窗口时只记录最后一次导出结果。
+        internal Exception ExportFailure { get; private set; }
 
         /// <summary>
         /// 定位回调（Features 注入，D-057）：参数为图框句柄，返回是否成功。
@@ -232,10 +234,12 @@ namespace UNCAD.UI
             try
             {
                 string path = export();
+                ExportFailure = null;
                 ExportPathText.Text = "已导出：" + path;
             }
             catch (System.Exception ex)
             {
+                ExportFailure = ex;
                 ExportButton.IsEnabled = true;
                 ExportPathText.Text = "导出失败：" + ex.Message;
             }

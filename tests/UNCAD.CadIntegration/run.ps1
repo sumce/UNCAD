@@ -22,6 +22,7 @@ if ($PackageBundle) {
     # 不依赖客户图纸 UNCAD.dwg。
     if ($Command -eq 'UNCAD_TABLE_FILL_SELFTEST' -or
         $Command -eq 'UNCAD_RESERVE_LOCATE_SELFTEST' -or
+        $Command -eq 'UNCAD_BATCHPLOT_SAFETY_SELFTEST' -or
         $Command -eq 'UNCAD_XSEARCH_SELFTEST' -or
         $Command -eq 'UNCAD_XWORK_SELFTEST' -or
         $Command -eq 'UNCAD_TRACE_SELFTEST' -or

@@ -559,6 +559,17 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void LegacyLabelsStayBetweenEndpoints()
+        {
+            Assert.False(QuickLineLabelPlacementPlanner.SitsBesideLine(-1, 50, 180,
+                0, P(0, 0), P(4000, 0)));
+            Assert.True(QuickLineLabelPlacementPlanner.SitsBesideLine(4000, 50, 180,
+                0, P(0, 0), P(4000, 0)));
+            Assert.False(QuickLineLabelPlacementPlanner.SitsBesideLine(4001, 50, 180,
+                0, P(0, 0), P(4000, 0)));
+        }
+
+        [Fact]
         public void Align_PositionMatch_RejectsFarOrSkewedOrBeyondTheEnds()
         {
             // 离线太远（>4 倍字高）。

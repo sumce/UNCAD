@@ -50,6 +50,38 @@ namespace UNCAD.Tests
             Assert.False(Directory.Exists(root));
         }
 
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void Publish_DoesNotOverwriteExternalChangesDuringFirstPage(bool existed, bool multi)
+        {
+            var pages = new List<PdfExportTarget> { Page("M1", "A"), Page("M2", "B") };
+            if (multi) pages.Add(Page("M1", "C"));
+            var plan = PdfOutputPlanner.Create(PdfOutputMode.PerMachine, root, "", pages);
+            PdfOutputPlanner.PrepareTargetPaths(plan, pages);
+            string target = plan.Files[0].FilePath;
+            if (existed) File.WriteAllText(target, "previous");
+            var runner = new PdfBatchRunner((page, path) =>
+            {
+                if (page.FrameHandle == "A") File.WriteAllText(target, "external");
+                File.WriteAllText(path, page.FrameHandle);
+                return PdfRenderResult.Success(path);
+            }, null, (file, paths) =>
+            {
+                File.WriteAllText(file, string.Concat(paths.Select(File.ReadAllText)));
+                return PdfRenderResult.Success(file);
+            });
+            var run = runner.Run(plan, pages);
+            Assert.Equal("external", File.ReadAllText(target));
+            Assert.Equal(1, run.Rendered);
+            Assert.Equal(multi ? 2 : 1, run.Failed);
+            Assert.All(plan.Files[0].Pages, page => Assert.Equal(PdfPageOutcome.Failed, page.Outcome));
+            Assert.Equal("B", File.ReadAllText(pages[1].FilePath));
+            Assert.Equal(target, Assert.Single(Directory.GetFiles(Path.GetDirectoryName(target))));
+        }
+
         [Fact]
         public void FailedPage_RetainsOldMachineFile_CleansStaging_ContinuesOtherMachines()
         {

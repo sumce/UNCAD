@@ -23,8 +23,7 @@ namespace UNCAD.Cad
 
         /// <summary>
         /// 提取源曲线的顶点链与几何长度。Line 只取两端点；多段线/二维多段线
-        /// 按距离采样（步长 25~400 自适应）再按转角 0.2° 做共线简化——直线段
-        /// 只剩拐点，弧段保留细分点。失败或退化返回 false。
+        /// 保留各段端点，弧段再按距离细分。失败或退化返回 false。
         /// </summary>
         internal static bool TryExtractChain(Transaction transaction, ObjectId curveId,
             out List<QuickLinePoint> vertices, out double lengthMm)
@@ -50,14 +49,32 @@ namespace UNCAD.Cad
                     };
                     return true;
                 }
-                lengthMm = Math.Abs(curve.GetDistanceAtParameter(curve.EndParam)
-                    - curve.GetDistanceAtParameter(curve.StartParam));
-                if (lengthMm <= 0) return false;
+                double start = curve.StartParam, end = curve.EndParam;
+                double previous = curve.GetDistanceAtParameter(start);
+                lengthMm = curve.GetDistanceAtParameter(end) - previous;
+                if (lengthMm <= 0 || double.IsNaN(lengthMm) || double.IsInfinity(lengthMm))
+                    return false;
                 double step = Math.Max(25.0, Math.Min(400.0, lengthMm / 64.0));
-                var sampled = new List<QuickLinePoint>();
-                for (double d = 0; d < lengthMm; d += step)
-                    sampled.Add(ToPlanar(curve.GetPointAtDist(d)));
-                sampled.Add(ToPlanar(curve.GetPointAtDist(lengthMm)));
+                var sampled = new List<QuickLinePoint> { ToPlanar(curve.StartPoint) };
+                // 整条曲线等距取样会跨过非整步长的拐点，甚至把短腿直接削掉。
+                // 二维多段线的整数参数对应原始顶点，逐段取端点，直线段无需细分。
+                for (double p = start; p < end; p += 1.0)
+                {
+                    double next = Math.Min(p + 1.0, end);
+                    double distance = curve.GetDistanceAtParameter(next);
+                    if (distance <= previous) continue;
+                    if (!(curve is Polyline polyline)
+                        || polyline.GetSegmentType((int)p) == SegmentType.Arc)
+                    {
+                        double parts = Math.Max(2, Math.Ceiling((distance - previous) / step));
+                        for (int i = 1; i < parts; i++)
+                            sampled.Add(ToPlanar(curve.GetPointAtDist(
+                                previous + (distance - previous) * (i / parts))));
+                    }
+                    sampled.Add(ToPlanar(curve.GetPointAtParameter(next)));
+                    previous = distance;
+                }
+                if (sampled.Count < 2) return false;
                 vertices = SimplifyCollinear(sampled, 0.2 * Math.PI / 180.0);
                 return vertices.Count >= 2;
             }
@@ -198,8 +215,8 @@ namespace UNCAD.Cad
                 double incoming = Math.Sqrt(incomingX * incomingX + incomingY * incomingY);
                 double outgoing = Math.Sqrt(outgoingX * outgoingX + outgoingY * outgoingY);
                 if (incoming < 1e-12 || outgoing < 1e-12) continue;
-                double turn = Math.Abs(Math.Asin(Math.Max(-1,
-                    Math.Min(1, cross / (incoming * outgoing)))));
+                double turn = Math.Abs(Math.Atan2(cross,
+                    incomingX * outgoingX + incomingY * outgoingY));
                 if (turn >= turnToleranceRadians) result.Add(points[i]);
             }
             result.Add(points[points.Count - 1]);

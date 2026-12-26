@@ -64,10 +64,14 @@ namespace UNCAD.Core.Text
         {
             string t = (s ?? "").Trim();
             var m = Regex.Match(t, @"^([0-9]+0)mm$", RegexOptions.IgnoreCase);
-            if (m.Success && m.Groups[1].Success)
-                return double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            return null;
+            return ParsedLength(m);
         }
+
+        // CAD 可读入任意长的数字串，单条异常标注不能中止整组选区的统计。
+        private static double? ParsedLength(Match match)
+            => match.Success && double.TryParse(match.Groups[1].Value, NumberStyles.None,
+                CultureInfo.InvariantCulture, out double value) && !double.IsInfinity(value)
+                ? value : (double?)null;
 
         /// <summary>
         /// 纯长度写法（整数、结尾 0、mm）。三类长度共用同一格式约定，因此
@@ -172,9 +176,7 @@ namespace UNCAD.Core.Text
             var m = Regex.Match((s ?? "").Trim(),
                 @"^(?:[⌀ØΦ]\s*[0-9]+(?:\.[0-9]+)?\s*线管|线管\s*[0-9]+(?:\.[0-9]+)?)\s*([0-9]+0)\s*mm$",
                 RegexOptions.IgnoreCase);
-            if (m.Success)
-                return double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-            return null;
+            return ParsedLength(m);
         }
     }
 }

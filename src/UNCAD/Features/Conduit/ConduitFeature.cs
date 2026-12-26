@@ -1,3 +1,4 @@
+using System.Linq;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Cad.Frame;
@@ -5,7 +6,6 @@ using UNCAD.Core.Contracts;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Text;
-using UNCAD.Features.Fill;
 using UNCAD.Infra;
 
 namespace UNCAD.Features.Conduit
@@ -42,7 +42,7 @@ namespace UNCAD.Features.Conduit
             // D-050 Amendment（2026-11-15）：线管与桥架互斥（有线管的线不会有
             // 桥架），独立配置键保留，但默认落桥架车道——上侧、偏移 15，与 U1Q
             // 默认完全一致；用户显式改过的 UNC_CONDUIT_* 配置仍原样生效。
-            double lineOff = Settings.GetNonNegativeDouble(ConfigKeys.ConduitLineOff, 15.0);
+            double lineOff = Settings.GetDouble(ConfigKeys.ConduitLineOff, 15.0);
             double textOff = Settings.GetNonNegativeDouble(ConfigKeys.ConduitTextOff, 0.0);
             string side = Settings.Get(ConfigKeys.ConduitSide, "1");
 
@@ -53,6 +53,7 @@ namespace UNCAD.Features.Conduit
             string model = BoqFeatureName.Extract(catalogItem?.Feature);
             if (catalogItem == null || model.Length == 0)
             {
+                ctx.Operation?.Fail("固定清单缺少可标注线管型号，管径 " + diameter + " mm。");
                 ctx.Write("\n[U1C] 固定清单中没有 ⌀" + diameter
                     + " 线管的可标注项目，已取消。请在固定清单中补充对应项目后重试。");
                 return;
@@ -68,6 +69,7 @@ namespace UNCAD.Features.Conduit
                 includeInserts: true);
             if (ids == null || ids.Length == 0)
             {
+                ctx.Operation?.Cancel("未选择线管基准线、图框或软管块。");
                 ctx.Write("\n[U1C] 未选择线段，已取消。");
                 return;
             }
@@ -76,12 +78,18 @@ namespace UNCAD.Features.Conduit
             // existing curve annotation path, and update hose labels separately
             // so INSERT entities never reach the curve offsetter.
             FillSelection ruanguanSelection = FillSelectionCollector.Split(ctx, ids);
-            if (ruanguanSelection.RuanguanBlockIds.Length == 0)
+            var curveIds = ids.Except(ruanguanSelection.FrameBlockIds)
+                .Except(ruanguanSelection.RuanguanBlockIds).ToArray();
+            if (ruanguanSelection.RuanguanBlockIds.Length == 0
+                && ruanguanSelection.FrameBlockIds.Length == 1)
             {
-                FrameRegionCollection regions = FrameRegionCollector.Collect(ctx, ids);
-                if (regions.Groups.Count == 1)
+                FrameRegionCollection regions = FrameRegionCollector.Collect(ctx,
+                    ruanguanSelection.FrameBlockIds);
+                if (regions.Errors.Count == 0 && regions.Groups.Count == 1)
                     ruanguanSelection = FillSelectionCollector.Split(ctx,
                         regions.Groups[0].EntityIds.ToArray());
+                else
+                    ctx.Write("\n[U1C] 无法确认图框范围，已跳过框内软管。");
             }
             FillWriteResult ruanguanResult;
 
@@ -100,7 +108,8 @@ namespace UNCAD.Features.Conduit
                     ruanguanSelection.RuanguanBlockIds, diameter);
                 // D-050：与 U1Q 同一"趟"机制——连续段合并为一条连续偏移线 + 一个
                 // 标注；长度仍为 2000mm 人工占位（业务约定：不带入实测距离）。
-                count = ParallelCurveAnnotator.AddRuns(ctx, transaction, ids,
+                count = curveIds.Length == 0 ? 0
+                    : ParallelCurveAnnotator.AddRuns(ctx, transaction, curveIds,
                     new ParallelAnnotationOptions
                     {
                         CurveOffset = lineOff,
@@ -113,16 +122,23 @@ namespace UNCAD.Features.Conduit
                         LegacyLabelKey = AnnotationLabelPair.CollapseText
                     },
                     run => label);
-                transaction.Commit();
+                if (count > 0 || ruanguanResult.Values > 0)
+                    transaction.Commit();
             }
             if (ruanguanResult.Blocks > 0)
-                ctx.Write("\n[U1C] Ruanguan 已更新 " + ruanguanResult.Blocks
-                    + " 个块，共 " + ruanguanResult.Values + " 项。");
+                ctx.Write("\n[U1C] Ruanguan 已核对 " + ruanguanResult.Blocks
+                    + " 个块，更新 " + ruanguanResult.Values + " 项。");
 
-            SelectionService.ClearPickFirst(ctx);
-            ctx.Write("\n[U1C] 已生成 " + count + " 趟 ⌀" + diameter + " 线管标注。"
-                + (count > 0 ? "每趟初始长度 " + ConduitLabelFormatter.LengthText
-                    + " 为占位值，请按实际长度核对修改。" : ""));
+            if (count > 0)
+                ctx.Write("\n[U1C] 已生成 " + count + " 趟 ⌀" + diameter + " 线管标注。"
+                    + "每趟初始长度 " + ConduitLabelFormatter.LengthText
+                    + " 为占位值，请按实际长度核对修改。");
+            else if (ruanguanResult.Blocks == 0)
+            {
+                const string reason = "未生成线管标注，也未找到可核对的软管块，图纸未修改。";
+                ctx.Operation?.Fail(reason);
+                ctx.Write("\n[U1C] " + reason);
+            }
         }
 
         private static string NormalizeDiameter(string value)

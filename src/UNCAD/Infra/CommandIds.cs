@@ -1,8 +1,9 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 
 namespace UNCAD.Infra
 {
-    /// <summary>Public AutoCAD command contract for v2.10.0.</summary>
+    /// <summary>UNCAD 主插件的 AutoCAD 命令与兼容名。</summary>
     public static class CommandIds
     {
         public const string Fill = "U1F";
@@ -89,6 +90,22 @@ namespace UNCAD.Infra
         public const string XAutoFeatureCommands = XAuto;
         public const string HelpFeatureCommands = Help;
         public const string ClientLoginFeatureCommands = ClientLogin;
+
+        // 同一 Feature 可能有多种模式和兼容名。CMDNAMES 还能包含外层 CAD 命令；
+        // 从内向外只匹配本 Feature 声明的入口，避免把别的功能写进操作记录。
+        internal static string ActiveName(string running, string featureCommands)
+        {
+            var supported = (featureCommands ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+            var stack = (running ?? "").Split(new[] { ';', '\'' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = stack.Length - 1; i >= 0; i--)
+            {
+                string candidate = stack[i].Trim().TrimStart('.', '_');
+                foreach (string id in supported)
+                    if (string.Equals(candidate, id.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return id.Trim().ToUpperInvariant();
+            }
+            return supported.Length > 0 ? supported[0].Trim().ToUpperInvariant() : "UNKNOWN";
+        }
 
         public static IReadOnlyList<string> Canonical { get; } = new[]
         {

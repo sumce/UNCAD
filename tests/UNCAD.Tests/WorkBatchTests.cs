@@ -62,11 +62,11 @@ namespace UNCAD.Tests
             Assert.True(filtered.NeedsConfirmation);
             Assert.Equal(2, filtered.IgnoredCount);
             Assert.Equal(0, filtered.UnverifiedCount);
-            Assert.Contains("跳过", filtered.Review[0]);
-            Assert.Contains("覆盖 1/2", filtered.Review[0]);
-            Assert.Contains("可补选 1 张", filtered.Review[0]);
-            Assert.Contains("需核对 2 张", filtered.Review[1]);
-            Assert.Contains("已核齐", filtered.Review[2]);
+            Assert.Contains("跳过", filtered.Review[0].Text);
+            Assert.Contains("覆盖 1/2", filtered.Review[0].Text);
+            Assert.Contains("可补选 1 张", filtered.Review[0].Text);
+            Assert.Contains("需核对 2 张", filtered.Review[1].Text);
+            Assert.Contains("已核齐", filtered.Review[2].Text);
             Assert.Equal("C", Assert.Single(list[1].SelectedHandles));
             list[0].AddCandidates();
             Assert.False(filtered.IsCurrent(list, list[0]));
@@ -78,7 +78,22 @@ namespace UNCAD.Tests
             Assert.Empty(new WorkBatch(list, list[1], WorkRange.VerifiedOnly).Handles);
             var all = new WorkBatch(list, list[1], WorkRange.AllChecked);
             Assert.Equal(1, all.IgnoredCount);
-            Assert.Contains("未勾选", all.Review[2]);
+            Assert.Contains("未勾选", all.Review[2].Text);
+        }
+
+        [Fact]
+        public void ReviewIncludesSkippedMachinesByIdentityAndRejectsStaleReplacements()
+        {
+            var list = Sample();
+            var batch = new WorkBatch(list, list[2], WorkRange.VerifiedOnly);
+            Assert.Equal(list, batch.Review.Select(r => r.Machine));
+            Assert.Equal(new[] { true, true, false }, batch.Review.Select(r => r.NeedsReview));
+            var sameText = new[] { Sample()[0], list[1], list[2] };
+            Assert.False(batch.IsCurrent(sameText, list[2]));
+            list[0].AddCandidates();
+            Assert.True(batch.Review[0].NeedsReview);
+            Assert.Contains("跳过", batch.Review[0].Text);
+            Assert.False(batch.IsCurrent(list, list[2]));
         }
 
         [Fact]
@@ -90,9 +105,9 @@ namespace UNCAD.Tests
             Assert.Equal(2, list[1].ExpectedCount);
             var all = new WorkBatch(list, list[1], WorkRange.AllChecked);
             var verified = new WorkBatch(list, list[1], WorkRange.VerifiedOnly);
-            Assert.Contains("勾选 2 张", all.Review[1]);
-            Assert.Contains("跳过", verified.Review[1]);
-            foreach (string line in new[] { all.Review[1], verified.Review[1] })
+            Assert.Contains("勾选 2 张", all.Review[1].Text);
+            Assert.Contains("跳过", verified.Review[1].Text);
+            foreach (string line in new[] { all.Review[1].Text, verified.Review[1].Text })
             {
                 Assert.Contains("需核对 2 张", line);
                 Assert.Contains("重复组", line);
@@ -114,10 +129,10 @@ namespace UNCAD.Tests
             var batch = new WorkBatch(list, list[0], WorkRange.VerifiedOnly);
             Assert.Equal(2, batch.IgnoredCount);
             Assert.Equal(1, list[0].CoveredCount);
-            Assert.Contains("需核对 1 张", batch.Review[0]);
-            Assert.Contains("上游冲突", batch.Review[0]);
-            Assert.Contains("当前空间尚缺 1 张", batch.Review[1]);
-            Assert.DoesNotContain("可补选", batch.Review[1]);
+            Assert.Contains("需核对 1 张", batch.Review[0].Text);
+            Assert.Contains("上游冲突", batch.Review[0].Text);
+            Assert.Contains("当前空间尚缺 1 张", batch.Review[1].Text);
+            Assert.DoesNotContain("可补选", batch.Review[1].Text);
         }
 
         [Fact]
@@ -129,7 +144,7 @@ namespace UNCAD.Tests
                     new MachineRow { MachineId = "M-1", CircuitName = "SP8", Fr = "P2" }
                 });
             var batch = new WorkBatch(list, list[0], WorkRange.Current);
-            string line = Assert.Single(batch.Review);
+            string line = Assert.Single(batch.Review).Text;
             Assert.Contains("覆盖 1/2", line);
             Assert.Contains("上游待确认", line);
             Assert.DoesNotContain("尚缺", line);
@@ -146,8 +161,8 @@ namespace UNCAD.Tests
             Assert.Equal(3, group.UnverifiedCount);
             var verified = new WorkBatch(list, list[1], WorkRange.VerifiedOnly);
             Assert.Empty(verified.Handles);
-            Assert.All(group.Review, line => Assert.Contains(reason, line));
-            Assert.All(verified.Review, line => Assert.Contains(reason, line));
+            Assert.All(group.Review, line => Assert.Contains(reason, line.Text));
+            Assert.All(verified.Review, line => Assert.Contains(reason, line.Text));
         }
 
         [Fact]

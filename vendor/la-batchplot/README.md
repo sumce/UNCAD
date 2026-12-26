@@ -34,6 +34,18 @@ Upstream folders not vendored: `src/ZWCAD*`, `src/BatchPlotter*`,
   `CadMenuInstaller.Install()` and PGP alias restore when hosted by UNCAD
   (UNCAD's bundle and Ribbon own startup).
 
+- UNCAD 4.0.1 stages plotted pages, merged PDFs and raster images before
+  replacing the destination. The single-page dialog confirms replacement
+  and the rectangle panel resolves collisions against final destinations.
+- The modeless panels reserve one preview at a time. Preview and directory
+  insertion verify the original document. Scan verification uses an isolated
+  database. Text updates verify the original block, owner and text, and
+  advance the scan baseline after the write transaction commits.
+- Signature imports and slot capture honor cancellation. Signature images
+  live in the user data directory with compatibility reads for archived
+  installations. The manual shortcut dialog previews PGP conflicts, protects
+  the first backup and refuses malformed management blocks.
+
 Do not rename namespaces or the project layout without updating every
 `#if AUTOCAD` / partial-class assumption; upstream code is kept close to the
 tag to make future upstream merges cheap.

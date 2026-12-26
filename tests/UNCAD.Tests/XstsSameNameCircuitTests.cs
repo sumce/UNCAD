@@ -113,6 +113,17 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void NoBaseline_UnknownNamesakeMachineIsAlsoCountedAsPending()
+        {
+            var report = XstsReportBuilder.Build(new[] { Frame(Circuit, null, "A", false),
+                Frame(Circuit, null, "B", false) }, null, XstsExpectedDataStatus.NotConfigured);
+            Assert.Equal(1, report.UnknownMachineCount);
+            Assert.Equal(1, report.MachinesWithUnresolvedCount);
+            Assert.Contains("同名回路待确认 1 台", report.MachineStatusText);
+            Assert.Equal(0, report.CompleteMachineCount);
+        }
+
+        [Fact]
         public void SameCircuitDrawnTwice_FlagsTheSecondFrameAsDuplicate()
         {
             XstsReport report = XstsReportBuilder.Build(
