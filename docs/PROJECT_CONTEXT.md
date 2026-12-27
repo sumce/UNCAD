@@ -8,6 +8,14 @@ shorter than the historical release notes.
 - Local candidate [UNCAD 4.0.2](RELEASE-4.0.2.md) adds configurable plant
   axes in U1SET. U1U and U13D share centre distances and excluded letters
   under D-073. The existing installation and published version are unchanged.
+  - Verified on 2026-12-27 (UTC+8) at `9846122`, DLL `4.0.2.0`.
+    ZIP SHA-256
+    `E9054AE644F4D8AEC5ED1B2D15F06B72D92DF1E5CC97C8002E2AC1A1FB7DB557`.
+    Debug and Release each passed 2,955 tests. The extracted ZIP passed
+    38 AutoCAD 2022 Core Console checks and retained all 79 command
+    registrations. The release module passed 4,901 ordered centre-distance
+    checks. Seven synthetic preview cases passed in headless Chromium.
+    Desktop AutoCAD and customer drawings were outside this verification.
 - Local patch `4.0.1.1` keeps the 4.0.1 command set. The Ribbon now uses
   vertical primary buttons and stacked tools. Route checks use the same
   per-frame reserve exclusions as statistics for labels whose original line
