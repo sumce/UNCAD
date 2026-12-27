@@ -88,7 +88,8 @@ namespace UNCAD.Features.Fill
             MachineRow resolvedMachine = null,
             List<CircuitAmbiguityCase> ambiguities = null,
             IReadOnlyList<UNCAD.Cad.QuickLine.RouteAnnotationTextEntity> annotationTexts = null,
-            IReadOnlyList<UNCAD.Cad.QuickLine.QuickLineUnboundLabel> unboundLabels = null)
+            IReadOnlyList<UNCAD.Cad.QuickLine.QuickLineUnboundLabel> unboundLabels = null,
+            UNCAD.Core.QuickLine.PlantAxisLayout axisLayout = null)
         {
             string prefix = "图框 " + region.Handle + "：";
             FillSelection selection = FillSelectionCollector.Split(readTransaction,
@@ -498,7 +499,7 @@ namespace UNCAD.Features.Fill
                     region.Boundary, precollectedOutputs, annotationTexts,
                     unboundLabels, selection, reserveMarkerIds: markerExcludedIds);
             FillRouteInspectionStage.AttachPreview(ctx, readTransaction,
-                routeInspection, selection, machine);
+                routeInspection, selection, machine, axisLayout);
             // 批量结果窗只点名真正的图纸问题（漏标毫米标的线段、没有归属线段的
             // 毫米标、缺失的轴位块、预览没建起来）；断口容差、红线就近归属等
             // 提示在确认窗左侧 3D 里看。

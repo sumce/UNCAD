@@ -175,7 +175,8 @@ namespace UNCAD.Features.Unl
 
             long sceneMilliseconds = perfWatch.ElapsedMilliseconds;
             perfWatch.Restart();
-            Dictionary<string, object> envelope = BuildBatchEnvelope(frames);
+            var axisLayout = PlantAxisSettings.Current(message => ctx.Write("\n[U13D] " + message));
+            Dictionary<string, object> envelope = BuildBatchEnvelope(frames, axisLayout);
             long envelopeMilliseconds = perfWatch.ElapsedMilliseconds;
             long perfTotal = collectMilliseconds + scanMilliseconds
                 + inspectMilliseconds + sceneMilliseconds + envelopeMilliseconds;
@@ -444,13 +445,13 @@ namespace UNCAD.Features.Unl
         }
 
         private static Dictionary<string, object> BuildBatchEnvelope(
-            IReadOnlyList<BatchFrameData> frames)
+            IReadOnlyList<BatchFrameData> frames, PlantAxisLayout axisLayout)
         {
             var inputs = frames.Select(item => new QuickLineAxisPlacementInput(
                 item.Id, item.Machine?.DownstreamAxis ?? string.Empty,
                 item.Machine?.UpstreamAxis ?? string.Empty)).ToList();
             IReadOnlyList<QuickLineAxisPlacement> placements =
-                QuickLineAxisPlacementPlanner.Plan(inputs);
+                QuickLineAxisPlacementPlanner.Plan(inputs, layout: axisLayout);
             var placementById = placements.ToDictionary(item => item.Id,
                 StringComparer.OrdinalIgnoreCase);
             var nodes = new List<object>();
@@ -459,7 +460,7 @@ namespace UNCAD.Features.Unl
             var frameValues = new List<object>();
             var directionMarkers = new List<object>();
             var diagnostics = new List<string>();
-            QuickLineAxisGrid batchAxes = QuickLineAxisGridPlanner.PlanCombined(inputs);
+            QuickLineAxisGrid batchAxes = QuickLineAxisGridPlanner.PlanCombined(inputs, layout: axisLayout);
             diagnostics.AddRange(batchAxes.Diagnostics);
             int routeFrameCount = 0;
             int frameIndex = 0;
@@ -476,7 +477,7 @@ namespace UNCAD.Features.Unl
                 diagnostics.AddRange(placement.Diagnostics.Select(item =>
                     "图框 " + frame.Id + "：" + item));
                 QuickLineAxisGrid axes = QuickLineAxisGridPlanner.Plan(
-                    frame.Machine?.UpstreamAxis, frame.Machine?.DownstreamAxis);
+                    frame.Machine?.UpstreamAxis, frame.Machine?.DownstreamAxis, layout: axisLayout);
                 diagnostics.AddRange(axes.Diagnostics.Select(item =>
                     "图框 " + frame.Id + "：" + item));
 
@@ -609,8 +610,8 @@ namespace UNCAD.Features.Unl
                 {
                     ["upstreamAxis"] = batchAxes.UpstreamAxis,
                     ["downstreamAxis"] = batchAxes.DownstreamAxis,
-                    ["spacingMillimetres"] =
-                        batchAxes.SpacingMillimetres,
+                    ["spacingMillimetres"] = batchAxes.SpacingMillimetres,
+                    ["spacingDescription"] = axisLayout.Description,
                     ["numericMarks"] = batchAxes.NumericMarks.Select(item => (object)
                         new Dictionary<string, object>
                         {
@@ -684,9 +685,9 @@ namespace UNCAD.Features.Unl
             }
             if (axes == null
                 || !QuickLineAxisGridPlanner.TryParseAxis(axes.DownstreamAxis,
-                    out QuickLineAxisCoordinate downstream)
+                    out QuickLineAxisCoordinate downstream, axes.Layout)
                 || !QuickLineAxisGridPlanner.TryParseAxis(axes.UpstreamAxis,
-                    out QuickLineAxisCoordinate upstream))
+                    out QuickLineAxisCoordinate upstream, axes.Layout))
                 return result;
 
             double downstreamX = FindAxisOffset(axes.NumericMarks,

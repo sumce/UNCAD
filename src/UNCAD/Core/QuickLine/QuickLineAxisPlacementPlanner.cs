@@ -53,13 +53,10 @@ namespace UNCAD.Core.QuickLine
     {
         public static IReadOnlyList<QuickLineAxisPlacement> Plan(
             IEnumerable<QuickLineAxisPlacementInput> inputs,
-            double spacingMillimetres = QuickLineAxisGridPlanner.DefaultSpacingMillimetres)
+            double spacingMillimetres = QuickLineAxisGridPlanner.DefaultSpacingMillimetres,
+            PlantAxisLayout layout = null)
         {
-            if (double.IsNaN(spacingMillimetres)
-                || double.IsInfinity(spacingMillimetres)
-                || spacingMillimetres <= 0.0)
-                throw new ArgumentOutOfRangeException(nameof(spacingMillimetres));
-
+            layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
             List<QuickLineAxisPlacementInput> values = (inputs
                 ?? Enumerable.Empty<QuickLineAxisPlacementInput>()).ToList();
             var parsed = new Dictionary<string, QuickLineAxisCoordinate>(
@@ -72,14 +69,15 @@ namespace UNCAD.Core.QuickLine
                 // 共享轴网 PlanCombined 的零点是所有有效上下游轴的最小值。
                 // 仍用下游轴放置图框，但上游轴更小时不能让整批路线相对轴网错位。
                 if (input != null && QuickLineAxisGridPlanner.TryParseAxis(input.UpstreamAxis,
-                    out QuickLineAxisCoordinate upstream))
+                    out QuickLineAxisCoordinate upstream, layout))
                 {
                     minNumber = Math.Min(minNumber, upstream.Number);
+                    maxNumber = Math.Max(maxNumber, upstream.Number);
                     minLetter = Math.Min(minLetter, upstream.LetterIndex);
                 }
                 if (input == null || string.IsNullOrWhiteSpace(input.Id)
                     || !QuickLineAxisGridPlanner.TryParseAxis(input.DownstreamAxis,
-                        out QuickLineAxisCoordinate axis))
+                        out QuickLineAxisCoordinate axis, layout))
                     continue;
                 if (parsed.ContainsKey(input.Id)) continue;
                 parsed[input.Id] = axis;
@@ -97,12 +95,12 @@ namespace UNCAD.Core.QuickLine
                 if (parsed.TryGetValue(input.Id, out QuickLineAxisCoordinate axis))
                 {
                     if (!QuickLineAxisGridPlanner.TryParseAxis(input.UpstreamAxis,
-                        out _))
+                        out _, layout))
                         diagnostics.Add("上游轴位“" + input.UpstreamAxis
                             + "”无法解析，仅按下游轴位对齐。");
                     result.Add(new QuickLineAxisPlacement(input.Id,
-                        (axis.Number - minNumber) * spacingMillimetres,
-                        (axis.LetterIndex - minLetter) * spacingMillimetres,
+                        layout.Numbers.Distance(minNumber, axis.Number),
+                        layout.Letters.Distance(minLetter, axis.LetterIndex),
                         true, diagnostics));
                     continue;
                 }
@@ -110,9 +108,8 @@ namespace UNCAD.Core.QuickLine
                 diagnostics.Add("下游轴位“" + input.DownstreamAxis
                     + "”无法解析，已使用临时排列位置。");
                 double fallbackX = maxNumber == int.MinValue
-                    ? fallbackIndex * spacingMillimetres * 2.0
-                    : ((double)maxNumber - minNumber + 1 + fallbackIndex)
-                        * spacingMillimetres;
+                    ? fallbackIndex * layout.Numbers.Pitch * 2.0
+                    : layout.Numbers.Distance(minNumber, (long)maxNumber + 1 + fallbackIndex);
                 result.Add(new QuickLineAxisPlacement(input.Id,
                     fallbackX, 0.0,
                     false, diagnostics));

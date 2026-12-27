@@ -441,14 +441,14 @@ namespace UNCAD.Tests
         [Fact]
         public void ColumnGrid_LetterIndexRoundTripsAndRejectsInvalid()
         {
-            // 字母索引双射：1=A、26=Z、27=AA（多字母台账值可推邻居）。
+            // 字母索引双射：1=A、23=Y、24=AA（多字母台账值可推邻居）。
             Assert.Equal("A", QuickLineColumnGridPlanner.LettersFromIndex(1));
-            Assert.Equal("Z", QuickLineColumnGridPlanner.LettersFromIndex(26));
-            Assert.Equal("AA", QuickLineColumnGridPlanner.LettersFromIndex(27));
+            Assert.Equal("Y", QuickLineColumnGridPlanner.LettersFromIndex(23));
+            Assert.Equal("AA", QuickLineColumnGridPlanner.LettersFromIndex(24));
             Assert.Null(QuickLineColumnGridPlanner.LettersFromIndex(0));
             Assert.Null(QuickLineColumnGridPlanner.LettersFromIndex(-3));
 
-            // 多字母值（ABB=730 … ABE=733）：柱网线每根一个字母，按 4.8 m 递推。
+            // 多字母值（ABB … ABE）：柱网线每根一个字母，按 4.8 m 递推。
             var segments = new List<QuickLineOrbitPreviewSegment>
             {
                 new QuickLineOrbitPreviewSegment("s1",

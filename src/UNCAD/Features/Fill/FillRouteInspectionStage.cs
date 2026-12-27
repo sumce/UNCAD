@@ -199,14 +199,15 @@ namespace UNCAD.Features.Fill
         /// </summary>
         internal static void AttachPreview(CadContext ctx,
             Transaction readTransaction, FillRouteInspection inspection,
-            FillSelection selection, MachineRow machine)
+            FillSelection selection, MachineRow machine, PlantAxisLayout axisLayout = null)
         {
             if (inspection == null || inspection.PreviewAttempted) return;
             inspection.PreviewAttempted = true;
             try
             {
                 inspection.Preview = BuildPreview(readTransaction, inspection,
-                    selection, machine);
+                    selection, machine, axisLayout ?? PlantAxisSettings.Current(
+                        message => ctx.Write("\n[U1U] " + message)));
             }
             catch (System.Exception ex)
             {
@@ -434,7 +435,7 @@ namespace UNCAD.Features.Fill
         /// </summary>
         private static QuickLineOrbitPreviewModel BuildPreview(
             Transaction readTransaction, FillRouteInspection inspection,
-            FillSelection selection, MachineRow machine)
+            FillSelection selection, MachineRow machine, PlantAxisLayout axisLayout)
         {
             List<QuickLineCadSegment> labelled = inspection.Segments
                 .Where(item => item.HasMillimetreLabel).ToList();
@@ -462,7 +463,7 @@ namespace UNCAD.Features.Fill
             QuickLineRouteDirection direction =
                 FillRouteRecognitionStage.ResolveDirection(scene, route.Graph,
                     labelled, readTransaction, selection, machine,
-                    out string directionSource);
+                    out string directionSource, axisLayout);
             FillRouteRecognitionStage.AddSceneIssues(inspection, labelled, scene,
                 direction);
             var sceneNodes = scene.Nodes.ToDictionary(node => node.Id,
@@ -502,15 +503,19 @@ namespace UNCAD.Features.Fill
                 if (riseWarning != null) inspection.RouteIssues.Add(riseWarning);
             }
 
-            // 3.8.0.4：轴位网格必须按一个轴位 4.8 m 铺，且两端各自落在自己的
-            // 轴位格子里；图面距离与台账轴位对不上时点名（以前直接线性插值，
-            // 把 11 跨压进几十米的图面，跨距不再 4.8 m，也不提示）。
+            // 按现场轴网核对，轴位错误只提示，保留台账原文和实际线路。
+            foreach (string label in new[] { machine?.UpstreamAxis, machine?.DownstreamAxis })
+            {
+                string warning = QuickLineAxisSpan.SkippedWarning(label, axisLayout);
+                if (warning != null && !inspection.RouteIssues.Contains(warning))
+                    inspection.RouteIssues.Add(warning);
+            }
             if (direction.IsResolved && upstreamEndpoint.HasValue
                 && downstreamEndpoint.HasValue)
             {
                 string axisWarning = QuickLineColumnGridPlanner.DescribeAxisMismatch(
                     upstreamEndpoint.Value, downstreamEndpoint.Value,
-                    machine?.UpstreamAxis, machine?.DownstreamAxis);
+                    machine?.UpstreamAxis, machine?.DownstreamAxis, layout: axisLayout);
                 if (axisWarning != null) inspection.RouteIssues.Add(axisWarning);
             }
 
@@ -519,13 +524,13 @@ namespace UNCAD.Features.Fill
             string upstreamAxis = machine?.UpstreamAxis;
             string downstreamAxis = machine?.DownstreamAxis;
             return QuickLineOrbitPreviewModel.FromScene(scene,
-                QuickLineAxisSpan.Describe(upstreamAxis, downstreamAxis),
+                QuickLineAxisSpan.Describe(upstreamAxis, downstreamAxis, layout: axisLayout),
                 upstreamAxis, downstreamAxis, labelTexts, inspection.Channels,
                 upstreamEndpoint, downstreamEndpoint, null,
                 direction.IsResolved, direction.Diagnostics,
                 hose, inspection.RecognitionText, inspection.RouteIssues,
                 floors, cabinetKind,
-                FillRouteRecognitionStage.ToPreviewRuns(inspection));
+                FillRouteRecognitionStage.ToPreviewRuns(inspection), axisLayout);
         }
 
         /// <summary>

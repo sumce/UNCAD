@@ -293,8 +293,7 @@ namespace UNCAD.CadIntegration
                     StringComparison.Ordinal) >= 0,
                 "socket panel: rise measured from the 2F floor: " + socketRise);
 
-            // 3.8.0.4（用户口径「一个轴位是 4.8 m；算出来的网格轴位和设备/上游
-            // 轴位对不上要提示」）：轴位网格按 4.8 m 铺，每根柱网线一个轴号；
+            // 普通区间按 4.8 m 铺，每根柱网线一个轴号。
             // 图面距离与台账轴位（48/V→37/V = 11 跨）对不上时问题清单点名，
             // 不再线性插值把 11 跨压进 9 m 的图面。
             FillRouteInspection axisInspection;
@@ -318,7 +317,7 @@ namespace UNCAD.CadIntegration
                         Next = "I-Line盘",
                         UpstreamAxis = "48/V",
                         DownstreamAxis = "37/V"
-                    });
+                    }, PlantAxisLayout.Default);
                 tr.Commit();
             }
             Require(axisInspection.PreviewFailure == null
@@ -336,6 +335,51 @@ namespace UNCAD.CadIntegration
             Require(axisInspection.RouteIssues.Any(issue => issue.IndexOf(
                     "轴位与图面距离对不上", StringComparison.Ordinal) >= 0),
                 "axis/grid mismatch named in the issues");
+
+            // 同一组实际图元切换轴网，不能改变毫米标实测，也不能让楼层网格补回跳过的字母。
+            QuickLineOrbitPreviewEnvelope WithAxes(string from, string to, PlantAxisLayout layout)
+            {
+                using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
+                {
+                    var selected = new FillSelection
+                    {
+                        DeviceBlockIds = new[] { device },
+                        UpstreamInfoBlockIds = new[] { upstream }
+                    };
+                    var inspected = FillRouteInspectionStage.Inspect(ctx, tr, new ObjectId[0],
+                        scanned, boundary, null, null, scan.UnboundLabels, selected);
+                    FillRouteInspectionStage.AttachPreview(ctx, tr, inspected, selected,
+                        new MachineRow
+                        {
+                            MachineId = "SELFTEST-PREVIEW", CircuitName = "回路",
+                            PanelFloor = "2F", DeviceFloor = "3F", Next = "I-Line盘",
+                            UpstreamAxis = from, DownstreamAxis = to
+                        }, layout);
+                    Require(inspected.Preview != null && inspected.Preview.DirectionResolved,
+                        "axis profile preview " + inspected.PreviewFailure);
+                    Require(!inspected.RouteIssues.Any(text => text.Contains("轴位与图面距离对不上")),
+                        "route should fit " + from + " to " + to);
+                    Near(inspected.Preview.Segments.Sum(s => s.DistanceMillimetres), 13800,
+                        "axis changes cannot alter the 4800 + 3000 + 6000 mm route");
+                    tr.Commit();
+                    return QuickLineOrbitPreviewEnvelope.Build(inspected.Preview);
+                }
+            }
+            var byLetter = WithAxes("61/H", "61/K", PlantAxisLayout.Default);
+            Require(byLetter.AxisSummary.Contains("Δ2 跨 × 4.8m ≈ 9.6m")
+                && byLetter.LetterLabels.Any(l => l.Text == "J")
+                && byLetter.AxisEdgeLabels.All(l => l.Text != "I"), "letter axis must skip I");
+            var byNumber = WithAxes("61/H", "62/H", PlantAxisLayout.Default);
+            Require(byNumber.NumericAxisIsX && byNumber.AxisSummary.Contains("9.6m"),
+                "61 to 62 uses a 9.6 m bay");
+            Near(Math.Abs(byNumber.NumericTicks.Single(t => t.Text == "62").X
+                - byNumber.NumericTicks.Single(t => t.Text == "61").X), 9600, "wide pitch");
+            Require(new AxisLayoutDraft("4800", "4800", "", "61-62=10.8m")
+                .TryBuild(out var custom, out _, out string error), error);
+            var customGrid = WithAxes("61/I", "62/I", custom);
+            Require(customGrid.AxisSummary.Contains("10.8m") && customGrid.NumericAxisIsX
+                && customGrid.LetterLabels.Any(t => t.Text == "I"), "custom layout snapshot");
+            Near(customGrid.NumericTicks.Single(t => t.Text == "62").X, 10800, "custom centre");
 
             // D-059/3.8.0.1：场景只有楼层线框、轴网、线路、柜子——没有参照建筑；
             // 楼层不画半透明面（会挡住跨层线路），只画边框和柱网。

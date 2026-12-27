@@ -692,6 +692,7 @@ namespace UNCAD.Tests
                 {
                     ["upstreamAxis"] = "49/X", ["downstreamAxis"] = "48/W",
                     ["spacingMillimetres"] = 4800.0,
+                    ["spacingDescription"] = PlantAxisLayout.Default.Description,
                     ["numericMarks"] = new object[]
                     {
                         new Dictionary<string, object>
@@ -724,8 +725,9 @@ namespace UNCAD.Tests
                 primitive => primitive.Group == QuickLine3dSceneGroupKind.Routes);
             Assert.Contains(scene.Primitives,
                 primitive => primitive.Group == QuickLine3dSceneGroupKind.Direction);
-            Assert.Contains(scene.Primitives,
-                primitive => primitive.Group == QuickLine3dSceneGroupKind.Grid);
+            Assert.Equal("数字轴 4.8 / 9.6 m · 字母轴 4.8 m", batch.Spacing);
+            Assert.Equal(4, scene.Primitives.Count(
+                primitive => primitive.Group == QuickLine3dSceneGroupKind.Grid));
             // 路由聚合标签（1 条路由）+ 端点方向标签×2 + 轴位标签 + 罗盘×4。
             Assert.Equal(1, scene.Labels.Count(label => label.Kind == "route"));
             Assert.Equal(2, scene.Labels.Count(label =>

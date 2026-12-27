@@ -48,7 +48,7 @@
                     </Border>
                     <TextBlock Style="{DynamicResource UncadPageTitle}" Text="配置中心"
                                VerticalAlignment="Center" />
-                    <TextBlock Margin="12,0,0,0" VerticalAlignment="Center"
+                    <TextBlock x:Name="HeaderHint" Margin="12,0,0,0" VerticalAlignment="Center"
                                Style="{DynamicResource UncadCaption}"
                                Text="绘前参数、台账快照与交付规则" />
                 </StackPanel>

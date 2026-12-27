@@ -313,67 +313,26 @@ function addColumnGrid(envelope) {
   addGridIntersectionLabels(envelope);
 }
 
-// 每个柱网交点一个坐标牌（数字/字母），铺满整块楼层平面；数量过大时按步长
-// 抽稀到约 900 个。轴位坐标由平面内刻度/字母（NumericTicks/LetterLabels）外推：
-// 每个柱网线一个轴号、间距 4.8 m，方向与刻度一致。
+// 交点只组合 Core 已给出的实际轴号和位置。不能拿第一跨去外推分段轴距或补回跳过的字母。
 function addGridIntersectionLabels(envelope) {
-  const ticks = envelope.NumericTicks || [];
-  const letters = envelope.LetterLabels || [];
-  const lines = envelope.ColumnGridLines || [];
-  if (ticks.length < 2 || letters.length < 2 || lines.length < 4) return;
-  const xs = [], ys = [];
-  const xsSeen = new Set(), ysSeen = new Set();
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const a = lines[i], b = lines[i + 1];
-    if (Math.abs(a.X - b.X) < 1e-3) {
-      if (!xsSeen.has(a.X)) { xsSeen.add(a.X); xs.push(a.X); }
-    } else if (Math.abs(a.Y - b.Y) < 1e-3) {
-      if (!ysSeen.has(a.Y)) { ysSeen.add(a.Y); ys.push(a.Y); }
-    }
-  }
-  xs.sort((left, right) => left - right);
-  ys.sort((left, right) => left - right);
-  if (xs.length === 0 || ys.length === 0) return;
-  const numericIsX = ticks.every(tick => Math.abs(tick.Y - ticks[0].Y) < 1.0);
-  const tick0 = ticks[0];
-  const tick1 = ticks[1];
-  const tickPos = value => Number(numericIsX ? value.X : value.Y);
-  const tickNumber = value => parseInt(value.Text, 10);
-  const tickSpan = tickPos(tick1) - tickPos(tick0);
-  const tickStep = tickNumber(tick1) - tickNumber(tick0);
-  if (!Number.isFinite(tickSpan) || Math.abs(tickSpan) < 1.0 || tickStep === 0)
-    return;
-  const numberSign = Math.sign(tickStep) * Math.sign(tickSpan);
-  const pitch = Math.abs(tickSpan / Math.abs(tickStep));
-  const letterPosition = value => Number(numericIsX ? value.Y : value.X);
-  const letter0 = letters[0];
-  const letter1 = letters[1];
-  const letterSpan = letterPosition(letter1) - letterPosition(letter0);
-  const letterStep = letterIndex(letter1.Text) - letterIndex(letter0.Text);
-  if (!Number.isFinite(letterSpan) || Math.abs(letterSpan) < 1.0
-    || letterStep === 0) return;
-  const letterSign = Math.sign(letterStep) * Math.sign(letterSpan);
-  const numericLines = numericIsX ? xs : ys;
-  const letterLines = numericIsX ? ys : xs;
-  const total = numericLines.length * letterLines.length;
-  const stride = total > 900 ? Math.ceil(Math.sqrt(total / 900)) : 1;
-  const baseNumber = tickNumber(tick0);
-  const basePos = tickPos(tick0);
-  const baseLetter = letterIndex(letter0.Text);
-  const baseLetterPos = letterPosition(letter0);
-  for (let nx = 0; nx < numericLines.length; nx += stride) {
-    const numericPos = numericLines[nx];
-    const number = Math.round(baseNumber
-      + (numericPos - basePos) / pitch * numberSign);
-    if (number < 1) continue;
-    for (let ly = 0; ly < letterLines.length; ly += stride) {
-      const letterPos = letterLines[ly];
-      const index = Math.round(baseLetter
-        + (letterPos - baseLetterPos) / pitch * letterSign);
-      const letter = lettersFromIndex(index);
-      if (!letter) continue;
-      const x = numericIsX ? numericPos : letterPos;
-      const y = numericIsX ? letterPos : numericPos;
+  const numericIsX = envelope.NumericAxisIsX;
+  if (typeof numericIsX !== 'boolean') return;
+  const edges = envelope.AxisEdgeLabels || [];
+  const ticks = edges.length ? edges.filter(t => /^[0-9]+$/.test(t.Text))
+    : (envelope.NumericTicks || []);
+  const letters = edges.length ? edges.filter(t => /^[A-Z]+$/.test(t.Text))
+    : (envelope.LetterLabels || []);
+  if (!ticks.length || !letters.length) return;
+  // 密集网格按两边的实际数量抽稀，保留网格线本身。
+  const stride = Math.max(1, Math.ceil(Math.sqrt(ticks.length * letters.length / 900)));
+  for (let nx = 0; nx < ticks.length; nx += stride) {
+    const number = ticks[nx].Text;
+    if (!(Number(number) > 0)) continue;
+    for (let ly = 0; ly < letters.length; ly += stride) {
+      const letter = letters[ly].Text;
+      const x = numericIsX ? ticks[nx].X : letters[ly].X;
+      const y = numericIsX ? letters[ly].Y : ticks[nx].Y;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
       const element = document.createElement('div');
       element.className = 'scene-label label-grid';
       element.textContent = number + '/' + letter;
@@ -391,29 +350,6 @@ function addGridIntersectionLabels(envelope) {
       state.labels.push(entry);
     }
   }
-}
-
-// 26 进制双射：1=A … 26=Z、27=AA。
-function letterIndex(text) {
-  let index = 0;
-  for (const character of String(text || '').toUpperCase()) {
-    const digit = character.charCodeAt(0) - 64;
-    if (digit < 1 || digit > 26) return 0;
-    index = index * 26 + digit;
-  }
-  return index;
-}
-
-function lettersFromIndex(index) {
-  if (!Number.isFinite(index) || index < 1) return null;
-  let remaining = index;
-  let result = '';
-  while (remaining > 0) {
-    const digit = (remaining - 1) % 26;
-    result = String.fromCharCode(65 + digit) + result;
-    remaining = (remaining - 1) / 26;
-  }
-  return result;
 }
 
 function addChannels(envelope, radius) {
@@ -508,13 +444,14 @@ function addCabinet(envelope, radius) {
 
 // 端点轴位牌落点：该轴号线与字母线的交点（网格夹角）；找不到退回端点。
 function axisCorner(envelope, axisText) {
-  const match = /^\s*(\d{1,6})\s*[\/\-\s]\s*([A-Za-z]{1,4})\s*$/.exec(axisText || '');
+  const match = /^\s*(\d{1,6})[\s/\-]+([A-Za-z]{1,4})\s*$/.exec(axisText || '');
   if (!match) return null;
   const ticks = envelope.NumericTicks || [];
   const letters = envelope.LetterLabels || [];
   if (ticks.length === 0 || letters.length === 0) return null;
-  const numericIsX = ticks.every(tick => Math.abs(tick.Y - ticks[0].Y) < 1.0);
-  const tick = ticks.find(item => String(item.Text).trim() === match[1]);
+  const numericIsX = envelope.NumericAxisIsX;
+  if (typeof numericIsX !== 'boolean') return null;
+  const tick = ticks.find(item => Number(item.Text) === Number(match[1]));
   const letter = letters.find(item =>
     String(item.Text).trim().toUpperCase() === match[2].toUpperCase());
   if (!tick || !letter) return null;

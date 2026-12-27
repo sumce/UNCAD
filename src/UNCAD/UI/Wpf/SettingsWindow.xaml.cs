@@ -130,6 +130,7 @@ namespace UNCAD.UI
             _initialPage = Math.Max(0, Math.Min(pageIndex, _pageTypes.Count - 1));
             _searchIndex = new SettingsSearchIndex(_pages, PageTitles);
 
+            SizeChanged += AdaptNarrowLayout;
             WireActions();
             WireNavItems();
             WireDirtyTracking();
@@ -143,6 +144,21 @@ namespace UNCAD.UI
                 UpdateMachineSnapshotStatus();
             };
             Closed += (sender, args) => _observedRefresh = null;
+        }
+
+        private bool _narrow;
+        private bool _restorePane;
+
+        // 高缩放工作区可能比窗口标称最小宽度更窄。仅在跨过阈值时收起，
+        // 不在每次布局时覆盖用户随后用菜单按钮进行的展开或收起。
+        private void AdaptNarrowLayout(object sender, SizeChangedEventArgs args)
+        {
+            bool narrow = args.NewSize.Width < 760;
+            if (_narrow == narrow) return;
+            _narrow = narrow;
+            HeaderHint.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+            if (narrow) _restorePane = Navi.IsPaneOpen;
+            Navi.IsPaneOpen = !narrow && _restorePane;
         }
 
         /// <summary>当前选中导航项的下标（与 PageTitles 对应；未选中为 -1）。</summary>
@@ -364,6 +380,11 @@ namespace UNCAD.UI
                 return;
             }
             DrawPage.ConduitDiameter.Text = diameter;
+            if (!DrawPage.ReadAxes().TryBuild(out _, out var axisField, out string axisError))
+            {
+                ShowValidationError(1, axisError, DrawPage.AxisField(axisField));
+                return;
+            }
             // 用户只需要提供机台/设备表；固定清单随插件内嵌，不再有清单路径校验。
             string machinePath = MachinePage.FillExcelPath.Text.Trim();
             // D-041：本地/UNC 路径必须是现有文件（或保留过 SQLite 快照的同一路径）；
@@ -384,12 +405,12 @@ namespace UNCAD.UI
         }
 
         /// <summary>校验失败：导航到出错页、高亮所属设置行、聚焦字段并保留输入，窗口保持打开。</summary>
-        private void ShowValidationError(int pageIndex, string message)
+        private void ShowValidationError(int pageIndex, string message, Control target = null)
         {
             _searchIndex.ClearHighlights();
             ShowPage(pageIndex);
-            Control field = pageIndex == 1 ? (Control)DrawPage.ConduitDiameter
-                : MachinePage.FillExcelPath;
+            Control field = target ?? (pageIndex == 1 ? (Control)DrawPage.ConduitDiameter
+                : MachinePage.FillExcelPath);
             var ownerRow = SettingsSearchIndex.FindOwnerRow(field);
             if (ownerRow != null)
             {
@@ -468,6 +489,7 @@ namespace UNCAD.UI
             DrawPage.PreviewReferenceLevels.Text = Settings.Get(
                 ConfigKeys.PreviewReferenceLevels,
                 UNCAD.Core.QuickLine.PreviewReferenceLevels.DefaultList);
+            DrawPage.LoadAxes(PlantAxisSettings.Read(Settings.Get));
 
             var review = ReviewSettings.Current();
             SetNumber(StatPage.TraceDeltaMm, review.Trace.DeltaMm);
@@ -745,6 +767,7 @@ namespace UNCAD.UI
                 NumberText(DrawPage.XAutoFillRatio));
             Set(ConfigKeys.PreviewReferenceLevels,
                 DrawPage.PreviewReferenceLevels.Text.Trim());
+            PlantAxisSettings.AddTo(values, DrawPage.ReadAxes());
 
             // 统计
             Set(ConfigKeys.TraceDeltaMm, NumberText(StatPage.TraceDeltaMm));

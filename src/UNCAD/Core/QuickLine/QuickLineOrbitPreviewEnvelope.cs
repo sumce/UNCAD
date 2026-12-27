@@ -52,11 +52,12 @@ namespace UNCAD.Core.QuickLine
             IReadOnlyList<EnvelopeFloor> floors,
             IReadOnlyList<EnvelopeLabel> axisEdgeLabels,
             IReadOnlyList<EnvelopeLabel> runLabels,
-            EnvelopeCabinet cabinet)
+            EnvelopeCabinet cabinet, bool numericAxisIsX)
         {
             Segments = segments;
             ColumnGridLines = columnGridLines;
             NumericTicks = numericTicks;
+            NumericAxisIsX = numericAxisIsX;
             LetterLabels = letterLabels;
             SegmentLabels = segmentLabels;
             EndpointPins = endpointPins;
@@ -120,6 +121,7 @@ namespace UNCAD.Core.QuickLine
 
         /// <summary>数字轴刻度标签。</summary>
         public IReadOnlyList<EnvelopeLabel> NumericTicks { get; }
+        public bool NumericAxisIsX { get; }
 
         /// <summary>字母轴标签。</summary>
         public IReadOnlyList<EnvelopeLabel> LetterLabels { get; }
@@ -234,8 +236,7 @@ namespace UNCAD.Core.QuickLine
                 model.Segments, model.UpstreamAxisLabel,
                 model.DownstreamAxisLabel, model.UpstreamEndpoint,
                 model.DownstreamEndpoint, model.DirectionResolved,
-                QuickLineColumnGridPlanner.DefaultSpacingMillimetres,
-                model.DirectionDiagnostics);
+                diagnostics: model.DirectionDiagnostics, layout: model.AxisLayout);
             if (grid != null)
             {
                 gridAnchor = EnvelopePoint.Of(grid.GridAnchor);
@@ -326,15 +327,17 @@ namespace UNCAD.Core.QuickLine
             }
             // ---- D-059：楼层平面、图签式轴位边标、整趟标签、上游柜 ----
             // 楼层平面是一个盖住整条路线（外留半跨到两跨）的矩形，四边对齐柱网线。
-            double pitch = QuickLineColumnGridPlanner.DefaultSpacingMillimetres;
-            double anchorX = gridAnchor != null ? gridAnchor.X : bounds.MinX;
-            double anchorY = gridAnchor != null ? gridAnchor.Y : bounds.MinY;
+            if (grid == null) return null;
+            double pitch = Math.Max(model.AxisLayout.Numbers.Pitch, model.AxisLayout.Letters.Pitch);
             double margin = Math.Max(pitch * 0.5, Math.Min(pitch * 2.0,
                 0.2 * Math.Max(bounds.MaxX - bounds.MinX, bounds.MaxY - bounds.MinY)));
-            double slabMinX = Snap(anchorX, bounds.MinX - margin, pitch, false);
-            double slabMaxX = Snap(anchorX, bounds.MaxX + margin, pitch, true);
-            double slabMinY = Snap(anchorY, bounds.MinY - margin, pitch, false);
-            double slabMaxY = Snap(anchorY, bounds.MaxY + margin, pitch, true);
+            double slabMinX = grid.AlongX.Snap(bounds.MinX - margin, false);
+            double slabMaxX = grid.AlongX.Snap(bounds.MaxX + margin, true);
+            double slabMinY = grid.AlongY.Snap(bounds.MinY - margin, false);
+            double slabMaxY = grid.AlongY.Snap(bounds.MaxY + margin, true);
+            // 每一层与边标直接共用这些落点，不能根据前两根轴线反推全厂间距。
+            var xMarks = grid.AlongX.Cover(slabMinX, slabMaxX).ToArray();
+            var yMarks = grid.AlongY.Cover(slabMinY, slabMaxY).ToArray();
 
             var floors = new List<EnvelopeFloor>();
             if (model.Floors != null)
@@ -342,15 +345,15 @@ namespace UNCAD.Core.QuickLine
                 foreach (PreviewFloorSlab slab in model.Floors.Floors)
                 {
                     var floorGrid = new List<EnvelopePoint>();
-                    foreach (double x in QuickLineColumnGridPlanner.GridPositions(
-                        anchorX, slabMinX, slabMaxX, pitch))
+                    foreach (var mark in xMarks)
                     {
+                        double x = mark.Position;
                         floorGrid.Add(new EnvelopePoint(x, slabMinY, slab.SceneZ));
                         floorGrid.Add(new EnvelopePoint(x, slabMaxY, slab.SceneZ));
                     }
-                    foreach (double y in QuickLineColumnGridPlanner.GridPositions(
-                        anchorY, slabMinY, slabMaxY, pitch))
+                    foreach (var mark in yMarks)
                     {
+                        double y = mark.Position;
                         floorGrid.Add(new EnvelopePoint(slabMinX, y, slab.SceneZ));
                         floorGrid.Add(new EnvelopePoint(slabMaxX, y, slab.SceneZ));
                     }
@@ -361,32 +364,19 @@ namespace UNCAD.Core.QuickLine
 
             // 轴位边标：数字、字母分别贴在最高那层平面的两条相邻外边上。
             var axisEdgeLabels = new List<EnvelopeLabel>();
-            if (floors.Count > 0 && grid != null)
+            if (floors.Count > 0)
             {
                 double tickHeight = diagonal * TickHeightDiagonalRatio;
                 double offset = pitch * 0.3;
                 EnvelopeFloor top = floors[floors.Count - 1];
-                bool numericIsX = grid.NumericAxisIsX;
-                foreach (Tuple<double, int> mark in ExtendNumbers(grid.NumericTicks,
-                    numericIsX ? slabMinX : slabMinY, numericIsX ? slabMaxX : slabMaxY,
-                    pitch, numericIsX ? anchorX : anchorY,
-                    grid.NumbersIncreaseWithAxis))
-                {
-                    axisEdgeLabels.Add(numericIsX
-                        ? new EnvelopeLabel(mark.Item2.ToString(CultureInfo.InvariantCulture),
-                            mark.Item1, slabMinY - offset, top.Z, tickHeight)
-                        : new EnvelopeLabel(mark.Item2.ToString(CultureInfo.InvariantCulture),
-                            slabMinX - offset, mark.Item1, top.Z, tickHeight));
-                }
-                foreach (Tuple<double, string> mark in ExtendLetters(grid.LetterLabels,
-                    numericIsX ? slabMinY : slabMinX, numericIsX ? slabMaxY : slabMaxX,
-                    pitch, numericIsX ? anchorY : anchorX,
-                    grid.LettersIncreaseWithAxis))
-                {
-                    axisEdgeLabels.Add(numericIsX
-                        ? new EnvelopeLabel(mark.Item2, slabMinX - offset, mark.Item1, top.Z, tickHeight)
-                        : new EnvelopeLabel(mark.Item2, mark.Item1, slabMinY - offset, top.Z, tickHeight));
-                }
+                foreach (var mark in xMarks)
+                    if (mark.Label != null && mark.Index >= 1)
+                        axisEdgeLabels.Add(new EnvelopeLabel(mark.Label, mark.Position,
+                            slabMinY - offset, top.Z, tickHeight));
+                foreach (var mark in yMarks)
+                    if (mark.Label != null && mark.Index >= 1)
+                        axisEdgeLabels.Add(new EnvelopeLabel(mark.Label, slabMinX - offset,
+                            mark.Position, top.Z, tickHeight));
             }
 
             // 桥架/线管整趟标签：一趟一个，放在它盖住的中间那段电缆的上方。
@@ -432,15 +422,7 @@ namespace UNCAD.Core.QuickLine
                 model.RouteIssues ?? Array.Empty<string>(),
                 floors, axisEdgeLabels, runLabels,
                 PlanCabinet(model, segments, upstreamEndpoint,
-                    CabinetVisualScale(model.CabinetKind, bounds, floors)));
-        }
-
-        /// <summary>把一个坐标吸附到柱网线上（outward=true 向外、false 向内）。</summary>
-        private static double Snap(double anchor, double value, double pitch, bool outward)
-        {
-            double steps = (value - anchor) / pitch;
-            return anchor + (outward ? Math.Ceiling(steps - 1e-9)
-                : Math.Floor(steps + 1e-9)) * pitch;
+                    CabinetVisualScale(model.CabinetKind, bounds, floors)), grid.NumericAxisIsX);
         }
 
         private static string ElevationText(double sceneZ)
@@ -448,87 +430,6 @@ namespace UNCAD.Core.QuickLine
             if (Math.Abs(sceneZ) < 0.5) return "±0.00";
             return (sceneZ > 0 ? "+" : "-") + Math.Abs(sceneZ / 1000.0).ToString("0.00",
                 CultureInfo.InvariantCulture);
-        }
-
-        /// <summary>
-        /// 数字轴号沿柱网铺满平面范围：已知刻度之间按同一间隔（号/毫米）线性
-        /// 外推。只有一个刻度时按网格给出的递增方向（数字沿 +坐标递增还是
-        /// 递减）外推；一个刻度都没有就不标（不猜）。
-        /// </summary>
-        private static IEnumerable<Tuple<double, int>> ExtendNumbers(
-            IReadOnlyList<QuickLineColumnGridTick> ticks, double minimum,
-            double maximum, double pitch, double anchor,
-            bool increasesWithAxis)
-        {
-            if (ticks == null || ticks.Count == 0) yield break;
-            List<QuickLineColumnGridTick> ordered = ticks
-                .OrderBy(tick => tick.Position).ToList();
-            QuickLineColumnGridTick first = ordered[0];
-            double perMillimetre = (increasesWithAxis ? 1.0 : -1.0) / pitch;
-            if (ordered.Count > 1)
-            {
-                QuickLineColumnGridTick last = ordered[ordered.Count - 1];
-                if (last.Position - first.Position > 1e-6)
-                    perMillimetre = (last.Number - first.Number)
-                        / (last.Position - first.Position);
-            }
-            int? previous = null;
-            foreach (double position in QuickLineColumnGridPlanner.GridPositions(
-                anchor, minimum, maximum, pitch))
-            {
-                double exact = first.Number + (position - first.Position) * perMillimetre;
-                if (double.IsNaN(exact) || double.IsInfinity(exact)) continue;
-                int number = (int)Math.Round(exact, MidpointRounding.AwayFromZero);
-                if (number < 1 || number == previous) continue;
-                previous = number;
-                yield return Tuple.Create(position, number);
-            }
-        }
-
-        /// <summary>字母轴号同理（字母按 26 进制折成序号后线性外推）。</summary>
-        private static IEnumerable<Tuple<double, string>> ExtendLetters(
-            IReadOnlyList<QuickLineColumnGridLetterLabel> labels, double minimum,
-            double maximum, double pitch, double anchor,
-            bool increasesWithAxis)
-        {
-            if (labels == null || labels.Count == 0) yield break;
-            List<QuickLineColumnGridLetterLabel> ordered = labels
-                .OrderBy(label => label.Position).ToList();
-            QuickLineColumnGridLetterLabel first = ordered[0];
-            long firstIndex = LetterIndex(first.Letter);
-            if (firstIndex < 1) yield break;
-            double perMillimetre = (increasesWithAxis ? 1.0 : -1.0) / pitch;
-            if (ordered.Count > 1)
-            {
-                QuickLineColumnGridLetterLabel last = ordered[ordered.Count - 1];
-                long lastIndex = LetterIndex(last.Letter);
-                if (lastIndex >= 1 && last.Position - first.Position > 1e-6)
-                    perMillimetre = (lastIndex - firstIndex)
-                        / (last.Position - first.Position);
-            }
-            string previous = null;
-            foreach (double position in QuickLineColumnGridPlanner.GridPositions(
-                anchor, minimum, maximum, pitch))
-            {
-                double exact = firstIndex + (position - first.Position) * perMillimetre;
-                if (double.IsNaN(exact) || double.IsInfinity(exact)) continue;
-                string letter = QuickLineColumnGridPlanner.LettersFromIndex(
-                    (long)Math.Round(exact, MidpointRounding.AwayFromZero));
-                if (letter == null || letter == previous) continue;
-                previous = letter;
-                yield return Tuple.Create(position, letter);
-            }
-        }
-
-        private static long LetterIndex(string letter)
-        {
-            long index = 0;
-            foreach (char character in (letter ?? string.Empty).ToUpperInvariant())
-            {
-                if (character < 'A' || character > 'Z') return -1;
-                index = index * 26 + (character - 'A' + 1);
-            }
-            return index;
         }
 
         /// <summary>

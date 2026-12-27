@@ -31,6 +31,11 @@ namespace UNCAD.Infra
         public static readonly IReadOnlyList<VersionChangeLogEntry> Entries =
                 new List<VersionChangeLogEntry>
             {
+                new VersionChangeLogEntry("4.0.2", "2026-12-27",
+                    "U1SET 的绘制标注页新增厂房轴网。可分别设置数字、字母轴距，按区域覆盖，试算两端距离，也能恢复默认值。",
+                    "默认跳过 I、O、Z，Y 后接 AA。数字轴 1 至 5、61 至 65 每跨 9.6 米，其他区间及字母轴每跨 4.8 米。",
+                    "U1U 网格、楼层、方向核对与 U13D 多图框对齐采用相同的轴位。两向都有变化时分别列出距离，同号异字母不再误报 0 跨。",
+                    "已跳过的轴号保留台账原文并提示核对。轴距不会计入电缆实测或改变图纸。"),
                 new VersionChangeLogEntry("4.0.1", "2026-12-25",
                     "开屏改为三条走线绘出立体 U。点击或按键可立即跳过，系统关闭动画时直接显示完整画面。",
                     "XSEARCH 支持更多来源的多行粘贴。XWORK 跨机台确认时，按 F3 查看未核齐机台，回车返回该机台核对。",

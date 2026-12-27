@@ -28,13 +28,13 @@ namespace UNCAD.Infra
         public const string Website = "www.unsiao.com";
         public const string WebsiteUrl = "https://www.unsiao.com";
         public const string Copyright = "© 2026 UNSIAO.Ltd";
-        public const string ReleaseDateUtc = "2026-12-25";
+        public const string ReleaseDateUtc = "2026-12-27";
         /// <summary>
         /// 版本通道（D-039）：`X.Y.Z-dev` = 开发版（只出验收装机包，不打 tag 不发
         /// 客户）；去掉 `-dev` 后缀即为正式版。3.0.0 于 2026-11-03 转正（3.0 迭代
         /// 收官）；3.2.0 新增 Xauto 自动优化；后续修补按 D-032 递增第四位。
         /// </summary>
-        public const string VersionLabel = "4.0.1";
+        public const string VersionLabel = "4.0.2";
         public static bool IsDevelopment => VersionLabel.EndsWith("-dev", StringComparison.Ordinal);
 
         // 展示名不参与在线授权协议的产品校验。

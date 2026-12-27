@@ -5,10 +5,8 @@ using System.Text.RegularExpressions;
 namespace UNCAD.Core.QuickLine
 {
     /// <summary>
-    /// 3.3.0（D-054）：U1U 预览用的单个轴位解析结果。容错格式：
-    /// 「48/V」「48-V」「48 V」「48」「V」；解析失败不猜（TryParse=false，
-    /// 展示层显示原文）。与 QuickLineAxisGridPlanner 的台账轴位格式互通
-    /// （那里只收「数字/字母」完整形式，这里额外容忍分隔符差异与半边值）。
+    /// 轴位原文可用「48/V」「48-V」「48 V」「48」「V」。不接受被厂房配置跳过的字母。
+    /// 单向摘要允许半边值，定位和多框对齐要求同时有数字和字母。
     /// </summary>
     public sealed class QuickLineAxisReference
     {
@@ -38,10 +36,7 @@ namespace UNCAD.Core.QuickLine
     }
 
     /// <summary>
-    /// 3.3.0（D-054）：上下游轴位跨度解析与展示文案。一个柱位间距按
-    /// QuickLineAxisGridPlanner 的 4800 mm 口径；展示形如
-    /// 「上游 48/V ↔ 下游 37/V · Δ11 跨 × 4.8m ≈ 52.8m」。任一侧解析失败时
-    /// 显示原文、不算跨度（不猜测）。
+    /// 上下游的轴距按数字、字母两个方向分别计算，不能用平面投影推算电缆长度。
     /// </summary>
     public static class QuickLineAxisSpan
     {
@@ -51,71 +46,77 @@ namespace UNCAD.Core.QuickLine
             @"^\s*(?:(?<number>[0-9]{1,6})(?:[\s/\-]+(?<letter>[A-Za-z]{1,4})?)?|(?<letter>[A-Za-z]{1,4}))\s*$",
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-        public static bool TryParse(string value, out QuickLineAxisReference axis)
+        public static bool TryParse(string value, out QuickLineAxisReference axis,
+            PlantAxisLayout layout = null)
         {
             axis = null;
             if (string.IsNullOrWhiteSpace(value)) return false;
             Match match = Pattern.Match(value.Trim());
             if (!match.Success) return false;
             string numberText = match.Groups["number"].Value;
-            string letterText = match.Groups["letter"].Value;
-            int? number = null;
-            if (numberText.Length > 0)
-            {
-                if (!int.TryParse(numberText, NumberStyles.Integer,
-                        CultureInfo.InvariantCulture, out int parsed)) return false;
-                number = parsed;
-            }
-            string letter = letterText.ToUpperInvariant();
+            string letter = match.Groups["letter"].Value.ToUpperInvariant();
+            int? number = numberText.Length == 0 ? (int?)null
+                : int.Parse(numberText, CultureInfo.InvariantCulture);
             long letterIndex = 0;
-            foreach (char item in letter)
-            {
-                long digit = item - 'A' + 1;
-                if (letterIndex > (long.MaxValue - digit) / 26) return false;
-                letterIndex = letterIndex * 26 + digit;
-            }
-            if (number == null && letter.Length == 0) return false;
+            if (letter.Length > 0 && !PlantAxisLayout.TryIndex(letter,
+                (layout ?? PlantAxisLayout.Default).Alphabet, out letterIndex)) return false;
             axis = new QuickLineAxisReference(number, letter, letterIndex);
             return true;
         }
 
-        /// <summary>
-        /// 生成预览摘要。两端都解析成功且能算出跨度（数字轴优先，两端都有
-        /// 数字才用数字轴；否则两端都有字母才用字母轴）时输出「· Δn 跨 ×
-        /// x.xm ≈ y.ym」；解析失败/无跨度只显示「上游 … ↔ 下游 …」原文。
-        /// </summary>
-        public static string Describe(string upstreamAxis, string downstreamAxis,
-            double spacingMillimetres = QuickLineAxisGridPlanner
-                .DefaultSpacingMillimetres)
+        internal static string SkippedWarning(string value, PlantAxisLayout layout)
         {
-            if (double.IsNaN(spacingMillimetres)
-                || double.IsInfinity(spacingMillimetres) || spacingMillimetres <= 0)
-                throw new ArgumentOutOfRangeException(nameof(spacingMillimetres));
+            var match = Pattern.Match((value ?? "").Trim());
+            string letter = match.Groups["letter"].Value.ToUpperInvariant();
+            if (letter.Length == 0 || PlantAxisLayout.TryIndex(letter,
+                layout.Alphabet, out _)) return null;
+            return "轴位“" + value.Trim() + "”含厂房轴网跳过的字母。请核对台账或 U1SET 的轴网设置。";
+        }
+
+        public static string Describe(string upstreamAxis, string downstreamAxis,
+            double spacingMillimetres = QuickLineAxisGridPlanner.DefaultSpacingMillimetres,
+            PlantAxisLayout layout = null)
+        {
+            layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
             string upstream = (upstreamAxis ?? string.Empty).Trim();
             string downstream = (downstreamAxis ?? string.Empty).Trim();
             string core = "上游 " + (upstream.Length == 0 ? "（空）" : upstream)
                 + " ↔ 下游 " + (downstream.Length == 0 ? "（空）" : downstream);
-            long? bays = ComputeBays(upstream, downstream);
-            if (!bays.HasValue) return core;
-            double meters = bays.Value * spacingMillimetres / 1000.0;
-            return core + " · Δ" + bays.Value.ToString(CultureInfo.InvariantCulture)
-                + " 跨 × " + (spacingMillimetres / 1000.0)
-                    .ToString("0.#", CultureInfo.InvariantCulture) + "m"
-                + " ≈ " + meters.ToString("0.#", CultureInfo.InvariantCulture) + "m";
+            if (!TryParse(upstream, out var a, layout) || !TryParse(downstream, out var b, layout))
+                return core;
+            bool numbers = a.HasNumber && b.HasNumber;
+            bool letters = a.HasLetter && b.HasLetter;
+            if (numbers && letters && a.Number != b.Number && a.LetterIndex != b.LetterIndex)
+                return core + " · 数字轴 " + AxisDistance(layout.Numbers, a.Number.Value, b.Number.Value)
+                    + " · 字母轴 " + AxisDistance(layout.Letters, a.LetterIndex, b.LetterIndex);
+            if (numbers && (a.Number != b.Number || !letters))
+                return core + " · " + AxisDistance(layout.Numbers, a.Number.Value, b.Number.Value);
+            return letters ? core + " · " + AxisDistance(layout.Letters, a.LetterIndex, b.LetterIndex)
+                : core;
         }
 
-        /// <summary>两端同侧轴（数字优先）的跨度（格数）；无法可靠计算返回 null。</summary>
-        public static long? ComputeBays(string upstreamAxis, string downstreamAxis)
+        private static string AxisDistance(AxisScale scale, long from, long to)
         {
-            if (!TryParse(upstreamAxis, out QuickLineAxisReference upstream)
-                || !TryParse(downstreamAxis, out QuickLineAxisReference downstream))
+            long count = Math.Abs(to - from);
+            if (count == 0) return "Δ0 跨 · 0m";
+            double? pitch = scale.UniformPitch(from, to);
+            return "Δ" + count.ToString(CultureInfo.InvariantCulture) + " 跨"
+                + (pitch.HasValue ? " × " + PlantAxisLayout.Metres(pitch.Value) + "m" : "（分段轴距）")
+                + " ≈ " + PlantAxisLayout.Metres(Math.Abs(scale.Distance(from, to))) + "m";
+        }
+
+        /// <summary>仅单向时存在唯一跨数，两个方向均有变化时由 Describe 分别呈现。</summary>
+        public static long? ComputeBays(string upstreamAxis, string downstreamAxis,
+            PlantAxisLayout layout = null)
+        {
+            if (!TryParse(upstreamAxis, out var a, layout) || !TryParse(downstreamAxis, out var b, layout))
                 return null;
-            if (upstream.HasNumber && downstream.HasNumber)
-                return Math.Abs((long)upstream.Number.Value
-                    - downstream.Number.Value);
-            if (upstream.HasLetter && downstream.HasLetter)
-                return Math.Abs(upstream.LetterIndex - downstream.LetterIndex);
-            return null;
+            long? n = a.HasNumber && b.HasNumber
+                ? Math.Abs((long)a.Number.Value - b.Number.Value) : (long?)null;
+            long? l = a.HasLetter && b.HasLetter
+                ? Math.Abs(a.LetterIndex - b.LetterIndex) : (long?)null;
+            if (n > 0 && l > 0) return null;
+            return n > 0 ? n : l ?? n;
         }
     }
 }

@@ -72,7 +72,7 @@ namespace UNCAD.Core.QuickLine
             QuickLineSpatialPoint gridAnchor,
             double minX, double minY, double maxX, double maxY,
             double spacingMillimetres, bool directionResolved,
-            IList<string> diagnostics = null)
+            AxisProjection alongX, AxisProjection alongY, IList<string> diagnostics = null)
         {
             Lines = lines;
             NumericTicks = numericTicks;
@@ -88,6 +88,8 @@ namespace UNCAD.Core.QuickLine
             MaxX = maxX;
             MaxY = maxY;
             SpacingMillimetres = spacingMillimetres;
+            AlongX = alongX;
+            AlongY = alongY;
             DirectionResolved = directionResolved;
             Diagnostics = diagnostics == null
                 ? Array.Empty<string>() : diagnostics.ToArray();
@@ -96,9 +98,7 @@ namespace UNCAD.Core.QuickLine
         /// <summary>地面网格线（覆盖场景包络范围；空=没有线段）。</summary>
         public IReadOnlyList<QuickLineColumnGridLine> Lines { get; }
         /// <summary>
-        /// 数字轴刻度：每根柱网线一个轴号（相邻差 1，跨距恒为
-        /// <see cref="SpacingMillimetres"/>）；两端轴位读不出来时为空（只画网格
-        /// 不画刻度，不猜）。刻度沿 <see cref="NumericAxisIsX"/> 指定的那个向分布。
+        /// 数字轴刻度按实际轴网间距铺开。两端缺少可解析的数字轴时不猜轴号。
         /// </summary>
         public IReadOnlyList<QuickLineColumnGridTick> NumericTicks { get; }
         /// <summary>
@@ -129,38 +129,20 @@ namespace UNCAD.Core.QuickLine
         public double MaxX { get; }
         public double MaxY { get; }
         public double SpacingMillimetres { get; }
+        internal AxisProjection AlongX { get; }
+        internal AxisProjection AlongY { get; }
         public bool DirectionResolved { get; }
         public IReadOnlyList<string> Diagnostics { get; }
     }
 
     /// <summary>
-    /// U1U 3D 预览的柱网/轴位标签纯规划器（3.3.1 特性C 引入，3.3.2 D-054
-    /// Amendment 扩为两向）。
-    ///
-    /// 柱网（Z=0）——4800mm 跨距（<see cref="DefaultSpacingMillimetres"/>），两向
-    /// 网格线覆盖场景包络；方向确认时锚在上游端点，否则只以首段起点作为网格
-    /// 原点，不把它解释成上游。
-    ///
-    /// 轴位标签（3.8.0.4 重写；用户口径「一个轴位是 4.8 m；设备很大概率不在
-    /// 轴位中心，只要两端能被正确轴位保住就行；算出来的网格轴位和设备/上游
-    /// 轴位对不上要提示」）：
-    /// ① **跨距恒定**：数字/字母每根柱网线一个轴号、相邻差 1——不再按两端
-    ///    跨度线性插值（那会把 11 跨压进几十米的图面，跨距就不是 4.8 m 了）。
-    /// ② **两端各落在自己的格子里**：把两端轴号与图面位移的偏差对半分摊
-    ///    （每端最多偏半跨）——设备不在轴位中心也能被正确的两根轴夹住。
-    /// ③ **轴向约定**：默认「字母沿 +X、数字沿 −Y」（等测图右上为北）。默认
-    ///    约定放不下（任一端偏出半跨）但旋转约定「数字沿 +X、字母沿 −Y」放得
-    ///    下时用旋转约定；两个都放不下按偏差小的选（平手取位移大的那向，
-    ///    再平手取 X），网格锚在上游轴位上，并报「轴位与图面距离对不上」。
-    /// ④ 数字轴的递增方向由两端轴号与图面位移定（不硬编码）；两端字母相同
-    ///    时字母递增方向按约定（见 ③）。
-    /// ⑤ 任一端轴位解析不出来 → 该向不标（不猜）。
+    /// U1U 柱网按厂房轴距铺开。优先使用字母 +X、数字 −Y 的约定，
+    /// 放不下再试旋转方向。端点偏移不能通过拉伸网格消除。
     /// </summary>
     public static class QuickLineColumnGridPlanner
     {
         public const double DefaultSpacingMillimetres =
             QuickLineAxisGridPlanner.DefaultSpacingMillimetres;
-        private const int MaximumGridLinesPerDirection = 200;
         private const double MinimumSpanMillimetres = 0.5;
 
         /// <summary>
@@ -170,9 +152,9 @@ namespace UNCAD.Core.QuickLine
         public static QuickLineColumnGrid Plan(
             IReadOnlyList<QuickLineOrbitPreviewSegment> segments,
             string upstreamAxisLabel, string downstreamAxisLabel,
-            double spacingMillimetres = DefaultSpacingMillimetres)
+            double spacingMillimetres = DefaultSpacingMillimetres, PlantAxisLayout layout = null)
             => Plan(segments, upstreamAxisLabel, downstreamAxisLabel,
-                null, null, false, spacingMillimetres);
+                null, null, false, spacingMillimetres, layout: layout);
 
         /// <summary>
         /// Plans the visible grid and places axis marks only when the supplied
@@ -185,9 +167,9 @@ namespace UNCAD.Core.QuickLine
             QuickLineSpatialPoint? downstreamEndpoint,
             bool directionResolved,
             double spacingMillimetres = DefaultSpacingMillimetres,
-            IEnumerable<string> diagnostics = null)
+            IEnumerable<string> diagnostics = null, PlantAxisLayout layout = null)
         {
-            ValidateSpacing(spacingMillimetres);
+            layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
             if (segments == null || segments.Count == 0) return null;
 
             double minX = double.MaxValue, maxX = double.MinValue;
@@ -226,16 +208,20 @@ namespace UNCAD.Core.QuickLine
             bool lettersIncrease;
             var numericTicks = new List<QuickLineColumnGridTick>();
             var letterLabels = new List<QuickLineColumnGridLetterLabel>();
+            foreach (string label in new[] { upstreamAxisLabel, downstreamAxisLabel })
+            {
+                string warning = QuickLineAxisSpan.SkippedWarning(label, layout);
+                if (warning != null && !planDiagnostics.Contains(warning)) planDiagnostics.Add(warning);
+            }
             AxisFit fit = null;
             if (resolved)
             {
                 QuickLineAxisSpan.TryParse(upstreamAxisLabel,
-                    out QuickLineAxisReference upstreamAxis);
+                    out QuickLineAxisReference upstreamAxis, layout);
                 QuickLineAxisSpan.TryParse(downstreamAxisLabel,
-                    out QuickLineAxisReference downstreamAxis);
+                    out QuickLineAxisReference downstreamAxis, layout);
                 fit = ChooseAxisFit(upstreamEndpoint.Value,
-                    downstreamEndpoint.Value, upstreamAxis, downstreamAxis,
-                    spacingMillimetres);
+                    downstreamEndpoint.Value, upstreamAxis, downstreamAxis, layout);
             }
             if (fit != null)
             {
@@ -245,14 +231,7 @@ namespace UNCAD.Core.QuickLine
                 gridAnchor = new QuickLineSpatialPoint(
                     fit.NumbersAlongX ? fit.NumberAnchor : fit.LetterAnchor,
                     fit.NumbersAlongX ? fit.LetterAnchor : fit.NumberAnchor, 0.0);
-                if (fit.NumberConstrained)
-                    AddNumberTicks(numericTicks, fit, numericAxisIsX,
-                        minX, minY, maxX, maxY, spacingMillimetres);
-                if (fit.LetterConstrained)
-                    AddLetterLabels(letterLabels, fit, numericAxisIsX,
-                        minX, minY, maxX, maxY, spacingMillimetres);
-                if (!fit.Fits)
-                    planDiagnostics.Add(fit.DescribeMismatch(spacingMillimetres));
+                if (!fit.Fits) planDiagnostics.Add(fit.DescribeMismatch());
             }
             else
             {
@@ -267,19 +246,37 @@ namespace UNCAD.Core.QuickLine
                 gridAnchor = resolved ? upstreamEndpoint.Value : fallbackAnchor;
             }
 
+            var numbers = new AxisProjection(layout.Numbers,
+                fit?.NumberConstrained == true ? (long?)fit.UpstreamAxis.Number.Value : null,
+                numericAxisIsX ? gridAnchor.X : gridAnchor.Y, numbersIncrease,
+                id => id < 0 || id > int.MaxValue ? null : id.ToString(CultureInfo.InvariantCulture));
+            var letters = new AxisProjection(layout.Letters,
+                fit?.LetterConstrained == true ? (long?)fit.UpstreamAxis.LetterIndex : null,
+                numericAxisIsX ? gridAnchor.Y : gridAnchor.X, lettersIncrease, layout.LetterAt);
+            AxisProjection xAxis = numericAxisIsX ? numbers : letters;
+            AxisProjection yAxis = numericAxisIsX ? letters : numbers;
             var lines = new List<QuickLineColumnGridLine>();
-            foreach (double x in GridPositions(gridAnchor.X, minX, maxX,
-                spacingMillimetres))
-                lines.Add(new QuickLineColumnGridLine(true, x, minY, maxY));
-            foreach (double y in GridPositions(gridAnchor.Y, minY, maxY,
-                spacingMillimetres))
-                lines.Add(new QuickLineColumnGridLine(false, y, minX, maxX));
+            void AddLines(AxisProjection projection, bool alongX, double min, double max)
+            {
+                foreach (var mark in projection.Cover(min, max))
+                {
+                    lines.Add(new QuickLineColumnGridLine(alongX, mark.Position,
+                        alongX ? minY : minX, alongX ? maxY : maxX));
+                    if (mark.Label == null) continue;
+                    if (numericAxisIsX == alongX)
+                        numericTicks.Add(new QuickLineColumnGridTick(mark.Position, (int)mark.Index));
+                    else
+                        letterLabels.Add(new QuickLineColumnGridLetterLabel(mark.Position, mark.Label));
+                }
+            }
+            AddLines(xAxis, true, minX, maxX);
+            AddLines(yAxis, false, minY, maxY);
             return new QuickLineColumnGrid(lines, numericTicks, letterLabels,
                 numericAxisIsX, numbersIncrease, lettersIncrease,
                 resolved ? upstreamEndpoint : null,
                 resolved ? downstreamEndpoint : null, gridAnchor,
-                minX, minY, maxX, maxY, spacingMillimetres, resolved,
-                planDiagnostics);
+                minX, minY, maxX, maxY, layout.Numbers.Pitch, resolved,
+                xAxis, yAxis, planDiagnostics);
         }
 
         /// <summary>
@@ -290,17 +287,17 @@ namespace UNCAD.Core.QuickLine
         internal static string DescribeAxisMismatch(
             QuickLineSpatialPoint upstream, QuickLineSpatialPoint downstream,
             string upstreamAxisLabel, string downstreamAxisLabel,
-            double spacingMillimetres = DefaultSpacingMillimetres)
+            double spacingMillimetres = DefaultSpacingMillimetres,
+            PlantAxisLayout layout = null)
         {
-            ValidateSpacing(spacingMillimetres);
+            layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
             QuickLineAxisSpan.TryParse(upstreamAxisLabel,
-                out QuickLineAxisReference upstreamAxis);
+                out QuickLineAxisReference upstreamAxis, layout);
             QuickLineAxisSpan.TryParse(downstreamAxisLabel,
-                out QuickLineAxisReference downstreamAxis);
+                out QuickLineAxisReference downstreamAxis, layout);
             AxisFit fit = ChooseAxisFit(upstream, downstream, upstreamAxis,
-                downstreamAxis, spacingMillimetres);
-            return fit != null && !fit.Fits
-                ? fit.DescribeMismatch(spacingMillimetres) : null;
+                downstreamAxis, layout);
+            return fit != null && !fit.Fits ? fit.DescribeMismatch() : null;
         }
 
         /// <summary>
@@ -311,55 +308,13 @@ namespace UNCAD.Core.QuickLine
         public static IReadOnlyList<double> GridPositions(double anchor,
             double minimum, double maximum, double spacingMillimetres)
         {
-            ValidateSpacing(spacingMillimetres);
-            var result = new List<double>();
-            if (double.IsNaN(anchor) || double.IsInfinity(anchor)
-                || maximum < minimum) return result;
-            long first = (long)Math.Floor((minimum - anchor) / spacingMillimetres
-                + 1e-9);
-            long last = (long)Math.Ceiling((maximum - anchor) / spacingMillimetres
-                - 1e-9);
-            if (last < first) last = first;
-            if (last - first + 1 > MaximumGridLinesPerDirection)
-            {
-                // 超出预算：以包络中心为基准截取连续窗口。
-                double middle = (minimum + maximum) / 2.0;
-                long centre = (long)Math.Round((middle - anchor)
-                    / spacingMillimetres);
-                long half = MaximumGridLinesPerDirection / 2;
-                long candidateFirst = Math.Max(first, centre - half);
-                long candidateLast = candidateFirst
-                    + MaximumGridLinesPerDirection - 1;
-                first = candidateFirst;
-                last = Math.Min(last, candidateLast);
-            }
-            for (long k = first; k <= last; k++)
-                result.Add(anchor + k * spacingMillimetres);
-            return result;
+            return new AxisProjection(new AxisScale(spacingMillimetres), null, anchor, true, null)
+                .Cover(minimum, maximum).Select(mark => mark.Position).ToArray();
         }
 
-        /// <summary>
-        /// 字母索引→字母串（26 进制双射：1=A … 26=Z、27=AA）。索引 &lt;1 或溢出
-        /// 返回 null（调用方跳过，不猜）。
-        /// </summary>
         public static string LettersFromIndex(long index)
-        {
-            if (index < 1) return null;
-            var chars = new List<char>();
-            long remaining = index;
-            while (remaining > 0)
-            {
-                long digit = (remaining - 1) % 26;
-                chars.Add((char)('A' + digit));
-                remaining = (remaining - 1) / 26;
-            }
-            chars.Reverse();
-            return new string(chars.ToArray());
-        }
+            => PlantAxisLayout.Default.LetterAt(index);
 
-        // ---- 轴位拟合 ------------------------------------------------------------
-
-        /// <summary>一端轴位与图面位移的拟合结果（纯数据，含报警文案）。</summary>
         private sealed class AxisFit
         {
             internal bool NumbersAlongX;
@@ -379,87 +334,54 @@ namespace UNCAD.Core.QuickLine
             internal double NumberExpectedSpan;
             internal double LetterActualSpan;
             internal double LetterExpectedSpan;
-            internal double Spacing;
+            internal bool NumberFits = true;
+            internal bool LetterFits = true;
+            internal PlantAxisLayout Layout;
             internal QuickLineAxisReference UpstreamAxis;
             internal QuickLineAxisReference DownstreamAxis;
 
-            /// <summary>两个受约束轴都放得下：每端偏离自己的轴不超过半跨。</summary>
-            internal bool Fits => Score < Spacing;
+            internal bool Fits => NumberFits && LetterFits;
+            internal double Score => Math.Max(Math.Abs(NumberError), Math.Abs(LetterError));
 
-            /// <summary>受约束轴里最大的偏差（mm）；没有受约束轴时为正无穷。</summary>
-            internal double Score
-            {
-                get
-                {
-                    double score = 0.0;
-                    bool any = false;
-                    if (NumberConstrained)
-                    {
-                        score = Math.Max(score, Math.Abs(NumberError));
-                        any = true;
-                    }
-                    if (LetterConstrained)
-                    {
-                        score = Math.Max(score, Math.Abs(LetterError));
-                        any = true;
-                    }
-                    return any ? score : double.PositiveInfinity;
-                }
-            }
-
-            internal string DescribeMismatch(double spacing)
+            internal string DescribeMismatch()
             {
                 var parts = new List<string>();
-                if (NumberConstrained && Math.Abs(NumberError) >= spacing)
+                if (!NumberFits)
                     parts.Add(DescribeAxis("数字轴", NumbersAlongX ? "X" : "Y",
-                        UpstreamAxis.Number?.ToString(CultureInfo.InvariantCulture),
-                        DownstreamAxis.Number?.ToString(CultureInfo.InvariantCulture),
-                        NumberActualSpan, NumberExpectedSpan, spacing));
-                if (LetterConstrained && Math.Abs(LetterError) >= spacing)
+                        UpstreamAxis.Number.Value.ToString(CultureInfo.InvariantCulture),
+                        DownstreamAxis.Number.Value.ToString(CultureInfo.InvariantCulture),
+                        Layout.Numbers, UpstreamAxis.Number.Value, DownstreamAxis.Number.Value,
+                        NumberActualSpan, NumberExpectedSpan));
+                if (!LetterFits)
                     parts.Add(DescribeAxis("字母轴", NumbersAlongX ? "Y" : "X",
-                        UpstreamAxis.Letter, DownstreamAxis.Letter,
-                        LetterActualSpan, LetterExpectedSpan, spacing));
+                        UpstreamAxis.Letter, DownstreamAxis.Letter, Layout.Letters,
+                        UpstreamAxis.LetterIndex, DownstreamAxis.LetterIndex,
+                        LetterActualSpan, LetterExpectedSpan));
                 return "轴位与图面距离对不上：上游 " + UpstreamAxis
-                    + " ↔ 下游 " + DownstreamAxis + "——"
-                    + string.Join("；", parts)
-                    + "。网格已按上游轴位、每跨 " + Metrics(spacing)
-                    + " m 铺开（数字轴沿 " + (NumbersAlongX ? "X" : "Y")
-                    + "、字母轴沿 " + (NumbersAlongX ? "Y" : "X")
-                    + "），设备/上游那两端对不上各自轴号，请核对台账轴位或路线长度";
+                    + " ↔ 下游 " + DownstreamAxis + "——" + string.Join("；", parts)
+                    + "。不匹配的方向已按上游轴位铺网，请核对台账轴位或路线长度";
             }
 
-            private static string DescribeAxis(string name, string axis,
-                string upstream, string downstream, double actual, double expected,
-                double spacing)
+            private static string DescribeAxis(string name, string axis, string upstream,
+                string downstream, AxisScale scale, long from, long to,
+                double actual, double expected)
             {
-                bool same = string.Equals(upstream, downstream,
-                    StringComparison.OrdinalIgnoreCase);
-                string label = same
-                    ? "两端同为 " + upstream + "（应落在同一根轴上）"
-                    : upstream + "→" + downstream + " 应相差 "
-                        + Bays(expected, spacing) + " 跨 × " + Metrics(spacing)
-                        + " m = " + Metrics(expected) + " m";
-                return name + " " + label + "，图面沿 " + axis + " 只有 "
-                    + Metrics(actual) + " m（"
-                    + (actual >= expected ? "多 " : "差 ")
-                    + Metrics(Math.Abs(actual - expected)) + " m ≈ "
-                    + Bays(Math.Abs(actual - expected), spacing) + " 跨）";
+                double? pitch = scale.UniformPitch(from, to);
+                string label = from == to ? "两端同为 " + upstream + "（应落在同一根轴上）"
+                    : upstream + "→" + downstream + " 应相差 " + Math.Abs(to - from) + " 跨"
+                        + (pitch.HasValue ? "（每跨 " + Metrics(pitch.Value) + " m）" : "（分段轴距）")
+                        + "，合计 " + Metrics(expected) + " m";
+                return name + " " + label + "，图面沿 " + axis + " 实际 "
+                    + Metrics(actual) + " m（" + (actual >= expected ? "多 " : "差 ")
+                    + Metrics(Math.Abs(actual - expected)) + " m）";
             }
-
-            private static string Bays(double millimetres, double spacing)
-                => (millimetres / spacing).ToString("0.#",
-                    CultureInfo.InvariantCulture);
         }
 
-        /// <summary>
-        /// 选择轴向约定：默认（字母沿 +X、数字沿 −Y）放得下就用默认；否则试
-        /// 旋转约定（数字沿 +X、字母沿 −Y）；都放不下按偏差小的选，平手取
-        /// 数字轴位移较大的那向，再平手取 X。
-        /// </summary>
+        // 放得下时坚持默认方向。两种均放不下时保留较小的绝对偏差用于诊断。
         private static AxisFit ChooseAxisFit(QuickLineSpatialPoint upstream,
             QuickLineSpatialPoint downstream,
             QuickLineAxisReference upstreamAxis,
-            QuickLineAxisReference downstreamAxis, double spacing)
+            QuickLineAxisReference downstreamAxis, PlantAxisLayout layout)
         {
             if (upstreamAxis == null || downstreamAxis == null) return null;
             bool numberConstrained = upstreamAxis.HasNumber
@@ -468,10 +390,10 @@ namespace UNCAD.Core.QuickLine
                 && downstreamAxis.HasLetter;
             if (!numberConstrained && !letterConstrained) return null;
             AxisFit alongY = Evaluate(upstream, downstream, upstreamAxis,
-                downstreamAxis, spacing, false, numberConstrained,
+                downstreamAxis, layout, false, numberConstrained,
                 letterConstrained);
             AxisFit alongX = Evaluate(upstream, downstream, upstreamAxis,
-                downstreamAxis, spacing, true, numberConstrained,
+                downstreamAxis, layout, true, numberConstrained,
                 letterConstrained);
             if (alongY.Fits) return alongY;
             if (alongX.Fits) return alongX;
@@ -485,7 +407,7 @@ namespace UNCAD.Core.QuickLine
         private static AxisFit Evaluate(QuickLineSpatialPoint upstream,
             QuickLineSpatialPoint downstream,
             QuickLineAxisReference upstreamAxis,
-            QuickLineAxisReference downstreamAxis, double spacing,
+            QuickLineAxisReference downstreamAxis, PlantAxisLayout layout,
             bool numbersAlongX, bool numberConstrained, bool letterConstrained)
         {
             var fit = new AxisFit
@@ -493,7 +415,7 @@ namespace UNCAD.Core.QuickLine
                 NumbersAlongX = numbersAlongX,
                 NumberConstrained = numberConstrained,
                 LetterConstrained = letterConstrained,
-                Spacing = spacing,
+                Layout = layout,
                 UpstreamAxis = upstreamAxis,
                 DownstreamAxis = downstreamAxis
             };
@@ -510,14 +432,13 @@ namespace UNCAD.Core.QuickLine
                     numbersAlongX ? 1 : -1);
                 fit.NumberIncreasesWithAxis = sign > 0;
                 fit.NumberActualSpan = Math.Abs(delta);
-                fit.NumberExpectedSpan = Math.Abs(deltaNumber) * spacing;
+                double expected = layout.Numbers.Distance(upstreamAxis.Number.Value,
+                    downstreamAxis.Number.Value);
+                fit.NumberExpectedSpan = Math.Abs(expected);
                 fit.NumberError = fit.NumberActualSpan - fit.NumberExpectedSpan;
-                double offset = delta - deltaNumber * spacing * sign;
-                // 这一轴放得下：偏差对半分摊，两端各偏不超过半跨（设备不在
-                // 轴位中心也落在自己的格子里）。放不下就锚在上游轴位，让上游
-                // 至少对上自己的轴号（报警里点名另一端对不上）。
-                fit.NumberAnchor = Math.Abs(offset) < spacing
-                    ? numberUp + offset / 2.0 : numberUp;
+                fit.NumberFits = layout.Numbers.TryShift(upstreamAxis.Number.Value,
+                    downstreamAxis.Number.Value, delta * sign - expected, out double shift);
+                fit.NumberAnchor = numberUp + sign * shift;
             }
             else
             {
@@ -533,11 +454,13 @@ namespace UNCAD.Core.QuickLine
                     numbersAlongX ? -1 : 1);
                 fit.LetterIncreasesWithAxis = sign > 0;
                 fit.LetterActualSpan = Math.Abs(delta);
-                fit.LetterExpectedSpan = Math.Abs(deltaLetter) * spacing;
+                double expected = layout.Letters.Distance(upstreamAxis.LetterIndex,
+                    downstreamAxis.LetterIndex);
+                fit.LetterExpectedSpan = Math.Abs(expected);
                 fit.LetterError = fit.LetterActualSpan - fit.LetterExpectedSpan;
-                double offset = delta - deltaLetter * spacing * sign;
-                fit.LetterAnchor = Math.Abs(offset) < spacing
-                    ? letterUp + offset / 2.0 : letterUp;
+                fit.LetterFits = layout.Letters.TryShift(upstreamAxis.LetterIndex,
+                    downstreamAxis.LetterIndex, delta * sign - expected, out double shift);
+                fit.LetterAnchor = letterUp + sign * shift;
             }
             else
             {
@@ -559,60 +482,6 @@ namespace UNCAD.Core.QuickLine
             return Math.Sign(delta) == Math.Sign(indexDelta) ? 1 : -1;
         }
 
-        private static void AddNumberTicks(List<QuickLineColumnGridTick> target,
-            AxisFit fit, bool numericAxisIsX, double minX, double minY,
-            double maxX, double maxY, double spacing)
-        {
-            double minimum = numericAxisIsX ? minX : minY;
-            double maximum = numericAxisIsX ? maxX : maxY;
-            int upstream = fit.UpstreamAxis.Number.Value;
-            int? previous = null;
-            foreach (double position in GridPositions(fit.NumberAnchor, minimum,
-                maximum, spacing))
-            {
-                double exact = upstream + (position - fit.NumberAnchor) / spacing
-                    * (fit.NumberIncreasesWithAxis ? 1.0 : -1.0);
-                int number = (int)Math.Round(exact, MidpointRounding.AwayFromZero);
-                if (number < 0) continue;
-                if (previous.HasValue && previous.Value == number) continue;
-                previous = number;
-                target.Add(new QuickLineColumnGridTick(position, number));
-            }
-        }
-
-        private static void AddLetterLabels(
-            List<QuickLineColumnGridLetterLabel> target, AxisFit fit,
-            bool numericAxisIsX, double minX, double minY, double maxX,
-            double maxY, double spacing)
-        {
-            double minimum = numericAxisIsX ? minY : minX;
-            double maximum = numericAxisIsX ? maxY : maxX;
-            long upstream = fit.UpstreamAxis.LetterIndex;
-            string previous = null;
-            foreach (double position in GridPositions(fit.LetterAnchor, minimum,
-                maximum, spacing))
-            {
-                double exact = upstream + (position - fit.LetterAnchor) / spacing
-                    * (fit.LetterIncreasesWithAxis ? 1.0 : -1.0);
-                string letter = LettersFromIndex(
-                    (long)Math.Round(exact, MidpointRounding.AwayFromZero));
-                if (letter == null || letter == previous) continue;
-                previous = letter;
-                target.Add(new QuickLineColumnGridLetterLabel(position, letter));
-            }
-        }
-
-        private static string Metrics(double millimetres)
-            => (millimetres / 1000.0).ToString("0.##",
-                CultureInfo.InvariantCulture);
-
-        private static void ValidateSpacing(double spacingMillimetres)
-        {
-            if (double.IsNaN(spacingMillimetres)
-                || double.IsInfinity(spacingMillimetres)
-                || spacingMillimetres <= 0)
-                throw new ArgumentOutOfRangeException(
-                    nameof(spacingMillimetres));
-        }
+        private static string Metrics(double millimetres) => PlantAxisLayout.Metres(millimetres);
     }
 }

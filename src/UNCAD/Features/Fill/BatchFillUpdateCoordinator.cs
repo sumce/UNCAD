@@ -109,6 +109,7 @@ namespace UNCAD.Features.Fill
             UNCAD.Core.Geometry.FrameRectangle[] regionBounds =
                 regions.All(region => region.Boundary != null)
                     ? regions.Select(region => region.Boundary).ToArray() : null;
+            var axisLayout = PlantAxisSettings.Current(message => ctx.Write("\n[U1U] " + message));
             UNCAD.Cad.QuickLine.QuickLineScanResult routeScan =
                 FillRouteInspectionStage.Scan(ctx, drawingStyle, regionBounds);
             // 千/万级图框：进度窗让用户看到进展，不再“无响应”。
@@ -144,7 +145,7 @@ namespace UNCAD.Features.Fill
                     BatchFillUpdatePreflight.Build(ctx, readTransaction, region,
                         options, workbook, plans, errors, catalogRequests,
                         definitions, statisticsSettings, routeScan.Segments, parallelOutputs,
-                        null, circuitAmbiguities, annotationTexts, routeScan.UnboundLabels);
+                        null, circuitAmbiguities, annotationTexts, routeScan.UnboundLabels, axisLayout);
                     clock.Stop();
                     preflightDone++;
                     Log.Info("U1U 批量预检 图框 " + region.Handle + ": "
@@ -189,7 +190,7 @@ namespace UNCAD.Features.Fill
                             ambiguity.Region, options, workbook, plans, errors,
                             catalogRequests, new CadBlockDefinitionReader(retryTransaction),
                             statisticsSettings, routeScan.Segments, parallelOutputs, resolved, null, annotationTexts,
-                            routeScan.UnboundLabels);
+                            routeScan.UnboundLabels, axisLayout);
                         retryTransaction.Commit();
                     }
                 }

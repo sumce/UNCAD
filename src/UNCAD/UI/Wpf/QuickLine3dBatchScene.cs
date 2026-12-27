@@ -21,7 +21,6 @@ namespace UNCAD.UI
         private static readonly Color DownstreamTint = FromRgb(0x63, 0xC9, 0xA5);
         private static readonly Color UpstreamTint = FromRgb(0xE0, 0xB0, 0x64);
         private static readonly Color GridLineTint = FromRgb(0x41, 0x50, 0x5F);
-        private static readonly Color OuterGridTint = FromRgb(0x34, 0x43, 0x52);
 
         private QuickLine3dBatchScene()
         {
@@ -254,8 +253,7 @@ namespace UNCAD.UI
             List<NodePosition> markerPoints, double extent, double radius)
         {
             double lineRadius = Math.Max(radius * 0.4, 8.0);
-            double spacing = Math.Max(GetDouble(grid, "spacingMillimetres"),
-                4800.0);
+            // 直接使用核心给出的带轴号坐标，不再按场景尺寸叠加一套伪轴线。
             var numericMarks = GetList(grid, "numericMarks");
             var alphabeticMarks = GetList(grid, "alphabeticMarks");
             foreach (object raw in numericMarks)
@@ -303,22 +301,6 @@ namespace UNCAD.UI
                 0.0, extent, 0.0);
             scene3d.AddLabel(QuickLine3dSceneGroupKind.Grid, "compass", "南 ↓",
                 0.0, -extent, 0.0);
-
-            // 外圈方格网（原页面 GridHelper；格数过多时省略防网格淹没）。
-            int divisions = (int)Math.Round(extent * 2.0 / spacing);
-            if (divisions >= 2 && divisions <= 60)
-            {
-                for (int index = 0; index <= divisions; index++)
-                {
-                    double position = -extent + extent * 2.0 * index / divisions;
-                    scene3d.AddTube(QuickLine3dSceneGroupKind.Grid,
-                        position, -extent, 0.0, position, extent, 0.0,
-                        lineRadius * 0.5, OuterGridTint);
-                    scene3d.AddTube(QuickLine3dSceneGroupKind.Grid,
-                        -extent, position, 0.0, extent, position, 0.0,
-                        lineRadius * 0.5, OuterGridTint);
-                }
-            }
         }
 
         private static void FillPanel(QuickLine3dBatchScene result,
@@ -344,8 +326,9 @@ namespace UNCAD.UI
                 : Text(grid, "upstreamAxis");
             result.DownstreamAxis = batch ? "见场景端点标记"
                 : Text(grid, "downstreamAxis");
-            result.Spacing = "相邻轴位 "
-                + Format(GetDouble(grid, "spacingMillimetres")) + " mm";
+            result.Spacing = GetStr(grid, "spacingDescription");
+            if (string.IsNullOrWhiteSpace(result.Spacing))
+                result.Spacing = "相邻轴位 " + Format(GetDouble(grid, "spacingMillimetres")) + " mm";
             result.AxisNumericLine = "东西数字轴（向东 +1）："
                 + MarksLine(grid, "numericMarks");
             result.AxisAlphabeticLine = "南北字母轴（向北 +1）："

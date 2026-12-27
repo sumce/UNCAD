@@ -37,6 +37,12 @@ namespace UNCAD.Infra
         /// <summary>3.3.6：U1U 3D 预览参照层清单（「标签=毫米」分号/换行分隔；空=不画）。</summary>
         public const string PreviewReferenceLevels = "UNC_PREVIEW_REF_LEVELS";
 
+        // 厂房轴网仅用于预览与定位。空排除表/空分段表是显式配置，不能按未配置处理。
+        public const string AxisNumberPitch = "UNC_AXIS_NUMBER_PITCH";
+        public const string AxisLetterPitch = "UNC_AXIS_LETTER_PITCH";
+        public const string AxisSkippedLetters = "UNC_AXIS_SKIPPED_LETTERS";
+        public const string AxisZones = "UNC_AXIS_ZONES";
+
         // Xauto 目标模式占用率（D-053 修订，3.2.0.11）：最终 scale = k_fit ×
         // 占用率，合法域 0.2–1.0，默认 0.88（尽量占满矩形可用区）。
         public const string XAutoFillRatio = "UNC_XAUTO_FILL_RATIO";

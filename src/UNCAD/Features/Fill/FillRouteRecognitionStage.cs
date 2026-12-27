@@ -210,7 +210,8 @@ namespace UNCAD.Features.Fill
         internal static QuickLineRouteDirection ResolveDirection(
             QuickLineIsometricScene scene, QuickLineGraph graph,
             List<QuickLineCadSegment> labelled, Transaction transaction,
-            FillSelection selection, MachineRow machine, out string source)
+            FillSelection selection, MachineRow machine, out string source,
+            PlantAxisLayout axisLayout = null)
         {
             var segmentById = new Dictionary<string, QuickLineIsometricSegment>(
                 StringComparer.OrdinalIgnoreCase);
@@ -242,7 +243,7 @@ namespace UNCAD.Features.Fill
                 selection?.DownstreamAxisBlockIds, selection?.DeviceBlockIds);
             QuickLineRouteDirection direction = QuickLineRouteDirectionPlanner
                 .ResolveFromAnchors(scene, terminals, allEndpoints, upstream, device,
-                    machine?.UpstreamAxis, machine?.DownstreamAxis);
+                    machine?.UpstreamAxis, machine?.DownstreamAxis, layout: axisLayout);
             source = DescribeDirectionSource(direction.IsResolved,
                 upstream.Count > 0, device.Count > 0);
             return direction;

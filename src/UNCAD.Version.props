@@ -1,8 +1,8 @@
 <Project>
   <!-- D-032: shared by UNCAD and the hosted BatchPlot assembly only. -->
   <PropertyGroup>
-    <Version>4.0.1</Version>
-    <AssemblyVersion>4.0.1.1</AssemblyVersion>
+    <Version>4.0.2</Version>
+    <AssemblyVersion>4.0.2.0</AssemblyVersion>
     <FileVersion>$(AssemblyVersion)</FileVersion>
   </PropertyGroup>
 </Project>

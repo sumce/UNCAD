@@ -4,6 +4,27 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-073: Configurable plant axes (2026-12-27, UTC+8)
+
+This amends the fixed pitches and full Latin alphabet in D-024, D-025 and
+D-059. U1U and U13D use one plant layout per operation, configured per
+AutoCAD profile in U1SET. Each axis label identifies a centre line.
+
+- Both directions default to 4800 mm. Numeric axes 1–5 and 61–65 each
+  contain four 9600 mm intervals. 5–6 and 60–61 remain 4800 mm. Intervals
+  can share a boundary but may not overlap. Sum the signed distances
+  between consecutive centres when crossing a boundary.
+- Skip I, O and Z in each position by default. H–J, N–P, Y–AA and AH–AJ
+  each span one bay. A blank exclusion list enables the full alphabet.
+  A blank interval list applies the two base pitches throughout.
+- Show both distances when both components change. Preserve raw workbook
+  labels and report excluded letters. Never guess an adjacent label.
+  Keep the connection-block priority, fixed convention for the no-block
+  fallback, and mismatch reporting. Use the actual neighbouring half-bays
+  to bound placement. Do not stretch routes or axis intervals to fit.
+- Axis settings affect preview and diagnostics only. Cable measurements,
+  reserves, quantities and drawing geometry retain their existing sources.
+
 ## D-072: List search and sequential annotation (2026-12-26, UTC+8)
 
 - XSEARCH retains ordinary keyword search. Pasting a tabular or multi-line

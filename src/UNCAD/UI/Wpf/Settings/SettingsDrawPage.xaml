@@ -17,7 +17,7 @@
 
             <TextBlock Style="{DynamicResource UncadPageTitle}" Text="绘制标注" />
             <TextBlock Margin="0,4,0,16" Style="{DynamicResource UncadCaption}"
-                       Text="控制 U1L / U1Q / U1C / U1R / U1B 及 U1U 3D 预览的默认几何与标注参数" />
+                       Text="设置绘图标注参数，以及 U1U 和 U13D 共用的厂房轴网与预览参数" />
 
             <!-- 线段文字（U1L） -->
             <controls:SettingGroup Title="线段与毫米标（U1L）"
@@ -192,6 +192,65 @@
                                       SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
                                       Minimum="0.2" Maximum="1.0" />
                     </controls:SettingRow>
+                </StackPanel>
+            </controls:SettingGroup>
+
+            <controls:SettingGroup Title="厂房轴网" x:Name="AxisGroup" x:FieldModifier="internal"
+                                   Subtitle="U1U 轴距核对与 U13D 多图对齐共用。电缆实测仍取图面毫米标注。"
+                                   Symbol="Grid24" CardStyle="{DynamicResource UncadCard}">
+                <StackPanel>
+                    <controls:SettingRow Title="数字轴默认间距（mm）"
+                                         Description="相邻数字轴的中心距，分段规则优先。可填 4800 或 4.8m。"
+                                         Keywords="厂房轴网 轴位 轴网 柱距 轴距 U13D U1U">
+                        <ui:TextBox x:Name="AxisNumberPitch" x:FieldModifier="internal" Width="200"
+                                    AutomationProperties.Name="数字轴默认间距" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="字母轴默认间距（mm）"
+                                         Description="每两个相邻有效字母算一跨。"
+                                         Keywords="厂房轴网 轴位 轴网 柱距 轴距 U13D U1U">
+                        <ui:TextBox x:Name="AxisLetterPitch" x:FieldModifier="internal" Width="200"
+                                    AutomationProperties.Name="字母轴默认间距" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="跳过的字母"
+                                         Description="每一位都跳过这些字母。留空使用全部 26 个字母。"
+                                         Keywords="厂房轴网 轴位 轴网 排除 字母 跳号 I O Z IOZ">
+                        <ui:TextBox x:Name="AxisSkippedLetters" x:FieldModifier="internal" Width="200"
+                                    PlaceholderText="留空不跳号" AutomationProperties.Name="跳过的字母" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="分段轴距（mm）"
+                                         Description="每行一段。1-5=9600 表示从 1 到 5 共四跨，每跨 9600 mm。也可填 H-J=6m。留空全用默认间距。"
+                                         Keywords="厂房轴网 轴位 轴网 分区 间距 9.6m 非等距 轴距 9600">
+                        <ui:TextBox x:Name="AxisZones" x:FieldModifier="internal" Width="200"
+                                    Style="{DynamicResource UncadMultilineBox}"
+                                    PlaceholderText="例如 1-5=9600" MinHeight="74" MaxHeight="170"
+                                    AutomationProperties.Name="分段轴距" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="轴距试算" Description="输入两端轴位，立即预览。试算值不保存。"
+                                         Keywords="厂房轴网 轴位 距离 U13D U1U 上游 下游" ShowDivider="False">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:TextBox x:Name="AxisFrom" x:FieldModifier="internal" Width="87" Text="1/A"
+                                        ClearButtonEnabled="False" AutomationProperties.Name="试算起点" />
+                            <TextBlock VerticalAlignment="Center" Text="→" Width="26" TextAlignment="Center" />
+                            <ui:TextBox x:Name="AxisTo" x:FieldModifier="internal" Width="87" Text="5/A"
+                                        ClearButtonEnabled="False" AutomationProperties.Name="试算终点" />
+                        </StackPanel>
+                    </controls:SettingRow>
+                    <Grid Margin="8,0,8,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="AxisExample" x:FieldModifier="internal"
+                                       Style="{DynamicResource UncadBody}" FontWeight="SemiBold"
+                                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                            <TextBlock x:Name="AxisOrder" x:FieldModifier="internal"
+                                       Style="{DynamicResource UncadCaption}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <ui:Button Grid.Column="1" x:Name="ResetAxes" x:FieldModifier="internal"
+                                   VerticalAlignment="Center" Margin="12,0,0,0"
+                                   Content="恢复默认轴网" ToolTip="只重置这里的四项设置，保存后生效" />
+                    </Grid>
                 </StackPanel>
             </controls:SettingGroup>
 

@@ -139,10 +139,12 @@ namespace UNCAD.Core.QuickLine
             IReadOnlyList<string> routeIssues = null,
             PreviewFloorPlan floors = null,
             PreviewCabinetKind cabinetKind = PreviewCabinetKind.None,
-            IReadOnlyList<QuickLineOrbitPreviewAnnotationRun> annotationRuns = null)
+            IReadOnlyList<QuickLineOrbitPreviewAnnotationRun> annotationRuns = null,
+            PlantAxisLayout axisLayout = null)
         {
             Segments = segments ?? Array.Empty<QuickLineOrbitPreviewSegment>();
             AxisSummary = axisSummary ?? string.Empty;
+            AxisLayout = axisLayout ?? PlantAxisLayout.Default;
             Diagnostics = diagnostics ?? Array.Empty<string>();
             UpstreamAxisLabel = upstreamAxisLabel ?? string.Empty;
             DownstreamAxisLabel = downstreamAxisLabel ?? string.Empty;
@@ -162,6 +164,7 @@ namespace UNCAD.Core.QuickLine
         }
 
         public IReadOnlyList<QuickLineOrbitPreviewSegment> Segments { get; }
+        internal PlantAxisLayout AxisLayout { get; }
         /// <summary>上游/下游轴位摘要（如「上游 48/V ↔ 下游 37/V · Δ11 跨 × 4.8m ≈ 52.8m」）。</summary>
         public string AxisSummary { get; }
         /// <summary>3.3.1（特性C）：上游轴位原文（QuickLineAxisSpan 解析前的台账原文）。</summary>
@@ -209,7 +212,8 @@ namespace UNCAD.Core.QuickLine
             IReadOnlyList<string> routeIssues = null,
             PreviewFloorPlan floors = null,
             PreviewCabinetKind cabinetKind = PreviewCabinetKind.None,
-            IReadOnlyList<QuickLineOrbitPreviewAnnotationRun> annotationRuns = null)
+            IReadOnlyList<QuickLineOrbitPreviewAnnotationRun> annotationRuns = null,
+            PlantAxisLayout axisLayout = null)
         {
             if (scene == null || scene.Segments.Count == 0) return null;
             double minZ = scene.Nodes.Count == 0
@@ -259,7 +263,7 @@ namespace UNCAD.Core.QuickLine
                 scene.Diagnostics, upstreamAxisLabel, downstreamAxisLabel,
                 upstream, downstream,
                 upstreamType, directionResolved, directionDiagnostics,
-                hose, recognitionSummary, routeIssues, floors, cabinetKind, annotationRuns);
+                hose, recognitionSummary, routeIssues, floors, cabinetKind, annotationRuns, axisLayout);
         }
 
         private static QuickLineSpatialPoint Lift(QuickLineSpatialPoint point,

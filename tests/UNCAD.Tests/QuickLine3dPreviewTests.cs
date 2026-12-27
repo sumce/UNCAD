@@ -40,13 +40,13 @@ namespace UNCAD.Tests
         }
 
         [Fact]
-        public void AxisGrid_ExpandsExcelStyleLetterAxesAcrossZ()
+        public void AxisGrid_SkipsZBeforeAA()
         {
             QuickLineAxisGrid grid = QuickLineAxisGridPlanner.Plan("54/AA", "54/W");
 
-            Assert.Equal(new[] { "W", "X", "Y", "Z", "AA" },
+            Assert.Equal(new[] { "W", "X", "Y", "AA" },
                 grid.AlphabeticMarks.Select(item => item.Label));
-            Assert.Equal(19200, grid.AlphabeticMarks.Last().OffsetMillimetres);
+            Assert.Equal(14400, grid.AlphabeticMarks.Last().OffsetMillimetres);
         }
 
         [Fact]
@@ -68,7 +68,7 @@ namespace UNCAD.Tests
             IReadOnlyList<QuickLineAxisPlacement> placements =
                 QuickLineAxisPlacementPlanner.Plan(new[]
                 {
-                    new QuickLineAxisPlacementInput("B", "55/X", "55/Z"),
+                    new QuickLineAxisPlacementInput("B", "55/X", "55/AA"),
                     new QuickLineAxisPlacementInput("A", "54/W", "54/Y")
                 });
 
@@ -85,12 +85,12 @@ namespace UNCAD.Tests
         [Fact]
         public void GridOriginIncludesLowerUpstreamAxes()
         {
-            var inputs = new[] { new QuickLineAxisPlacementInput("A", "56/Z", "54/W") };
+            var inputs = new[] { new QuickLineAxisPlacementInput("A", "56/AA", "54/W") };
             var grid = QuickLineAxisGridPlanner.PlanCombined(inputs);
             var frame = Assert.Single(QuickLineAxisPlacementPlanner.Plan(inputs));
             Assert.Equal(grid.NumericMarks.Single(mark => mark.Label == "56").OffsetMillimetres,
                 frame.OffsetXMillimetres);
-            Assert.Equal(grid.AlphabeticMarks.Single(mark => mark.Label == "Z").OffsetMillimetres,
+            Assert.Equal(grid.AlphabeticMarks.Single(mark => mark.Label == "AA").OffsetMillimetres,
                 frame.OffsetYMillimetres);
         }
 
@@ -127,12 +127,12 @@ namespace UNCAD.Tests
             QuickLineAxisGrid grid = QuickLineAxisGridPlanner.PlanCombined(new[]
             {
                 new QuickLineAxisPlacementInput("A", "54/W", "54/X"),
-                new QuickLineAxisPlacementInput("B", "55/X", "55/Z")
+                new QuickLineAxisPlacementInput("B", "55/X", "55/AA")
             });
 
             Assert.Equal(new[] { "54", "55" },
                 grid.NumericMarks.Select(item => item.Label));
-            Assert.Equal(new[] { "W", "X", "Y", "Z" },
+            Assert.Equal(new[] { "W", "X", "Y", "AA" },
                 grid.AlphabeticMarks.Select(item => item.Label));
             Assert.Equal(new[] { 0d, 4800d, 9600d, 14400d },
                 grid.AlphabeticMarks.Select(item => item.OffsetMillimetres));

@@ -5,6 +5,9 @@ shorter than the historical release notes.
 
 ## Status
 
+- Local candidate [UNCAD 4.0.2](RELEASE-4.0.2.md) adds configurable plant
+  axes in U1SET. U1U and U13D share centre distances and excluded letters
+  under D-073. The existing installation and published version are unchanged.
 - Local patch `4.0.1.1` keeps the 4.0.1 command set. The Ribbon now uses
   vertical primary buttons and stacked tools. Route checks use the same
   per-frame reserve exclusions as statistics for labels whose original line
@@ -492,7 +495,7 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
   segments are named, never a block). Preview and list split 50/50 with a
   draggable GridSplitter (collapsed to zero when no preview). Each segment
   shows its millimetre label in a camera-facing overlay; the ground shows
-  a two-way column grid (4800 mm bays, toggleable, default on) with
+  a two-way column grid (D-073 plant layout, toggleable, default on) with
   endpoint axis pins (verbatim workbook text). When workbook regions match,
   a single translation places the measured ends inside their respective bays;
   numeric marks increase east and letters increase north. Tray (red dual lines +

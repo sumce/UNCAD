@@ -150,7 +150,7 @@ deferred, or important for support diagnosis.
   unresolved and the reason is shown. Only when neither block can be located
   does the workbook-axis rule apply, and then direction is resolved only for
   an unbranched route with exactly two topological endpoints and parseable
-  workbook axes whose 4800 mm regions match exactly one endpoint assignment.
+  workbook axes whose configured half-bay regions match exactly one endpoint assignment.
   Route-vector angular alignment is not required. Branches, disconnected route
   groups, invalid axes, and zero or multiple region matches leave cabinet and
   endpoint-axis markers hidden and report why; they do not block fill or BOQ
@@ -189,17 +189,16 @@ deferred, or important for support diagnosis.
   the camera to the route and lays labels out with same-frame collision
   avoidance (axis labels hide first); the far edge axis band is deliberately
   not drawn (a large slab would cover the view in numbers/letters).
-- U1U axis grid (3.8.0.4) is pitch-true: one axis number/letter per 4800 mm
-  grid line, no interpolation between the endpoint labels. Both route ends are
-  placed within half a bay of their own axis lines by splitting the drift. When
-  the drawing's plan distance cannot host the workbook axis difference (the
-  route is drawn not to scale, or the workbook axis belongs to another face of
-  the fab), the grid is anchored at the upstream and the frame reports
-  `轴位与图面距离对不上` with the expected bays/distance and the measured span;
-  a bay is never stretched to hide the mismatch. Direction resolution itself
-  is unchanged (connection blocks first; the fixed-convention axis-region
-  match only as the no-block fallback — a sign derived from the geometry
-  cannot decide upstream/device).
+- U1U and U13D use the U1SET plant layout (D-073). Older drawings using I,
+  O or Z need the matching exclusion list. A workbook label with an excluded
+  letter stays visible and is reported for review. Clear the exclusion list
+  to allow all 26 letters. Clear intervals for an entirely uniform layout.
+  The defaults apply when the profile has no settings. Invalid external edits
+  trigger a warning and the complete default layout for that operation.
+- U1U places each end within the actual adjacent half-bay when possible.
+  If the plan distance cannot accommodate the workbook centres, the grid
+  stays anchored at the upstream end. `轴位与图面距离对不上` reports the
+  expected and measured spans. Grid spacing and cable quantities are preserved.
 - "Millimetre label without a segment" still fires for genuine orphans: a
   duplicate label (two texts on one line), a label whose line is inside a block
   or at another elevation, or a label more than 6× its text height from the

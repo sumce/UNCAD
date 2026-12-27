@@ -53,12 +53,9 @@ namespace UNCAD.Core.QuickLine
             QuickLineIsometricScene scene, string upstreamAxis,
             string downstreamAxis,
             double spacingMillimetres = QuickLineAxisGridPlanner
-                .DefaultSpacingMillimetres)
+                .DefaultSpacingMillimetres, PlantAxisLayout layout = null)
         {
-            if (double.IsNaN(spacingMillimetres)
-                || double.IsInfinity(spacingMillimetres)
-                || spacingMillimetres <= 0.0)
-                throw new ArgumentOutOfRangeException(nameof(spacingMillimetres));
+            layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
             if (scene == null)
                 return new QuickLineRouteDirection(null, null,
                     new[] { "没有可用路线场景；上下游方向未确认。" });
@@ -86,7 +83,7 @@ namespace UNCAD.Core.QuickLine
                 .Select(pair => new QuickLineRouteDirectionEndpoint(
                     pair.Key, positions[pair.Key]));
             return Resolve(endpoints, null, null, false, false,
-                upstreamAxis, downstreamAxis, spacingMillimetres);
+                upstreamAxis, downstreamAxis, layout: layout);
         }
 
         /// <summary>
@@ -104,12 +101,9 @@ namespace UNCAD.Core.QuickLine
             IReadOnlyList<QuickLinePoint> deviceAnchors,
             string upstreamAxis, string downstreamAxis,
             double spacingMillimetres = QuickLineAxisGridPlanner
-                .DefaultSpacingMillimetres)
+                .DefaultSpacingMillimetres, PlantAxisLayout layout = null)
         {
-            if (double.IsNaN(spacingMillimetres)
-                || double.IsInfinity(spacingMillimetres)
-                || spacingMillimetres <= 0.0)
-                throw new ArgumentOutOfRangeException(nameof(spacingMillimetres));
+            layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
             if (scene == null)
                 return new QuickLineRouteDirection(null, null,
                     new[] { "没有可用路线场景；上下游方向未确认。" });
@@ -117,8 +111,7 @@ namespace UNCAD.Core.QuickLine
             bool hasUpstream = HasAnyPoint(upstreamAnchors);
             bool hasDevice = HasAnyPoint(deviceAnchors);
             if (!hasUpstream && !hasDevice)
-                return Resolve(scene, upstreamAxis, downstreamAxis,
-                    spacingMillimetres);
+                return Resolve(scene, upstreamAxis, downstreamAxis, layout: layout);
 
             var diagnostics = new List<string>();
             List<QuickLineRouteEndpointCandidate> openEnds = Usable(terminals);
@@ -174,8 +167,7 @@ namespace UNCAD.Core.QuickLine
                     candidate.NodeId, positions[candidate.NodeId]))
                 .ToList();
             QuickLineRouteDirection direction = Resolve(endpoints, upstreamNode,
-                deviceNode, hasUpstream, hasDevice, upstreamAxis, downstreamAxis,
-                spacingMillimetres);
+                deviceNode, hasUpstream, hasDevice, upstreamAxis, downstreamAxis, layout: layout);
             diagnostics.AddRange(direction.Diagnostics);
             return new QuickLineRouteDirection(direction.UpstreamNodeId,
                 direction.DownstreamNodeId, diagnostics);
@@ -202,12 +194,9 @@ namespace UNCAD.Core.QuickLine
             bool upstreamAnchorPresent, bool downstreamAnchorPresent,
             string upstreamAxis, string downstreamAxis,
             double spacingMillimetres = QuickLineAxisGridPlanner
-                .DefaultSpacingMillimetres)
+                .DefaultSpacingMillimetres, PlantAxisLayout layout = null)
         {
-            if (double.IsNaN(spacingMillimetres)
-                || double.IsInfinity(spacingMillimetres)
-                || spacingMillimetres <= 0.0)
-                throw new ArgumentOutOfRangeException(nameof(spacingMillimetres));
+            layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
 
             List<QuickLineRouteDirectionEndpoint> terminals = (endpoints
                 ?? Enumerable.Empty<QuickLineRouteDirectionEndpoint>())
@@ -226,7 +215,7 @@ namespace UNCAD.Core.QuickLine
                     AddAxisConflictDiagnostic(diagnostics,
                         Find(terminals, upstreamAnchorNodeId).Position,
                         Find(terminals, downstreamAnchorNodeId).Position,
-                        upstreamAxis, downstreamAxis, spacingMillimetres);
+                        upstreamAxis, downstreamAxis, layout);
                     return new QuickLineRouteDirection(upstreamAnchorNodeId,
                         downstreamAnchorNodeId, diagnostics);
                 }
@@ -252,7 +241,7 @@ namespace UNCAD.Core.QuickLine
                     string down = downstreamAnchorPresent ? anchoredNode : other;
                     AddAxisConflictDiagnostic(diagnostics,
                         Find(terminals, up).Position, Find(terminals, down).Position,
-                        upstreamAxis, downstreamAxis, spacingMillimetres);
+                        upstreamAxis, downstreamAxis, layout);
                     return upstreamAnchorPresent
                         ? new QuickLineRouteDirection(anchoredNode, other, diagnostics)
                         : new QuickLineRouteDirection(other, anchoredNode, diagnostics);
@@ -274,9 +263,9 @@ namespace UNCAD.Core.QuickLine
                 return new QuickLineRouteDirection(null, null, diagnostics);
             }
             if (!QuickLineAxisGridPlanner.TryParseAxis(upstreamAxis,
-                    out QuickLineAxisCoordinate upstream)
+                    out QuickLineAxisCoordinate upstream, layout)
                 || !QuickLineAxisGridPlanner.TryParseAxis(downstreamAxis,
-                    out QuickLineAxisCoordinate downstream))
+                    out QuickLineAxisCoordinate downstream, layout))
             {
                 diagnostics.Add("没有可用的上下游连接块，且轴位不是“数字/字母”格式；上下游方向未确认。");
                 return new QuickLineRouteDirection(null, null, diagnostics);
@@ -285,9 +274,9 @@ namespace UNCAD.Core.QuickLine
             QuickLineRouteDirectionEndpoint first = terminals[0];
             QuickLineRouteDirectionEndpoint second = terminals[1];
             bool firstIsUpstream = TryPlaceAxisRegions(first.Position, second.Position,
-                upstream, downstream, spacingMillimetres, out _);
+                upstream, downstream, layout, out _);
             bool secondIsUpstream = TryPlaceAxisRegions(second.Position, first.Position,
-                upstream, downstream, spacingMillimetres, out _);
+                upstream, downstream, layout, out _);
             if (firstIsUpstream == secondIsUpstream)
             {
                 diagnostics.Add(firstIsUpstream
@@ -307,14 +296,14 @@ namespace UNCAD.Core.QuickLine
             QuickLineSpatialPoint upstreamPosition,
             QuickLineSpatialPoint downstreamPosition,
             string upstreamAxis, string downstreamAxis,
-            double spacingMillimetres)
+            PlantAxisLayout layout)
         {
             if (!QuickLineAxisGridPlanner.TryParseAxis(upstreamAxis,
-                    out QuickLineAxisCoordinate upstream)
+                    out QuickLineAxisCoordinate upstream, layout)
                 || !QuickLineAxisGridPlanner.TryParseAxis(downstreamAxis,
-                    out QuickLineAxisCoordinate downstream)) return;
+                    out QuickLineAxisCoordinate downstream, layout)) return;
             if (!TryPlaceAxisRegions(upstreamPosition, downstreamPosition,
-                    upstream, downstream, spacingMillimetres, out _))
+                    upstream, downstream, layout, out _))
                 diagnostics.Add("图中连接块端点与工作簿上下游轴位区域不匹配；已按连接块定位，请核对轴位。");
         }
 
@@ -322,19 +311,20 @@ namespace UNCAD.Core.QuickLine
         // Split the offset error equally so both ends are inside their signed bays.
         internal static bool TryPlaceAxisRegions(QuickLineSpatialPoint upPoint,
             QuickLineSpatialPoint downPoint, QuickLineAxisCoordinate upstream,
-            QuickLineAxisCoordinate downstream, double spacingMillimetres,
+            QuickLineAxisCoordinate downstream, PlantAxisLayout layout,
             out QuickLineSpatialPoint upstreamCenter)
         {
-            double expectedX = (downstream.LetterIndex - upstream.LetterIndex)
-                * spacingMillimetres;
-            double expectedY = -(downstream.Number - upstream.Number)
-                * spacingMillimetres;
-            double errorX = downPoint.X - upPoint.X - expectedX;
-            double errorY = downPoint.Y - upPoint.Y - expectedY;
-            upstreamCenter = new QuickLineSpatialPoint(upPoint.X + errorX / 2,
-                upPoint.Y + errorY / 2, 0);
-            return Math.Abs(errorX) <= spacingMillimetres
-                && Math.Abs(errorY) <= spacingMillimetres;
+            // 方向判定保持图纸固定约定。按几何反推正负号会令正反两种分配都成立。
+            double errorX = downPoint.X - upPoint.X
+                - layout.Letters.Distance(upstream.LetterIndex, downstream.LetterIndex);
+            double errorY = upPoint.Y - downPoint.Y
+                - layout.Numbers.Distance(upstream.Number, downstream.Number);
+            bool fitsX = layout.Letters.TryShift(upstream.LetterIndex, downstream.LetterIndex,
+                errorX, out double shiftX, includeBoundary: true);
+            bool fitsY = layout.Numbers.TryShift(upstream.Number, downstream.Number,
+                errorY, out double shiftY, includeBoundary: true);
+            upstreamCenter = new QuickLineSpatialPoint(upPoint.X + shiftX, upPoint.Y - shiftY, 0);
+            return fitsX && fitsY;
         }
 
         private static QuickLineRouteDirectionEndpoint Find(

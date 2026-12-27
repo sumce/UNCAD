@@ -125,7 +125,7 @@ namespace UNCAD.Tests
             // 解析失败：显示原文，不算跨度（不猜测）。
             string raw = QuickLineAxisSpan.Describe("轴A", "37/V");
             Assert.Equal("上游 轴A ↔ 下游 37/V", raw);
-            // 字母轴也能给跨度（V=22、P=16，差 6 跨）。
+            // 字母轴也能给跨度（V 与 P 相差 6 跨）。
             string letterOnly = QuickLineAxisSpan.Describe("V", "P");
             Assert.Contains("Δ6 跨", letterOnly, StringComparison.Ordinal);
             // 半边值（一端只有数字、另一端只有字母）不算跨度。
