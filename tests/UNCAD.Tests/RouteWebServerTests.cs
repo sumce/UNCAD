@@ -57,7 +57,9 @@ namespace UNCAD.Tests
                         save[ConfigKeys.RouteWebPort],save[ConfigKeys.BundledFab]=="1");
                     Assert.True(next.StartupPage.WebEnabled.IsChecked);
                     Assert.Equal("49300",next.StartupPage.WebPort.Text);
-                    Assert.Contains("内置 FAB",first.MachinePage.PositionStatus.Text);
+                    Assert.Equal(FabReference.Available, first.MachinePage.BundledFab.IsEnabled);
+                    Assert.Contains(FabReference.Available ? "内置 FAB" : "沿用机台轴位",
+                        first.MachinePage.PositionStatus.Text);
                     first.TryConfirm();
                     Assert.True(first.Confirmed);
                 }
