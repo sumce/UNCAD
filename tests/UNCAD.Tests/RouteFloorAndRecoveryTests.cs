@@ -20,6 +20,57 @@ namespace UNCAD.Tests
         // ---- 楼层 ---------------------------------------------------------------
 
         [Fact]
+        public void LocatedBusFloorControlsBlAndRiseEvenWhenWorkbookSaysSameFloorAsDevice()
+        {
+            var location = UpstreamLocationTests.Match(floor: "3F", inputAxis: "3F 6/J");
+            var plan = PreviewFloorPlan.Plan("3F", "3F", "本层=1F地面",
+                PreviewReferenceLevels.Parse("2F地面=7200;3F地面=14400;3F高架地板面=15000"),
+                location: location);
+            Assert.Equal(2, plan.UpstreamFloor);
+            Assert.Equal(3, plan.DeviceFloor);
+            Assert.True(plan.CrossesFloors);
+            Assert.Equal(7200, plan.UpstreamGround);
+            Assert.Contains("上游定位表", plan.Source);
+            Assert.Null(plan.EvaluateRise(0, 2900, 4900, fromGround: true));
+            Assert.Contains("2F地面", plan.EvaluateRise(0, 100, 4900, fromGround: true));
+            var model = UpstreamLocationTests.Model(location, 0, 2900, plan);
+            Assert.Equal(4900, model.UpstreamEndpoint.Value.Z);
+            Assert.Equal(7800, model.DownstreamEndpoint.Value.Z);
+        }
+
+        [Fact]
+        public void LocatedPanelFloorDoesNotNeedAnOnlineFloorOrDeviceFloor()
+        {
+            var location = UpstreamLocationTests.Match(port: false, floor: "");
+            var plan = PreviewFloorPlan.Plan("", "", "本层=1F地面",
+                PreviewReferenceLevels.Parse("1F地面=0;2F地面=7200;2F高架地板面=7800"), location);
+            Assert.Equal(2, Assert.Single(plan.Floors).Number);
+            Assert.Null(plan.DeviceFloor);
+            Assert.Equal(-600, plan.GroundSceneZ);
+            var envelope = QuickLineOrbitPreviewEnvelope.Build(
+                UpstreamLocationTests.Model(location, 0, 2900, plan, panel: true));
+            Assert.Equal(-600, envelope.Cabinet.BaseZ);
+            Assert.Equal(-600, envelope.UpstreamEndpoint.Z);
+        }
+
+        [Fact]
+        public void MissingBusGroundNeverBorrowsWorkbookFloorHeight()
+        {
+            var levels = PreviewReferenceLevels.Parse("1F地面=0;3F地面=14400");
+            var located = UpstreamLocationTests.Match(floor: "1F");
+            var plan = PreviewFloorPlan.Plan("1F", "3F", null, levels, located);
+            Assert.Equal(2, plan.UpstreamFloor);
+            Assert.Null(plan.GroundSceneZ);
+            Assert.Null(plan.EvaluateRise(0, 100, 4900, fromGround: true));
+            Assert.Equal(0, UpstreamLocationTests.Model(located, 0, 2900, plan).UpstreamEndpoint.Value.Z);
+
+            var fallback = PreviewFloorPlan.Plan("1F", "3F", null, levels,
+                UpstreamLocationTests.Match(evidence: "仅文字"));
+            Assert.Equal(1, fallback.UpstreamFloor);
+            Assert.Equal("台账", fallback.Source);
+        }
+
+        [Fact]
         public void Floors_ComeFromTheWorkbookBetweenUpstreamAndDevice()
         {
             PreviewFloorPlan plan = PreviewFloorPlan.Plan("2F", "3F", null,
@@ -383,6 +434,14 @@ namespace UNCAD.Tests
             Assert.Equal("台账 3F", FillRouteInspectionStage.DescribeFloors(
                 PreviewFloorPlan.Plan("3F", "3F", null,
                     PreviewReferenceLevels.Parse(PreviewReferenceLevels.DefaultList))));
+            var located = UpstreamLocationTests.Match(floor: "3F", inputAxis: "61/I");
+            var levels = PreviewReferenceLevels.Parse(PreviewReferenceLevels.DefaultList);
+            var locatedCrossing = PreviewFloorPlan.Plan("3F", "3F", null, levels, located);
+            Assert.Equal("上游定位表、设备台账 2F→3F",
+                FillRouteInspectionStage.DescribeFloors(locatedCrossing));
+            var locatedOnly = PreviewFloorPlan.Plan("", "", null, levels, located);
+            Assert.Equal("上游定位表（设备楼层认不出） 2F",
+                FillRouteInspectionStage.DescribeFloors(locatedOnly));
         }
 
         [Fact]

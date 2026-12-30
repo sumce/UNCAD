@@ -1,0 +1,24 @@
+{
+  "name": "uncad-route-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "vue-tsc --noEmit",
+    "build": "npm run check && vite build",
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {
+    "@lucide/vue": "1.96.0",
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/three": "0.185.4",
+    "@vitejs/plugin-vue": "6.1.2",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vue-tsc": "3.4.5"
+  }
+}

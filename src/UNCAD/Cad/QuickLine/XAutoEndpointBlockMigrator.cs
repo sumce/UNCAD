@@ -5,6 +5,7 @@ using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using UNCAD.Cad.Frame;
+using UNCAD.Core.Fill;
 using UNCAD.Core.Geometry;
 using UNCAD.Core.QuickLine;
 
@@ -21,6 +22,9 @@ namespace UNCAD.Cad.QuickLine
         public List<QuickLineCadSegment> Segments = new List<QuickLineCadSegment>();
         public Dictionary<string, SketchSegmentMove> MovesById
             = new Dictionary<string, SketchSegmentMove>(StringComparer.OrdinalIgnoreCase);
+        public XAutoCollisionMap CollisionMap;
+        public int AdjustedAxisBlocks;
+        public int AdjustedInfoLabels;
     }
 
     /// <summary>
@@ -79,8 +83,103 @@ namespace UNCAD.Cad.QuickLine
             return totalMoved;
         }
 
+        private sealed class Annotation
+        {
+            public BlockReference Block;
+            public AttributeReference Label;
+            public MovedRouteEndpoint Owner;
+            public bool IsAxis;
+        }
+
+        /// <summary>
+        /// Xauto 在重排后、U1U 在确认矫正后调用。只对本框已识别的独立轴号和上游
+        /// 信息属性做平移，不重新执行线端迁移，也不改变物理连接块、文字值或动态属性。
+        /// </summary>
+        public static int AvoidAnnotations(CadContext ctx, Transaction tr, XAutoScopeDescriptor scope)
+        {
+            if (scope == null) return 0;
+            scope.AdjustedAxisBlocks = scope.AdjustedInfoLabels = 0;
+            var map = scope.CollisionMap;
+            if (ctx == null || tr == null || map == null || scope.Segments.Count == 0
+                || (!scope.IsFrameless && map.Frame == null)) return 0;
+
+            var unsupported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var ends = BuildMovedEndpoints(scope, unsupported).Where(e => e.IsTerminal).ToList();
+            if (ends.Count == 0) return 0;
+
+            // 这里不能沿用刚性迁移对选区周边的扩搜范围。自由选区仅调整选中的图块。
+            var pool = (scope.IsFrameless ? scope.DirectlySelectedBlockIds.AsEnumerable()
+                    : scope.ScopedBlockCandidateIds)
+                .Where(id => !id.IsNull && id.IsValid && !id.IsErased
+                    && id.ObjectClass.DxfName == "INSERT").Distinct().ToArray();
+            if (pool.Length == 0) return 0;
+            var definitions = new CadBlockDefinitionReader(tr);
+            var split = FillSelectionCollector.Split(tr, pool, false, definitions);
+            var exclusions = new HashSet<ObjectId>(split.FrameBlockIds);
+            exclusions.UnionWith(split.FrameInfoJsonBlockIds);
+            exclusions.UnionWith(split.RuanguanBlockIds);
+            exclusions.UnionWith(split.UpstreamColorBlockIds.Intersect(split.DeviceColorBlockIds));
+            var annotations = new List<Annotation>();
+            foreach (var id in split.UpstreamInfoBlockIds.Concat(split.UpstreamAxisBlockIds)
+                .Concat(split.DownstreamAxisBlockIds).Distinct())
+            {
+                if (exclusions.Contains(id)) continue;
+                var block = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
+                if (block == null || block.IsErased || !block.Visible) continue;
+                map.TryGetBox(id.Handle.ToString(), out var body);
+                foreach (ObjectId attrId in block.AttributeCollection)
+                {
+                    var attr = tr.GetObject(attrId, OpenMode.ForRead) as AttributeReference;
+                    if (attr == null || attr.IsErased || attr.Invisible || !attr.Visible) continue;
+                    bool axis = string.Equals(attr.Tag, ConnectionBlockFiller.TagUpstreamAxis,
+                            StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(attr.Tag, ConnectionBlockFiller.TagDownstreamAxis,
+                            StringComparison.OrdinalIgnoreCase);
+                    if (!axis && !string.Equals(attr.Tag, ConnectionBlockFiller.TagUpstreamInfo,
+                        StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!map.TryGetBox(attr.Handle.ToString(), out var box)) continue;
+                    var owner = RouteEndpointBlockPlanner.AnnotationOwner(body ?? box, map.Frame, ends);
+                    if (owner == null || unsupported.Contains(owner.ComponentId)) continue;
+                    annotations.Add(new Annotation
+                        { Block = block, Label = attr, Owner = owner, IsAxis = axis });
+                }
+            }
+
+            // 同一回路中出现多个同类标注时，不能仅凭距离替用户二选一。
+            foreach (var group in annotations.GroupBy(a => a.Owner.ComponentId + ":" + a.Label.Tag,
+                StringComparer.OrdinalIgnoreCase).OrderBy(g => g.First().IsAxis)
+                .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                if (group.Count() != 1) continue;
+                var item = group.First();
+                var block = item.Block;
+                var label = item.Label;
+                if (!RouteAnnotationCorrection.Writable(block, tr)
+                    || !RouteAnnotationCorrection.Writable(label, tr) || label.IsConstant) continue;
+                var definition = definitions.Read(block.IsDynamicBlock
+                    ? block.DynamicBlockTableRecord : block.BlockTableRecord);
+                var choice = RouteEndpointBlockPlanner.AnnotationTarget(definition.Name, label.Tag,
+                    Math.Max(block.AttributeCollection.Count, definition.Attributes.Count),
+                    label.LockPositionInBlock);
+                if (choice == EndpointAnnotationTarget.None) continue;
+                bool moveBlock = choice == EndpointAnnotationTarget.Block;
+                string blockKey = block.Handle.ToString(), labelKey = label.Handle.ToString();
+                if (!map.TryGetBox(labelKey, out var box)
+                    || !RouteEndpointBlockPlanner.TryAnnotationOffset(map, box, blockKey,
+                        moveBlock, item.Owner, ends, out var offset)) continue;
+                var target = (Entity)tr.GetObject(moveBlock ? block.ObjectId : label.ObjectId,
+                    OpenMode.ForWrite);
+                target.TransformBy(Matrix3d.Displacement(new Vector3d(offset.X, offset.Y, 0)));
+                map.TranslateBox(labelKey, offset.X, offset.Y);
+                if (moveBlock) map.TranslateBox(blockKey, offset.X, offset.Y);
+                if (item.IsAxis) scope.AdjustedAxisBlocks++;
+                else scope.AdjustedInfoLabels++;
+            }
+            return scope.AdjustedAxisBlocks + scope.AdjustedInfoLabels;
+        }
+
         private static List<MovedRouteEndpoint> BuildMovedEndpoints(
-            XAutoScopeDescriptor scope)
+            XAutoScopeDescriptor scope, HashSet<string> unsupported = null)
         {
             var result = new List<MovedRouteEndpoint>();
             var coreSegments = new List<QuickLineSegment>(scope.Segments.Count);
@@ -90,7 +189,7 @@ namespace UNCAD.Cad.QuickLine
             foreach (QuickLineCadSegment seg in scope.Segments)
             {
                 if (seg == null) continue;
-                string id = seg.LineId.Handle.ToString();
+                string id = unsupported == null ? seg.LineId.Handle.ToString() : seg.Key;
                 if (byId.ContainsKey(id)) continue;
                 byId[id] = seg;
                 coreSegments.Add(new QuickLineSegment(id,
@@ -116,6 +215,9 @@ namespace UNCAD.Cad.QuickLine
                     newEnd = move.NewEnd;
                 }
                 string componentId = componentById[seg.Id];
+                if (unsupported != null && (!cadSeg.HasMillimetreLabel
+                    || cadSeg.HasAmbiguousLabel || cadSeg.IsDimension))
+                    unsupported.Add(componentId);
                 bool startTerminal = graph.GetConnections(seg.Id, QuickLineEndpoint.Start)
                     .Count == 0;
                 bool endTerminal = graph.GetConnections(seg.Id, QuickLineEndpoint.End)

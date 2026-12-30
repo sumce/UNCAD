@@ -4,7 +4,7 @@
 
 > 注册矩阵更新至 **4.0.1**。矩阵全量审计于 **2.10.0** 时点完成，下文“本轮”均指该轮。
 > 3.0 起的行为变更以各命令行内 D-0xx 标注补充，不重写 2.10.0 审计结论。
-> `CommandIds.Registered` 共 **43 条**公开命令（29 条主命令、1 条别名、6 条命令族或扩展命令、7 条兼容旧名）。
+> `CommandIds.Registered` 共 **44 条**公开命令（30 条主命令、1 条别名、6 条命令族或扩展命令、7 条兼容旧名）。
 > 依据：`AGENTS.md`、`docs/PROJECT_CONTEXT.md`、`docs/DECISIONS.md`、`docs/DEVELOPMENT.md`；以源码与测试作为观察实现。
 > 注册、帮助和 Ribbon 覆盖情况由下表列出的自动化测试校验。
 > 本轮发现并修复 9 项（均在 2.10.0-C 的写 scope 内），上报其它 scope 1 项，明确“不是缺陷”的既有行为 7 项。
@@ -23,7 +23,7 @@
 
 2.10.0 起命令入口统一由 `Cad/CommandBase.Run` 包裹：`Log.Command(命令名)`（文件日志行带命令标签）+ `OperationLog.Begin(命令名, 摘要)`（成功 `Complete`、ESC `Cancel`、异常 `Fail` 后继续抛出）；异常统一打印到命令行并写日志，`finally` 清理隐式选择集，避免下一条 `UsePickSet` 命令复用失效 ID。
 
-## 2. 注册 / 文档 / Ribbon 矩阵（43 条）
+## 2. 注册 / 文档 / Ribbon 矩阵（44 条）
 
 > 源码行号随版本漂移，已从矩阵移除；定位命令入口以 `rg` / `Infra/CommandIds.cs` 为准。
 
@@ -55,6 +55,7 @@
 | `XLAYOUT` | 正式 | `Features/XLayout/XLayoutFeature.cs` | ✓ | XLAYOUT 排版 | 已审计 |
 | `XSTS` | 正式 | `Features/Stat/XstsFeature.cs` | ✓ | XSTS 回路统计 | 已审计 |
 | `XSEARCH` | 正式 | `Features/Search/XSearchFeature.cs` | ✓ | XSEARCH 图内搜索 | 3.10.2 新增 |
+| `XAI` | 正式 | `Features/RouteAi/AiRouteFeature.cs` | ✓ | XAI 视觉重构 | D-081 |
 | `XWORK` | 正式 | `Features/Work/XWorkFeature.cs` | ✓ | XWORK 机台工作台 | D-071 |
 | `XTRACE` | 正式 | `Features/Fill/XTraceFeature.cs` | ✓ | 工程量溯源 | D-071 |
 | `XDIFF` | 正式 | `Features/Fill/XTraceFeature.cs` | ✓ | 图框变化 | D-071 |
@@ -80,6 +81,7 @@ Ribbon 覆盖全部 29 条 `CommandIds.Canonical`、命令族 `U1C20/25/38/51`�
 | 命令 | CAD 写入与事务边界 | 取消 / 失败路径 | 读取配置（`ConfigKeys`） | 回归测试 |
 | --- | --- | --- | --- | --- |
 | `XSEARCH` | 只读事务生成快照。显式定位和选中仅改变视图和选择集 | 取消选区保留原范围。修改图纸后需刷新，切图后禁用旧结果 | 无 | `DrawingSearchTests`、`XSearchWindowTests`、`UNCAD_XSEARCH_SELFTEST` |
+| `XAI` | 单框绘图区栅格化。核对完成并指定上游点后另起事务新建草图 | 取消、冲突或失败不写图。只在明确点击发送时调用接口 | 本机 U1SET AI 设置，不参与分享 | `AiRouteTests`、`AiResponsesTests`、`AiWindowTests` |
 | `XWORK` | 只读核对，勾选仅在内存生效。显式操作才调用原命令 | 切图、改图、台账切换后重新核对，预选不一致时不调用原命令 | `FillExcelPath` 的本地快照 | `WorkMachineTests`、`WorkBatchTests`、`WorkLedgerTests`、`XWorkWindowTests`、`UNCAD_XWORK_SELFTEST` |
 | `XTRACE` / `XDIFF` / `XCHECK` | 共用只读扫描与 U1U 的统计规则，仅按用户要求定位、预选或另存新 Excel 文件 | 拒绝重叠反查，身份存疑时不沿用源框记录，画面或台账变化须重读 | 本地台账、统计来源、U1SET 核对与定位 | `TraceQuantityTests`、`TraceReportTests`、`XTraceWindowTests`、`UNCAD_TRACE_SELFTEST` |
 | `U1F` | 写入阶段**一个**事务提交表格、块属性与 `frameinfo_json`；BOQ xlsx 在 CAD 提交后单独写，失败不回滚图纸并提示重跑 `U1S` | 未匹配清单行在写事务前中止（D-016）；模块失败由 `ModuleRunner` 带模块 ID/阶段编号；BOQ 写失败只提示；缺回路机台照常填图、仅跳过该机 BOQ（D-044） | `FillSettings` 整组（Excel 路径、表行/清空行、文字高度、预留、类别开关、Downstream 开关等） | `BatchFillUpdateContractTests`、`FillFeatureWorkbookSourceContractTests`、`TableGenerationModuleTests`、`CableReserveNewFillTests` |

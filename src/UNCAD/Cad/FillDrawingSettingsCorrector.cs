@@ -45,6 +45,8 @@ namespace UNCAD.Cad
                 foreach (QuickLineCadSegment segment in segments
                     ?? Array.Empty<QuickLineCadSegment>())
                 {
+                    // 手绘开洞的直段与圆弧仅作一条逻辑段。不能按单侧直线改标或重建整趟。
+                    if (segment == null || segment.IsCompositeHop || segment.HasAmbiguousLabel) continue;
                     string handle = segment.LineId.Handle.ToString();
                     // 3.8.0.2：带拐角的多段线拆成的各段——毫米数累加成整根的长度；
                     // 标注位置不按整根多段线的几何去矫正（那会把各段的标都摆到
@@ -92,6 +94,7 @@ namespace UNCAD.Cad
             foreach (QuickLineCadSegment segment in segments
                 ?? Enumerable.Empty<QuickLineCadSegment>())
             {
+                if (segment == null || segment.HasAmbiguousLabel) continue;
                 var labelIds = new HashSet<ObjectId>();
                 if (!segment.LabelId.IsNull) labelIds.Add(segment.LabelId);
                 foreach (ObjectId id in segment.RestoredLabelIds

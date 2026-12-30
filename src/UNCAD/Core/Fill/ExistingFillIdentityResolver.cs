@@ -30,6 +30,8 @@ namespace UNCAD.Core.Fill
 
     public static class ExistingFillIdentityResolver
     {
+        internal const string MissingIdentity = "未从已填充图框读取到完整的机台ID和设备名称。请同时框选图框与设备块。";
+
         public static bool TryResolve(IEnumerable<string> powerValues,
             IEnumerable<string> compositeValues, IEnumerable<string> deviceValues,
             out ExistingFillIdentity identity, out string error)
@@ -83,7 +85,7 @@ namespace UNCAD.Core.Fill
             if (device.Length == 0) device = DeviceFromComposite(composite, machine);
             if (machine.Length == 0 || device.Length == 0)
             {
-                error = "未从已填充图框读取到完整的机台ID和设备名称。请同时框选图框与设备块。";
+                error = MissingIdentity;
                 return false;
             }
             identity = new ExistingFillIdentity

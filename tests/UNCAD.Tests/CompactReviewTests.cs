@@ -39,12 +39,12 @@ namespace UNCAD.Tests
         [InlineData(1.25, true)]
         [InlineData(1.5, true)]
         [InlineData(1.5, false)]
-        public void UnmatchedList_ThreeRowsReachable_AndPreviewKeepsInput(double scale, bool update)
+        public void UnmatchedList_ThreeRowsReachable_AndTabsKeepInput(double scale, bool update)
         {
             ReviewUiTest.Run(() =>
             {
                 var window = new FillReviewWindow(Data(update), new BoqCatalogIndex(null),
-                    FillPlanningOptions.Default, update, update ? PreviewLookScreenshotTests.SampleModel() : null,
+                    FillPlanningOptions.Default, update,
                     "图层校正 · 2 个标注调整为 U_CABLE", hasReserveMarker: true);
                 try
                 {
@@ -60,26 +60,23 @@ namespace UNCAD.Tests
                     Assert.Contains(update ? "更新" : "重定义", window.ConfirmButton.Content.ToString());
                     Assert.Equal(1, window.ReviewTabs.SelectedIndex);
                     Assert.True(window.ReviewGrid.IsVisible);
-                    Assert.Equal(update && scale > 1, window.SwitchPreviewButton.IsVisible);
-                    Assert.Equal(update && scale == 1, window.PreviewHost.IsVisible);
+                    Assert.Equal(update, window.OpenRouteWeb.IsVisible);
+                    Assert.True(window.ReviewTabs.ActualWidth >= window.BodyGrid.ActualWidth - 2);
                     Assert.True(window.ReviewGrid.ActualHeight >= 3 * window.ReviewGrid.RowHeight + 26,
                         "清单高度 " + window.ReviewGrid.ActualHeight);
                     var row = window.ReviewGrid.ItemContainerGenerator.ContainerFromIndex(2) as DataGridRow;
                     Assert.NotNull(row);
                     Assert.True(row.TranslatePoint(new Point(0, row.ActualHeight), window.ReviewGrid).Y
                         <= window.ReviewGrid.ActualHeight + 1);
-                    if (window.SwitchPreviewButton.IsVisible)
+                    if (update && scale > 1)
                     {
                         window.DeviceReserveBox.Text = "80";
-                        ReviewUiTest.Click(window.SwitchPreviewButton);
+                        window.ReviewTabs.SelectedIndex = 0;
                         ReviewUiTest.Settle(window);
-                        Assert.True(window.PreviewHost.IsVisible);
-                        Assert.False(window.ReviewGrid.IsVisible);
-                        ReviewUiTest.Click(window.SwitchPreviewButton);
+                        window.ReviewTabs.SelectedIndex = 1;
                         ReviewUiTest.Settle(window);
                         Assert.Equal("80", window.DeviceReserveBox.Text);
                         Assert.True(window.ReviewGrid.IsVisible);
-                        Assert.False(window.PreviewHost.IsVisible);
                     }
                     window.ReviewTabs.SelectedIndex = 0;
                     ReviewUiTest.Settle(window);
@@ -98,7 +95,7 @@ namespace UNCAD.Tests
             ReviewUiTest.Run(() =>
             {
                 var window = new FillReviewWindow(Data(false), new BoqCatalogIndex(null),
-                    FillPlanningOptions.Default, false, null, null, true);
+                    FillPlanningOptions.Default, false, null, true);
                 var reason = FillReviewBlock.CommandBusy;
                 string copied = null;
                 window.ReviewStatus.Check = () => reason;

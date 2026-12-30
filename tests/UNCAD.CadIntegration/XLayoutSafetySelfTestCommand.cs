@@ -27,7 +27,8 @@ namespace UNCAD.CadIntegration
     ///    非零 Z 用绝对目标标高，不累加；
     /// 5) 黄框开关关→开：旧托管黄框被清理，标签位置不跳；历史手工文字/黄线保留；
     /// 6) A 异地排版保留原位机台号和原色，重复排版及返回原位均不叠字；
-    /// 7) A+B 合排后仅重排 A：原标签只归 B，B 的黄框和原标签保留原实体。
+    /// 7) A+B 合排后仅重排 A：原标签只归 B，B 的黄框和原标签保留原实体；
+    /// 8) XY 稀疏矩阵重复排版、拆列、切换模式时，行列归属及手工文字互不干扰。
     /// </summary>
     public sealed class XLayoutSafetySelfTestCommand
     {
@@ -333,6 +334,159 @@ namespace UNCAD.CadIntegration
                 "retry only when R is explicitly selected");
             AssertMarkerColors(ctx, fixture, options);
             AssertStationaryBounds(ctx, definition);
+            AssertDetachedGraphicOwnership(ctx, definition);
+            AssertMatrixLabels(ctx, definition);
+        }
+
+        private static void AssertMatrixLabels(CadContext ctx, ObjectId definition)
+        {
+            const double left = 600000, top = 50000, splitLeft = 650000;
+            const double step = FrameWidth + LayoutSpacing;
+            const XLayoutArrangeMode matrix = XLayoutArrangeMode.MachineByUpstream;
+            var options = XLayoutRuntimeOptions.Create(LayoutSpacing, LabelHeight, LabelDistance,
+                warningMarker: false, labelClearanceGap: LabelGap);
+            var frames = new ObjectId[3];
+            var owners = new string[3];
+            var manualPoint = new Point3d(left + FrameWidth / 2, top + 3000, TargetOriginZ);
+            ObjectId manual;
+            using (var tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                for (int i = 0; i < frames.Length; i++)
+                {
+                    frames[i] = AddFrame(ctx, tr, definition, 500000 + step * i, 0, 0);
+                    owners[i] = Handle(tr, frames[i]);
+                }
+                manual = AddText(ctx, tr, StyleManager.GetDrawingStandardStyle(ctx, tr),
+                    "UP-1", manualPoint, LabelHeight);
+                tr.Commit();
+            }
+
+            // A/C 共用右列，B 独占左列。首行左格为空，B 的行首和列头具有相同的所有者。
+            XLayoutManagedWriter.WriteResult Arrange(XLayoutArrangeMode mode, double x,
+                params ObjectId[] selection)
+            {
+                var regions = FrameRegionCollector.CollectForLayoutSafe(ctx, selection);
+                Require(regions.Groups.Count == selection.Length, "XY frame selection");
+                var items = regions.Groups.Select(g =>
+                {
+                    int index = Array.IndexOf(frames, g.FrameId);
+                    return new XLayoutFrameItem("XY-" + index, "C", g.Boundary, g.Handle,
+                        index == 1 ? "UP-1" : "UP-2");
+                });
+                var placements = XLayoutLayout.Arrange(items, XLayoutArrangeContext.Empty,
+                    mode, options.Spacing);
+                var plan = XLayoutMovePlan.Build(placements, x, top, TargetOriginZ,
+                    regions.StationaryFrames.Select(f => new XLayoutStationaryFrame(f.Handle, f.Boundary)),
+                    regions.Groups.ToDictionary(g => g.Handle, g => g.Elevation));
+                Require(!plan.HasCollisions, "XY fixture collision");
+                return Apply(ctx, ctx.Db, plan, regions.Groups.ToDictionary(g => g.Handle), options, null);
+            }
+
+            Dictionary<string, (ObjectId Id, Point3d Point)> Snapshot(bool initial = false)
+            {
+                var found = new Dictionary<string, (ObjectId Id, Point3d Point)>();
+                using var tr = ctx.Db.TransactionManager.StartTransaction();
+                var space = (BlockTableRecord)tr.GetObject(ctx.Db.CurrentSpaceId, OpenMode.ForRead);
+                var legacy = Read<DBText>(tr, manual);
+                Require(legacy.TextString == "UP-1" && legacy.Position.DistanceTo(manualPoint) < 1e-6
+                    && !XLayoutRowLabel.TryGetColumnHandles(legacy, out _)
+                    && !XLayoutRowLabel.TryRead(legacy, out _, out _, out _), "XY changed manual text");
+                foreach (ObjectId id in space)
+                {
+                    if (id.IsErased || !(tr.GetObject(id, OpenMode.ForRead) is DBText label)) continue;
+                    bool column = XLayoutRowLabel.TryGetColumnHandles(label, out var cols);
+                    bool row = XLayoutRowLabel.TryRead(label, out var rows, out var origin, out var history);
+                    Require(!column || !row, "XY mixed row and column metadata");
+                    string[] handles = column ? cols : rows;
+                    if (!handles.Any(owners.Contains)) continue;
+                    if (history)
+                    {
+                        Require(!initial, "XY repeat left a historical row");
+                        continue;
+                    }
+                    string key = (column ? "C:" : "R:") + XLayoutRowLabel.Signature(handles);
+                    Require(!found.ContainsKey(key), "duplicate XY label " + key);
+                    if (column)
+                    {
+                        Require(label.Justify == AttachmentPoint.BottomCenter
+                            && label.TextString == (handles.Contains(owners[1]) ? "UP-1" : "UP-2")
+                            && label.AlignmentPoint.Y > top
+                            && Math.Abs(label.AlignmentPoint.Z - TargetOriginZ) < 1e-6,
+                            "XY column alignment " + key);
+                    }
+                    else if (initial)
+                        Require(origin.HasValue && Math.Abs(origin.Value.X - left) < 1e-6
+                            && label.Position.X < left, "sparse XY row not at grid left");
+                    found.Add(key, (id, column ? label.AlignmentPoint : label.Position));
+                }
+                return found;
+            }
+
+            string a = "C:" + owners[0], b = "C:" + owners[1], c = "C:" + owners[2];
+            string shared = "C:" + XLayoutRowLabel.Signature(new[] { owners[0], owners[2] });
+            var first = Arrange(matrix, left, frames);
+            var initial = Snapshot(true);
+            Require(first.ColumnLabels == 2 && initial.Count == 5
+                && initial[b].Id != initial["R:" + owners[1]].Id
+                && Math.Abs(initial[b].Point.X - left - FrameWidth / 2) < 1e-6
+                && Math.Abs(initial[shared].Point.X - left - step - FrameWidth / 2) < 1e-6,
+                "XY first layout or same-owner labels");
+            var repeat = Arrange(matrix, left, frames);
+            var again = Snapshot(true);
+            Require(repeat.ColumnLabels == 2 && repeat.ColumnLabelsErased == 0
+                && repeat.RowLabelsCreated == 0 && again.Count == initial.Count
+                && initial.All(p => again[p.Key].Id == p.Value.Id
+                    && again[p.Key].Point.DistanceTo(p.Value.Point) < 1e-6), "XY repeat drift or duplicate");
+
+            var split = Arrange(matrix, splitLeft, frames[0]);
+            var partial = Snapshot();
+            Require(split.ColumnLabels == 1 && split.ColumnLabelsErased == 0 && partial.Count == 6
+                && partial[b].Id == initial[b].Id && partial[c].Id == initial[shared].Id
+                && partial[c].Point.DistanceTo(initial[shared].Point) < 1e-6
+                && partial[a].Id != partial[c].Id, "XY split lost stationary owners");
+            var one = Arrange(XLayoutArrangeMode.MachineIdOrder, splitLeft, frames[0]);
+            var remaining = Snapshot();
+            Require(one.ColumnLabels == 0 && one.ColumnLabelsErased == 1 && remaining.Count == 5
+                && !remaining.ContainsKey(a) && remaining[b].Id == initial[b].Id
+                && remaining[c].Id == initial[shared].Id, "partial XY exit erased unrelated labels");
+            var all = Arrange(XLayoutArrangeMode.MachineIdOrder, 690000, frames);
+            var final = Snapshot();
+            Require(all.ColumnLabels == 0 && all.ColumnLabelsErased == 2 && final.Count == 3
+                && owners.All(h => final.ContainsKey("R:" + h)), "XY exit left column labels");
+        }
+
+        private static void AssertDetachedGraphicOwnership(CadContext ctx, ObjectId definition)
+        {
+            ObjectId first, second, graphic, upstream;
+            using (var tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                first = AddFrame(ctx, tr, definition, 400000, 0, 0);
+                second = AddFrame(ctx, tr, definition, 410000, 0, 0);
+                var blocks = (BlockTable)tr.GetObject(ctx.Db.BlockTableId, OpenMode.ForWrite);
+                ObjectId Displaced(string name)
+                {
+                    var symbol = new BlockTableRecord { Name = name };
+                    var symbolId = blocks.Add(symbol);
+                    tr.AddNewlyCreatedDBObject(symbol, true);
+                    var line = new Line(new Point3d(-10000, 0, 0), new Point3d(-9950, 30, 0));
+                    symbol.AppendEntity(line);
+                    tr.AddNewlyCreatedDBObject(line, true);
+                    return ctx.AddToCurrentSpace(tr, new BlockReference(new Point3d(410200, 200, 0), symbolId));
+                }
+                graphic = Displaced("OffsetGraphic");
+                upstream = Displaced("upstream_info_offset_test");
+                tr.Commit();
+            }
+            var layout = FrameRegionCollector.CollectForLayout(ctx, new[] { first, second });
+            Require(layout.Groups.Single(g => g.FrameId == first).EntityIds.Contains(graphic)
+                && layout.Groups.Single(g => g.FrameId == second).EntityIds.Contains(upstream),
+                "detached graphic or upstream insert was assigned to the wrong frame");
+            var onlyFirst = FrameRegionCollector.CollectForLayoutSafe(ctx, new[] { first });
+            var onlySecond = FrameRegionCollector.CollectForLayoutSafe(ctx, new[] { second });
+            Require(onlyFirst.Groups.Single().EntityIds.Contains(graphic)
+                && !onlySecond.Groups.Single().EntityIds.Contains(graphic)
+                && onlySecond.Groups.Single().EntityIds.Contains(upstream),
+                "the neighbour stole a static graphic or lost its identity block");
         }
 
         private static void AssertStationaryBounds(CadContext ctx, ObjectId definition)

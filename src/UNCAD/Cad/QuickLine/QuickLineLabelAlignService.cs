@@ -73,7 +73,7 @@ namespace UNCAD.Cad.QuickLine
                 {
                     foreach (QuickLineCadSegment segment in segments)
                     {
-                        if (segment == null || segment.LineId.IsNull
+                        if (segment == null || segment.HasAmbiguousLabel || segment.LineId.IsNull
                             || !segment.LineId.IsValid) continue;
                         string handle = segment.LineId.Handle.ToString();
                         var labelIds = new List<ObjectId>();

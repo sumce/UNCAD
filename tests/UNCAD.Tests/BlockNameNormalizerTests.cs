@@ -14,6 +14,11 @@ namespace UNCAD.Tests
         [InlineData("RUANGUAN 2", true)]
         [InlineData("Ruanguan$0$", true)]        // Xmerge 重命名后的块名
         [InlineData("Ruanguan_GW$0$$12$", true)]
+        [InlineData("$1$Ruanguan", true)]        // 旧图保留了 AutoCAD 的前置重名编号
+        [InlineData("$0$$12$ruanguan_GW$1$", true)]
+        [InlineData("$1$RuanguanXYZ", false)]
+        [InlineData("Other$1$Ruanguan", false)]
+        [InlineData("$x$Ruanguan", false)]
         [InlineData("RuanguanXYZ", false)]       // 黏连名不是同族
         [InlineData("xframe", false)]
         [InlineData("", false)]

@@ -8,6 +8,39 @@ namespace UNCAD.Core.Trace
 {
     internal enum TraceKind { Cable, Bridge, Conduit, Hose, Reserve, Notice, Issue, Field }
 
+    /// <summary>当前图框本次扫描确认的来源。</summary>
+    internal readonly struct TraceRouteLink
+    {
+        internal TraceRouteLink(string line, bool byPosition = false, bool manualHop = false)
+        {
+            Line = line ?? "";
+            ByPosition = byPosition;
+            ManualHop = manualHop;
+        }
+
+        internal string Line { get; }
+        private bool ByPosition { get; }
+        private bool ManualHop { get; }
+
+        // 空关联也是冲突哨兵，后续同一标注再次出现时不可恢复为某一条线。
+        internal TraceRouteLink Merge(TraceRouteLink other)
+            => !string.IsNullOrEmpty(Line) && StringComparer.OrdinalIgnoreCase.Equals(Line, other.Line)
+                ? new TraceRouteLink(Line, ByPosition || other.ByPosition,
+                    ManualHop || other.ManualHop)
+                : default;
+
+        internal string CableTitle
+        {
+            get
+            {
+                const string title = "图面标注";
+                if (string.IsNullOrEmpty(Line)) return title;
+                string source = ByPosition ? " · 按位置" : "";
+                return title + source + (ManualHop ? " · 手工开洞" : "");
+            }
+        }
+    }
+
     /// <summary>定位键只在本次只读快照的图纸、空间内有效。明细保留原始毫米数。</summary>
     internal sealed class TraceEvidence
     {
@@ -24,7 +57,11 @@ namespace UNCAD.Core.Trace
             Line = line ?? "";
         }
 
-        internal static TraceEvidence From(StatContribution hit, string handle, string text, string line)
+        internal static TraceEvidence From(StatContribution hit, string handle, string text, string line,
+            bool byPosition = false)
+            => From(hit, handle, text, new TraceRouteLink(line, byPosition));
+
+        internal static TraceEvidence From(StatContribution hit, string handle, string text, TraceRouteLink link)
         {
             var kind = hit.Kind switch
             {
@@ -33,8 +70,9 @@ namespace UNCAD.Core.Trace
                 StatKind.Conduit => TraceKind.Conduit,
                 _ => throw new ArgumentOutOfRangeException(nameof(hit))
             };
-            return new TraceEvidence(kind, hit.Kind == StatKind.Cable ? "图面标注" : hit.Spec,
-                text, hit.Millimeters, handle, line);
+            string title = hit.Kind == StatKind.Cable ? link.CableTitle : hit.Spec;
+            return new TraceEvidence(kind, title,
+                text, hit.Millimeters, handle, link.Line);
         }
 
         public TraceKind Kind { get; }

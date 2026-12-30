@@ -92,7 +92,11 @@ namespace UNCAD.Infra
             ConfigKeys.ClockWatermarkUtc,
             ConfigKeys.UpdateNotesSeenVersion,
             ConfigKeys.LicenseLastValidatedUtc,
-            ConfigKeys.FillRecentCatalogItems
+            ConfigKeys.FillRecentCatalogItems,
+            // Listening on a port is an explicit, per-computer decision. These settings
+            // also do not invalidate an in-progress geometry review.
+            ConfigKeys.RouteWebEnabled,
+            ConfigKeys.RouteWebPort
         };
 
         /// <summary>生产默认实例：读写注册表当前配置档。</summary>

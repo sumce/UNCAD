@@ -269,10 +269,14 @@ namespace UNCAD.Tests
                     Assert.Equal(3, w.VisibleFrames.Count);
                     Assert.Same(data[0].Parts, w.Parts.ItemsSource);
                     Assert.Equal(TraceKind.Bridge, w.CurrentPart.Kind);
+                    // WPF 合成按键仍读取真实键盘的 Shift，顺序断言显式给出修饰键。
                     for (int i = 0; i < 4; ++i)
-                        w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
-                            PresentationSource.FromVisual(w), 0, Key.F3) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                        Assert.True(w.TryNavigateKey(Key.F3, ModifierKeys.None));
                     Assert.Equal(new[] { "21AF/B1", "21D1/B1", "21E3/B1", "21AF/B1" }, located);
+                    Assert.True(w.TryNavigateKey(Key.F3, ModifierKeys.Shift));
+                    Assert.Equal("21E3/B1", located.Last());
+                    Assert.True(w.TryNavigateKey(Key.F3, ModifierKeys.None));
+                    Assert.Equal("21AF/B1", located.Last());
                     w.Query.Text = "Ｍ６０３";
                     Assert.Equal(TraceKind.Cable, w.CurrentPart.Kind);
                     w.Query.Text = "Ｍ６０３ 图面标注 ４２４００";
@@ -318,7 +322,9 @@ namespace UNCAD.Tests
                         PresentationSource.FromVisual(w), 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
                     Assert.All(w.VisibleFrames, f => Assert.True(f.HasIssues));
                     int count = w.VisibleFrames.Sum(f => f.Parts.Count(p => p.IsIssue && p.CanLocate));
-                    for (int i = 0; i <= count; ++i) Press(Key.F3);
+                    Press(Key.F3); // 首次定位走真实窗口路由，后续固定向前。
+                    for (int i = 0; i < count; ++i)
+                        Assert.True(w.TryNavigateKey(Key.F3, ModifierKeys.None));
                     Assert.Contains("222B", located);
                     Assert.Contains("225F", located);
                     Assert.Equal(located.First(), located.Last());

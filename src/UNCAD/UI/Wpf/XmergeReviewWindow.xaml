@@ -1,0 +1,77 @@
+<ui:FluentWindow x:Class="UNCAD.UI.XmergeReviewWindow" x:ClassModifier="internal"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:local="clr-namespace:UNCAD.UI"
+                 xmlns:controls="clr-namespace:UNCAD.UI.Controls"
+                 Title="XMERGE · 合并核对"
+                 Width="1070" Height="510" MinWidth="660" MinHeight="380"
+                 FontFamily="Microsoft YaHei UI, Segoe UI" WindowStartupLocation="CenterOwner"
+                 WindowBackdropType="None" ExtendsContentIntoTitleBar="True" ResizeMode="CanResize"
+                 Background="{DynamicResource UncadCanvasBrush}" PreviewKeyDown="OnKey">
+    <ui:FluentWindow.Resources>
+        <local:ExportFileNameConverter x:Key="FileNameOnly" />
+        <Style TargetType="TextBlock" x:Key="SourceCell">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding FilePath}"/>
+        </Style>
+    </ui:FluentWindow.Resources>
+    <controls:DialogFrame x:Name="Frame" TitleBarTitle="XMERGE · 合并核对" CommandTag="XMERGE"
+                          Subtitle="同一图框内的同类标注有多个不同值。已保留全部标注，源 DWG 未修改。"
+                          BodyMargin="20,12,20,10">
+        <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                <ui:Button DockPanel.Dock="Right" x:Name="CopyButton" Content="复制列表"
+                           Icon="{ui:SymbolIcon Copy24}" Click="OnCopy"
+                           ToolTip="复制筛选后的所有行，含源文件完整路径。可粘贴到 Excel（Ctrl+C）" />
+                <TextBlock DockPanel.Dock="Right" x:Name="CountText" VerticalAlignment="Center"
+                           Margin="14,0" Style="{DynamicResource UncadCaption}" />
+                <ui:TextBox x:Name="Query" Icon="{ui:SymbolIcon Search24}" ClearButtonEnabled="True"
+                            PlaceholderText="筛选机台、回路、字段、句柄或文件名（Ctrl+F）"
+                            AutomationProperties.Name="筛选标注冲突" TextChanged="OnFilter" />
+            </DockPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto">
+                    <TextBlock x:Name="ValuesText" FontWeight="SemiBold" TextWrapping="Wrap" />
+                </ScrollViewer>
+                <TextBlock x:Name="PathText" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"
+                           Style="{DynamicResource UncadCaption}"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+            </StackPanel>
+            <DataGrid x:Name="RowsGrid" Style="{DynamicResource UncadDataGrid}" IsReadOnly="True"
+                      SelectionMode="Single" MouseDoubleClick="OnDoubleClick" SelectionChanged="OnSelection"
+                      AutomationProperties.Name="已合并图框的标注冲突">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="机台" Binding="{Binding MachineId}" Width="1*" MinWidth="70" />
+                    <DataGridTextColumn Header="回路" Binding="{Binding Circuit}" Width="1.65*" MinWidth="92" />
+                    <DataGridTextColumn Header="冲突字段" Binding="{Binding Field}" Width="122">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource SourceCell}">
+                                <Setter Property="ToolTip" Value="{Binding Field}"/>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTextColumn Header="冲突值（源块句柄）" Binding="{Binding Values}" Width="2.6*" MinWidth="175" />
+                    <DataGridTextColumn Header="源图框" Binding="{Binding FrameHandle}" Width="72" />
+                    <DataGridTextColumn Header="源 DWG" Width="2.5*" MinWidth="110"
+                                        Binding="{Binding FilePath, Converter={StaticResource FileNameOnly}}"
+                                        ElementStyle="{StaticResource SourceCell}" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
+        <controls:DialogFrame.FooterLeft>
+            <TextBlock x:Name="Feedback" Style="{DynamicResource UncadCaption}"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                       AutomationProperties.LiveSetting="Polite" />
+        </controls:DialogFrame.FooterLeft>
+        <controls:DialogFrame.FooterActions>
+            <StackPanel Orientation="Horizontal">
+                <ui:Button Content="关闭" IsCancel="True" MinWidth="88" Click="OnClose" Margin="0,0,10,0" />
+                <ui:Button x:Name="Locate" Content="定位图框" Appearance="Primary" MinWidth="102"
+                           ToolTip="定位当前图纸中合并后的图框（Enter）" Click="OnLocate" />
+            </StackPanel>
+        </controls:DialogFrame.FooterActions>
+    </controls:DialogFrame>
+</ui:FluentWindow>

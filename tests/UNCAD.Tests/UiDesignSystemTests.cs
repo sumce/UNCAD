@@ -533,12 +533,14 @@ namespace UNCAD.Tests
             Assert.Contains("Property=\"MinWidth\" Value=\"0\"", fluentKit);
 
             string webDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-                "..", "..", "..", "..", "..", "src", "UNCAD", "Web", "QuickLineOrbit"));
+                "..", "..", "..", "..", "..", "src", "RouteWeb", "src"));
             string css = File.ReadAllText(Path.Combine(webDir, "styles.css"));
-            string js = File.ReadAllText(Path.Combine(webDir, "app.js"));
-            Assert.Contains("#canvasHost canvas", css);
-            Assert.Contains("width: 100%", css);
-            Assert.Contains("setSize(width, height, true)", js);
+            string viewport = File.ReadAllText(Path.Combine(webDir, "viewport.ts"));
+            // D-078. CSS controls the displayed size of both layers, Three controls the drawing buffer.
+            Assert.Matches(@"\.drawing,\s*\.overlay\s*\{[^}]*width:\s*100%[^}]*height:\s*100%", css);
+            Assert.Contains("new ResizeObserver(", viewport);
+            Assert.Contains("this.resize.observe(stage)", viewport);
+            Assert.Contains("setSize(w, h, false)", viewport);
         }
 
         [Fact]

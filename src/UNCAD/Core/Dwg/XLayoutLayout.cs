@@ -44,13 +44,16 @@ namespace UNCAD.Core.Dwg
     public sealed class XLayoutPlacement
     {
         internal XLayoutPlacement(XLayoutFrameItem item, double translationX,
-            double translationY, int rowIndex, string rowLabel)
+            double translationY, int rowIndex, string rowLabel,
+            int columnIndex = -1, string columnLabel = "")
         {
             Item = item;
             TranslationX = translationX;
             TranslationY = translationY;
             RowIndex = rowIndex;
             RowLabel = rowLabel ?? "";
+            ColumnIndex = columnIndex;
+            ColumnLabel = columnLabel ?? "";
         }
 
         public XLayoutFrameItem Item { get; }
@@ -59,6 +62,9 @@ namespace UNCAD.Core.Dwg
         public int RowIndex { get; }
         /// <summary>行首标签文本：机台模式=机台 ID；上游模式=上游编号（未配上游的兜底文案）。</summary>
         public string RowLabel { get; }
+        /// <summary>XY 模式的全局上游列，其他模式为 -1 和空标签。</summary>
+        public int ColumnIndex { get; }
+        public string ColumnLabel { get; }
     }
 
     /// <summary>XLAYOUT 排列方案（D-045，2026-11-03）。</summary>
@@ -69,7 +75,9 @@ namespace UNCAD.Core.Dwg
         /// <summary>按机台排列，机台行序按机台 ID 字母序。</summary>
         MachineIdOrder = 1,
         /// <summary>按上游排列：同一 U_上游编号 的回路排到一行。</summary>
-        Upstream = 2
+        Upstream = 2,
+        /// <summary>同一机台一行，同一上游一列。交叉点的多张图框按台账行序横排。</summary>
+        MachineByUpstream = 3
     }
 
     /// <summary>排列方案的设置值与中文名解析（选择窗/设置/日志共用一套口径）。</summary>
@@ -78,15 +86,18 @@ namespace UNCAD.Core.Dwg
         public const string ReadinessValue = "readiness";
         public const string MachineIdValue = "machine-id";
         public const string UpstreamValue = "upstream";
+        public const string MachineByUpstreamValue = "machine-by-upstream";
 
         public static string Value(XLayoutArrangeMode mode)
             => mode == XLayoutArrangeMode.MachineIdOrder ? MachineIdValue
                 : mode == XLayoutArrangeMode.Upstream ? UpstreamValue
+                : mode == XLayoutArrangeMode.MachineByUpstream ? MachineByUpstreamValue
                 : ReadinessValue;
 
         public static string DisplayName(XLayoutArrangeMode mode)
             => mode == XLayoutArrangeMode.MachineIdOrder ? "按机台ID顺序"
                 : mode == XLayoutArrangeMode.Upstream ? "按上游编号"
+                : mode == XLayoutArrangeMode.MachineByUpstream ? "XY · 机台行 × 上游列"
                 : "按机台完整性";
 
         public static bool TryParseValue(string value, out XLayoutArrangeMode mode)
@@ -99,6 +110,9 @@ namespace UNCAD.Core.Dwg
                     return true;
                 case UpstreamValue:
                     mode = XLayoutArrangeMode.Upstream;
+                    return true;
+                case MachineByUpstreamValue:
+                    mode = XLayoutArrangeMode.MachineByUpstream;
                     return true;
                 case ReadinessValue:
                 case "":
@@ -235,7 +249,7 @@ namespace UNCAD.Core.Dwg
     }
 
     /// <summary>Arranges frames into rows (one per machine, or per upstream) with a fixed gap.</summary>
-    public static class XLayoutLayout
+    public static partial class XLayoutLayout
     {
         public const double DefaultSpacing = 10000d;
         /// <summary>按上游排列时，没有上游编号的回路所在的行首标签。</summary>
@@ -256,15 +270,21 @@ namespace UNCAD.Core.Dwg
             IEnumerable<XLayoutFrameItem> items, XLayoutArrangeContext context,
             XLayoutArrangeMode mode, double spacing = DefaultSpacing)
         {
-            if (spacing < 0) throw new ArgumentOutOfRangeException(nameof(spacing));
+            if (spacing < 0 || double.IsNaN(spacing) || double.IsInfinity(spacing))
+                throw new ArgumentOutOfRangeException(nameof(spacing));
             context = context ?? XLayoutArrangeContext.Empty;
             var valid = (items ?? Enumerable.Empty<XLayoutFrameItem>())
                 .Where(item => item != null).ToList();
 
             List<Row> rows = mode == XLayoutArrangeMode.Upstream
-                ? BuildUpstreamRows(valid, context)
+                ? GroupByUpstream(valid, context)
+                    .OrderBy(row => row.SortRank)
+                    .ThenBy(row => row.SortKey, StringComparer.OrdinalIgnoreCase)
+                    .ToList()
                 : BuildMachineRows(valid, context, mode);
             SortRowMembers(rows, context);
+            var columns = mode == XLayoutArrangeMode.MachineByUpstream
+                ? MeasureColumns(rows, context, spacing) : null;
 
             var result = new List<XLayoutPlacement>();
             double nextRowTop = 0d;
@@ -274,14 +294,25 @@ namespace UNCAD.Core.Dwg
                 double nextX = 0d;
                 double rowHeight = row.Items.Count == 0
                     ? 0d : row.Items.Max(item => item.Boundary.Height);
-                foreach (XLayoutFrameItem item in row.Items)
+                MatrixColumn previous = null;
+                IEnumerable<XLayoutFrameItem> members = row.Items;
+                // OrderBy 稳定排序，同一格内仍是上面排好的台账行序。
+                if (columns != null) members = row.Items.OrderBy(item => columns[item].Index);
+                foreach (XLayoutFrameItem item in members)
                 {
+                    MatrixColumn column = columns?[item];
+                    if (column != null && column != previous)
+                        nextX = column.Left;
+                    previous = column;
                     // Align the top edge of every frame in a row. The next row starts
                     // exactly spacing units below the lowest frame in the current row.
+                    double dx = nextX - item.Boundary.MinX;
+                    double dy = nextRowTop - item.Boundary.MaxY;
+                    if (column != null && (!Finite(dx) || !Finite(dy)
+                        || !Finite(nextRowTop - item.Boundary.Height)))
+                        throw new ArgumentException("图框排版坐标超出范围：" + item.Handle, nameof(items));
                     result.Add(new XLayoutPlacement(item,
-                        nextX - item.Boundary.MinX,
-                        nextRowTop - item.Boundary.MaxY,
-                        rowIndex, row.Label));
+                        dx, dy, rowIndex, row.Label, column?.Index ?? -1, column?.Label));
                     nextX += item.Boundary.Width + spacing;
                 }
                 nextRowTop -= rowHeight + spacing;
@@ -309,8 +340,9 @@ namespace UNCAD.Core.Dwg
                     return new Row
                     {
                         Label = machineId,
-                        // MachineIdOrder 模式全部同组（rank=0），纯按 ID 字母序。
-                        SortRank = mode == XLayoutArrangeMode.MachineIdOrder ? 0 : rank,
+                        // 按 ID 排列及 XY 矩阵都不按机台完整性分组。
+                        SortRank = mode == XLayoutArrangeMode.MachineIdOrder
+                            || mode == XLayoutArrangeMode.MachineByUpstream ? 0 : rank,
                         SortKey = machineId,
                         Items = group.ToList()
                     };
@@ -324,7 +356,7 @@ namespace UNCAD.Core.Dwg
         /// D-057：按上游排列。同一上游的不同写法（带槽位/轴位标注）归同一行；
         /// 同名回路且图框无可用身份键的归“同名回路待确认”行（排最后）。
         /// </summary>
-        private static List<Row> BuildUpstreamRows(List<XLayoutFrameItem> items,
+        private static IEnumerable<Row> GroupByUpstream(IEnumerable<XLayoutFrameItem> items,
             XLayoutArrangeContext context)
         {
             return items
@@ -348,10 +380,7 @@ namespace UNCAD.Core.Dwg
                         SortKey = unassigned ? "" : upstream,
                         Items = group.ToList()
                     };
-                })
-                .OrderBy(row => row.SortRank)
-                .ThenBy(row => row.SortKey, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+                });
         }
 
         private static string UpstreamBucketKey(XLayoutArrangeContext context,

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using UNCAD.Core.QuickLine;
 
 namespace UNCAD.Cad.QuickLine
 {
@@ -31,6 +32,7 @@ namespace UNCAD.Cad.QuickLine
             IsDimension = isDimension;
             PartIndex = Math.Max(0, partIndex);
             RestoredLabelIds = Array.Empty<ObjectId>();
+            PhysicalIds = new[] { lineId };
         }
 
         public ObjectId LineId { get; }
@@ -40,6 +42,9 @@ namespace UNCAD.Cad.QuickLine
         /// 0 = 整个实体就是一段。
         /// </summary>
         public int PartIndex { get; }
+        /// <summary>一线多标预检产生的总段数。0 为普通段，不能对折线的虚拟腿作断线操作。</summary>
+        internal int ProportionalPartCount { get; set; }
+        internal Point3d OriginalLabelCenter { get; set; }
         /// <summary>
         /// 3.8.0.2：线段在识别链里的唯一键——普通线段就是实体句柄；多段线拆出的
         /// 段是「句柄/序号」。识别、连通性、3D 重建、整趟宿主都按它认线段。
@@ -56,6 +61,21 @@ namespace UNCAD.Cad.QuickLine
         public string LabelText { get; }
         public double? LabelMillimetres { get; }
         public bool HasMillimetreLabel => !LabelId.IsNull && LabelMillimetres.HasValue;
+        /// <summary>有候选标但归属不唯一。不能当成无标段直接补写。</summary>
+        public bool HasAmbiguousLabel { get; internal set; }
+        /// <summary>文字按位置匹配，包括复制失联及指向另一图框的旧关联。</summary>
+        public bool IsGeometricLabel { get; internal set; }
+        /// <summary>手画开洞的只读逻辑段，或 Xauto 须保护的开洞组成线。</summary>
+        public bool IsManualHop { get; internal set; }
+        /// <summary>本段已覆盖整条开洞弦，含整根多段线。仅保护的左右单腿为 false。</summary>
+        public bool IsCompleteManualHop { get; internal set; }
+        /// <summary>多图元洞口不允许按组成线之一写入。单一 U1R 多段线仍沿用原有规则。</summary>
+        internal bool IsCompositeHop => IsManualHop && (!IsCompleteManualHop || PhysicalIds.Count > 1);
+        /// <summary>按路径顺序保存原直段及独立圆弧。普通线只含自身。</summary>
+        public IReadOnlyList<ObjectId> PhysicalIds { get; internal set; }
+        /// <summary>各洞口的弦，用于避让；不计入实测长度。</summary>
+        public IReadOnlyList<QuickLineSegment> ManualHopSpans { get; internal set; }
+            = Array.Empty<QuickLineSegment>();
         /// <summary>
         /// 3.3.0（D-054）：实体是开放 LWPOLYLINE 而不是 Line（U1R/Xauto 开洞后
         /// 的线是带 bulge 的开放 Polyline；起点=首顶点、终点=末顶点）。

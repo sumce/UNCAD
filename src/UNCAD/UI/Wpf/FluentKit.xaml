@@ -12,6 +12,7 @@
         <ui:ControlsDictionary />
         <ResourceDictionary Source="/UNCAD;component/UI/Wpf/Themes/PrecisionLight.xaml" />
     </ResourceDictionary.MergedDictionaries>
+
     <!--
       UNCAD WPF 统一设计令牌（2026-11-03，随 UiShell.ApplyFluentTheme 按窗口合并；
       与 2.10 的 WinForms UiKit 组件库同一套设计语言，命名错开避免撞类）：
@@ -277,6 +278,10 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <Style x:Key="UncadReviewCell" TargetType="DataGridCell" BasedOn="{StaticResource UncadDataGridCell}">
+        <Setter Property="Padding" Value="6,0" />
     </Style>
 
     <Style x:Key="UncadDataGridRow" TargetType="DataGridRow">

@@ -104,6 +104,7 @@ figure{width:52%}
 <a href="#work"><b>XWORK</b>漏选了哪些图框？<span>↓</span></a>
 <a href="#trace"><b>XTRACE</b>长度为什么变了？<span>↓</span></a>
 <a href="#search"><b>XSEARCH</b>哪些编号没找到？<span>↓</span></a>
+<a href="#web"><b>U1U</b>这条路线怎么走？<span>↓</span></a>
 </nav>
 </div>
 </header>
@@ -153,6 +154,20 @@ figure{width:52%}
 </article>
 <figure><a href="docs/assets/search-list.png"><img src="docs/assets/search-list.png" alt="清单合并重复的 M603，提示 M999 未找到"></a>
 <figcaption>四行输入，三个不同编号，两项命中。</figcaption></figure>
+</section>
+<section id="web">
+<article>
+<b class="label">04　三维重建</b>
+<h2>在浏览器里看清每一段</h2>
+<ol>
+<li>在 <code>U1SET</code> 的「界面与启动」勾选「启用本机 Web 服务」并保存。端口保留 0 自动选择。</li>
+<li>执行 <code>U1U</code> 选择图框，进入确认页，点「打开 Web 3D」。切换图框时，网页实时跟随。</li>
+<li>点击线路高亮对应明细，也可以在右侧聚焦上游或设备。左键旋转、右键平移、滚轮缩放，双击复位。</li>
+</ol>
+<p class="tip">网页只读，清单仍在 CAD 中确认。查找盘柜、母线和插接口可进入「定位库」，点「恢复跟随」返回当前回路。</p>
+</article>
+<figure><a href="docs/assets/web-route.png"><img src="docs/assets/web-route.png" alt="Web 3D 中的五段示例线路、桥架、线管、软管和上下游定位"></a>
+<figcaption>示例回路。点击图层名称可隐藏或显示单独一类对象。</figcaption></figure>
 </section>
 <section id="keys">
 <h2>操作速查</h2>

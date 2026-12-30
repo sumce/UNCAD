@@ -38,8 +38,8 @@ namespace UNCAD.Core.QuickLine
     }
 
     /// <summary>
-    /// D-059：U1U 3D 预览的楼层平面——只画台账上下游楼层之间的那几层
-    /// （「根据上下游信息表的楼层来决定渲染」）。标高取 U1SET 标高清单里的
+    /// D-059、D-074：U1U 只画上游与设备所在层之间的楼层，已定位的盘或
+    /// 母线使用定位表楼层，其余上游及设备使用台账楼层。标高取 U1SET 标高清单里的
     /// 「NF地面 / NF高架地板面」（设备站在高架地板上，有高架地板面就用它），
     /// 清单里没有的楼层按缺省层高推。
     ///
@@ -67,7 +67,7 @@ namespace UNCAD.Core.QuickLine
             RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
         private PreviewFloorPlan(IReadOnlyList<PreviewFloorSlab> floors,
-            int? upstreamFloor, int? deviceFloor, string source)
+            int? upstreamFloor, int? deviceFloor, string source, double? groundElevation)
         {
             Floors = floors;
             UpstreamFloor = upstreamFloor;
@@ -75,17 +75,23 @@ namespace UNCAD.Core.QuickLine
             Source = source ?? string.Empty;
             UpstreamSlab = floors.FirstOrDefault(slab => slab.Number == upstreamFloor);
             DeviceSlab = floors.FirstOrDefault(slab => slab.Number == deviceFloor);
+            UpstreamGround = groundElevation;
         }
 
         /// <summary>要画的楼层平面，按楼层从低到高。</summary>
         public IReadOnlyList<PreviewFloorSlab> Floors { get; }
         public int? UpstreamFloor { get; }
         public int? DeviceFloor { get; }
-        /// <summary>上游所在的楼层平面（台账认不出上游楼层时为 null）。</summary>
+        /// <summary>上游所在的楼层平面（上游楼层未知时为 null）。</summary>
         public PreviewFloorSlab UpstreamSlab { get; }
         /// <summary>设备所在的楼层平面（台账认不出设备楼层时为 null）。</summary>
         public PreviewFloorSlab DeviceSlab { get; }
-        /// <summary>楼层来源：台账 / 台账（另一端认不出）/ U1SET 本层 / 无。</summary>
+        // BL+ 相对母线所在层地面。上游有高架地板时，显示平面仍用高架面，
+        // 两者的高差只换算一次。没有地面数据时不拿别层标高代替。
+        internal double? UpstreamGround { get; }
+        internal double? GroundSceneZ => UpstreamSlab == null ? null
+            : UpstreamGround - UpstreamSlab.ElevationMillimetres + UpstreamSlab.SceneZ;
+        /// <summary>本次确定上下游楼层所用的来源。</summary>
         public string Source { get; }
         /// <summary>上下游各在一层且不是同一层——才做跨层高度校验。</summary>
         public bool CrossesFloors => UpstreamSlab != null && DeviceSlab != null
@@ -101,15 +107,17 @@ namespace UNCAD.Core.QuickLine
         /// 返回警告文案；不需要校验（同层 / 楼层认不出）或高度符合时返回 null。
         /// </summary>
         public string EvaluateRise(double basePointZ, double deviceZ,
-            double baseHeightMillimetres = 0.0)
+            double baseHeightMillimetres = 0.0, bool fromGround = false)
         {
             if (!CrossesFloors) return null;
             if (double.IsNaN(basePointZ) || double.IsInfinity(basePointZ)
                 || double.IsNaN(deviceZ) || double.IsInfinity(deviceZ)) return null;
             if (double.IsNaN(baseHeightMillimetres)
                 || double.IsInfinity(baseHeightMillimetres)) return null;
+            if (fromGround && !UpstreamGround.HasValue) return null;
+            string from = fromGround ? UpstreamSlab.Label + "地面" : SlabName(UpstreamSlab);
             double expected = DeviceSlab.ElevationMillimetres
-                - UpstreamSlab.ElevationMillimetres;
+                - (fromGround ? UpstreamGround.Value : UpstreamSlab.ElevationMillimetres);
             int storeys = Math.Max(1, Math.Abs(DeviceSlab.Number - UpstreamSlab.Number));
             double tolerance = RiseTolerancePerFloorMillimetres * storeys;
             double routeRise = deviceZ - basePointZ;
@@ -124,9 +132,9 @@ namespace UNCAD.Core.QuickLine
             if (baseHeightMillimetres > 0.0)
                 measured = "上游端离地 " + Meters(baseHeightMillimetres) + " m + "
                     + measured;
-            return "跨层高度不符：台账 " + UpstreamSlab.Label + "→" + DeviceSlab.Label
-                + "，" + SlabName(UpstreamSlab) + "到设备端应在 " + first + "~"
-                + second + " m（按 U1SET 标高清单 " + SlabName(UpstreamSlab) + " → "
+            return "跨层高度不符：" + Source + " " + UpstreamSlab.Label + "→" + DeviceSlab.Label
+                + "，" + from + "到设备端应在 " + first + "~"
+                + second + " m（按 U1SET 标高清单 " + from + " → "
                 + SlabName(DeviceSlab) + " 差 " + Meters(expected) + " m），实际 "
                 + Meters(actual) + " m（" + measured
                 + "）——请核对竖向段的毫米标";
@@ -139,13 +147,14 @@ namespace UNCAD.Core.QuickLine
                 : slab.Label + "（标高清单里没有，按层高推算）";
 
         /// <summary>
-        /// 由台账的上游楼层、设备楼层和 U1SET 标高清单规划楼层平面。
+        /// 定位表给出上游所在楼层时，其地面也是 BL+ 的唯一基准。
+        /// 否则由台账的上游楼层、设备楼层和 U1SET 标高清单规划楼层平面。
         /// baseFloorDirective 是清单里的「本层=2F地面」指令（台账楼层都认不出时
         /// 退回它）。
         /// </summary>
         public static PreviewFloorPlan Plan(string upstreamFloorText,
             string deviceFloorText, string baseFloorDirective,
-            IEnumerable<PreviewReferenceLevel> levels)
+            IEnumerable<PreviewReferenceLevel> levels, UpstreamLocation location = null)
         {
             var grounds = new Dictionary<int, double>();
             var raised = new Dictionary<int, double>();
@@ -173,7 +182,8 @@ namespace UNCAD.Core.QuickLine
                 }
             }
 
-            int? upstream = ParseFloorNumber(upstreamFloorText);
+            int? locatedFloor = location?.CanAnchor == true ? location.Floor : null;
+            int? upstream = locatedFloor ?? ParseFloorNumber(upstreamFloorText);
             int? device = ParseFloorNumber(deviceFloorText);
             List<int> shown = new List<int>();
             string source;
@@ -181,12 +191,12 @@ namespace UNCAD.Core.QuickLine
             {
                 shown.AddRange(Enumerable.Range(Math.Min(upstream.Value, device.Value),
                     Math.Abs(upstream.Value - device.Value) + 1));
-                source = "台账";
+                source = locatedFloor.HasValue ? "上游定位表、设备台账" : "台账";
             }
             else if (upstream.HasValue || device.HasValue)
             {
                 shown.Add(upstream ?? device.Value);
-                source = "台账（另一端的楼层认不出）";
+                source = locatedFloor.HasValue ? "上游定位表（设备楼层认不出）" : "台账（另一端的楼层认不出）";
             }
             else
             {
@@ -236,7 +246,10 @@ namespace UNCAD.Core.QuickLine
                         elevations[number].Millimetres - lowest,
                         elevations[number].Known, elevations[number].SourceLabel));
             }
-            return new PreviewFloorPlan(slabs, upstream, device, source);
+            // 默认 1F 地面是标高清单的原点，显式的 1F 地面条目优先。
+            double? ground = upstream.HasValue && grounds.TryGetValue(upstream.Value, out double actual)
+                ? actual : upstream == 1 ? 0.0 : (double?)null;
+            return new PreviewFloorPlan(slabs, upstream, device, source, ground);
         }
 
         /// <summary>

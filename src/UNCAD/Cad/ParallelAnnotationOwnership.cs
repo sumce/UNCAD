@@ -43,7 +43,7 @@ namespace UNCAD.Cad
             IReadOnlyList<FrameRectangle> filterBoundaries = null)
             => Collect(ctx, transaction, scopeEntityIds, filterBoundaries, false);
 
-        // 仅替换路径保留残缺的归属以否决局部重做。普通扫描和图层治理仍只读有效记录。
+        // 替换路径用残缺归属否决局部重做；预览留给几何复核。写入侧仍只接收有效归属。
         internal static List<ParallelAnnotationOwnershipEntry> Collect(
             CadContext ctx, Transaction transaction, ICollection<ObjectId> scopeEntityIds,
             IReadOnlyList<FrameRectangle> filterBoundaries, bool includeIncomplete)
@@ -121,15 +121,17 @@ namespace UNCAD.Cad
             foreach (QuickLineCadSegment segment in scanned ?? Array.Empty<QuickLineCadSegment>())
             {
                 if (segment == null) continue;
-                string handle = segment.LineId.Handle.ToString();
-                // 3.8.0.2：带拐角的多段线拆成的各段共用一个句柄，都是宿主。
-                if (!segmentsByHandle.TryGetValue(handle,
-                        out List<QuickLineCadSegment> parts))
+                // 折线各腿可共用一个句柄。手画开洞相反，多件原实体对应一条逻辑段。
+                foreach (ObjectId physical in segment.PhysicalIds)
                 {
-                    parts = new List<QuickLineCadSegment>();
-                    segmentsByHandle.Add(handle, parts);
+                    string handle = physical.Handle.ToString();
+                    if (!segmentsByHandle.TryGetValue(handle, out List<QuickLineCadSegment> parts))
+                    {
+                        parts = new List<QuickLineCadSegment>();
+                        segmentsByHandle.Add(handle, parts);
+                    }
+                    parts.Add(segment);
                 }
-                parts.Add(segment);
             }
             var result = new Dictionary<string, List<QuickLineCadSegment>>(
                 StringComparer.OrdinalIgnoreCase);
@@ -137,10 +139,12 @@ namespace UNCAD.Cad
             {
                 if (entry == null) continue;
                 var hosts = new List<QuickLineCadSegment>();
+                var seen = new HashSet<QuickLineCadSegment>();
                 foreach (string handle in entry.HostHandles)
                     if (segmentsByHandle.TryGetValue(handle,
                             out List<QuickLineCadSegment> segments))
-                        hosts.AddRange(segments);
+                        foreach (QuickLineCadSegment host in segments)
+                            if (seen.Add(host)) hosts.Add(host);
                 result[entry.EntityId.Handle.ToString()] = hosts;
             }
             return result;

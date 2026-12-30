@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Cad;
 using UNCAD.Core.Fill;
@@ -21,6 +22,32 @@ namespace UNCAD.Features.Fill
                 new List<DeviceReserveMarkerHit>();
             /// <summary>候选对应的文字实体（吸收后在写事务里删除）。</summary>
             public List<ObjectId> EntityIds { get; } = new List<ObjectId>();
+        }
+
+        /// <summary>批量扫描前按各框的统计文字判定预留。复用同一批候选，避免预留抢占线段。</summary>
+        internal static Dictionary<FrameRegionGroup, Result> CollectByFrame(CadContext ctx,
+            IReadOnlyList<FrameRegionGroup> regions, Func<FrameRegionGroup, bool> excludeSole,
+            out HashSet<ObjectId> excluded)
+        {
+            var result = new Dictionary<FrameRegionGroup, Result>();
+            excluded = new HashSet<ObjectId>();
+            using var tr = ctx.Db.TransactionManager.StartOpenCloseTransaction();
+            var dbText = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText));
+            var mText = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText));
+            foreach (var region in regions)
+            {
+                if (!excludeSole(region)) continue;
+                var textIds = region.EntityIds.Where(id =>
+                {
+                    if (id.IsNull || !id.IsValid || id.IsErased) return false;
+                    var type = id.ObjectClass;
+                    return type.IsDerivedFrom(dbText) || type.IsDerivedFrom(mText);
+                }).ToArray();
+                var markers = Collect(tr, textIds);
+                result[region] = markers;
+                if (markers.Hits.Count == 1) excluded.Add(markers.EntityIds[0]);
+            }
+            return result;
         }
 
         /// <summary>扫描统计文字集；skipIds 用于排除图框属性派生文字等非标记来源。</summary>

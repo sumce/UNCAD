@@ -12,6 +12,71 @@ namespace UNCAD.Tests
 {
     public sealed class TraceQuantityTests
     {
+        [Theory]
+        [InlineData(false, false, "图面标注")]
+        [InlineData(false, true, "图面标注 · 手工开洞")]
+        [InlineData(true, true, "图面标注 · 按位置 · 手工开洞")]
+        public void CableEvidence_ShowsVerifiedSourceAndManualHopWithoutChangingQuantityOrLocation(
+            bool byPosition, bool manualHop, string title)
+        {
+            var link = new TraceRouteLink("F1/2", byPosition, manualHop);
+            var hit = new StatContribution(0, StatKind.Cable, 4200.125);
+            var row = TraceEvidence.From(hit, "B14", "4200.125mm", link);
+            Assert.Equal(title, row.Title);
+            Assert.Equal(manualHop, row.Matches("手工开洞"));
+            Assert.Equal("4200.125mm", row.Note);
+            Assert.Equal(4200.125, row.Millimeters);
+            Assert.Equal("B14 / F1/2", row.Source);
+            Assert.True(row.RefersTo("B14") && row.RefersTo("F1"));
+        }
+
+        [Fact]
+        public void CableEvidence_DifferentHostsAndAmbiguousLabelsCannotRestoreAVerifiedSource()
+        {
+            var hit = new StatContribution(0, StatKind.Cable, 4200);
+            var seen = new TraceRouteLink("F1/1", manualHop: true);
+            var conflict = new TraceRouteLink("F1/2", byPosition: true);
+            Assert.Equal(seen.CableTitle, seen.Merge(new TraceRouteLink("f1/1")).CableTitle);
+            foreach (var rejected in new[] { seen.Merge(conflict).Merge(seen),
+                seen.Merge(default), default(TraceRouteLink).Merge(seen) })
+            {
+                var row = TraceEvidence.From(hit, "B14", "4200mm", rejected);
+                Assert.Equal("图面标注", row.Title);
+                Assert.Equal("B14", row.Source);
+                Assert.Equal(4200d, row.Millimeters);
+                Assert.True(row.CanLocate && row.RefersTo("B14"));
+                Assert.False(row.RefersTo("F1"));
+            }
+        }
+
+        [Fact]
+        public void CableSourceHints_DoNotReplaceTrayOrConduitSpecifications()
+        {
+            var link = new TraceRouteLink("F1", manualHop: true);
+            foreach (var kind in new[] { StatKind.Bridge, StatKind.Conduit })
+            {
+                var hit = new StatContribution(0, kind, 2000, "规格 A");
+                var row = TraceEvidence.From(hit, "B14", "规格 A 2000mm", link);
+                Assert.Equal(hit.Spec, row.Title);
+                Assert.Equal(2000d, row.Millimeters);
+                Assert.Equal("B14 / F1", row.Source);
+            }
+        }
+
+        [Fact]
+        public void GeometricEvidenceNamesItsOriginWithoutChangingTextQuantityOrTarget()
+        {
+            var hit = new StatContribution(0, StatKind.Cable, 4200);
+            var original = TraceEvidence.From(hit, "B14", "4200mm", "F1/2");
+            var recovered = TraceEvidence.From(hit, "B14", "4200mm", "F1/2", byPosition: true);
+            Assert.Contains("按位置", recovered.Title);
+            Assert.DoesNotContain("按位置", original.Title);
+            Assert.Equal(original.Note, recovered.Note);
+            Assert.Equal(original.Millimeters, recovered.Millimeters);
+            Assert.Equal(original.Source, recovered.Source);
+            Assert.True(recovered.Matches("按位置"));
+        }
+
         internal static WorkRow Frame(string oldMeasured = "3.1", string oldTotal = "9.1",
             string device = "2000", string warning = "", bool ledger = true, string reference = "",
             string handle = "A1", string circuit = "SP8", string panel = "PP-09", string machine = "M-1")

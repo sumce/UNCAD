@@ -85,7 +85,10 @@ namespace UNCAD.Core.QuickLine
         {
             millimeters = 0.0;
             string normalized = NormalizeCadText(text ?? string.Empty);
-            if (CrossSectionRegex.IsMatch(normalized)) return false;
+            // 手写、连写或残缺的桥架/线管说明也不能作为电缆长度。
+            if (normalized.IndexOf("桥架", StringComparison.Ordinal) >= 0
+                || normalized.IndexOf("线管", StringComparison.Ordinal) >= 0
+                || CrossSectionRegex.IsMatch(normalized)) return false;
             MatchCollection matches = MillimeterTokenRegex.Matches(normalized);
             if (matches.Count != 1) return false;
             return TryParseToken(matches[0], out millimeters);

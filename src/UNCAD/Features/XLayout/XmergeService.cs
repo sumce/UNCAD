@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using FontDescriptor = Autodesk.AutoCAD.GraphicsInterface.FontDescriptor;
 using UNCAD.Cad;
 using UNCAD.Cad.Frame;
 using UNCAD.Core.Dwg;
@@ -15,13 +17,24 @@ using UNCAD.Infra;
 
 namespace UNCAD.Features.XLayout
 {
+    internal enum XmergeStage { Sources, Layout, Verifying, Committing }
+
     internal sealed class XmergeResult
     {
         public int FileCount { get; set; }
         public int FrameCount { get; set; }
         public int EntityCount { get; set; }
         public int UnplacedEntityCount { get; set; }
+        public int IsolatedFileCount { get; set; }
+        public int ReusedDefinitionCount { get; set; }
+        public int SourceCloneAttempts { get; set; }
+        public long ReadMilliseconds { get; set; }
+        public long StageMilliseconds { get; set; }
+        public long LayoutMilliseconds { get; set; }
+        public long CommitMilliseconds { get; set; }
+        public long TotalMilliseconds { get; set; }
         public string[] Files { get; set; } = Array.Empty<string>();
+        public XmergeConflict[] Conflicts { get; set; } = Array.Empty<XmergeConflict>();
         /// <summary>D-051（2026-11-10）：无法读取而被跳过的文件（"路径 —— 原因"）。</summary>
         public string[] SkippedFiles { get; set; } = Array.Empty<string>();
     }
@@ -37,7 +50,7 @@ namespace UNCAD.Features.XLayout
     /// Collects source frames in detached databases, builds the complete layout in RAM,
     /// then commits that prepared drawing to the active space in one operation.
     /// </summary>
-    internal static class XmergeService
+    internal static partial class XmergeService
     {
         private static readonly Regex MangledName = new Regex(
             @"^(?:\$\d+\$)+|(?:\$\d+\$)+$",
@@ -53,10 +66,11 @@ namespace UNCAD.Features.XLayout
             => Merge(database, filePaths, null);
 
         public static XmergeResult Merge(CadContext ctx, IEnumerable<string> filePaths,
-            Func<IReadOnlyList<UnreadableDrawing>, bool> continueWithoutFailed)
+            Func<IReadOnlyList<UnreadableDrawing>, bool> continueWithoutFailed,
+            Action<XmergeStage, int, int, string> report = null)
         {
             if (ctx == null) throw new ArgumentNullException(nameof(ctx));
-            return Merge(ctx.Db, filePaths, continueWithoutFailed);
+            return Merge(ctx.Db, filePaths, continueWithoutFailed, report);
         }
 
         /// <summary>
@@ -69,7 +83,8 @@ namespace UNCAD.Features.XLayout
         /// </summary>
         public static XmergeResult Merge(Database database,
             IEnumerable<string> filePaths,
-            Func<IReadOnlyList<UnreadableDrawing>, bool> continueWithoutFailed)
+            Func<IReadOnlyList<UnreadableDrawing>, bool> continueWithoutFailed,
+            Action<XmergeStage, int, int, string> report = null)
         {
             if (database == null) throw new ArgumentNullException(nameof(database));
             string activeDrawing = GetFullPathOrEmpty(database.Filename);
@@ -85,105 +100,129 @@ namespace UNCAD.Features.XLayout
                 StringComparer.OrdinalIgnoreCase).ToArray();
             if (files.Length == 0) throw new InvalidDataException("没有可合并的 DWG 文件。");
 
-            var sources = new List<ImportedDrawing>();
+            var readable = new List<string>();
             var unreadable = new List<UnreadableDrawing>();
-            PreparedDrawing prepared = null;
+            var frames = new List<ImportedFrame>();
+            var unplacedFiles = new List<string>();
+            var result = new XmergeResult();
+            var variants = new BlockVariants();
+            var readClock = new Stopwatch();
+            var stageClock = new Stopwatch();
+            var elapsed = Stopwatch.StartNew();
+            using var staging = new Database(true, true);
+            // 脱离文档的侧库默认没有撤销记录，WblockCloneObjects 可能在事务
+            // 回滚后仍留有副本。显式启用，再用最终实体计数兜底。
+            staging.DisableUndoRecording(false);
             try
             {
-                // Every source stays detached and read-only on disk. Nothing reaches the
-                // user's drawing until collection and the complete RAM layout both succeed.
-                foreach (string file in files)
+                // 一次只打开一个源库。所有重试均在临时库内完成，不在目标图中逐份写入。
+                report?.Invoke(XmergeStage.Sources, 0, files.Length, Path.GetFileName(files[0]));
+                for (int i = 0; i < files.Length; ++i)
                 {
-                    // 扫描完成到确认合并之间，文件可能被移走或失去权限。按 D-051
-                    // 列入确认清单，不能从用户已确认的选集中静默删除。
-                    if (!File.Exists(file))
+                    string file = files[i];
+                    readClock.Start();
+                    using (ImportedDrawing source = TryReadSource(file, unreadable))
                     {
-                        unreadable.Add(new UnreadableDrawing
+                        readClock.Stop();
+                        if (source != null)
                         {
-                            Path = file,
-                            Reason = "文件不存在或无法访问，请检查路径和读取权限"
-                        });
-                        continue;
+                            stageClock.Start();
+                            StageSource(staging, source, readable.Count == 0, result, variants);
+                            readable.Add(file);
+                            frames.AddRange(source.Frames);
+                            result.EntityCount += source.EntityIds.Count;
+                            result.UnplacedEntityCount += source.UnplacedEntityCount;
+                            if (source.UnplacedEntityCount > 0) unplacedFiles.Add(file);
+                            stageClock.Stop();
+                        }
                     }
-                    try
-                    {
-                        sources.Add(ReadSource(file));
-                    }
-                    catch (Autodesk.AutoCAD.Runtime.Exception ex)
-                        when (ex.ErrorStatus != Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak)
-                    {
-                        unreadable.Add(new UnreadableDrawing
-                        {
-                            Path = file,
-                            Reason = DescribeReadFailure(ex)
-                        });
-                        Log.Warn("Xmerge 无法读取源文件: " + file + " ("
-                            + ex.ErrorStatus + ")");
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                    {
-                        unreadable.Add(new UnreadableDrawing { Path = file, Reason = ex.Message });
-                    }
+                    report?.Invoke(XmergeStage.Sources, i + 1, files.Length, Path.GetFileName(file));
                 }
                 if (unreadable.Count > 0)
                 {
-                    if (sources.Count == 0)
+                    if (readable.Count == 0)
                         throw new InvalidDataException(BuildUnreadableMessage(unreadable,
                             "所选文件全部无法读取，已取消："));
-                    bool proceed = continueWithoutFailed != null
-                        && continueWithoutFailed(unreadable);
+                    elapsed.Stop();
+                    bool proceed = continueWithoutFailed != null && continueWithoutFailed(unreadable);
+                    elapsed.Start();
                     if (!proceed)
                         throw new InvalidDataException(BuildUnreadableMessage(unreadable,
                             "已取消合并。以下文件无法读取："));
                 }
-                string[] readableFiles = sources.Select(source => source.Path).ToArray();
-                List<ImportedFrame> frames = sources.SelectMany(source => source.Frames).ToList();
-                var itemByFrame = new Dictionary<ImportedFrame, XLayoutFrameItem>();
-                var items = frames.Select((frame, index) =>
-                {
-                    var item = new XLayoutFrameItem(frame.MachineId, frame.DeviceName,
-                        frame.Boundary, index.ToString(CultureInfo.InvariantCulture));
-                    itemByFrame.Add(frame, item);
-                    return item;
-                }).ToList();
-                Dictionary<XLayoutFrameItem, XLayoutPlacement> placements =
-                    XLayoutLayout.Arrange(items).ToDictionary(placement => placement.Item);
-                prepared = BuildInMemory(sources, itemByFrame, placements);
-
+                result.ReadMilliseconds = readClock.ElapsedMilliseconds;
+                result.StageMilliseconds = stageClock.ElapsedMilliseconds;
+                result.FileCount = readable.Count;
+                result.FrameCount = frames.Count;
+                result.Files = readable.ToArray();
+                result.SkippedFiles = unreadable.Select(item => item.Path + " —— " + item.Reason).ToArray();
+                var clock = Stopwatch.StartNew();
+                report?.Invoke(XmergeStage.Layout, 0, frames.Count, "");
+                using var prepared = ArrangeInMemory(staging, frames, result, report);
+                result.LayoutMilliseconds = clock.ElapsedMilliseconds;
+                // 写入前最后一次处理取消。提交阶段不泵用户输入，不留下半份图纸。
+                report?.Invoke(XmergeStage.Verifying, result.EntityCount, result.EntityCount, "");
+                report?.Invoke(XmergeStage.Committing, 0, result.EntityCount, "");
+                clock.Restart();
                 CommitPrepared(database, prepared);
-
-                int unplaced = sources.Sum(source => source.UnplacedEntityCount);
-                if (unplaced > 0)
-                    Log.Warn("Xmerge 有 " + unplaced + " 个无可用坐标的实体无法随图框移动，"
-                        + "已按源坐标导入: "
-                        + string.Join("、", sources.Where(source =>
-                                source.UnplacedEntityCount > 0)
-                            .Select(source => source.Path)));
-                return new XmergeResult
-                {
-                    FileCount = readableFiles.Length,
-                    FrameCount = frames.Count,
-                    EntityCount = prepared.Snapshots.Count,
-                    UnplacedEntityCount = unplaced,
-                    Files = readableFiles,
-                    SkippedFiles = unreadable.Select(item =>
-                        item.Path + " —— " + item.Reason).ToArray()
-                };
+                result.CommitMilliseconds = clock.ElapsedMilliseconds;
+                result.TotalMilliseconds = elapsed.ElapsedMilliseconds;
+                if (result.UnplacedEntityCount > 0)
+                    Log.Warn("Xmerge 有 " + result.UnplacedEntityCount
+                        + " 个无可用坐标的实体无法随图框移动，已按源坐标导入: "
+                        + string.Join("、", unplacedFiles));
+                return result;
             }
             catch (IncompatibleCloneException ex)
             {
-                // Keep the public command contract stable while allowing the retry path
-                // to distinguish a recoverable same-name conflict from other bad data.
                 throw new InvalidDataException(ex.Message, ex);
-            }
-            finally
-            {
-                prepared?.Dispose();
-                foreach (ImportedDrawing source in sources) source.Dispose();
             }
         }
 
+        private static ImportedDrawing TryReadSource(string file, List<UnreadableDrawing> unreadable)
+        {
+            if (!File.Exists(file))
+            {
+                unreadable.Add(new UnreadableDrawing
+                {
+                    Path = file,
+                    Reason = "文件不存在或无法访问，请检查路径和读取权限"
+                });
+                return null;
+            }
+            try { return ReadSource(file); }
+            catch (Autodesk.AutoCAD.Runtime.Exception ex)
+                when (ex.ErrorStatus != Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak)
+            {
+                unreadable.Add(new UnreadableDrawing { Path = file, Reason = DescribeReadFailure(ex) });
+                Log.Warn("Xmerge 无法读取源文件: " + file + " (" + ex.ErrorStatus + ")");
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                unreadable.Add(new UnreadableDrawing { Path = file, Reason = ex.Message });
+            }
+            return null;
+        }
+
         private static void CommitPrepared(Database database, PreparedDrawing prepared)
+        {
+            // 目标也可能是无撤销记录的侧库，或用户关闭了 UNDO。AutoCAD 此时
+            // 中止事务仍可能保留 WblockCloneObjects 的实体，导致重试后出现两份。
+            bool restoreDisabled = !database.UndoRecording;
+            if (restoreDisabled) database.DisableUndoRecording(false);
+            try
+            {
+                if (!database.UndoRecording)
+                    throw new InvalidOperationException("无法保障合并失败时回滚，未写入当前图纸。");
+                CommitWithRollback(database, prepared);
+            }
+            finally
+            {
+                if (restoreDisabled) database.DisableUndoRecording(true);
+            }
+        }
+
+        private static void CommitWithRollback(Database database, PreparedDrawing prepared)
         {
             bool targetHasEntities;
             using (Transaction transaction = database.TransactionManager.StartTransaction())
@@ -246,9 +285,11 @@ namespace UNCAD.Features.XLayout
                 if (!targetHasEntities)
                     StyleManager.CopyStandardTextStyle(prepared.Database,
                         database, transaction);
-                var mapping = new IdMapping();
+                using var mapping = new IdMapping();
                 prepared.Database.WblockCloneObjects(prepared.EntityIds, target.ObjectId,
                     mapping, policy, false);
+                if (policy == DuplicateRecordCloning.MangleName)
+                    NormalizeClonedBlockNames(database, transaction, mapping);
                 ValidateClones(prepared.Snapshots, mapping, transaction,
                     "写入当前图纸", policy);
                 RecomputeClonedTables(prepared.EntityIds, mapping, transaction);
@@ -256,99 +297,90 @@ namespace UNCAD.Features.XLayout
             }
         }
 
-        private static PreparedDrawing BuildInMemory(IReadOnlyList<ImportedDrawing> sources,
-            IDictionary<ImportedFrame, XLayoutFrameItem> itemByFrame,
-            IDictionary<XLayoutFrameItem, XLayoutPlacement> placements)
+        private static void StageSource(Database staging, ImportedDrawing source,
+            bool first, XmergeResult result, BlockVariants variants)
         {
-            var mangleSources = new HashSet<int>();
-            while (true)
+            DuplicateRecordCloning policy = first
+                ? DuplicateRecordCloning.Replace : DuplicateRecordCloning.Ignore;
+            int reused = variants.Apply(source.Database);
+            try
             {
-                try
-                {
-                    return BuildInMemoryOnce(sources, itemByFrame, placements, mangleSources);
-                }
-                catch (SourceCloneConflictException conflict)
-                {
-                    if (!mangleSources.Add(conflict.SourceIndex)) throw;
-                    Log.Warn("Xmerge 合并 " + Path.GetFileName(conflict.SourcePath)
-                        + " 时发现不兼容的同名块定义，已改用独立块名称重试。");
-                }
+                ++result.SourceCloneAttempts;
+                CloneSource(staging, source, policy);
+                result.ReusedDefinitionCount += reused;
+            }
+            catch (IncompatibleCloneException ex) when (policy == DuplicateRecordCloning.Ignore)
+            {
+                // D-022：仅放弃冲突源自己的事务，之前验证通过的图形不再重复克隆。
+                ++result.SourceCloneAttempts;
+                CloneSource(staging, source, DuplicateRecordCloning.MangleName, variants, ex.SourceId);
+                ++result.IsolatedFileCount;
             }
         }
 
-        private static PreparedDrawing BuildInMemoryOnce(
-            IReadOnlyList<ImportedDrawing> sources,
-            IDictionary<ImportedFrame, XLayoutFrameItem> itemByFrame,
-            IDictionary<XLayoutFrameItem, XLayoutPlacement> placements,
-            ISet<int> mangleSources)
+        private static void CloneSource(Database staging, ImportedDrawing source,
+            DuplicateRecordCloning policy, BlockVariants variants = null, ObjectId conflict = default)
         {
-            var database = new Database(true, true);
-            try
+            using (var transaction = staging.TransactionManager.StartTransaction())
+            using (var mapping = new IdMapping())
             {
-                using (Transaction transaction = database.TransactionManager.StartTransaction())
-                {
-                    BlockTableRecord target = transaction.GetObject(database.CurrentSpaceId,
-                        OpenMode.ForWrite) as BlockTableRecord;
-                    if (target == null) throw new InvalidOperationException(
-                        "无法创建内存聚合图纸。");
+                var target = (BlockTableRecord)transaction.GetObject(staging.CurrentSpaceId,
+                    OpenMode.ForWrite);
+                if (policy == DuplicateRecordCloning.Replace)
+                    StyleManager.CopyStandardTextStyle(source.Database, staging, transaction);
+                string stage = "合并 " + Path.GetFileName(source.Path);
+                source.Database.WblockCloneObjects(source.EntityIds, target.ObjectId,
+                    mapping, policy, false);
+                if (policy == DuplicateRecordCloning.MangleName)
+                    NormalizeClonedBlockNames(staging, transaction, mapping);
+                ValidateClones(source.Snapshots, mapping, transaction, stage, policy);
+                variants?.Remember(conflict, mapping, transaction);
 
-                    bool first = true;
-                    var moved = new HashSet<ObjectId>();
-                    for (int sourceIndex = 0; sourceIndex < sources.Count; sourceIndex++)
-                    {
-                        ImportedDrawing source = sources[sourceIndex];
-                        if (first)
-                            StyleManager.CopyStandardTextStyle(source.Database, database,
-                                transaction);
-                        DuplicateRecordCloning policy = first
-                            ? DuplicateRecordCloning.Replace
-                            : mangleSources.Contains(sourceIndex)
-                                ? DuplicateRecordCloning.MangleName
-                                : DuplicateRecordCloning.Ignore;
-                        var mapping = new IdMapping();
-                        try
-                        {
-                            source.Database.WblockCloneObjects(source.EntityIds, target.ObjectId,
-                                mapping, policy, false);
-                            ValidateClones(source.Snapshots, mapping, transaction,
-                                "合并 " + Path.GetFileName(source.Path), policy);
-                        }
-                        catch (IncompatibleCloneException) when (
-                            policy == DuplicateRecordCloning.Ignore)
-                        {
-                            throw new SourceCloneConflictException(sourceIndex,
-                                source.Path);
-                        }
-
-                        foreach (ImportedFrame frame in source.Frames)
-                        {
-                            XLayoutPlacement placement = placements[itemByFrame[frame]];
-                            var displacement = new Vector3d(placement.TranslationX,
-                                placement.TranslationY, 0d);
-                            foreach (ObjectId sourceId in frame.EntityIds)
-                            {
-                                ObjectId cloneId = MappedId(mapping, sourceId,
-                                    Path.GetFileName(source.Path));
-                                if (!moved.Add(cloneId)) continue;
-                                Entity entity = transaction.GetObject(cloneId,
-                                    OpenMode.ForWrite, true) as Entity;
-                                if (entity == null || entity.IsErased) continue;
-                                entity.TransformBy(Matrix3d.Displacement(displacement));
-                            }
-                        }
-                        first = false;
-                    }
-
-                    var ids = new ObjectIdCollection(target.Cast<ObjectId>().ToArray());
-                    List<EntitySnapshot> snapshots = CaptureSnapshots(transaction, ids);
-                    transaction.Commit();
-                    return new PreparedDrawing(database, ids, snapshots);
-                }
+                // 源图 ObjectId 随侧库释放后不可用。只将验证过的目标 ID 交给后续排版。
+                foreach (ImportedFrame frame in source.Frames)
+                    for (int i = 0; i < frame.EntityIds.Count; ++i)
+                        frame.EntityIds[i] = MappedId(mapping, frame.EntityIds[i], stage);
+                transaction.Commit();
             }
-            catch
+        }
+
+        private static PreparedDrawing ArrangeInMemory(Database database,
+            List<ImportedFrame> frames, XmergeResult result, Action<XmergeStage, int, int, string> report)
+        {
+            var items = frames.Select((frame, index) => new XLayoutFrameItem(frame.MachineId,
+                frame.DeviceName, frame.Boundary, index.ToString(CultureInfo.InvariantCulture))).ToArray();
+            var placements = XLayoutLayout.Arrange(items).ToDictionary(placement => placement.Item);
+            var reviews = new List<XmergeConflict>();
+            var moved = new HashSet<ObjectId>();
+            using (Transaction transaction = database.TransactionManager.StartTransaction())
             {
-                database.Dispose();
-                throw;
+                var target = (BlockTableRecord)transaction.GetObject(database.CurrentSpaceId,
+                    OpenMode.ForRead);
+                for (int i = 0; i < frames.Count; ++i)
+                {
+                    ImportedFrame frame = frames[i];
+                    XLayoutPlacement placement = placements[items[i]];
+                    foreach (var issue in frame.Readings.Conflicts())
+                        reviews.Add(new XmergeConflict(frame.Path, frame.Handle, issue.Tag,
+                            issue.Details, placement, frame.Elevation));
+                    var transform = Matrix3d.Displacement(new Vector3d(placement.TranslationX,
+                        placement.TranslationY, 0d));
+                    foreach (ObjectId id in frame.EntityIds)
+                    {
+                        if (!moved.Add(id)) continue;
+                        var entity = (Entity)transaction.GetObject(id, OpenMode.ForWrite);
+                        entity.TransformBy(transform);
+                    }
+                    report?.Invoke(XmergeStage.Layout, i + 1, frames.Count, frame.DeviceName);
+                }
+                result.Conflicts = reviews.ToArray();
+                ObjectId[] ids = target.Cast<ObjectId>().ToArray();
+                if (ids.Length != result.EntityCount)
+                    throw new InvalidDataException("临时图纸实体数量与源图不符（"
+                        + ids.Length + " / " + result.EntityCount + "），未写入当前图纸。");
+                List<EntitySnapshot> snapshots = CaptureSnapshots(transaction, ids, report);
+                transaction.Commit();
+                return new PreparedDrawing(database, new ObjectIdCollection(ids), snapshots);
             }
         }
 
@@ -434,10 +466,11 @@ namespace UNCAD.Features.XLayout
                     var definitions = new CadBlockDefinitionReader(transaction);
                     foreach (FrameRegionGroup group in regions.Groups)
                     {
-                        SubmissionRecord identity;
+                        (string MachineId, string DeviceName) identity;
+                        var readings = new XmergeFrameReadings();
                         try
                         {
-                            identity = FrameIdentityReader.Read(transaction, group, definitions);
+                            identity = FrameIdentityReader.ReadForMerge(transaction, group, definitions, readings);
                         }
                         catch (Exception ex)
                         {
@@ -448,12 +481,11 @@ namespace UNCAD.Features.XLayout
                         if (machineId.Length == 0)
                             throw new InvalidDataException("DWG 图框 " + group.Handle
                                 + " 缺少机台ID: " + path);
-                        frames.Add(new ImportedFrame(group, machineId,
-                            (identity.DeviceName ?? "").Trim()));
+                        frames.Add(new ImportedFrame(path, group, machineId,
+                            (identity.DeviceName ?? "").Trim(), readings));
                     }
                     unplaced = AssignRemainingEntities(transaction, allIds, frames);
-                    snapshots = CaptureSnapshots(transaction,
-                        new ObjectIdCollection(allIds.ToArray()));
+                    snapshots = CaptureSnapshots(transaction, allIds);
                     transaction.Commit();
                 }
 
@@ -468,12 +500,14 @@ namespace UNCAD.Features.XLayout
         }
 
         private static List<EntitySnapshot> CaptureSnapshots(Transaction transaction,
-            ObjectIdCollection ids)
+            IReadOnlyList<ObjectId> ids, Action<XmergeStage, int, int, string> report = null)
         {
-            var result = new List<EntitySnapshot>();
+            var result = new List<EntitySnapshot>(ids.Count);
             var geometry = new Dictionary<ObjectId, string[]>();
-            foreach (ObjectId id in ids ?? new ObjectIdCollection())
+            foreach (ObjectId id in ids)
             {
+                if (report != null && result.Count % 64 == 0)
+                    report(XmergeStage.Verifying, result.Count, ids.Count, "");
                 Entity entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
                 if (entity == null || entity.IsErased) continue;
                 result.Add(EntitySnapshot.Capture(transaction, entity, geometry));
@@ -554,7 +588,7 @@ namespace UNCAD.Features.XLayout
         private static void RecomputeClonedTables(ObjectIdCollection sourceIds,
             IdMapping mapping, Transaction transaction)
         {
-            foreach (ObjectId sourceId in sourceIds ?? new ObjectIdCollection())
+            foreach (ObjectId sourceId in sourceIds)
             {
                 ObjectId cloneId = MappedId(mapping, sourceId, "刷新合并表格");
                 Table table = transaction.GetObject(cloneId,
@@ -582,8 +616,8 @@ namespace UNCAD.Features.XLayout
                     throw new InvalidDataException(stage + " 时实体 " + snapshot.Handle
                         + " 未完整复制。");
                 EntitySnapshot actual = EntitySnapshot.Capture(transaction, clone, geometry);
-                if (!snapshot.Matches(actual, compareEntityBounds, out string reason))
-                    throw new IncompatibleCloneException(stage + " 时实体 " + snapshot.Handle
+                if (!snapshot.Matches(actual, compareEntityBounds, mapping, transaction, out string reason))
+                    throw new IncompatibleCloneException(snapshot.Id, stage + " 时实体 " + snapshot.Handle
                         + " 的同名定义不兼容（" + reason
                         + "）。操作已停止，请使用空白图纸或统一源块版本。");
             }
@@ -661,6 +695,18 @@ namespace UNCAD.Features.XLayout
         internal static bool IsSourceFrameName(string name)
             => FrameRegionCollector.IsSupportedFrameName(LogicalName(name));
 
+        internal static bool SameResolvedFont(string sourceFile, string clonedFile,
+            FontDescriptor left, FontDescriptor right)
+        {
+            if (string.IsNullOrWhiteSpace(sourceFile) || !string.IsNullOrEmpty(clonedFile)
+                || !(sourceFile.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)
+                    || sourceFile.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase))) return false;
+            return !string.IsNullOrWhiteSpace(left.TypeFace)
+                && string.Equals(left.TypeFace, right.TypeFace, StringComparison.OrdinalIgnoreCase)
+                && left.Bold == right.Bold && left.Italic == right.Italic
+                && left.CharacterSet == right.CharacterSet && left.PitchAndFamily == right.PitchAndFamily;
+        }
+
         private static bool IsSourceFrame(Transaction transaction, BlockReference block)
         {
             if (FrameRegionCollector.IsSupportedFrame(transaction, block)) return true;
@@ -700,27 +746,43 @@ namespace UNCAD.Features.XLayout
 
         private sealed class IncompatibleCloneException : Exception
         {
-            public IncompatibleCloneException(string message) : base(message) { }
+            public IncompatibleCloneException(ObjectId sourceId, string message) : base(message)
+                => SourceId = sourceId;
+            public ObjectId SourceId { get; }
         }
 
-        private sealed class SourceCloneConflictException : Exception
+        // 居中/右对齐文字的 Position 由 AutoCAD 按当前字体重新排版。
+        // 原图作者指定的是对齐点，只有 Align/Fit 同时指定了两个端点。
+        internal readonly struct TextPlacement
         {
-            public SourceCloneConflictException(int sourceIndex, string sourcePath)
-                : base("Xmerge source clone conflict: " + sourcePath)
+            private readonly Point3d _anchor;
+            private readonly Point3d _start;
+            private readonly string _state;
+
+            public TextPlacement(DBText text)
             {
-                SourceIndex = sourceIndex;
-                SourcePath = sourcePath ?? "";
+                if (!FrameRegionCollector.TryAnnotationAnchor(text, out _anchor))
+                    throw new InvalidOperationException("文字对齐点无效。");
+                _start = text.HorizontalMode == TextHorizontalMode.TextAlign
+                    || text.HorizontalMode == TextHorizontalMode.TextFit ? text.Position : _anchor;
+                _state = (text is AttributeReference a ? a.Tag : "") + "\u001f"
+                    + text.Justify + "/" + FormatValue(text.Height) + "/" + FormatValue(text.Rotation)
+                    + "/" + FormatValue(text.WidthFactor) + "/" + FormatValue(text.Oblique)
+                    + "/" + text.IsMirroredInX + "/" + text.IsMirroredInY
+                    + "/" + FormatValue(text.Normal.X) + "," + FormatValue(text.Normal.Y)
+                    + "," + FormatValue(text.Normal.Z) + "/" + text.TextString;
             }
 
-            public int SourceIndex { get; }
-            public string SourcePath { get; }
+            public bool Matches(TextPlacement other)
+                => _state == other._state && _anchor.DistanceTo(other._anchor) <= 1e-5
+                    && _start.DistanceTo(other._start) <= 1e-5;
         }
 
         private sealed class EntitySnapshot
         {
             private EntitySnapshot(ObjectId id, string handle, string type,
                 BoundsSnapshot bounds, BoundsSnapshot frameBoundary, string blockState,
-                string styleSignature, string[] staticGeometry)
+                string styleSignature, string[] staticGeometry, TextPlacement[] placements)
             {
                 Id = id;
                 Handle = handle;
@@ -730,6 +792,7 @@ namespace UNCAD.Features.XLayout
                 BlockState = blockState;
                 StyleSignature = styleSignature;
                 StaticGeometry = staticGeometry;
+                Placements = placements;
             }
 
             public ObjectId Id { get; }
@@ -740,13 +803,12 @@ namespace UNCAD.Features.XLayout
             private string BlockState { get; }
             private string StyleSignature { get; }
             private string[] StaticGeometry { get; }
+            private TextPlacement[] Placements { get; }
 
             public static EntitySnapshot Capture(Transaction transaction, Entity entity,
                 Dictionary<ObjectId, string[]> geometry)
             {
                 BlockReference block = entity as BlockReference;
-                string state = block != null && !(entity is Table)
-                    ? CaptureBlockState(transaction, block) : "";
                 BoundsSnapshot frameBoundary = null;
                 if (block != null && !(entity is Table) && IsSourceFrame(transaction, block))
                 {
@@ -757,17 +819,27 @@ namespace UNCAD.Features.XLayout
                     }
                     catch { }
                 }
+                // 静态图框的实际边线、内部几何和属性分别核对。再向 AutoCAD
+                // 请求整个块的 GeometricExtents 会反复排印全部标题栏文字。
+                bool staticFrame = frameBoundary != null && !block.IsDynamicBlock;
+                bool aligned = entity is DBText text && text.Justify != AttachmentPoint.BaseLeft;
+                var visible = staticFrame || (block != null && !(entity is Table) && block.IsDynamicBlock)
+                    ? new List<TextPlacement>() : null;
+                string state = block != null && !(entity is Table)
+                    ? CaptureBlockState(transaction, block, visible) : "";
                 return new EntitySnapshot(entity.ObjectId, entity.Handle.ToString(),
                     entity.GetType().FullName ?? entity.GetType().Name,
-                    BoundsSnapshot.TryCapture(entity),
+                    staticFrame || aligned ? null : BoundsSnapshot.TryCapture(entity),
                     frameBoundary, state,
                     CaptureStyleSignature(transaction, entity),
                     block == null || block is Table || block.IsDynamicBlock ? Array.Empty<string>()
-                        : CaptureStaticGeometry(transaction, block.BlockTableRecord, geometry));
+                        : CaptureStaticGeometry(transaction, block.BlockTableRecord, geometry),
+                    aligned ? new[] { new TextPlacement((DBText)entity) }
+                        : visible?.ToArray() ?? Array.Empty<TextPlacement>());
             }
 
             public bool Matches(EntitySnapshot other, bool compareEntityBounds,
-                out string reason)
+                IdMapping mapping, Transaction transaction, out string reason)
             {
                 if (other == null || !string.Equals(Type, other.Type,
                     StringComparison.Ordinal))
@@ -782,8 +854,15 @@ namespace UNCAD.Features.XLayout
                         + (other.FrameBoundary?.ToString() ?? "<none>");
                     return false;
                 }
+                if (!SamePlacements(Placements, other.Placements))
+                {
+                    reason = "文字内容、对齐点或排版参数变化";
+                    return false;
+                }
                 if (compareEntityBounds && Bounds != null
-                    && (other.Bounds == null || !Bounds.NearlyEquals(other.Bounds)))
+                    && (other.Bounds == null || !Bounds.NearlyEquals(other.Bounds))
+                    && !(other.Bounds != null && BlockState.Length > 0
+                        && SameClonedDynamicGeometry(other.Id, mapping, transaction)))
                 {
                     reason = Type + " 几何范围变化";
                     return false;
@@ -799,8 +878,8 @@ namespace UNCAD.Features.XLayout
                     reason = "同名静态块的内部图形变化";
                     return false;
                 }
-                if (!string.Equals(StyleSignature, other.StyleSignature,
-                    StringComparison.Ordinal))
+                if (!string.Equals(StyleSignature, other.StyleSignature, StringComparison.Ordinal)
+                    && !SameClonedTrueTypeStyle(Id, other.Id, mapping, transaction))
                 {
                     reason = "实体线型或文字样式不兼容（源: "
                         + (StyleSignature ?? "<none>") + " -> 实际: "
@@ -811,9 +890,107 @@ namespace UNCAD.Features.XLayout
                 return true;
             }
 
+            private static bool SamePlacements(IReadOnlyList<TextPlacement> a,
+                IReadOnlyList<TextPlacement> b)
+            {
+                if (a.Count != b.Count) return false;
+                for (int i = 0; i < a.Count; ++i)
+                    if (!a[i].Matches(b[i])) return false;
+                return true;
+            }
+
+            private static BlockReference SingleNestedBlock(Transaction tr, BlockReference wrapper)
+            {
+                if (wrapper.AttributeCollection.Count != 0) return null;
+                var def = (BlockTableRecord)tr.GetObject(wrapper.BlockTableRecord, OpenMode.ForRead);
+                ObjectId[] ids = def.Cast<ObjectId>().Take(2).ToArray();
+                return ids.Length == 1 ? tr.GetObject(ids[0], OpenMode.ForRead) as BlockReference : null;
+            }
+
+            // 活动文档会重排动态块的属性，造成整块外包框变化。须核实本次
+            // 复制的定义、实例实际使用的匿名图形及可见属性，不能只比外包框。
+            private bool SameClonedDynamicGeometry(ObjectId targetId,
+                IdMapping mapping, Transaction targetTransaction)
+            {
+                try
+                {
+                    using var sourceTransaction = Id.Database.TransactionManager
+                        .StartOpenCloseTransaction();
+                    var a = (BlockReference)sourceTransaction.GetObject(Id, OpenMode.ForRead);
+                    var b = (BlockReference)targetTransaction.GetObject(targetId, OpenMode.ForRead);
+                    if (!a.IsDynamicBlock && !b.IsDynamicBlock)
+                    {
+                        // 有的图纸把一个带属性的动态块再封装为静态块。只展开这
+                        // 一层，外层定义和唯一子参照都必须是本次复制的原对象。
+                        IdPair wrapper = mapping[a.BlockTableRecord];
+                        if (!wrapper.IsCloned || wrapper.Value != b.BlockTableRecord) return false;
+                        a = SingleNestedBlock(sourceTransaction, a);
+                        b = SingleNestedBlock(targetTransaction, b);
+                        if (a == null || b == null || !a.IsDynamicBlock || !b.IsDynamicBlock) return false;
+                        IdPair nested = mapping[a.ObjectId];
+                        if (!nested.IsCloned || nested.Value != b.ObjectId) return false;
+                        var left = new List<TextPlacement>();
+                        var right = new List<TextPlacement>();
+                        if (CaptureBlockState(sourceTransaction, a, left)
+                                != CaptureBlockState(targetTransaction, b, right)
+                            || left.Count == 0 || !SamePlacements(left, right)) return false;
+                    }
+                    else if (Placements.Length == 0) return false;
+                    if (!a.IsDynamicBlock || !b.IsDynamicBlock) return false;
+                    IdPair pair = mapping[a.DynamicBlockTableRecord];
+                    if (pair.Value != b.DynamicBlockTableRecord) return false;
+                    var cache = new Dictionary<ObjectId, string[]>();
+                    if (!pair.IsCloned)
+                    {
+                        // 删除图元后再次导入时，库中仍有同名定义。只有实际匿名块
+                        // 是新复制的，并且基础定义几何也一致，才属于同一版块。
+                        IdPair evaluated = mapping[a.BlockTableRecord];
+                        if (!evaluated.IsCloned || evaluated.Value != b.BlockTableRecord
+                            || !CaptureStaticGeometry(sourceTransaction, a.DynamicBlockTableRecord, cache)
+                                .SequenceEqual(CaptureStaticGeometry(targetTransaction,
+                                    b.DynamicBlockTableRecord, cache))) return false;
+                    }
+                    string[] original = CaptureStaticGeometry(sourceTransaction, a.BlockTableRecord, cache);
+                    return original.Length > 0 && original.SequenceEqual(
+                        CaptureStaticGeometry(targetTransaction, b.BlockTableRecord, cache));
+                }
+                catch { return false; }
+            }
+
+            // AutoCAD 克隆某些 TrueType 样式时只保留字体描述符，清空 FileName。
+            // 仅接受本次确实复制、所有字体参数一致的样式。不能放宽同名复用或 SHX。
+            private static bool SameClonedTrueTypeStyle(ObjectId sourceId, ObjectId targetId,
+                IdMapping mapping, Transaction targetTransaction)
+            {
+                try
+                {
+                    using var sourceTransaction = sourceId.Database.TransactionManager
+                        .StartOpenCloseTransaction();
+                    var source = (Entity)sourceTransaction.GetObject(sourceId, OpenMode.ForRead);
+                    var target = (Entity)targetTransaction.GetObject(targetId, OpenMode.ForRead);
+                    ObjectId from = TextStyleOf(source), to = TextStyleOf(target);
+                    if (from.IsNull || to.IsNull) return false;
+                    IdPair pair = mapping[from];
+                    if (!pair.IsCloned || pair.Value != to
+                        || ReadSymbolName(sourceTransaction, source.LinetypeId)
+                            != ReadSymbolName(targetTransaction, target.LinetypeId)) return false;
+                    var a = (TextStyleTableRecord)sourceTransaction.GetObject(from, OpenMode.ForRead);
+                    var b = (TextStyleTableRecord)targetTransaction.GetObject(to, OpenMode.ForRead);
+                    return SameResolvedFont(a.FileName, b.FileName, a.Font, b.Font)
+                        && a.IsVertical == b.IsVertical && a.IsShapeFile == b.IsShapeFile
+                        && a.BigFontFileName == b.BigFontFileName && a.XScale == b.XScale
+                        && a.TextSize == b.TextSize && a.ObliquingAngle == b.ObliquingAngle;
+                }
+                catch { return false; }
+            }
+
+            private static ObjectId TextStyleOf(Entity entity)
+                => entity is DBText text ? text.TextStyleId
+                    : entity is MText mText ? mText.TextStyleId : ObjectId.Null;
+
             // 相同外框并不能证明内部图形一致。按定义缓存，避免每个参照重复
             // 生成明细。动态块沿用属性/参数检查，新增的非常量属性定义仍兼容。
-            private static string[] CaptureStaticGeometry(Transaction transaction, ObjectId id,
+            internal static string[] CaptureStaticGeometry(Transaction transaction, ObjectId id,
                 Dictionary<ObjectId, string[]> cache)
             {
                 if (cache.TryGetValue(id, out string[] previous)) return previous;
@@ -837,10 +1014,14 @@ namespace UNCAD.Features.XLayout
                             + "/" + FormatValue(arc.EndPoint) + "/" + FormatValue(arc.TotalAngle);
                     else if (entity is DBText text)
                         shape = FormatValue(text.Position) + "/" + FormatValue(text.Rotation)
-                            + "/" + FormatValue(text.Height) + "/" + text.TextString;
+                            + "/" + FormatValue(text.Height) + "/" + FormatValue(text.WidthFactor)
+                            + "/" + FormatValue(text.Oblique) + "/" + text.TextString;
                     else if (entity is MText mtext)
                         shape = FormatValue(mtext.Location) + "/" + FormatValue(mtext.Rotation)
-                            + "/" + FormatValue(mtext.TextHeight) + "/" + mtext.Contents;
+                            + "/" + FormatValue(mtext.TextHeight) + "/" + FormatValue(mtext.Width)
+                            + "/" + mtext.Contents;
+                    else if (entity is Spline || entity is Ellipse || entity is Hatch)
+                        shape = BoundsSnapshot.TryCapture(entity)?.ToString() ?? "";
                     items.Add(entity.GetType().Name + "|" + LogicalName(entity.Layer) + "|"
                         + entity.ColorIndex + "|" + CaptureStyleSignature(transaction, entity) + "|" + shape);
                 }
@@ -917,19 +1098,27 @@ namespace UNCAD.Features.XLayout
                     TextStyleTableRecord style = transaction.GetObject(styleId,
                         OpenMode.ForRead, true) as TextStyleTableRecord;
                     if (style == null) return null;
-                    return (style.FileName ?? "") + ":" + (style.BigFontFileName ?? "")
+                    string file = style.FileName ?? "";
+                    if (file.Length == 0)
+                    {
+                        var font = style.Font;
+                        file = $"[{font.TypeFace},{font.Bold},{font.Italic},{font.CharacterSet},{font.PitchAndFamily}]";
+                    }
+                    return file + ":" + (style.BigFontFileName ?? "")
                         + ":" + FormatValue(style.XScale);
                 }
                 catch { return null; }
             }
 
             private static string CaptureBlockState(Transaction transaction,
-                BlockReference block)
+                BlockReference block, List<TextPlacement> visible)
             {
                 var values = new List<string>
                 {
                     "name=" + DefinitionName(transaction, block),
                     "position=" + FormatValue(block.Position),
+                    "normal=" + FormatValue(block.Normal.X) + "," + FormatValue(block.Normal.Y)
+                        + "," + FormatValue(block.Normal.Z),
                     "rotation=" + FormatValue(block.Rotation),
                     "scale=" + FormatValue(block.ScaleFactors.X) + ","
                         + FormatValue(block.ScaleFactors.Y) + ","
@@ -941,8 +1130,12 @@ namespace UNCAD.Features.XLayout
                     AttributeReference attribute = transaction.GetObject(attributeId,
                         OpenMode.ForRead, true) as AttributeReference;
                     if (attribute != null)
+                    {
                         values.Add("attribute=" + (attribute.Tag ?? "") + "\u001f"
                             + AttributeText(attribute));
+                        if (visible != null && !attribute.Invisible)
+                            visible.Add(new TextPlacement(attribute));
+                    }
                 }
 
                 foreach (ObjectId definitionId in FrameRegionCollector.DefinitionIds(block))
@@ -1061,15 +1254,24 @@ namespace UNCAD.Features.XLayout
 
         private sealed class ImportedFrame
         {
-            public ImportedFrame(FrameRegionGroup group, string machineId, string deviceName)
+            public ImportedFrame(string path, FrameRegionGroup group, string machineId, string deviceName,
+                XmergeFrameReadings readings)
             {
+                Path = path;
                 Boundary = group.Boundary;
+                Handle = group.Handle;
+                Elevation = group.Elevation;
+                Readings = readings;
                 MachineId = machineId ?? "";
                 DeviceName = deviceName ?? "";
                 EntityIds = group.EntityIds.Distinct().ToList();
             }
 
+            public string Path { get; }
             public FrameRectangle Boundary { get; }
+            public string Handle { get; }
+            public double Elevation { get; }
+            public XmergeFrameReadings Readings { get; }
             public string MachineId { get; }
             public string DeviceName { get; }
             public List<ObjectId> EntityIds { get; }
@@ -1098,7 +1300,8 @@ namespace UNCAD.Features.XLayout
 
             public void Dispose()
             {
-                try { Database.Dispose(); } catch { }
+                try { EntityIds.Dispose(); }
+                finally { Database.Dispose(); }
             }
         }
 
@@ -1116,7 +1319,7 @@ namespace UNCAD.Features.XLayout
             public ObjectIdCollection EntityIds { get; }
             public List<EntitySnapshot> Snapshots { get; }
 
-            public void Dispose() => Database.Dispose();
+            public void Dispose() => EntityIds.Dispose();
         }
     }
 }

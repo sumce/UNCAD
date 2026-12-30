@@ -99,7 +99,7 @@ namespace UNCAD.Core.QuickLine
             double endpointX, double endpointY, double endpointZ,
             double otherX, double otherY, double otherZ,
             double? directionX, double? directionY, double? upstreamFloorZ,
-            double visualScale = 1.0)
+            double visualScale = 1.0, bool anchored = false)
         {
             if (kind == PreviewCabinetKind.None) return null;
             double scale = double.IsNaN(visualScale)
@@ -151,7 +151,7 @@ namespace UNCAD.Core.QuickLine
                     width = BusPlugWidthMillimetres * scale;
                     depth = BusPlugDepthMillimetres * scale;
                     height = BusPlugHeightMillimetres;
-                    baseZ = riserBottom ? otherZ + 0.5 * height : endpointZ - 0.5 * height;
+                    baseZ = riserBottom && !anchored ? otherZ + 0.5 * height : endpointZ - 0.5 * height;
                     mountingFloorZ = null;
                     break;
                 default:
@@ -163,7 +163,7 @@ namespace UNCAD.Core.QuickLine
                     mountingFloorZ = floorZ;
                     break;
             }
-            double standOff = depth / 2.0 + GapMillimetres * scale;
+            double standOff = anchored ? 0 : depth / 2.0 + GapMillimetres * scale;
             return new PreviewCabinet(kind, label,
                 endpointX - dx * standOff, endpointY - dy * standOff, baseZ,
                 width, depth, height, dx, dy, riserBottom, mountingFloorZ);

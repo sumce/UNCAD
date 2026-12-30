@@ -22,7 +22,7 @@ namespace UNCAD.Cad.QuickLine
         /// </summary>
         public double LabelSearchDistance { get; set; }
 
-        /// <summary>Maximum angle difference for the legacy adjacent-label fallback.</summary>
+        /// <summary>Retained for existing callers. Creation order no longer proves ownership.</summary>
         public double AdjacentLabelAngleToleranceRadians { get; set; } = 0.18;
 
         /// <summary>
@@ -39,13 +39,23 @@ namespace UNCAD.Cad.QuickLine
 
         /// <summary>
         /// When set, only the endpoint-connected component containing this line is returned.
-        /// The initial entity pass stays linear while label matching is limited to the route.
+        /// Nearby lines still compete for labels before the result is restricted to the route.
         /// </summary>
         public ObjectId RootLineId { get; set; } = ObjectId.Null;
 
-        /// <summary>Fill-only result scope. Ownership is resolved globally so
-        /// neighbouring frames cannot claim each other's labels.</summary>
+        /// <summary>Per-frame matching and result scope. Line midpoints and text
+        /// anchors must belong to the same frame for geometric matching.</summary>
         public IReadOnlyList<FrameRectangle> FrameBoundaries { get; set; }
+
+        /// <summary>Optional coarse read window only. Unlike FrameBoundaries it
+        /// does not partition geometry or reject explicitly linked remote text.</summary>
+        public IReadOnlyList<FrameRectangle> SearchBounds { get; set; }
+
+        /// <summary>Allow a mixed selection to retain segments outside all known frames.</summary>
+        public bool KeepUnframedSegments { get; set; }
+
+        /// <summary>Confirmed non-cable sources, e.g. this frame's reserve marker.</summary>
+        public IReadOnlyCollection<ObjectId> ExcludedLabelIds { get; set; }
 
         /// <summary>
         /// 3.8.0.1：把没有对应实线的线性标注（DIMALIGNED/DIMLINEAR）当成一段
@@ -60,6 +70,15 @@ namespace UNCAD.Cad.QuickLine
         /// <see cref="QuickLineCadSegment.Key"/>（句柄/序号）当唯一键。
         /// </summary>
         public bool SplitBentPolylines { get; set; }
+
+        /// <summary>仅在填充预检和只读统计中展开一线多标，绘制、逐段编辑保持物理线身份。</summary>
+        public bool SplitMultiLabelLines { get; set; }
+
+        /// <summary>填充和核对只读识别手画的直线—圆弧—直线，不补普通缺口。</summary>
+        public bool RecognizeManualHops { get; set; }
+
+        /// <summary>Xauto 保留物理线和端点，仅标记开洞所在分量不可改写。</summary>
+        public bool ProtectManualHops { get; set; }
 
         public double EndpointTolerance { get; set; } = 1.0;
     }
@@ -99,6 +118,7 @@ namespace UNCAD.Cad.QuickLine
         }
 
         public ObjectId EntityId { get; }
+        public bool IsAmbiguous { get; internal set; }
         public string Handle => EntityId.Handle.ToString();
         public string Text { get; }
         public double Millimetres { get; }
@@ -132,7 +152,7 @@ namespace UNCAD.Cad.QuickLine
     /// mutation in a short transaction so a cancelled interaction does not
     /// hold database objects open.
     /// </summary>
-    public static class QuickLineCadService
+    public static partial class QuickLineCadService
     {
         private const double Epsilon = 1e-9;
         // 整图扫描是 U13D/U1LX 的固定成本；只在明显变慢时输出一行 [PERF]。
@@ -194,13 +214,16 @@ namespace UNCAD.Cad.QuickLine
 
             var lines = new List<LineSnapshot>();
             var labels = new List<LabelSnapshot>();
+            var manual = options.RecognizeManualHops || options.ProtectManualHops
+                ? new ManualHopScan() : null;
             // 3.8.0.2：被按段拆开的带拐角多段线的句柄——它们的标注回到几何配对。
             var splitHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             long scanStarted = Stopwatch.GetTimestamp();
             int order = 0;
             int candidateCount = 0;
-            FrameSpatialFilter spatialFilter = options.RootLineId.IsNull
-                ? FrameSpatialFilter.Create(options.FrameBoundaries) : null;
+            FrameSpatialFilter spatialFilter = FrameSpatialFilter.Create(options.SearchBounds
+                ?? (options.RootLineId.IsNull && !options.KeepUnframedSegments
+                    ? options.FrameBoundaries : null));
             using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
             {
                 var space = tr.GetObject(ctx.CurrentSpaceId, OpenMode.ForRead, false)
@@ -221,7 +244,7 @@ namespace UNCAD.Cad.QuickLine
                     // Type-filter on the ObjectClass first: opening every entity
                     // ForRead dominates scan time on dense drawings, and only
                     // lines, labels and blocks can ever become scan candidates.
-                    if (!IsCandidateClass(id)) continue;
+                    if (!IsCandidateClass(id) && (manual == null || !ManualHopScan.IsArc(id))) continue;
                     candidateCount++;
                     Entity entity;
                     try
@@ -249,8 +272,14 @@ namespace UNCAD.Cad.QuickLine
                     // U1LX operates on U1L design lines. Ignore U1Q/U1C generated
                     // geometry and labels so a later scan cannot treat an annotation
                     // as a new cable route. Only output classes ever carry UNCAD_PARALLEL.
-                    if (IsParallelOutputClass(id) && ParallelAnnotationMetadata.TryRead(entity,
-                        out _, out _)) continue;
+                    if ((IsParallelOutputClass(id) || entity is Arc)
+                        && ParallelAnnotationMetadata.TryRead(entity, out _, out _)) continue;
+
+                    if (entity is Arc arc)
+                    {
+                        manual?.ReadArc(arc);
+                        continue;
+                    }
 
                     var line = entity as Line;
                     if (line != null)
@@ -260,9 +289,12 @@ namespace UNCAD.Cad.QuickLine
                             Point3d start = line.StartPoint;
                             Point3d end = line.EndPoint;
                             if (start.DistanceTo(end) > Epsilon)
+                            {
                                 lines.Add(new LineSnapshot(id, start, end,
                                         entityOrder, ReadLayer(line), false, false,
                                         new[] { start, end }));
+                                manual?.Add(id, new[] { start, end }, null);
+                            }
                         }
                         catch
                         {
@@ -285,14 +317,18 @@ namespace UNCAD.Cad.QuickLine
                             if (polyline.NumberOfVertices >= 2)
                             {
                                 bool hasBulge = false;
+                                double[] sweeps = manual != null && !polyline.Closed
+                                    ? new double[polyline.NumberOfVertices - 1] : null;
                                 var vertices = new List<Point3d>(
                                     polyline.NumberOfVertices);
                                 for (int vertex = 0;
                                     vertex < polyline.NumberOfVertices; vertex++)
                                 {
                                     vertices.Add(polyline.GetPoint3dAt(vertex));
-                                    if (Math.Abs(polyline.GetBulgeAt(vertex))
-                                        > Epsilon)
+                                    double bulge = polyline.GetBulgeAt(vertex);
+                                    if (sweeps != null && vertex < sweeps.Length)
+                                        sweeps[vertex] = 4.0 * Math.Atan(bulge);
+                                    if (Math.Abs(bulge) > Epsilon)
                                     {
                                         hasBulge = true;
                                     }
@@ -303,6 +339,7 @@ namespace UNCAD.Cad.QuickLine
                                 {
                                     start = vertices[0];
                                     end = vertices[vertices.Count - 1];
+                                    manual?.Add(id, vertices, sweeps);
                                 }
                                 else if (!hasBulge
                                     && TryGetCollinearChord(vertices,
@@ -442,13 +479,6 @@ namespace UNCAD.Cad.QuickLine
             long readMilliseconds = (long)((Stopwatch.GetTimestamp() - scanStarted)
                 * 1000.0 / Stopwatch.Frequency);
 
-            if (!options.RootLineId.IsNull)
-                lines = ConnectedComponent(lines, options.RootLineId,
-                    options.EndpointTolerance);
-            if (lines.Count == 0)
-                return new QuickLineScanResult(Array.Empty<QuickLineCadSegment>(),
-                    Array.Empty<QuickLineUnboundLabel>());
-
             // A native DIMENSION describes the measured geometry itself.  Keep
             // it separate from ordinary text labels so a dimension can enrich
             // an existing U1L DBText without stealing the writable label id.
@@ -456,6 +486,8 @@ namespace UNCAD.Cad.QuickLine
             // writable label and is handled by the type-aware update path.
             var textLabels = labels.Where(item => !item.IsDimension).ToList();
             var dimensionLabels = labels.Where(item => item.IsDimension).ToList();
+            var frames = new ScanFrameMap(options.FrameBoundaries);
+            manual?.Find(lines, frames, options);
 
             // 3.8.0.1：旧图框会用一根线性标注代替短线（两个尺寸界线原点就是
             // 那段电缆的两端）。没有对应实线时，把尺寸界线之间的那段当成一个
@@ -474,37 +506,81 @@ namespace UNCAD.Cad.QuickLine
                     if (!string.IsNullOrEmpty(dimension.AssociatedLineHandle))
                         continue;
                     if (lines.Any(line => SameEndpoints(line, witnessStart,
-                        witnessEnd, options.EndpointTolerance))) continue;
+                        witnessEnd, options.EndpointTolerance))
+                        || manual?.HasAxis(witnessStart, witnessEnd, options.EndpointTolerance) == true)
+                        continue;
                     lines.Add(new LineSnapshot(dimension.Id, witnessStart,
                         witnessEnd, dimension.Order, dimension.Layer, false,
                         false, new[] { witnessStart, witnessEnd }, true));
                 }
             }
 
-            // Claim explicit U1L associations first.  Older drawings do not
-            // have metadata, so the deterministic geometry fallback below is
-            // still required.
+            // 图框按线段中点和文字锚点分区。尺寸文字可被拖远，用界线中点判框。
+            if (frames.HasBoundaries)
+            {
+                foreach (LineSnapshot line in lines)
+                    line.Frame = frames.FrameAt(
+                        (line.Start.X + line.End.X) * 0.5, (line.Start.Y + line.End.Y) * 0.5);
+                foreach (LabelSnapshot label in labels)
+                {
+                    Point3d anchor = label.WitnessStart.HasValue && label.WitnessEnd.HasValue
+                        ? label.WitnessStart.Value
+                            + (label.WitnessEnd.Value - label.WitnessStart.Value) * 0.5
+                        : label.InsertionPoint;
+                    label.Frame = frames.FrameAt(anchor.X, anchor.Y);
+                }
+            }
+
+            // 同框复制可能使多张文字指向同一条线，先用图面判断哪些副本需要重新配对。
             // 3.8.0.2：扫描里认线段用「实体 + 多段线拆出的第几段」当身份——带拐角的
             // 多段线拆出的各段共用一个实体句柄，各自要有自己的毫米标。
             var assignedLines = new Dictionary<LineKey, LabelSnapshot>();
             var assignedLabels = new HashSet<ObjectId>();
+            var ambiguousLines = new HashSet<LineKey>();
+            var ambiguousLabels = new HashSet<ObjectId>();
             var linesByHandle = new Dictionary<string, LineSnapshot>(
                 StringComparer.OrdinalIgnoreCase);
             foreach (LineSnapshot line in lines)
             {
                 // 拆出的段不按句柄认领关联：它的标注回到几何配对，各归各段。
-                if (line.Key.Part > 0 || string.IsNullOrEmpty(line.Handle)
+                if (line.Key.Part > 0 || line.IsDimension || string.IsNullOrEmpty(line.Handle)
                     || linesByHandle.ContainsKey(line.Handle)) continue;
                 linesByHandle.Add(line.Handle, line);
             }
+            var splitHosts = lines.Where(line => line.PartIndex > 0)
+                .ToLookup(line => line.Handle, StringComparer.OrdinalIgnoreCase);
+            var displaced = FindDisplacedCopies(textLabels, linesByHandle, options);
             foreach (LabelSnapshot label in textLabels
                 .Where(item => !string.IsNullOrEmpty(item.AssociatedLineHandle)))
             {
+                if (displaced.ContainsKey(label.Id)) continue;
+                if (splitHandles.Contains(label.AssociatedLineHandle))
+                {
+                    // 活着的多段线只在自身各腿间配对。复制到另一框时才放开。
+                    label.RestrictToHost = splitHosts[label.AssociatedLineHandle].Any(part =>
+                        !QuickLineLabelMatching.CopiedToAnotherFrame(part.Frame, label.Frame));
+                    continue;
+                }
                 if (!linesByHandle.TryGetValue(label.AssociatedLineHandle,
                     out LineSnapshot line))
                     continue;
-                if (assignedLines.ContainsKey(line.Key)
-                    || assignedLabels.Contains(label.Id)) continue;
+                if (QuickLineLabelMatching.CopiedToAnotherFrame(line.Frame, label.Frame))
+                {
+                    label.ForeignHost = true;
+                    continue;
+                }
+                if (assignedLabels.Contains(label.Id)) continue;
+                if (assignedLines.TryGetValue(line.Key, out LabelSnapshot previous))
+                {
+                    // 复制文字有时保留同一来源。如果原标明确在本线上、后来的标连
+                    // 宽松候选范围都不满足，保留原标的编辑能力；副本仍单独提示。
+                    // 两张都像本线的标时，即使数值暂时一样也不能只改一张。
+                    ambiguousLabels.Add(label.Id);
+                    if (!Beside(line, previous)
+                        || TryScore(line, label, options.LabelSearchDistance, out _))
+                        ambiguousLines.Add(line.Key);
+                    continue;
+                }
                 assignedLines[line.Key] = label;
                 assignedLabels.Add(label.Id);
             }
@@ -519,13 +595,22 @@ namespace UNCAD.Cad.QuickLine
             // 没有归属。复制图框/标注时 AutoCAD 会把没一起复制的 XData 句柄置 0，
             // 现场每个图框的「300mm」都是这样：文字就压在线的中点上，却因为
             // 「带着关联」被排除出几何配对，线和标各报一次（识别不到）。这种
-            // 文字和从来没有元数据的旧图一样回到几何配对；关联还指向活实体的
-            // 照旧不猜（仍是未解析）。
+            // 文字和从来没有元数据的旧图一样回到几何配对；活非线实体和
+            // 不可读的关联仍不猜。明确指向另一图框的活线只在本框内重找。
             HashSet<ObjectId> deadAssociationLabels =
                 unresolvedAssociationLabels.Count == 0
                     ? new HashSet<ObjectId>()
                     : FindDeletedAssociationLabels(ctx.Db, textLabels,
-                        linesByHandle);
+                        linesByHandle, frames);
+            if (options.ExcludedLabelIds?.Count > 0)
+            {
+                // 仅本框已确认为预留的独立/失效标记退出竞争。活关联仍有效，
+                // 指向活非线实体或状态不可读的记录也仍要留给诊断。
+                var excluded = new HashSet<ObjectId>(options.ExcludedLabelIds);
+                textLabels.RemoveAll(item => excluded.Contains(item.Id)
+                    && (string.IsNullOrEmpty(item.AssociatedLineHandle)
+                        || deadAssociationLabels.Contains(item.Id)));
+            }
             HashSet<ObjectId> staleAssociationLabels =
                 options.StaleAssociationMaximumDistance.HasValue
                     ? new HashSet<ObjectId>(deadAssociationLabels)
@@ -535,91 +620,27 @@ namespace UNCAD.Cad.QuickLine
                 staleAssociationLabels,
                 options.StaleAssociationMaximumDistance,
                 unresolvedAssociationLabels, assignedLines, assignedLabels,
-                additionalLabels);
-            // 同一线的第二个活关联必须留给诊断，不能靠邻接顺序或距离抢占别的线。
-            // 无关联、已拆成多腿的宿主、已证实死亡的关联才可按位置重配。
+                additionalLabels, ambiguousLabels, ambiguousLines);
+            // 同框内冲突的副本最后处理，不能挤掉手绘标或参与自动拆线。
             List<LabelSnapshot> matchableTextLabels = textLabels
                 .Where(item => string.IsNullOrEmpty(item.AssociatedLineHandle)
                     || splitHandles.Contains(item.AssociatedLineHandle)
+                    || item.ForeignHost
                     || deadAssociationLabels.Contains(item.Id))
                 .ToList();
 
-            // U1L versions before metadata was introduced commonly append a
-            // line and its DBText consecutively, but some legacy drawings put
-            // two lines before the corresponding text.  Resolve these local
-            // runs before the broad geometry pass.  A valid geometric score
-            // wins over a merely adjacent line; an immediate neighbour is a
-            // last-resort fallback for labels that were moved far away.
-            // 相邻认领只看整个实体（拆出的段共用创建顺序，不参与）。
-            var linesByOrder = lines.Where(line => line.Key.Part == 0)
-                .ToDictionary(line => line.Order);
-            foreach (LabelSnapshot label in matchableTextLabels.OrderBy(item => item.Order))
-            {
-                if (assignedLabels.Contains(label.Id)) continue;
-                var localCandidates = new[] { label.Order - 2, label.Order - 1 }
-                    .Where(linesByOrder.ContainsKey).Select(orderKey => linesByOrder[orderKey])
-                    .Where(line => !assignedLines.ContainsKey(line.Key)
-                        && IsLikelyAdjacentLabel(line, label,
-                            options.AdjacentLabelAngleToleranceRadians))
-                    .Select(line =>
-                    {
-                        double score;
-                        bool scored = TryScore(line, label, 0.0, out score);
-                        return new LegacyCandidate(line, scored, score,
-                            label.Order - line.Order);
-                    })
-                    .OrderBy(candidate => candidate.Scored ? 0 : 1)
-                    .ThenBy(candidate => candidate.Scored
-                        ? candidate.Score : double.PositiveInfinity)
-                    .ThenBy(candidate => candidate.OrderDistance)
-                    .ThenBy(candidate => candidate.Line.Order)
-                    .ToList();
-                if (localCandidates.Count == 0) continue;
-
-                LegacyCandidate chosen = localCandidates[0];
-                // Do not let a far, unscored immediate neighbour steal a label
-                // from a preceding line that has a real midpoint match.
-                if (!chosen.Scored && localCandidates.Any(item => item.Scored))
-                    chosen = localCandidates.First(item => item.Scored);
-                assignedLines[chosen.Line.Key] = label;
-                assignedLabels.Add(label.Id);
-            }
-
-            // A drafter may keep a U1L value ending in 00mm as the writable target
-            // and add the measured value as another TEXT/MTEXT/block attribute.
-            // Match those observations before the broad pass can attach them
-            // to a different nearby line, then retain the U1L target id while
-            // exposing the observed value to the 3D editor.
-            var observationLines = lines.Where(line =>
-                    assignedLines.TryGetValue(line.Key, out LabelSnapshot current)
-                    && !current.HasCompletionMarker
-                    && QuickLineMillimeterText.IsPlaceholder(current.Text))
-                .ToList();
-            var observationLabels = matchableTextLabels.Where(label =>
-                    !assignedLabels.Contains(label.Id)
-                    && IsMeasuredObservation(label))
-                .ToList();
-            if (observationLines.Count > 0 && observationLabels.Count > 0)
-            {
-                var observations = new Dictionary<LineKey, LabelSnapshot>();
-                var usedObservations = new HashSet<ObjectId>();
-                AssignRemainingLabels(observationLines, observationLabels,
-                    options.LabelSearchDistance, observations, usedObservations);
-                foreach (KeyValuePair<LineKey, LabelSnapshot> item in observations)
-                {
-                    assignedLines[item.Key] = assignedLines[item.Key]
-                        .WithObservation(item.Value);
-                    assignedLabels.Add(item.Value.Id);
-                }
-            }
-
-            // Match whatever remains with an augmenting-path assignment.  A
-            // plain score-sorted greedy pass can consume a shared nearby label
-            // and leave its line unmatched; the bipartite walk preserves the
-            // maximum number of one-to-one matches while still trying the
-            // lowest-cost candidate first.
-            AssignRemainingLabels(lines, matchableTextLabels, options.LabelSearchDistance,
-                assignedLines, assignedLabels);
+            // 旧图和复制失联文字一同参与几何竞争。实体写入顺序不是位置证据。
+            // 占位标的实测值也在这里竞争，不能先拿走相邻线自己的标。
+            var labelLines = manual?.ForLabels(lines, matchableTextLabels, assignedLines,
+                assignedLabels, ambiguousLines, ambiguousLabels, options.LabelSearchDistance) ?? lines;
+            var multiParts = options.SplitMultiLabelLines
+                ? FindMultiLabelLines(labelLines, matchableTextLabels, frames, manual, options,
+                    assignedLines, assignedLabels, ambiguousLines, ambiguousLabels)
+                : null;
+            if (multiParts?.Count > 0)
+                labelLines = labelLines.Where(line => !multiParts.ContainsKey(line.Key)).ToList();
+            AssignRemainingLabels(labelLines, matchableTextLabels, options.LabelSearchDistance,
+                assignedLines, assignedLabels, ambiguousLines, ambiguousLabels);
 
             // Resolve dimensions independently.  A dimension may point to a
             // line that already has a U1L placeholder; in that case its value
@@ -630,42 +651,69 @@ namespace UNCAD.Cad.QuickLine
             // Measurement 覆盖可编辑单行文字，也不能把它作为 U1LX 的写入目标。
             dimensionLabels.RemoveAll(item => DimensionTextFormatter.IsSuppressed(item.Text));
             var assignedDimensions = new Dictionary<LineKey, LabelSnapshot>();
-            AssignRemainingLabels(lines, dimensionLabels,
+            var ambiguousDimensions = new HashSet<LineKey>();
+            AssignRemainingLabels(manual?.ForDimensions(lines, dimensionLabels,
+                    options.EndpointTolerance, assignedLines) ?? lines, dimensionLabels,
                 options.LabelSearchDistance, assignedDimensions,
-                new HashSet<ObjectId>());
+                new HashSet<ObjectId>(), ambiguousDimensions, new HashSet<ObjectId>());
 
-            if (options.FrameBoundaries != null)
-                lines = lines.Where(line => options.FrameBoundaries.Any(boundary =>
-                    boundary != null && boundary.Contains(
-                        (line.Start.X + line.End.X) / 2.0,
-                        (line.Start.Y + line.End.Y) / 2.0))).ToList();
+            if (displaced.Count != 0)
+            {
+                var vacant = labelLines.Where(line => line.Frame >= 0 && !line.IsDimension
+                    && !assignedLines.ContainsKey(line.Key) && !assignedDimensions.ContainsKey(line.Key)
+                    && !ambiguousDimensions.Contains(line.Key)
+                    && frames.FrameAt(line.Start.X, line.Start.Y) == line.Frame
+                    && frames.FrameAt(line.End.X, line.End.Y) == line.Frame).ToList();
+                AssignRemainingLabels(vacant, displaced.Values.ToList(), options.LabelSearchDistance,
+                    assignedLines, assignedLabels, ambiguousLines, ambiguousLabels, requireBeside: true);
+                foreach (ObjectId id in displaced.Keys)
+                    if (!assignedLabels.Contains(id)) ambiguousLabels.Add(id);
+            }
+
+            // U1LX 只返回所选组件，但判标前保留其它近线，防止隔壁回路的标被抢走。
+            if (!options.RootLineId.IsNull)
+                lines = ConnectedComponent(lines, options.RootLineId, options.EndpointTolerance);
+            if (options.FrameBoundaries != null && !options.KeepUnframedSegments)
+                lines = lines.Where(line => line.Frame != QuickLineLabelMatching.Outside).ToList();
 
             var result = new List<QuickLineCadSegment>(lines.Count);
             foreach (LineSnapshot line in lines)
             {
-                assignedLines.TryGetValue(line.Key, out LabelSnapshot label);
-                // 已经由 U1LX 确认的数值不能在复扫时被旧尺寸的自动测量值覆盖。
-                if (label?.HasCompletionMarker != true && assignedDimensions.TryGetValue(line.Key,
-                        out LabelSnapshot dimension))
+                if (multiParts != null && multiParts.TryGetValue(line.Key, out var parts))
                 {
-                    label = label == null
-                        ? dimension
-                        : label.WithObservation(dimension);
+                    result.AddRange(parts);
+                    continue;
                 }
-                if (label == null && !options.IncludeUnlabelled) continue;
+                assignedLines.TryGetValue(line.Key, out LabelSnapshot label);
+                // 只有无标或明确关联的未确认占位标才允许引用尺寸测量值。
+                // 手写的 2000mm 也是明确值，不因恰好以 00 结尾被尺寸替换。
+                if (!ambiguousLines.Contains(line.Key)
+                    && (label == null || CanObserve(line, label))
+                    && assignedDimensions.TryGetValue(line.Key, out LabelSnapshot dimension))
+                    label = label == null ? dimension : label.WithObservation(dimension);
+                if (label == null && !options.IncludeUnlabelled && manual == null) continue;
                 var segment = new QuickLineCadSegment(line.Id, line.Start, line.End,
                     label?.Id ?? ObjectId.Null,
                     label?.Text ?? string.Empty,
                     label?.Millimetres,
                     label?.HasCompletionMarker ?? false,
                     label?.SourceKind ?? string.Empty,
-                    line.IsPolyline, line.IsBridgePolyline, line.IsDimension,
-                    line.Key.Part);
+                    line.IsPolyline, line.IsBridgePolyline || manual?.Contains(line.Key) == true,
+                    line.IsDimension,
+                    line.Key.Part)
+                {
+                    HasAmbiguousLabel = ambiguousLines.Contains(line.Key)
+                        || (label == null && ambiguousDimensions.Contains(line.Key)),
+                    IsGeometricLabel = label != null && !label.IsDimension && !line.IsDimension
+                        && (line.PartIndex != 0 || !string.Equals(line.Handle,
+                            label.AssociatedLineHandle, StringComparison.OrdinalIgnoreCase))
+                };
                 if (additionalLabels.TryGetValue(line.Key,
                         out List<LabelSnapshot> related))
                     segment.RestoredLabelIds = related.Select(item => item.Id).ToArray();
                 result.Add(segment);
             }
+            manual?.Apply(result, options);
             long scanMilliseconds = (long)((Stopwatch.GetTimestamp() - scanStarted)
                 * 1000.0 / Stopwatch.Frequency);
             if (scanMilliseconds >= PerfLogThresholdMilliseconds)
@@ -686,14 +734,14 @@ namespace UNCAD.Cad.QuickLine
             foreach (LabelSnapshot label in textLabels)
             {
                 if (assignedLabels.Contains(label.Id)) continue;
-                if (options.FrameBoundaries != null && !options.FrameBoundaries.Any(boundary =>
-                    boundary != null && boundary.Contains(
-                        label.InsertionPoint.X, label.InsertionPoint.Y))) continue;
+                if (options.FrameBoundaries != null && label.Frame == QuickLineLabelMatching.Outside)
+                    continue;
                 unbound.Add(new QuickLineUnboundLabel(label.Id, label.Text,
                     label.Millimetres, label.InsertionPoint, label.Rotation,
                     label.Height, label.SourceKind,
                     !string.IsNullOrEmpty(label.AssociatedLineHandle),
-                    deadAssociationLabels.Contains(label.Id)));
+                    deadAssociationLabels.Contains(label.Id))
+                    { IsAmbiguous = ambiguousLabels.Contains(label.Id) });
             }
             return new QuickLineScanResult(result, unbound);
         }
@@ -771,7 +819,8 @@ namespace UNCAD.Cad.QuickLine
             LineSnapshot root = lines.FirstOrDefault(line => line.Id == rootLineId);
             if (root == null) return new List<LineSnapshot>();
 
-            var byHandle = lines.Where(line => !string.IsNullOrEmpty(line.Handle))
+            var byHandle = lines.Where(line => line.Frame == root.Frame
+                    && !string.IsNullOrEmpty(line.Handle))
                 .ToDictionary(line => line.Handle, StringComparer.OrdinalIgnoreCase);
             QuickLineGraph graph = QuickLineGraph.Build(byHandle.Values.Select(line =>
                 new UNCAD.Core.QuickLine.QuickLineSegment(line.Handle,
@@ -798,26 +847,49 @@ namespace UNCAD.Cad.QuickLine
             ISet<ObjectId> unresolvedAssociationLabels,
             IDictionary<LineKey, LabelSnapshot> assignedLines,
             ISet<ObjectId> assignedLabels,
-            IDictionary<LineKey, List<LabelSnapshot>> additionalLabels)
+            IDictionary<LineKey, List<LabelSnapshot>> additionalLabels,
+            ISet<ObjectId> ambiguousLabels, ISet<LineKey> ambiguousLines)
         {
-            if (!maximumDistance.HasValue) return;
-            // 只看整个多段线实体（合并线的整条路径）；按段拆开的不在这里恢复。
-            List<LineSnapshot> candidates = lines
-                .Where(item => item.IsPolyline && !item.IsBridgePolyline
-                    && item.PartIndex == 0).ToList();
-            IReadOnlyList<QuickLinePoint>[] paths = candidates.Select(candidate =>
-                (IReadOnlyList<QuickLinePoint>)candidate.Points.Select(point =>
-                    new QuickLinePoint(point.X, point.Y)).ToArray()).ToArray();
+            if (!maximumDistance.HasValue || staleAssociationLabels.Count == 0) return;
+            // 只有整个多段线可接收额外的旧标。普通手画线、拆出的各腿仍要参与
+            // 距离比较，否则附近一条多段线会抢走压在普通线上的复制标。
+            bool CanRestore(LineSnapshot item)
+                => item.IsPolyline && !item.IsBridgePolyline && item.PartIndex == 0;
+            var affected = new HashSet<int>(labels.Where(item => staleAssociationLabels.Contains(item.Id))
+                .Select(item => item.Frame));
+            var groups = lines
+                .Where(item => item.Frame != QuickLineLabelMatching.Overlap && affected.Contains(item.Frame))
+                .GroupBy(item => item.Frame).Where(group => group.Any(CanRestore))
+                .ToDictionary(group => group.Key, group => new
+                {
+                    Lines = group.ToArray(),
+                    Paths = group.Select(candidate => (IReadOnlyList<QuickLinePoint>)
+                        candidate.Points.Select(point => new QuickLinePoint(point.X, point.Y))
+                            .ToArray()).ToArray()
+                });
             foreach (LabelSnapshot label in labels)
             {
-                if (!staleAssociationLabels.Contains(label.Id)) continue;
+                if (!staleAssociationLabels.Contains(label.Id)
+                    || !groups.TryGetValue(label.Frame, out var group)) continue;
 
                 int bestIndex = QuickLineStaleLabelMatcher.FindUniqueNearestPath(
                     new QuickLinePoint(label.InsertionPoint.X,
-                        label.InsertionPoint.Y), paths,
-                    Math.Max(maximumDistance.Value, label.Height * 2.0), 1.0);
-                if (bestIndex < 0) continue;
-                LineSnapshot best = candidates[bestIndex];
+                        label.InsertionPoint.Y), group.Paths,
+                    Math.Max(maximumDistance.Value, label.Height * 2.0), 1.0,
+                    out IReadOnlyList<int> tied);
+                if (bestIndex < 0)
+                {
+                    if (tied.Any(index => CanRestore(group.Lines[index])))
+                    {
+                        ambiguousLabels.Add(label.Id);
+                        foreach (int index in tied)
+                            if (!assignedLines.ContainsKey(group.Lines[index].Key))
+                                ambiguousLines.Add(group.Lines[index].Key);
+                    }
+                    continue;
+                }
+                LineSnapshot best = group.Lines[bestIndex];
+                if (!CanRestore(best)) continue;
 
                 if (assignedLines.TryGetValue(best.Key, out LabelSnapshot primary))
                 {
@@ -841,7 +913,8 @@ namespace UNCAD.Cad.QuickLine
 
         private static HashSet<ObjectId> FindDeletedAssociationLabels(
             Database database, IReadOnlyList<LabelSnapshot> labels,
-            IDictionary<string, LineSnapshot> linesByHandle)
+            IDictionary<string, LineSnapshot> linesByHandle,
+            ScanFrameMap frames)
         {
             var result = new HashSet<ObjectId>();
             var missingHandles = new HashSet<string>(
@@ -854,13 +927,14 @@ namespace UNCAD.Cad.QuickLine
 
             var deletedHandles = new HashSet<string>(
                 StringComparer.OrdinalIgnoreCase);
+            var hostFrames = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             using (Transaction transaction =
                 database.TransactionManager.StartTransaction())
             {
                 foreach (string handle in missingHandles)
                 {
                     if (!long.TryParse(handle, NumberStyles.HexNumber,
-                            CultureInfo.InvariantCulture, out long raw))
+                            CultureInfo.InvariantCulture, out long raw) || raw < 0)
                         continue;
                     ObjectId sourceId;
                     if (raw == 0)
@@ -872,6 +946,15 @@ namespace UNCAD.Cad.QuickLine
                     try
                     {
                         sourceId = database.GetObjectId(false, new Handle(raw), 0);
+                    }
+                    catch (Autodesk.AutoCAD.Runtime.Exception ex) when (
+                        ex.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.UnknownHandle
+                        || ex.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.KeyNotFound
+                        || ex.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.PermanentlyErased)
+                    {
+                        // 跨图复制有时留下非零句柄，本库明确查无此对象才算失效。
+                        deletedHandles.Add(handle);
+                        continue;
                     }
                     catch { continue; }
                     if (sourceId.IsNull || !sourceId.IsValid)
@@ -885,6 +968,16 @@ namespace UNCAD.Cad.QuickLine
                             OpenMode.ForRead, true);
                         if (source == null || source.IsErased)
                             deletedHandles.Add(handle);
+                        else if (frames.HasBoundaries && source is Curve curve
+                            && (curve is Line || curve is Polyline || curve is Polyline3d || curve is Spline)
+                            && !ParallelAnnotationMetadata.TryRead(curve, out _, out _))
+                        {
+                            // 粗筛窗口可能未展开旧框内的活线。仅确认为另一框的线路
+                            // 才能解除旧关联，活着的非线实体、无法读取的句柄仍不猜。
+                            Point3d start = curve.StartPoint, end = curve.EndPoint;
+                            hostFrames[handle] = frames.FrameAt(
+                                (start.X + end.X) * 0.5, (start.Y + end.Y) * 0.5);
+                        }
                     }
                     catch
                     {
@@ -897,6 +990,8 @@ namespace UNCAD.Cad.QuickLine
             foreach (LabelSnapshot label in labels ?? Array.Empty<LabelSnapshot>())
                 if (deletedHandles.Contains(label.AssociatedLineHandle))
                     result.Add(label.Id);
+                else if (hostFrames.TryGetValue(label.AssociatedLineHandle, out int frame))
+                    label.ForeignHost = QuickLineLabelMatching.CopiedToAnotherFrame(frame, label.Frame);
             return result;
         }
 
@@ -1085,7 +1180,7 @@ namespace UNCAD.Cad.QuickLine
         /// <summary>Updates a segment's associated label, if one was discovered.</summary>
         public static bool TryUpdateMillimetreLabel(CadContext ctx,
             QuickLineCadSegment segment, double millimetres)
-            => segment != null
+            => segment != null && !segment.HasAmbiguousLabel
                 && TryUpdateMillimetreLabel(ctx, segment.LabelId, millimetres);
 
         /// <summary>
@@ -1096,7 +1191,7 @@ namespace UNCAD.Cad.QuickLine
             QuickLineCadSegment segment, double? enteredMillimetres, out bool keptDimension)
         {
             keptDimension = false;
-            if (ctx == null || segment == null) return false;
+            if (ctx == null || segment == null || segment.HasAmbiguousLabel) return false;
             if (!enteredMillimetres.HasValue && segment.HasMillimetreLabel
                 && segment.LabelKind == "Dimension")
             {
@@ -1125,7 +1220,7 @@ namespace UNCAD.Cad.QuickLine
         public static bool TryWriteSegmentMillimetre(CadContext ctx,
             QuickLineCadSegment segment, double millimetres)
         {
-            if (segment == null) return false;
+            if (segment == null || segment.HasAmbiguousLabel) return false;
             // 已有关联或按位置找到旧标时，更新失败不能按“无标段”再次新建。
             // 否则同一段会留下两个数值，下次扫描还可能优先读取旧值。
             if (!segment.LabelId.IsNull)
@@ -1446,6 +1541,7 @@ namespace UNCAD.Cad.QuickLine
                 // 不是电缆毫米标——不能让它绑到红线上，否则红线会被当成电缆。
                 // 3.8.0.2：软管长度文字同理。
                 if (IsHoseText(null, text.TextString)
+                    || RouteAnnotationTextPlanner.IsSharedAnnotation(text.TextString)
                     || RouteAnnotationTextPlanner.Classify(text.TextString)
                     != RouteAnnotationTextKind.None) return;
                 string associatedLineHandle = QuickLineMetadataStore.ReadAssociatedLineHandle(text);
@@ -1480,7 +1576,8 @@ namespace UNCAD.Cad.QuickLine
                 // 3.8.0.2：Ruanguan 软管块的「软管长度」属性（「1500mm」「软管1500mm」）
                 // 是软管长度，不是电缆毫米标——收进来既会被报成「没有归属线段」，
                 // 又可能被就近的线抢走。
-                if (IsHoseText(attribute.Tag, attribute.TextString)) return;
+                if (IsHoseText(attribute.Tag, attribute.TextString)
+                    || RouteAnnotationTextPlanner.IsSharedAnnotation(attribute.TextString)) return;
                 if (RouteAnnotationTextPlanner.Classify(attribute.TextString)
                     != RouteAnnotationTextKind.None) return;
                 string associatedLineHandle = QuickLineMetadataStore.ReadAssociatedLineHandle(attribute);
@@ -1511,6 +1608,7 @@ namespace UNCAD.Cad.QuickLine
                 string raw = text.Contents;
                 if (string.IsNullOrWhiteSpace(raw)) raw = text.Text;
                 if (IsHoseText(null, raw)
+                    || RouteAnnotationTextPlanner.IsSharedAnnotation(raw)
                     || RouteAnnotationTextPlanner.Classify(raw)
                     != RouteAnnotationTextKind.None) return;
                 string associatedLineHandle = QuickLineMetadataStore.ReadAssociatedLineHandle(text);
@@ -1571,6 +1669,11 @@ namespace UNCAD.Cad.QuickLine
         {
             try
             {
+                // 图框里的 INFO2、BRIDGE_FRAME_INFO、CONDUIT_INFO 是回填后的汇总。
+                // 复制后它们可能只剩一个长度，不能抢走手绘线或被反报为孤立标。
+                // 按所属块判定，保留普通标注块里同名的真实毫米标。
+                if (block is Table || FrameRegionCollector.IsSupportedFrame(transaction, block))
+                    return;
                 foreach (ObjectId attributeId in block.AttributeCollection)
                 {
                     int attributeOrder = order++;
@@ -1811,21 +1914,6 @@ namespace UNCAD.Cad.QuickLine
             return double.NaN;
         }
 
-        private static bool IsLikelyAdjacentLabel(LineSnapshot line,
-            LabelSnapshot label, double angleToleranceRadians)
-        {
-            if (string.IsNullOrEmpty(line.Layer)
-                || string.IsNullOrEmpty(label.Layer)) return false;
-            if (!string.Equals(line.Layer, label.Layer,
-                    StringComparison.OrdinalIgnoreCase)) return false;
-            Vector3d direction = line.End - line.Start;
-            if (direction.Length < Epsilon || double.IsNaN(label.Rotation)
-                || double.IsInfinity(label.Rotation)) return false;
-            double lineAngle = Math.Atan2(direction.Y, direction.X);
-            return IsLabelAngleWithinTolerance(lineAngle, label.Rotation,
-                angleToleranceRadians);
-        }
-
         internal static bool IsLabelAngleWithinTolerance(double lineAngle,
             double labelAngle, double toleranceRadians)
         {
@@ -1918,94 +2006,165 @@ namespace UNCAD.Cad.QuickLine
             references.Add(point);
         }
 
+        private static bool CanObserve(LineSnapshot line, LabelSnapshot label)
+            => !label.Observed && QuickLineLabelMatching.CanObserve(label.Text,
+                label.HasCompletionMarker, string.Equals(line.Handle,
+                    label.AssociatedLineHandle, StringComparison.OrdinalIgnoreCase));
+
+        // 只释放远离原线的同框副本。原线须恰有一张可信标，按文字位置判定，和创建顺序无关。
+        private static Dictionary<ObjectId, LabelSnapshot> FindDisplacedCopies(
+            List<LabelSnapshot> labels, Dictionary<string, LineSnapshot> lines, QuickLineScanOptions options)
+        {
+            var result = new Dictionary<ObjectId, LabelSnapshot>();
+            if (options.FrameBoundaries == null || options.FrameBoundaries.Count == 0) return result;
+            var links = labels.Where(l => l.Frame >= 0 && !string.IsNullOrEmpty(l.AssociatedLineHandle))
+                .GroupBy(l => l.AssociatedLineHandle, StringComparer.OrdinalIgnoreCase);
+            foreach (var group in links)
+            {
+                if (group.Count() < 2 || !lines.TryGetValue(group.Key, out var line) || line.Frame < 0)
+                    continue;
+                var local = group.Where(l => l.Frame == line.Frame).ToList();
+                if (local.Count < 2) continue;
+                var plausible = local.Where(l => Beside(line, l)
+                    || TryScore(line, l, options.LabelSearchDistance, out _)).ToList();
+                if (plausible.Count != 1 || !Beside(line, plausible[0])) continue;
+                foreach (LabelSnapshot label in local)
+                    if (label != plausible[0] && (label.SourceKind == "DBText" || label.SourceKind == "MText")
+                        && options.ExcludedLabelIds?.Contains(label.Id) != true)
+                        result[label.Id] = label;
+            }
+            return result;
+        }
+
         private static void AssignRemainingLabels(
             IReadOnlyList<LineSnapshot> lines,
             IReadOnlyList<LabelSnapshot> labels,
             double configuredDistance,
             IDictionary<LineKey, LabelSnapshot> assignedLines,
-            ISet<ObjectId> assignedLabels)
+            ISet<ObjectId> assignedLabels,
+            ISet<LineKey> ambiguousLines, ISet<ObjectId> ambiguousLabels, bool requireBeside = false)
         {
-            var availableLabels = labels.Where(label => !assignedLabels.Contains(label.Id))
-                .ToList();
-            if (availableLabels.Count == 0) return;
+            var availableLabels = labels.Where(label => !assignedLabels.Contains(label.Id)
+                && !ambiguousLabels.Contains(label.Id)).ToList();
+            if (availableLabels.Count == 0 || lines.Count == 0) return;
             var index = new LabelSpatialIndex(availableLabels);
             var candidates = new Dictionary<LineKey, List<LabelMatch>>();
             foreach (LineSnapshot line in lines)
             {
-                if (assignedLines.ContainsKey(line.Key)) continue;
+                if (ambiguousLines.Contains(line.Key)) continue;
+                if (assignedLines.TryGetValue(line.Key, out LabelSnapshot primary)
+                    && !CanObserve(line, primary)) continue;
                 var list = new List<LabelMatch>();
                 foreach (LabelSnapshot label in index.Near(line, configuredDistance))
                 {
-                    double score;
-                    if (TryScore(line, label, configuredDistance, out score))
+                    if (!QuickLineLabelMatching.SameFrame(line.Frame, label.Frame)
+                        || (requireBeside && !Beside(line, label))
+                        || (label.RestrictToHost && !string.Equals(line.Handle,
+                            label.AssociatedLineHandle, StringComparison.OrdinalIgnoreCase))
+                        || (primary != null && !IsMeasuredObservation(label))) continue;
+                    if (TryScore(line, label, configuredDistance, out double score))
                         list.Add(new LabelMatch(line, label, score));
                 }
-                list.Sort(CompareLabelMatches);
-                candidates[line.Key] = list;
+                if (list.Count != 0) candidates.Add(line.Key, list);
             }
 
-            var ownerByLabel = new Dictionary<ObjectId, LineSnapshot>();
-            var matchByLine = new Dictionary<LineKey, LabelSnapshot>();
-            foreach (KeyValuePair<LineKey, List<LabelMatch>> candidate in candidates
-                .Where(item => item.Value.Count > 0)
-                .OrderBy(item => item.Value.Count)
-                .ThenBy(item => item.Value[0].Line.Order))
+            // 双向都只有一个最优解才认领。先收下确定的配对，再看余下的竞争者。
+            // 一轮没有进展意味着仍有平分，不能靠遍历顺序消解或转投较差候选。
+            var resolved = new List<LineKey>();
+            var owners = new Dictionary<ObjectId, QuickLineLabelChoice<LabelMatch>>();
+            while (candidates.Count != 0)
             {
-                LineSnapshot line = candidate.Value[0].Line;
-                TryAssignLine(line, candidates, ownerByLabel, matchByLine,
-                    new HashSet<LineKey>(), new HashSet<ObjectId>());
-            }
-
-            foreach (KeyValuePair<LineKey, LabelSnapshot> match in matchByLine)
-            {
-                assignedLines[match.Key] = match.Value;
-                assignedLabels.Add(match.Value.Id);
+                owners.Clear();
+                resolved.Clear();
+                foreach (var list in candidates.Values)
+                {
+                    list.RemoveAll(item => assignedLabels.Contains(item.Label.Id));
+                    foreach (LabelMatch match in list)
+                    {
+                        owners.TryGetValue(match.Label.Id, out var owner);
+                        owner.Consider(match, match.Score);
+                        owners[match.Label.Id] = owner;
+                    }
+                }
+                PreferExclusiveAlternatives(candidates, owners, assignedLines);
+                foreach (KeyValuePair<LineKey, List<LabelMatch>> candidate in candidates)
+                {
+                    if (candidate.Value.Count == 0 || TryAssignLine(candidate.Value,
+                        owners, assignedLines, assignedLabels))
+                        resolved.Add(candidate.Key);
+                }
+                if (resolved.Count == 0)
+                {
+                    foreach (var candidate in candidates)
+                    {
+                        ambiguousLines.Add(candidate.Key);
+                        foreach (LabelMatch item in candidate.Value)
+                            ambiguousLabels.Add(item.Label.Id);
+                    }
+                    break;
+                }
+                foreach (LineKey key in resolved) candidates.Remove(key);
             }
         }
 
         private static bool TryAssignLine(
-            LineSnapshot line,
+            IReadOnlyList<LabelMatch> candidates,
+            IDictionary<ObjectId, QuickLineLabelChoice<LabelMatch>> owners,
+            IDictionary<LineKey, LabelSnapshot> assignedLines,
+            ISet<ObjectId> assignedLabels)
+        {
+            var best = new QuickLineLabelChoice<LabelMatch>();
+            foreach (LabelMatch match in candidates)
+                best.Consider(match, match.Score);
+            if (!best.Unique) return false;
+            LabelMatch choice = best.Value;
+            QuickLineLabelChoice<LabelMatch> owner = owners[choice.Label.Id];
+            if (!owner.Unique || owner.Value != choice) return false;
+            assignedLines[choice.Line.Key] = assignedLines.TryGetValue(choice.Line.Key,
+                out LabelSnapshot primary) ? primary.WithObservation(choice.Label) : choice.Label;
+            assignedLabels.Add(choice.Label.Id);
+            return true;
+        }
+
+        // A 只有 X，B 可用 X 或 Y，Y 也只能归 B。若 B 对 X 只是略优，优先
+        // 保住 A-X、B-Y。只处理封闭的两线两标，不沿着其它候选级联改配。
+        private static void PreferExclusiveAlternatives(
             IDictionary<LineKey, List<LabelMatch>> candidates,
-            IDictionary<ObjectId, LineSnapshot> ownerByLabel,
-            IDictionary<LineKey, LabelSnapshot> matchByLine,
-            ISet<LineKey> visitedLines,
-            ISet<ObjectId> visitedLabels)
+            IDictionary<ObjectId, QuickLineLabelChoice<LabelMatch>> owners,
+            IDictionary<LineKey, LabelSnapshot> assignedLines)
         {
-            if (!visitedLines.Add(line.Key)) return false;
-            List<LabelMatch> choices;
-            if (!candidates.TryGetValue(line.Key, out choices)) return false;
-
-            foreach (LabelMatch choice in choices)
+            foreach (var list in candidates.Values)
             {
-                if (!visitedLabels.Add(choice.Label.Id)) continue;
-                if (!ownerByLabel.TryGetValue(choice.Label.Id,
-                        out LineSnapshot owner)
-                    || TryAssignLine(owner, candidates, ownerByLabel,
-                        matchByLine, visitedLines, visitedLabels))
-                {
-                    ownerByLabel[choice.Label.Id] = line;
-                    matchByLine[line.Key] = choice.Label;
-                    return true;
-                }
+                if (list.Count != 2 || list[0].Label.IsDimension
+                    || assignedLines.ContainsKey(list[0].Line.Key)) continue;
+                LabelMatch best = list[0].Score < list[1].Score ? list[0] : list[1];
+                LabelMatch alternative = best == list[0] ? list[1] : list[0];
+                var owner = owners[best.Label.Id];
+                if (owner.Count != 2 || !owner.Unique || owner.Value != best
+                    || owners[alternative.Label.Id].Count != 1) continue;
+                LabelMatch competitor = owner.RunnerUp;
+                if (candidates[competitor.Line.Key].Count != 1
+                    || assignedLines.ContainsKey(competitor.Line.Key)
+                    || !QuickLineLabelMatching.CanUseExclusiveAlternative(
+                        best.Score, alternative.Score, competitor.Score)
+                    || !Beside(competitor.Line, competitor.Label)
+                    || !Beside(alternative.Line, alternative.Label)) continue;
+                list.Remove(best);
+                var soleOwner = new QuickLineLabelChoice<LabelMatch>();
+                soleOwner.Consider(competitor, competitor.Score);
+                owners[best.Label.Id] = soleOwner;
             }
-            return false;
+
         }
 
-        private static int CompareLabelMatches(LabelMatch left,
-            LabelMatch right)
-        {
-            int score = left.Score.CompareTo(right.Score);
-            if (score != 0) return score;
-            int distance = Math.Abs(left.Line.Order - left.Label.Order)
-                .CompareTo(Math.Abs(right.Line.Order - right.Label.Order));
-            if (distance != 0) return distance;
-            return string.Compare(left.Label.Id.Handle.ToString(),
-                right.Label.Id.Handle.ToString(),
-                StringComparison.OrdinalIgnoreCase);
-        }
+        private static bool Beside(LineSnapshot line, LabelSnapshot label)
+            => QuickLineLabelPlacementPlanner.SitsBesideLine(
+                label.InsertionPoint.X, label.InsertionPoint.Y, label.Height, label.Rotation,
+                new QuickLinePoint(line.Start.X, line.Start.Y),
+                new QuickLinePoint(line.End.X, line.End.Y));
 
-        // This broad phase only rejects impossible pairs. TryScore and the global
-        // augmenting-path assignment remain the authority for label ownership.
+        // This broad phase only rejects impossible pairs. TryScore and the
+        // two-sided comparison remain the authority for label ownership.
         private sealed class LabelSpatialIndex
         {
             private readonly (Point3d Point, LabelSnapshot Label)[] _byX;
@@ -2151,9 +2310,53 @@ namespace UNCAD.Cad.QuickLine
 
                 double candidateScore = alongError / Math.Max(alongLimit, Epsilon)
                     + perpendicular / Math.Max(perpendicularLimit, Epsilon);
+                // 锚点已在有效范围内时以它为准。字形外包框会随字体和数字位数
+                // 改变，不能用它打破本来等距的两条平行线，只在锚点失效时兜底。
+                if (reference.DistanceTo(label.InsertionPoint) <= 1e-7)
+                {
+                    score = candidateScore;
+                    break;
+                }
                 if (candidateScore < score) score = candidateScore;
             }
+            score += QuickLineLabelMatching.DirectionCost(
+                Math.Atan2(direction.Y, direction.X), label.Rotation);
             return !double.IsPositiveInfinity(score);
+        }
+
+        /// <summary>单框直接判点。多框复用图框采集的网格索引，精确包含判定仍用原边界。</summary>
+        private sealed class ScanFrameMap
+        {
+            private readonly IReadOnlyList<FrameRectangle> _frames;
+            private readonly FrameRegionCollector.FrameBoundaryIndex _index;
+            private readonly Dictionary<FrameRegionGroup, int> _ordinals;
+
+            public ScanFrameMap(IReadOnlyList<FrameRectangle> frames)
+            {
+                _frames = frames;
+                if (frames == null || frames.Count <= 8) return;
+                _ordinals = new Dictionary<FrameRegionGroup, int>();
+                for (int i = 0; i < frames.Count; i++)
+                    if (frames[i] != null)
+                        _ordinals.Add(new FrameRegionGroup { Boundary = frames[i] }, i);
+                _index = new FrameRegionCollector.FrameBoundaryIndex(_ordinals.Keys.ToArray());
+            }
+
+            public bool HasBoundaries => _frames?.Count > 0;
+
+            public int FrameAt(double x, double y)
+            {
+                if (_index == null) return QuickLineLabelMatching.FrameAt(_frames, x, y);
+                int found = QuickLineLabelMatching.Outside;
+                foreach (FrameRegionGroup group in _index.QueryPoint(x, y))
+                {
+                    if (!group.Boundary.Contains(x, y)) continue;
+                    if (found != QuickLineLabelMatching.Outside)
+                        return QuickLineLabelMatching.Overlap;
+                    found = _ordinals[group];
+                }
+                return found;
+            }
         }
 
         private sealed class LineSnapshot
@@ -2191,6 +2394,7 @@ namespace UNCAD.Cad.QuickLine
             public bool IsDimension { get; }
             public IReadOnlyList<Point3d> Points { get; }
             public string Handle { get; }
+            public int Frame { get; set; } = QuickLineLabelMatching.Outside;
         }
 
         private sealed class LabelSnapshot
@@ -2228,6 +2432,10 @@ namespace UNCAD.Cad.QuickLine
             public int Order { get; }
             public string Layer { get; }
             public string AssociatedLineHandle { get; }
+            public int Frame { get; set; } = QuickLineLabelMatching.Outside;
+            public bool ForeignHost { get; set; }
+            public bool RestrictToHost { get; set; }
+            public bool Observed { get; private set; }
             public bool HasCompletionMarker { get; }
             public double Rotation { get; }
             public bool IsDimension { get; }
@@ -2240,7 +2448,7 @@ namespace UNCAD.Cad.QuickLine
                     InsertionPoint, References, Height,
                     Order, Layer, AssociatedLineHandle, HasCompletionMarker,
                     Rotation, IsDimension, WitnessStart, WitnessEnd,
-                    observation.SourceKind);
+                    observation.SourceKind) { Observed = true };
         }
 
         private sealed class LabelMutation
@@ -2255,23 +2463,6 @@ namespace UNCAD.Cad.QuickLine
 
             public Entity Entity { get; }
             public void Apply() => _apply();
-        }
-
-        private sealed class LegacyCandidate
-        {
-            public LegacyCandidate(LineSnapshot line, bool scored, double score,
-                int orderDistance)
-            {
-                Line = line;
-                Scored = scored;
-                Score = score;
-                OrderDistance = orderDistance;
-            }
-
-            public LineSnapshot Line { get; }
-            public bool Scored { get; }
-            public double Score { get; }
-            public int OrderDistance { get; }
         }
 
         private sealed class LabelMatch

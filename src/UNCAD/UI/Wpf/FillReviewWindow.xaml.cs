@@ -30,11 +30,12 @@ namespace UNCAD.UI
     /// </summary>
     public sealed partial class FillReviewWindow : FluentWindow
     {
-        /// <summary>可并排时保留预览最小宽度，较小工作区改为两视图切换。</summary>
-        internal const double PreviewMinimumPixels = 420.0;
+        internal bool RouteInputsChanged { get; private set; }
+        internal event Action RouteStateChanged;
 
         /// <summary>用户点了“确认填充”为 true；关闭/取消/Esc 一律 false。</summary>
         public bool Confirmed { get; private set; }
+        internal bool AvoidAnnotations => _lockIdentity && AvoidRouteLabels.IsChecked == true;
 
         public FillReviewData Data { get; private set; }
 
@@ -42,7 +43,6 @@ namespace UNCAD.UI
         private readonly BoqCatalogIndex _catalog;
         private readonly FillPlanningOptions _planningOptions;
         private readonly bool _lockIdentity;
-        private readonly bool _hasPreview;
         private bool _compact;
         private bool? _compactTable;
         private readonly ObservableCollection<FillReviewRow> _rows =
@@ -64,32 +64,27 @@ namespace UNCAD.UI
         /// <summary>U1U keeps the persisted machine/device identity fixed while editing quantities.</summary>
         public FillReviewWindow(FillReviewData data, BoqCatalogIndex catalog,
             FillPlanningOptions planningOptions, bool lockIdentity)
-            : this(data, catalog, planningOptions, lockIdentity, null, null)
+            : this(data, catalog, planningOptions, lockIdentity, null)
         {
         }
 
-        /// <summary>
-        /// 3.3.0（D-054）：带 3D 路由预览与图层矫正报告的完整构造（U1U 单框链）。
-        /// preview 为 null 时预览区隐藏（U1F/旧行为）；layerCorrectionText 为
-        /// null 时不显示图层矫正行。
-        /// </summary>
         public FillReviewWindow(FillReviewData data, BoqCatalogIndex catalog,
-            FillPlanningOptions planningOptions, bool lockIdentity,
-            QuickLineOrbitPreviewModel preview, string layerCorrectionText,
-            bool hasReserveMarker = false)
+            FillPlanningOptions planningOptions, bool lockIdentity, string layerCorrectionText,
+            bool hasReserveMarker = false, UpstreamLocation location = null, bool directionResolved = false)
         {
             Data = data ?? throw new ArgumentNullException(nameof(data));
             _catalog = catalog ?? new BoqCatalogIndex(null);
             _planningOptions = planningOptions ?? FillPlanningOptions.Default;
             _lockIdentity = lockIdentity;
-            _hasPreview = preview != null;
             _defaults = Data.Snapshot();
 
             InitializeComponent();
+            AvoidRouteLabels.Visibility = _lockIdentity ? Visibility.Visible : Visibility.Collapsed;
+            OpenRouteWeb.Visibility = _lockIdentity ? Visibility.Visible : Visibility.Collapsed;
+            LocationStrip.Show(location, directionResolved);
             ReviewStatus.Bind(ConfirmButton, BuildReviewSummary);
             UiShell.ApplyFluentTheme(this);
             UiShell.NameEditablePart(PanelBox);
-            // 3.8.0.5：默认 1440×900，但不超过屏幕工作区（小屏/高缩放下不外溢）。
             Width = Math.Min(Width, Math.Max(960.0,
                 SystemParameters.WorkArea.Width - 32.0));
             Height = Math.Min(Height, Math.Max(640.0,
@@ -104,20 +99,7 @@ namespace UNCAD.UI
                 : "清除原图框信息，按本次选择重新定义。")
                 + (hasReserveMarker ? "将吸收并删除设备预留标记。" : "");
 
-            // 特性③：左侧 3D 预览（只绘制传入模型，不重建场景）。
-            // 3.3.1（D-054 Amendment）：预览与清单对半分——两个 Star 列 +
-            // GridSplitter 可拖（最小宽度保护），不再固定 300px 窄条。
-            if (preview != null)
-            {
-                PreviewColumn.Width = new GridLength(1, GridUnitType.Star);
-                PreviewColumn.MinWidth = PreviewMinimumPixels;
-                PreviewHost.Visibility = Visibility.Visible;
-                PreviewSplitter.Visibility = Visibility.Visible;
-                OrbitPreview.SetModel(preview);
-                // 3.8.0.5（用户口径「清单确认应该在那一半」）：有预览时右半
-                // 默认就是清单选择表格；身份/电缆校验失败时仍自动切回基础信息。
-                ReviewTabs.SelectedIndex = 1;
-            }
+            if (_lockIdentity) ReviewTabs.SelectedIndex = 1;
             // 特性①：图层矫正报告（确认窗里列出，动作在写事务里执行）。
             if (!string.IsNullOrWhiteSpace(layerCorrectionText))
             {
@@ -135,6 +117,7 @@ namespace UNCAD.UI
             ReviewGrid.ItemsSource = _rowsView;
 
             LoadFromData(Data);
+            if (_lockIdentity) WatchLocationInputs(location, directionResolved);
             if (_lockIdentity)
             {
                 MachineBox.IsReadOnly = true;
@@ -150,32 +133,73 @@ namespace UNCAD.UI
             };
         }
 
-        // 小屏让核对表优先占用整个工作区。切换只改变可见性，不重新装载 WebView 或编辑模型。
+        // 预览来自确认前的读事务。编辑后不再展示不属于当前输入的定位资料，
+        // 恢复原值时直接复用原场景，不向已结束的事务索取对象。
+        private void WatchLocationInputs(UpstreamLocation initial, bool directionResolved)
+        {
+            string fr = FrBox.Text, kind = PanelBox.Text;
+            string up = UpstreamBox.Text, down = DownstreamBox.Text;
+            if (initial?.CanAnchor == true)
+            {
+                UpstreamAxisLabel.Text = "图框上游轴位";
+                UpstreamAxisLabel.ToolTip = UpstreamBox.ToolTip =
+                    "此处保留图框写入值。预览的上游坐标和楼层取自定位表，修改此项不会移动盘柜或插接口。";
+            }
+            void Check(object sender, EventArgs e)
+            {
+                bool changed = fr != FrBox.Text || kind != PanelBox.Text
+                    || (initial?.CanAnchor != true && up != UpstreamBox.Text) || down != DownstreamBox.Text;
+                StaleLocationHint.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
+                LocationStrip.Show(changed ? null : initial, directionResolved);
+                if (changed == RouteInputsChanged) return;
+                RouteInputsChanged = changed;
+                RouteStateChanged?.Invoke();
+            }
+            FrBox.TextChanged += Check;
+            UpstreamBox.TextChanged += Check;
+            DownstreamBox.TextChanged += Check;
+            var text = DependencyPropertyDescriptor.FromProperty(
+                System.Windows.Controls.ComboBox.TextProperty, typeof(System.Windows.Controls.ComboBox));
+            text.AddValueChanged(PanelBox, Check);
+            Closed += (_, __) => text.RemoveValueChanged(PanelBox, Check);
+        }
+
         private void ApplyCompactLayout(bool compact)
         {
             _compact = compact;
             Frame.Subtitle = compact ? "" : "可在 CAD 中缩放、平移。未匹配的型号需替换或删除后再确认。";
-            SwitchPreviewButton.Visibility = _hasPreview && compact ? Visibility.Visible : Visibility.Collapsed;
-            ShowPreviewOnly(false);
             UpdateTableLayout();
         }
 
-        // 并排预览的右栏也可能很窄。拖动分隔条只调整清单密度，不重置预览或选中项。
         private void UpdateTableLayout()
         {
-            bool compact = _compact || (_hasPreview && ReviewTabs.ActualWidth > 0
-                && (ReviewTabs.ActualWidth < 660 || ReviewTabs.ActualHeight < 500));
+            bool compact = _compact || (ReviewTabs.ActualWidth > 0
+                && (ReviewTabs.ActualWidth < 780 || ReviewTabs.ActualHeight < 500));
+            LiveFormulaText.TextWrapping = compact && ReviewTabs.ActualHeight >= 400
+                ? TextWrapping.Wrap : TextWrapping.NoWrap;
             if (_compactTable == compact) return;
             _compactTable = compact;
             ReviewTools.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 0, 8);
             ReviewSummary.Padding = compact ? new Thickness(8, 0, 8, 0) : new Thickness(12, 7, 12, 7);
             ReviewSummary.Margin = new Thickness(0, 0, 0, compact ? 4 : 8);
-            CountProgress.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            FullCount.Visibility = LiveIdentityText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            BriefCount.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            ReviewGrid.SetResourceReference(System.Windows.Controls.DataGrid.CellStyleProperty,
+                compact ? "UncadReviewCell" : "UncadDataGridCell");
             ReviewGrid.RowHeight = compact ? 28 : 34;
             AddManualButton.Content = compact ? "添加" : "从固定清单添加";
             ReplaceItemButton.Content = compact ? "替换" : "替换为固定清单";
             RemoveItemButton.Content = compact ? "删除" : "删除选中项";
             ResolveMissingButton.Content = compact ? "处理未匹配" : "选择未匹配项";
+            SelectAllRows.Content = compact ? "全选" : "全部勾选";
+            ClearAllRows.Content = compact ? "全不选" : "全部取消";
+            IncludeColumn.Width = new DataGridLength(compact ? 48 : 56);
+            CategoryColumn.Width = new DataGridLength(compact ? 78 : 88);
+            NameColumn.Width = new DataGridLength(compact ? 82 : 140);
+            SpecColumn.MinWidth = compact ? 90 : 200;
+            UnitColumn.Width = new DataGridLength(compact ? 46 : 56);
+            QuantityColumn.Width = new DataGridLength(compact ? 82 : 90);
+            CodeColumn.Width = new DataGridLength(compact ? 74 : 86);
             UpdateWarningLayout();
         }
 
@@ -187,24 +211,6 @@ namespace UNCAD.UI
                 ? $"有 {Data.Items.Count(item => item.RequiresCatalogConfirmation)} 项未匹配，请替换或删除" : "";
             CompactMissingText.Visibility = brief ? Visibility.Visible : Visibility.Collapsed;
             LiveFormulaText.Visibility = brief ? Visibility.Collapsed : Visibility.Visible;
-        }
-
-        private void OnSwitchPreview(object sender, RoutedEventArgs args)
-            => ShowPreviewOnly(ReviewTabs.Visibility == Visibility.Visible);
-
-        private void ShowPreviewOnly(bool previewOnly)
-        {
-            previewOnly = _hasPreview && _compact && previewOnly;
-            bool both = _hasPreview && !_compact;
-            var star = new GridLength(1, GridUnitType.Star);
-            PreviewColumn.MinWidth = both ? PreviewMinimumPixels : 0;
-            PreviewColumn.Width = both || previewOnly ? star : new GridLength(0);
-            ReviewColumn.MinWidth = _compact ? 0 : 520;
-            ReviewColumn.Width = previewOnly ? new GridLength(0) : star;
-            PreviewHost.Visibility = both || previewOnly ? Visibility.Visible : Visibility.Collapsed;
-            PreviewSplitter.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
-            ReviewTabs.Visibility = previewOnly ? Visibility.Collapsed : Visibility.Visible;
-            SwitchPreviewButton.Content = previewOnly ? "返回清单" : "查看线路预览";
         }
 
         // ---- 基础信息字段同步 -------------------------------------------------
@@ -359,7 +365,6 @@ namespace UNCAD.UI
 
         private void FocusDeviceReserve()
         {
-            if (ReviewTabs.Visibility != Visibility.Visible) ShowPreviewOnly(false);
             ReviewTabs.SelectedIndex = 0;
             // 从清单页切换时需先让输入框参与布局，才能滚到可见区域。
             ReviewTabs.UpdateLayout();
@@ -621,7 +626,6 @@ namespace UNCAD.UI
         private void OnConfirm(object sender, RoutedEventArgs e)
         {
             if (!ReviewStatus.CanSubmit()) return;
-            if (ReviewTabs.Visibility != Visibility.Visible) ShowPreviewOnly(false);
             // 绑定是 PropertyChanged 即时回写，无悬挂编辑；直接按当前值校验。
             if (string.IsNullOrWhiteSpace(MachineBox.Text)
                 || string.IsNullOrWhiteSpace(CircuitBox.Text))

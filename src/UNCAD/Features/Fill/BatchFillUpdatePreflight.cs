@@ -89,7 +89,8 @@ namespace UNCAD.Features.Fill
             List<CircuitAmbiguityCase> ambiguities = null,
             IReadOnlyList<UNCAD.Cad.QuickLine.RouteAnnotationTextEntity> annotationTexts = null,
             IReadOnlyList<UNCAD.Cad.QuickLine.QuickLineUnboundLabel> unboundLabels = null,
-            UNCAD.Core.QuickLine.PlantAxisLayout axisLayout = null)
+            UNCAD.Core.QuickLine.PlantAxisLayout axisLayout = null,
+            UpstreamPositionSession positions = null, DeviceReserveMarkerReader.Result scannedMarkers = null)
         {
             string prefix = "图框 " + region.Handle + "：";
             FillSelection selection = FillSelectionCollector.Split(readTransaction,
@@ -267,7 +268,7 @@ namespace UNCAD.Features.Fill
             // 路径连确认窗都不弹）。只从统计排除（“3000mm”不排除会当电缆长度
             // 双算），图上文字保留给用户对照，设备内预留交预留弹窗重新填写。
             DeviceReserveMarkerReader.Result reserveMarkers =
-                DeviceReserveMarkerReader.Collect(readTransaction,
+                scannedMarkers ?? DeviceReserveMarkerReader.Collect(readTransaction,
                     selection.TextIds);
             var markerExcludedIds = new List<ObjectId>();
             if (reserveMarkers.Hits.Count == 1 && foreignJsonNote.Length == 0)
@@ -490,7 +491,7 @@ namespace UNCAD.Features.Fill
             // 路由体检负责连通性、图层矫正和线路识别。
             // 3.3.0.1：传 region.Boundary——EntityIds 严格模式不含 Line 电缆线，
             // 线段归属按边界几何判定（单框同根因）。
-            // D-058：U1U 批量同样构建 3D 预览（确认窗左半，选中行切换）；
+            // D-078。批量 U1U 生成只读路线模型，选中行切换时同步给 Web 3D。
             // 预览是展示件，构建失败不拦截，原因进备注。
             FillRouteInspection routeInspection = scanned == null
                 ? new FillRouteInspection()
@@ -499,15 +500,19 @@ namespace UNCAD.Features.Fill
                     region.Boundary, precollectedOutputs, annotationTexts,
                     unboundLabels, selection, reserveMarkerIds: markerExcludedIds);
             FillRouteInspectionStage.AttachPreview(ctx, readTransaction,
-                routeInspection, selection, machine, axisLayout);
+                routeInspection, selection, machine, axisLayout, positions);
+            if (routeInspection.Location != null && (routeInspection.Preview == null
+                || routeInspection.Location.Warning.Length > 0))
+                notes.Add("上游定位：" + routeInspection.Location.Caption
+                    + (routeInspection.Location.Warning.Length == 0 ? "" : " · " + routeInspection.Location.Warning));
             // 批量结果窗只点名真正的图纸问题（漏标毫米标的线段、没有归属线段的
             // 毫米标、缺失的轴位块、预览没建起来）；断口容差、红线就近归属等
-            // 提示在确认窗左侧 3D 里看。
+            // 提示可在 Web 3D 详情中查看。
             if (routeInspection.UnlabelledSegmentHandles.Count > 0)
                 notes.Add("线路识别：" + routeInspection.UnlabelledSegmentHandles.Count
                     + " 段线段没有毫米标（句柄 "
                     + string.Join("、", routeInspection.UnlabelledSegmentHandles.Take(4))
-                    + "）；其余识别结果见确认窗左侧 3D。");
+                    + "）。可在 Web 3D 中查看识别详情。");
             int unbound = routeInspection.UnboundLabels
                 .Count(label => FillRouteRecognitionStage.IsReportableUnbound(label));
             if (unbound > 0)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace UNCAD.Core.QuickLine
 {
@@ -80,8 +81,106 @@ namespace UNCAD.Core.QuickLine
                 angleToleranceRadians);
         }
 
+        /// <summary>
+        /// 只读预览。手画的一条长偏移线可能覆盖连续的多段电缆。
+        /// 共线且端点接上的段按一条路径评分，两个宿主同样可信时整趟留待核对。
+        /// 不改变 XAuto 迁移和写入所用的单段 ResolveHosts 契约。
+        /// </summary>
+        internal static IReadOnlyList<string> ResolveForPreview(
+            IEnumerable<QuickLineSegment> lines, List<QuickLineSegment> cables,
+            out bool ambiguous, ICollection<QuickLineSegment> matchedLines = null)
+        {
+            ambiguous = false;
+            var hosts = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var matches = new List<CableMatch>();
+            foreach (QuickLineSegment line in lines)
+            {
+                matches.Clear();
+                FindNearestCable(line.Start, line.End, cables, DefaultMaximumOffset,
+                    DefaultAngleToleranceRadians, matches);
+                if (matches.Count == 0) continue;
+                var paths = ContinuousPaths(matches)
+                    .OrderBy(path => path.Score).ToList();
+                var best = paths[0];
+                if (best.Branched || paths.Count > 1 && paths[1].Score - best.Score
+                    <= Math.Max(5.0, best.Offset * 0.1))
+                {
+                    ambiguous = true;
+                    return Array.Empty<string>();
+                }
+                matchedLines?.Add(line);
+                foreach (string id in best.Ids)
+                    if (seen.Add(id)) hosts.Add(id);
+            }
+            return hosts;
+        }
+
+        private sealed class CableMatch
+        {
+            public double Projection;
+            public double EndProjection;
+            public QuickLinePoint Start;
+            public QuickLinePoint End;
+            public double Offset;
+            public double Overlap;
+            public CableMatch Previous;
+            public CableMatch Next;
+            public bool Branched;
+            public List<string> Ids = new List<string>();
+            public double Score => Offset - Overlap * 0.01;
+        }
+
+        private static List<CableMatch> ContinuousPaths(List<CableMatch> matches)
+        {
+            if (matches.Count == 1) return matches;
+            // 先找全部后继，避免一条线后面分出两条重合线时按遍历顺序接上第一条。
+            var ordered = matches.OrderBy(m => m.Projection).ToList();
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var left = ordered[i];
+                for (int j = i + 1; j < ordered.Count; j++)
+                {
+                    var right = ordered[j];
+                    if (right.Projection > left.EndProjection + 1.0) break;
+                    if (right.Projection <= left.Projection || right.EndProjection <= left.EndProjection
+                        || left.End.DistanceTo(right.Start) > 1.0) continue;
+                    double dx = left.End.X - left.Start.X, dy = left.End.Y - left.Start.Y;
+                    double deviation = Math.Abs(dx * (right.End.Y - left.End.Y)
+                        - dy * (right.End.X - left.End.X));
+                    if (deviation > left.Start.DistanceTo(left.End)) continue;
+                    if (left.Next != null || right.Previous != null)
+                    {
+                        left.Branched = right.Branched = true;
+                        if (left.Next != null) left.Next.Branched = true;
+                        if (right.Previous != null) right.Previous.Branched = true;
+                    }
+                    else
+                    {
+                        left.Next = right;
+                        right.Previous = left;
+                    }
+                }
+            }
+            var paths = new List<CableMatch>();
+            foreach (CableMatch path in ordered)
+            {
+                if (path.Previous != null) continue;
+                for (var next = path.Next; next != null; next = next.Next)
+                {
+                    path.Branched |= next.Branched;
+                    path.Offset = Math.Max(path.Offset, next.Offset);
+                    path.Overlap += next.Overlap;
+                    path.Ids.AddRange(next.Ids);
+                }
+                paths.Add(path);
+            }
+            return paths;
+        }
+
         private static string FindNearestCable(QuickLinePoint start, QuickLinePoint end,
-            List<QuickLineSegment> cables, double maximumOffset, double angleTolerance)
+            List<QuickLineSegment> cables, double maximumOffset, double angleTolerance,
+            List<CableMatch> matches = null)
         {
             double dx = end.X - start.X;
             double dy = end.Y - start.Y;
@@ -120,8 +219,20 @@ namespace UNCAD.Core.QuickLine
                 if (high - low <= 1e-9) continue;
 
                 // 垂距为主；重叠越多越好（相邻两根平行电缆离得近时取搭得更多的）。
-                double score = perpendicular - (high - low) * Math.Sqrt(cableLengthSquared)
-                    * 0.01;
+                double overlap = (high - low) * Math.Sqrt(cableLengthSquared);
+                if (matches != null)
+                {
+                    bool forward = (ux * cx + uy * cy) > 0.0;
+                    QuickLinePoint first = forward ? cable.Start : cable.End;
+                    double projection = (first.X - start.X) * ux + (first.Y - start.Y) * uy;
+                    matches.Add(new CableMatch
+                    {
+                        Projection = projection, EndProjection = projection + cosine,
+                        Start = first, End = forward ? cable.End : cable.Start,
+                        Offset = perpendicular, Overlap = overlap, Ids = { cable.Id }
+                    });
+                }
+                double score = perpendicular - overlap * 0.01;
                 if (score < bestScore)
                 {
                     bestScore = score;

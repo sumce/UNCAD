@@ -201,6 +201,11 @@ namespace UNCAD.CadIntegration
                     issue.IndexOf("300mm", StringComparison.Ordinal) >= 0),
                 "no issue mentions 300mm: " + string.Join(" | ",
                     inspection.RouteIssues));
+            RouteCopyRegression.Run(ctx);
+            ManualHopRegression.Run(ctx);
+            EndpointAvoidanceRegression.Run(ctx);
+            ObstacleIndexRegression.Run(ctx);
+            RouteClearanceRegression.Run(ctx);
         }
 
         private static ObjectId Line(CadContext ctx, Transaction tr, double x1,

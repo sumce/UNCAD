@@ -17,6 +17,8 @@ namespace UNCAD.Cad.Frame
             new Dictionary<string, ObjectId>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Extents3d> _legs =
             new Dictionary<string, Extents3d>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, IReadOnlyList<ObjectId>> _hops =
+            new Dictionary<string, IReadOnlyList<ObjectId>>(StringComparer.OrdinalIgnoreCase);
 
         internal TraceTargets(IReadOnlyList<TraceFrame> frames) => _frames = frames;
 
@@ -31,6 +33,11 @@ namespace UNCAD.Cad.Frame
         {
             string key = item.Key;
             _ids[key] = item.LineId;
+            if (item.IsManualHop)
+            {
+                foreach (ObjectId source in item.PhysicalIds)
+                    _hops[Register(source)] = item.PhysicalIds;
+            }
             var box = new Extents3d();
             box.AddPoint(item.StartPoint);
             box.AddPoint(item.EndPoint);
@@ -54,6 +61,20 @@ namespace UNCAD.Cad.Frame
                     if (!_ids.TryGetValue(key, out var id) || !id.IsValid || id.IsErased
                         || !(tr.GetObject(id, OpenMode.ForRead) is Entity entity) || entity.OwnerId != drawing.Space)
                         throw new InvalidOperationException("对象已变化，请按 F5 重新核对。");
+                    if (_hops.TryGetValue(key, out var sources))
+                    {
+                        // 定位时连原弧一起显示，且任一实体失效都必须刷新，不能只认首段。
+                        var full = new Extents3d();
+                        foreach (ObjectId source in sources)
+                        {
+                            if (!source.IsValid || source.IsErased
+                                || !(tr.GetObject(source, OpenMode.ForRead) is Entity piece)
+                                || piece.OwnerId != drawing.Space)
+                                throw new InvalidOperationException("对象已变化，请按 F5 重新核对。");
+                            full.AddExtents(piece.GeometricExtents);
+                        }
+                        return full;
+                    }
                     if (_legs.TryGetValue(key, out var bounds)) return bounds;
                     return DrawingSearchSnapshot.AnnotationBounds(tr, entity);
                 }

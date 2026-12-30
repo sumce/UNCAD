@@ -4,6 +4,185 @@ This file records decisions that should not be reopened from memory or from an
 old release note. Add a dated entry when a decision changes; do not silently
 rewrite an existing entry.
 
+## D-083 — Unmeasured vertical breaks in U1U Web 3D (2026-12-28, UTC+8)
+
+The user chose a dashed, explicitly unmeasured link for a missing vertical
+label. In U1U preview only, both ends of the actual drawing line must meet
+unique open ends of labelled runs within strict tolerance. The result must
+be one unambiguous path. Keep normal labelled gap joins and D-058 measurement
+rules unchanged. Mark the break 缺毫米标 with its source handle. The symbol
+preserves the plan position and direction only. Its displayed height cannot
+support a floor-rise check, measurement, export, CAD edit or layer decision.
+Retain the missing-label diagnostic until the drawing is corrected.
+
+## D-082 — Simultaneous U1U batch reconstruction in Web 3D (2026-12-28, UTC+8)
+
+The user requested one view of all circuits in the active U1U review.
+Keep the default single-circuit view and the manual browser launch.
+The batch view uses the fitted, signed plant axes and absolute slab levels
+from each preview. Retain surveyed offsets and BL+ exactly once. Distinguish
+estimated placement, unlocated routes (shown side by side separately) and
+missing geometry. Keep each frame independent, including same-name circuits.
+Search and machine filters affect the list only. Selection highlights the
+current route without removing the others. Discard the batch when the review
+ends, becomes stale, changes session or loses its connection.
+
+## D-081 — Optional visual reconstruction of one defective frame (2026-12-28, UTC+8)
+
+The operator explicitly requested an image-based recovery tool using the
+OpenAI Responses API. This is a narrow exception to D-033 and D-041.
+Only the separate XAI command may submit a previewed drawing-area PNG
+and the fixed recognition instructions/schema, to the single endpoint
+configured in U1SET, after an explicit send action. No queued submissions,
+automatic fallback, background retries, workbook, DWG, title block, BOQ,
+record, entity metadata, local filename or application credentials are
+part of that request. Visible labels in the crop are part of the image.
+Keep the per-user key encrypted, bound to its destination and out of
+shared settings, the loopback browser, diagnostics and packages.
+
+Reconstruct from validated JSON. The start of the first cable segment is
+upstream. Each tray or conduit has one total length and references one
+or more consecutive segments. Preserve missing or uncertain facts for
+review. Only an explicit local confirmation and a new insertion point
+can create an independent sketch. Never update the source, BOQ or frame
+record. Existing commands and their local algorithms remain independent.
+
+## D-080 — Highlight the expected device axis in Web 3D (2026-12-28, UTC+8)
+
+- Use the resolved route direction and D-073/D-074 grid. The device's
+  expected intersection comes from its machine row. Mark the reconstructed
+  endpoint separately. Show the nearest grid intersection only when unique.
+  A partial axis or an unresolved direction cannot establish a target point.
+- For the plan warning, divide each signed offset by the pitch immediately
+  next to the target in that direction. Warn only when the Euclidean length
+  of the two offsets in bays exceeds 1.25. This changes the reporting threshold.
+  Half-bay constraints still govern direction and placement. Leave surveyed
+  points, cable geometry, height checks and workbook data unchanged.
+
+## D-079 — Proportional splits for legacy cable labels (2026-12-28, UTC+8)
+
+- U1SET enables `UNC_FILL_SPLIT_MULTI_LABEL_LINES` by default. For multiple
+  distinct, unambiguous millimetre texts along a straight LINE, use projected
+  text centres for order and cumulative millimetres for cut positions. Keep
+  repeated values. Give each part a distinct identity during read-only
+  inspection and preview. Count each original text once in statistics.
+- Confirmed U1F and single or batch U1U perform the split and centre each
+  label along its part in the existing transaction. Preserve the two ends,
+  label content, height, side, offset and any valid label association.
+  This is independent of style correction and optional clearance. No new
+  association is required. Cancellation leaves the drawing untouched.
+- Leave disputed labels, reserve markers, dimensions, curves and manual
+  crossovers alone. If a group changes or cannot safely be written, keep
+  the physical line. An existing parallel run that depends on the original
+  handle keeps the complete host. U1LX continues to use physical entities.
+
+## D-078 — Browser-based U1U reconstruction (2026-12-27, UTC+8)
+
+The operator explicitly requested a browser workspace and internal distribution
+of the company survey. This supersedes the embedded U1U views and split-pane
+rules of D-059 and D-075. Keep U1U's review, ordering, diagnostics, confirmation
+and write guards. The separate U13D editor and login are unchanged.
+
+- The local Web service is off until enabled in U1SET. Bind a single port on
+  IPv4 loopback only. A browser opens exclusively by button click. The browser
+  follows the active U1U selection over WebSocket, can inspect other rows
+  locally, and cannot select or modify CAD objects. Publish read-only geometry,
+  invalidate stale edits and retire review data on close. A service failure
+  must leave normal U1U review and submission available.
+- The internal package carries the current FAB survey of I-Line panels,
+  busways, numbered ports and axes. Exclude plant-wide trays, project source
+  documents, contact data and machine workbooks. Keep route-specific trays
+  and conduits. The original drawing zones use 2F and 1F respectively.
+  Per-source imports and their explicit disable state have priority. Apply
+  D-074's exact match, evidence and floor checks to the bundled source too.
+  Per-computer loopback access does not authorize external publishing.
+
+## D-077 — Manual cable hops and label clearance (2026-12-27, UTC+8)
+
+- D-053/D-058/D-059. A hand-drawn crossover can use a separate near-semicircle
+  between two straight portions or an open polyline with arc segments.
+  Require continuous, collinear shoulders, a single join at each end,
+  matching levels and a single frame. One unambiguous length mark measures
+  the logical segment once. Multiple marks stay on their individual pieces.
+  Preserve the physical pieces and protect the connected component during
+  Xauto relayout. An ordinary gap alone never proves a crossover.
+- Xauto offers clearance alone or after relayout. U1U offers it in the single
+  and batch confirmation windows, initially off. Move only eligible millimetre
+  text, independent US/DS symbols and upstream information near a unique
+  terminal. Preserve contents, cable endpoints and device bodies during
+  clearance. Respect frame limits, locked layers, other annotations, tables
+  and visible geometry. Keep an unresolved item in place. Use the caller's
+  transaction. U1UL retains its original side, angle and offset rules.
+- XTRACE reports manual cable hops and position matches in the current
+  drawing. Clearance preserves existing associations. All recognition
+  for this change uses current geometry and existing drawing information.
+
+## D-076 — XMERGE preserves conflicting frame annotations (2026-12-27, UTC+8)
+
+For XMERGE only, multiple distinct US or DS values within one otherwise
+readable frame do not prevent import. Group each tag separately, using the
+same equality rules as submission. Preserve all source markings in the
+destination. Do not choose, retag or correct a value. Never save a source DWG.
+After commit, list the source files, frame and block handles, machine, circuit
+and conflicting values. Locate using the placed frame in the destination.
+Amendment (4.0.3.2, field report of duplicate UPSTREAM_INFO). XMERGE
+needs only the machine and circuit for placement. Resolve them from the
+frame using the layout identity policy and existing record arbitration,
+with the legacy attribute fallback when incomplete. Do not extract a BOQ.
+Report all conflicting values of UPSTREAM_INFO, CABLE_INFO, CONDUIT_INFO,
+legacy BRIDGE_FRAME_INFO, US and DS, including differing details for a
+single panel. Include duplicate identity annotations when the frame itself
+still resolves unambiguously. Never choose an upstream or count coverage
+from these values. Unresolved frame identity, D-051 file handling and the
+validation rules of U1S, U1DWG and BOQ generation are unchanged.
+
+## D-075 — U1U review layout and camera framing (2026-12-27, UTC+8)
+
+This amends the equal column widths in D-054 and D-059. Single-frame and
+batch review open with a draggable 3:2 preview/list split when there is
+space. The list still opens on 清单选择 in single-frame review. Both panes
+can fill the window individually. Compact windows start on the list.
+Preserve selection, edits, split ratio and the current camera across layout
+changes. In batch review, navigation follows the visible order and filters.
+The same selection drives the list and preview. All write checks remain.
+
+WebView2 and WPF use the same projected route bounds, including cabinet,
+end markers and hose, to fit the available pane. Floor extents enter the
+camera calculation only when the operator requests the overview. Reset
+returns to the route. Keep the wireframes and automatic fallback of D-059.
+
+4.0.3.1 clarification of D-059 §7. Keep each WebView2 endpoint chip at
+its grid intersection while the intersection is visible. When the grid
+is off or its chip would be clipped or covered by controls, place the same
+chip beside the physical endpoint. Restore the grid anchor when it fits.
+
+## D-074 — U1U upstream locations (2026-12-27, UTC+8)
+
+- An explicit U1SET import pairs the I-Line panel index and bus plug
+  register, with a floor assigned to each plan. Scope both to the selected
+  machine source. Replace the pair atomically and preserve the last valid
+  snapshot on failure. U1U reads a consistent local snapshot per operation.
+  No startup refresh or drawing-time workbook access.
+- Resolve only an exact panel number or complete bus number and one port.
+  Amendment (4.0.4). A matched, supported survey point supplies the upstream
+  floor, axis and offsets throughout U1U. Do not compare them with the
+  machine workbook's upstream axis or floor, reject the point because of
+  those fields or use them as a second datum. This includes direction,
+  cross-floor checks, summaries and endpoint labels. Show the
+  nearest grid intersection, signed offsets, evidence and source row. Mark
+  shared-plan outlines and short edges as references. Text alone, ambiguous
+  outlines, missing identifiers or invalid offsets leave the workbook grid in effect.
+  A position carries no assertion about electrical connectivity or vacancy.
+- With a resolved direction, hold the upstream centre at its surveyed
+  position. Keep block priority and signed half-bay tests from D-073.
+  Measure BL+ from the ground of the **bus floor**, including when the
+  device stands on a different storey. Use the signed rise from the plug,
+  without a second riser correction. A missing BL+ or ground datum leaves
+  only plan positioning and a warning. Unconfigured projects retain D-059.
+- These are preview and diagnostic inputs only. Preserve raw workbook
+  labels, circuit keys, drawing entities, measured lengths, reserve
+  quantities, BOQ and U1F behaviour.
+
 ## D-073: Configurable plant axes (2026-12-27, UTC+8)
 
 This amends the fixed pitches and full Latin alphabet in D-024, D-025 and
@@ -142,12 +321,23 @@ Accept historical configuration shares with their original checksums.
   off removes their managed markers and leaves other frames' markers intact.
 - Convert picked points to WCS and target absolute Z. Report a committed
   layout separately from any subsequent summary or report failure.
+- Amendment (2026-12-27, merged drawings). A static graphic without
+  attributes can have a base point inside a neighbouring frame while its
+  entire visible extent lies in a different one. In layout collection,
+  use that extent only when it belongs wholly to one frame and is disjoint
+  from the single frame at the base point. Preserve identity blocks,
+  dynamic blocks, xrefs and ambiguous cases under the existing rules.
 - Amendment (2026-12-18). When a row moves away, leave its original machine
   ID or upstream label at the old location with its original text, colour and
   height. The destination label reflects current status. Reuse the label on
   repeat layouts and on return to the same row origin. If another row takes
   its place, keep the former label and make room for the new one. Partial
   selections preserve the remaining owners' label.
+- Amendment (4.0.4). XY column headers have a distinct managed kind.
+  Reuse each header by its column's owning handles. A partial layout leaves
+  the old header with its remaining owners. Switching modes removes headers
+  only for fully participating columns. Matrix row labels use the common
+  left edge even when that row starts with empty cells.
 
 ## D-064: Documentation-Only Changes Do Not Advance The Fourth Version Component (2026-12-14)
 
@@ -605,6 +795,27 @@ Accept historical configuration shares with their original checksums.
      supersedes the edge-band and in-plane middle-row placements of
      3.8.0.6/3.8.0.7.
 
+**D-059 amendment, 2026-12-27.** Freehand and copied routes use the same
+frame-local geometric matching. Keep a valid local owner. A pointer to a
+different frame is stale for a label that belongs to the selected frame.
+Keep a deliberately displaced linked label outside every frame, and leave
+live non-line owners unresolved. Frame summary attributes and confirmed
+reserve objects are excluded. Text position and direction are evidence.
+Entity order and equality of drawn and annotated length are not proof.
+Ambiguity is reported and bars automatic relabelling. Separate legacy
+offsets before connectivity and layer planning. Only complete local
+ownership permits editing tray or conduit outputs. Geometric recovery
+belongs to the inspection and cannot write a link or add quantities.
+
+**D-059 amendment, 2026-12-28.** Within a known frame, when multiple
+millimetre texts point to one cable and only one plausibly lies beside it,
+retain that label. A distant copy can match a vacant segment by position
+and direction after ordinary matches and dimensions. Preserve ties for
+review. Do not create links, take over a labelled line or split a line
+because of a displaced copy. A confirmed offset-line recovery stays in
+the run evidence without a review warning. Keep warnings for text-only
+matches, competing candidates and missing hosts.
+
 ## D-058: Route Recognition Rebuilt — U1U 3D Pane, Gap Tolerance, Block-Anchored Ends, U1UL (2026-11-25)
 
 - Status: accepted (user instruction 2026-11-25)
@@ -1005,7 +1216,7 @@ Accept historical configuration shares with their original checksums.
 ## D-045: XLAYOUT Arrange Modes (2026-11-03)
 
 - Status: accepted
-- Decision: XLAYOUT gains three arrange modes, picked in the selection window
+- Decision: XLAYOUT supports four arrange modes, picked in the selection window
   (remembered as the next default via `UNC_XLAYOUT_ARRANGE`):
   1. Machine readiness (default) — one row per machine, machines ordered by
      health: complete > duplicated/extra > missing-circuits > no-baseline;
@@ -1014,6 +1225,12 @@ Accept historical configuration shares with their original checksums.
      one row (rows alphabetical, circuits without an upstream in a trailing
      "\\未配上游\\" row, and the row label shows the upstream number instead of
      the machine ID).
+  4. XY (4.0.4, user request). One row per machine ID, one shared column per
+     upstream number. Apply the same identity and conflict resolution as
+     upstream grouping, sort numbered columns naturally, leave absent cells
+     empty and retain every frame in a populated cell. Use the widest cell to
+     size each column and the tallest frame to size each row. Unassigned and
+     pending remain distinct trailing columns. Preserve Excel order within a cell.
   Within a row, circuits follow the machine workbook's Excel row order; when
   the snapshot is unavailable the layout falls back to the drawing's left-to-
   right order (previous behavior). Machine summary statistics, label colors and
@@ -1542,6 +1759,14 @@ Accept historical configuration shares with their original checksums.
   other named blocks no longer stops the whole operation or silently changes a
   source block to the target version. Compatible duplicates remain shared;
   only conflicting definitions receive AutoCAD-generated `$N$` names.
+- Amendment (2026-12-27, large imports). A previously isolated definition
+  can be reused within the same merge after matching its geometry and
+  validating the current clone. Keep isolated blocks readable by UNCAD
+  with the agreed `name$N$` suffix. Never rename existing target blocks.
+  If AutoCAD clears a TrueType filename while cloning a new style, require
+  the same nonempty font descriptor, style parameters and linetype. Neither
+  a reused style nor an unrelated replacement font qualifies. Cancellation
+  remains available until the one final write to the target drawing.
 
 ## D-023: Remote Workbook Startup Refresh (2026-09-22)
 
@@ -1663,8 +1888,10 @@ Accept historical configuration shares with their original checksums.
   drawn directly anymore, because on cornered paths whose local reach is
   shorter than the offset it self-intersects and crosses the baseline (the
   user-reported "red line crosses the baseline" defect). The U1Q label length
-  is initialized from the sum of the U1L millimetre labels bound to the member
-  lines (geometry length for unlabelled members), rounded to the nearest 10 mm
+  is initialized from the sum of the millimetre labels bound to the member
+  lines (since 4.0.5 this includes unambiguous hand-written and recovered
+  text per polyline leg, with geometry for unlabelled or uncertain legs),
+  rounded to the nearest 10 mm
   because the statistics reader only accepts trailing-zero lengths; the user
   may still edit it (a bridge run is usually a bit longer than its cable).
   U1C keeps the fixed `2000mm` placeholder. Outputs carry a `RUN` field with

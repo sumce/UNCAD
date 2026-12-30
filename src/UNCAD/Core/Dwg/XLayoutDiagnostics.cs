@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UNCAD.Core.Fill;
 using UNCAD.Core.Geometry;
 using UNCAD.Core.Text;
 
@@ -27,6 +28,9 @@ namespace UNCAD.Core.Dwg
         public static string DescribeFrameIdentityFailure(string handle,
             FrameRectangle boundary, int index, int total, int entityCount, string reason)
         {
+            if (reason == ExistingFillIdentityResolver.MissingIdentity)
+                reason = "图框缺少完整的机台和回路信息。请核对图框的 MACHINEID-POWER 和 "
+                    + "MACHINEID-DEVICE（机台ID-回路名），或先排除该图框。";
             string normalizedHandle = string.IsNullOrWhiteSpace(handle)
                 ? "未知" : handle.Trim();
             string location = "位置未知";

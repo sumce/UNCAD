@@ -30,6 +30,30 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void WebDeviceTargetUsesRealGridAndSkipsExcludedLetters()
+        {
+            var scene = Preview("4/H", "6/J", 4800, -14400);
+            Assert.Equal("6/J", scene.DeviceAxis.ExpectedAxis);
+            Assert.Equal("6/J", scene.DeviceAxis.NearestAxis);
+            Assert.Equal(4800, scene.DeviceAxis.Target.X);
+            Assert.Equal(-14400, scene.DeviceAxis.Target.Y);
+            Assert.Equal(0, scene.DeviceAxis.DistanceMillimetres);
+            Assert.Equal(scene.Floors.Last().Z, scene.DeviceFloorZ);
+            Assert.Null(Preview("4/H", "6/I", 4800, -14400).DeviceAxis);
+        }
+
+        [Fact]
+        public void NoSurveyUsesTheSameThresholdInGridAndDirectionDiagnostics()
+        {
+            var scene = Preview("48/V", "44/V", 0, 13200);
+            Assert.Equal(1.25, scene.DeviceAxis.DeviationBays, 9);
+            Assert.Empty(scene.DirectionDiagnostics);
+            Assert.Null(QuickLineColumnGridPlanner.DescribeAxisMismatch(
+                P(0, 0), P(0, 13200), "48/V", "44/V"));
+            Assert.True(Preview("48/V", "44/V", 0, 13199).DeviceAxis.ExceedsLimit);
+        }
+
+        [Fact]
         public void U1uFloorEdgesAndColumnTicksUseTheSamePhysicalCentres()
         {
             var scene = Preview("4/H", "6/J", 4800, -14400);

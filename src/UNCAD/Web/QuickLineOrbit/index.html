@@ -1,26 +1,15 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
-<title>U1U 3D 路由预览</title>
-<link rel="stylesheet" href="styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f5f7fa">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%23164fcd'/%3E%3Cpath d='M10 10v14l10 6 10-6V10M20 24V9' stroke='white' stroke-width='4' fill='none'/%3E%3C/svg%3E">
+  <title>UNCAD · Web 3D</title>
+  <script type="module" crossorigin src="./app.js"></script>
+  <link rel="stylesheet" crossorigin href="./styles.css">
 </head>
 <body>
-<div id="viewport">
-  <div id="canvasHost"></div>
-  <div id="labelLayer"></div>
-  <div id="actions">
-    <button id="gridButton" type="button" title="显示/隐藏柱网与轴位">轴位 开</button>
-    <button id="resetButton" type="button" title="复位视角（也可双击画布）">复位</button>
-  </div>
-  <div id="info">
-    <div id="issues"></div>
-    <div id="summary"></div>
-    <div id="legend"></div>
-  </div>
-  <div id="loading">正在载入 3D 预览…</div>
-</div>
-<script type="module" src="app.js"></script>
+  <div id="app"><p>正在加载 UNCAD 三维工作台。若加载失败，请从 U1U 重新打开并检查安装文件。</p></div>
 </body>
 </html>

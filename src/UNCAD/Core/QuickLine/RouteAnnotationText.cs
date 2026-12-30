@@ -62,7 +62,7 @@ namespace UNCAD.Core.QuickLine
         internal RouteAnnotationTextBinding(string segmentId,
             RouteAnnotationTextKind kind, string text,
             double perpendicularDistance, double? trayWidthMillimetres,
-            bool trayWidthAssumedDefault)
+            bool trayWidthAssumedDefault, bool staleSource = false)
         {
             SegmentId = segmentId ?? string.Empty;
             Kind = kind;
@@ -70,6 +70,7 @@ namespace UNCAD.Core.QuickLine
             PerpendicularDistance = perpendicularDistance;
             TrayWidthMillimetres = trayWidthMillimetres;
             TrayWidthAssumedDefault = trayWidthAssumedDefault;
+            StaleSource = staleSource;
         }
 
         public string SegmentId { get; }
@@ -80,6 +81,7 @@ namespace UNCAD.Core.QuickLine
         /// <summary>桥架宽度（mm）；文字里解析不出规格时为空。</summary>
         public double? TrayWidthMillimetres { get; }
         public bool TrayWidthAssumedDefault { get; }
+        internal bool StaleSource { get; }
     }
 
     /// <summary>
@@ -92,6 +94,14 @@ namespace UNCAD.Core.QuickLine
     /// </summary>
     public static class RouteAnnotationTextPlanner
     {
+        // AutoCAD 用 %%c/%%C 存储直径字符。仅在识别及渲染时转换，保留原图文字。
+        internal static string DisplayText(string text)
+            => (text ?? string.Empty).Replace("%%c", "Ø").Replace("%%C", "Ø");
+
+        // 共用桥架整条留在识别之外。不能把 MTEXT 第二行的裸长度重新当成电缆。
+        internal static bool IsSharedAnnotation(string text)
+            => text != null && text.IndexOf("共用", StringComparison.Ordinal) >= 0;
+
         /// <summary>文字到线段的最大垂距（图形单位）：U1Q/U1C 标注紧贴线旁。</summary>
         public const double DefaultMaximumPerpendicularDistance = 600.0;
         /// <summary>文字与线段的最大夹角（弧度，按无方向线段计）。</summary>
@@ -100,6 +110,16 @@ namespace UNCAD.Core.QuickLine
         private static readonly Regex BareBridgeSpec = new Regex(
             @"^桥架\s*[0-9]+(?:\.[0-9]+)?\s*[\*xX×]\s*[0-9]+(?:\.[0-9]+)?$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        // 旧 DBText 有「桥架100*1002700mm」这样的连写。能判别种类，不能
+        // 唯一拆出高度和长度，尤其不能将 x 视作规格末尾的英文字母。
+        private static readonly Regex UnseparatedTraySpec = new Regex(
+            @"^[^\r\n]*?桥架\s*[0-9]+(?:\.[0-9]+)?\s*W?\s*[*xX×]\s*[0-9]+(?:\.[0-9]+)?\s*mm$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        internal static bool HasUnseparatedTraySpec(string text)
+            => !IsSharedAnnotation(text)
+                && UnseparatedTraySpec.IsMatch(TextParser.CleanMText(text ?? string.Empty).Trim());
+
         private static readonly Regex BareConduitSpec = new Regex(
             @"^(?:[⌀ØΦ]\s*[0-9]+(?:\.[0-9]+)?\s*线管|线管\s*[0-9]+(?:\.[0-9]+)?)$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -123,8 +143,9 @@ namespace UNCAD.Core.QuickLine
         /// <summary>判断一段文字是不是桥架/线管标注文字。</summary>
         public static RouteAnnotationTextKind Classify(string text)
         {
+            if (IsSharedAnnotation(text)) return RouteAnnotationTextKind.None;
             List<string> lines = TextParser.SplitMTextLines(
-                TextParser.CleanMText(text ?? string.Empty));
+                DisplayText(TextParser.CleanMText(text)));
             if (lines.Count == 0) return RouteAnnotationTextKind.None;
             if (lines.Count == 1) return ClassifySingleLine(lines[0]);
 
@@ -185,40 +206,54 @@ namespace UNCAD.Core.QuickLine
                     && item.Anchor != null)
                 .OrderBy(item => item.EntityId, StringComparer.OrdinalIgnoreCase))
             {
-                QuickLineSegment best = null;
-                double bestScore = double.PositiveInfinity;
-                double secondScore = double.PositiveInfinity;
-                foreach (QuickLineSegment segment in segments)
-                {
-                    if (!IsCandidate(segment, text, maximumPerpendicularDistance,
-                        angleToleranceRadians, out double score)) continue;
-                    if (score < bestScore)
-                    {
-                        secondScore = bestScore;
-                        bestScore = score;
-                        best = segment;
-                    }
-                    else if (score < secondScore)
-                        secondScore = score;
-                }
-                if (best == null || taken.Contains(best.Id)) continue;
-                // 两条线段离这段文字几乎一样近：归属说不准，不猜。
-                if (secondScore - bestScore <= Math.Max(5.0, bestScore * 0.1))
-                    continue;
-                taken.Add(best.Id);
-                double? width = null;
-                bool assumed = false;
-                if (text.Kind == RouteAnnotationTextKind.Tray)
-                {
-                    if (TryParseTrayWidthMillimetres(text.Text, out double parsed))
-                        width = parsed;
-                    else assumed = true;
-                }
-                result.Add(new RouteAnnotationTextBinding(best.Id, text.Kind,
-                    FirstLine(text.Text), bestScore, width, assumed));
+                var match = Nearest(text, segments, out _, maximumPerpendicularDistance,
+                    angleToleranceRadians);
+                if (match != null && taken.Add(match.SegmentId)) result.Add(match);
             }
             return result;
         }
+
+        internal static RouteAnnotationTextBinding Nearest(RouteAnnotationTextStamp text,
+            IEnumerable<QuickLineSegment> segments, out bool ambiguous,
+            double maximumPerpendicularDistance = DefaultMaximumPerpendicularDistance,
+            double angleToleranceRadians = DefaultAngleToleranceRadians,
+            bool staleSource = false)
+        {
+            ambiguous = false;
+            if (IsSharedAnnotation(text.Text)) return null;
+            QuickLineSegment best = null;
+            double bestScore = double.PositiveInfinity;
+            double secondScore = double.PositiveInfinity;
+            foreach (QuickLineSegment segment in segments)
+            {
+                if (!IsCandidate(segment, text, maximumPerpendicularDistance,
+                    angleToleranceRadians, out double score)) continue;
+                if (score < bestScore)
+                {
+                    secondScore = bestScore;
+                    bestScore = score;
+                    best = segment;
+                }
+                else if (score < secondScore)
+                    secondScore = score;
+            }
+            if (best == null) return null;
+            ambiguous = ComparableScores(bestScore, secondScore);
+            if (ambiguous) return null;
+            double? width = null;
+            bool assumed = false;
+            if (text.Kind == RouteAnnotationTextKind.Tray)
+            {
+                if (TryParseTrayWidthMillimetres(text.Text, out double parsed))
+                    width = parsed;
+                else assumed = true;
+            }
+            return new RouteAnnotationTextBinding(best.Id, text.Kind,
+                FirstLine(text.Text), bestScore, width, assumed, staleSource);
+        }
+
+        internal static bool ComparableScores(double best, double next)
+            => next - best <= Math.Max(5.0, Math.Abs(best) * 0.1);
 
         /// <summary>
         /// D-059：标注文字里的整趟长度（mm）。两行标注（型号 + 长度）取裸长度行；
@@ -226,8 +261,9 @@ namespace UNCAD.Core.QuickLine
         /// </summary>
         public static double? ParseLengthMillimetres(string text)
         {
+            if (IsSharedAnnotation(text)) return null;
             List<string> lines = TextParser.SplitMTextLines(
-                TextParser.CleanMText(text ?? string.Empty));
+                DisplayText(TextParser.CleanMText(text)));
             if (lines.Count == 0) return null;
             if (lines.Count > 1)
             {
@@ -237,6 +273,7 @@ namespace UNCAD.Core.QuickLine
                 return null;
             }
             string single = lines[0];
+            if (UnseparatedTraySpec.IsMatch(single)) return null;
             if (BridgeLabelFormatter.TryParseMillimetreLabel(single, out _,
                 out double millimetres)) return millimetres;
             double? conduit = TextParser.ExtractConduitLength(single);
@@ -258,6 +295,8 @@ namespace UNCAD.Core.QuickLine
         public static bool TryParseTrayWidthMillimetres(string text,
             out double widthMillimetres)
         {
+            widthMillimetres = 0.0;
+            if (IsSharedAnnotation(text)) return false;
             if (BridgeLabelFormatter.TryParseTrayWidthMillimetres(text,
                 out widthMillimetres)) return true;
             Match match = WidthHeightSpec.Match(TextParser.CleanMText(
@@ -284,7 +323,7 @@ namespace UNCAD.Core.QuickLine
                 return RouteAnnotationTextKind.Tray;
             if (BareConduitSpec.IsMatch(line))
                 return RouteAnnotationTextKind.Conduit;
-            if (BareBridgeSpec.IsMatch(line))
+            if (BareBridgeSpec.IsMatch(line) || UnseparatedTraySpec.IsMatch(line))
                 return RouteAnnotationTextKind.Tray;
             // 3.8.0.3：单行、长度在行尾的旧写法。既有规格语法都认不出时才走这里
             // （「… 2500mm 预留」这类 mm 后面还有文字的仍然不算）。

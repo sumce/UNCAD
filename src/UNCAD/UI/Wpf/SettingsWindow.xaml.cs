@@ -134,6 +134,9 @@ namespace UNCAD.UI
             WireActions();
             WireNavItems();
             WireDirtyTracking();
+            StartupPage.AiKey.PasswordChanged += (s, e) => UpdateDirtyBadge();
+            StartupPage.AiClear.Checked += (s, e) => StartupPage.AiKey.IsEnabled = false;
+            StartupPage.AiClear.Unchecked += (s, e) => StartupPage.AiKey.IsEnabled = true;
             OutputPage.DirectoryHintText.Text = "默认：<根目录>\\<机台ID>\\（BOQ / DWG / PDF 都在各自的机台文件夹里）；根目录留空使用 "
                 + DefaultOutputRoot();
             LoadValues();
@@ -246,7 +249,9 @@ namespace UNCAD.UI
         private void UpdateDirtyBadge()
         {
             if (_loading || _savedValues == null) return;
-            bool dirty = CollectSettings().Any(pair =>
+            using var key = StartupPage.AiKey.SecurePassword;
+            bool dirty = key.Length > 0 || StartupPage.AiClear.IsChecked == true
+                || CollectSettings().Any(pair =>
                 !_savedValues.TryGetValue(pair.Key, out var original)
                 || !string.Equals(pair.Value, original, StringComparison.Ordinal));
             DirtyBadge.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
@@ -380,6 +385,30 @@ namespace UNCAD.UI
                 return;
             }
             DrawPage.ConduitDiameter.Text = diameter;
+            if (IsOn(StartupPage.WebEnabled)
+                && !Infra.RouteWeb.LoopbackWebHost.TryPort(StartupPage.WebPort.Text, out _))
+            {
+                ShowValidationError(4, "Web 端口请输入 0 或 1024 至 65535 的整数。", StartupPage.WebPort);
+                return;
+            }
+            try
+            {
+                var destination = Infra.RouteAi.AiSettings.Address(StartupPage.AiEndpoint.Text);
+                Infra.RouteAi.AiSettings.ModelName(StartupPage.AiModel.Text);
+                using var typedKey = StartupPage.AiKey.SecurePassword;
+                if (StartupPage.AiClear.IsChecked != true && typedKey.Length > 0)
+                    Infra.RouteAi.AiSettings.Protect(destination, StartupPage.AiKey.Password);
+            }
+            catch (FormatException ex)
+            {
+                ShowValidationError(4, ex.Message, StartupPage.AiEndpoint);
+                return;
+            }
+            catch (System.Security.Cryptography.CryptographicException)
+            {
+                ShowValidationError(4, "当前账户无法加密 API Key，未保存。", StartupPage.AiKey);
+                return;
+            }
             if (!DrawPage.ReadAxes().TryBuild(out _, out var axisField, out string axisError))
             {
                 ShowValidationError(1, axisError, DrawPage.AxisField(axisField));
@@ -460,6 +489,8 @@ namespace UNCAD.UI
             DrawPage.QuickLineFollow.IsChecked = Settings.GetBool(ConfigKeys.QuickLineFollow, true);
             DrawPage.QuickLineHighlight.IsChecked = Settings.GetBool(ConfigKeys.QuickLineHighlight, true);
             DrawPage.QuickLineRestore.IsChecked = Settings.GetBool(ConfigKeys.QuickLineRestore, false);
+            DrawPage.SplitMultiLabelLines.IsChecked = Settings.GetBool(
+                ConfigKeys.FillSplitMultiLabelLines, true);
             DrawPage.CorrectCableLabelPlacement.IsChecked = Settings.GetBool(
                 ConfigKeys.FillCorrectCableLabelPlacement, false);
 
@@ -515,6 +546,9 @@ namespace UNCAD.UI
                 Settings.GetBool(ConfigKeys.UnaddConduitEnabled, true);
             StartupPage.SplashEnabled.IsChecked =
                 Settings.GetBool(ConfigKeys.StartupSplashEnabled, true);
+            LoadAiOptions();
+            SetWebOptions(Settings.GetBool(ConfigKeys.RouteWebEnabled, false),
+                Settings.Get(ConfigKeys.RouteWebPort, "0"), Settings.GetBool(ConfigKeys.BundledFab, true));
             SelectTheme(Settings.Get(ConfigKeys.UiTheme, UiThemePreference.Light));
 
             // 文字样式
@@ -716,16 +750,30 @@ namespace UNCAD.UI
 
         // ---------- 保存（含数据校验后的写回） ----------
 
+        private void LoadAiOptions()
+        {
+            StartupPage.AiEndpoint.Text = Settings.Get(ConfigKeys.AiEndpoint, Infra.RouteAi.AiSettings.DefaultAddress);
+            StartupPage.AiModel.Text = Settings.Get(ConfigKeys.AiModel, Infra.RouteAi.AiSettings.DefaultModel);
+            StartupPage.AiKey.Clear();
+            StartupPage.AiClear.IsChecked = false;
+            bool saved = false;
+            try { saved = Infra.RouteAi.AiSettings.Load().Configured; }
+            catch (FormatException) { }
+            StartupPage.AiKeyStatus.Text = saved ? "已保存 · 同地址留空保留" : "尚未配置 · 可离线导入 JSON";
+        }
+
         public void Save()
         {
             var values = CollectSettings();
+            Infra.RouteAi.AiSettings.PrepareSave(values, StartupPage.AiKey.Password, StartupPage.AiClear.IsChecked == true);
             Settings.SetMany(values);
-            _savedValues = values;
+            LoadAiOptions();
+            _savedValues = CollectSettings();
             UpdateDirtyBadge();
         }
 
         // 标记与保存共用同一份归一化结果。搜索、表格选择和运行状态永远不写入设置。
-        private Dictionary<string, string> CollectSettings()
+        internal Dictionary<string, string> CollectSettings()
         {
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             void Set(string key, string value) => values[key] = value;
@@ -739,6 +787,7 @@ namespace UNCAD.UI
             SetBool(ConfigKeys.QuickLineFollow, IsOn(DrawPage.QuickLineFollow));
             SetBool(ConfigKeys.QuickLineHighlight, IsOn(DrawPage.QuickLineHighlight));
             SetBool(ConfigKeys.QuickLineRestore, IsOn(DrawPage.QuickLineRestore));
+            SetBool(ConfigKeys.FillSplitMultiLabelLines, IsOn(DrawPage.SplitMultiLabelLines));
             SetBool(ConfigKeys.FillCorrectCableLabelPlacement,
                 IsOn(DrawPage.CorrectCableLabelPlacement));
 
@@ -786,6 +835,12 @@ namespace UNCAD.UI
             SetBool(ConfigKeys.UnaddBridgeEnabled, IsOn(StatPage.StatBridgeEnabled));
             SetBool(ConfigKeys.UnaddConduitEnabled, IsOn(StatPage.StatConduitEnabled));
             SetBool(ConfigKeys.StartupSplashEnabled, IsOn(StartupPage.SplashEnabled));
+            Set(ConfigKeys.AiEndpoint, StartupPage.AiEndpoint.Text.Trim());
+            Set(ConfigKeys.AiModel, StartupPage.AiModel.Text.Trim());
+            SetBool(ConfigKeys.RouteWebEnabled, IsOn(StartupPage.WebEnabled));
+            Set(ConfigKeys.RouteWebPort, Infra.RouteWeb.LoopbackWebHost.TryPort(StartupPage.WebPort.Text, out int webPort)
+                ? webPort.ToString(System.Globalization.CultureInfo.InvariantCulture) : "0");
+            SetBool(ConfigKeys.BundledFab, IsOn(MachinePage.BundledFab));
             Set(ConfigKeys.UiTheme, SelectedTheme());
 
             // 文字样式
@@ -874,6 +929,13 @@ namespace UNCAD.UI
             Set(ConfigKeys.HistoryRetentionMonths,
                 IntegerText(LogsPage.HistoryRetentionMonths));
             return values;
+        }
+
+        internal void SetWebOptions(bool enabled, string port, bool bundled)
+        {
+            StartupPage.WebEnabled.IsChecked = enabled;
+            StartupPage.WebPort.Text = port;
+            MachinePage.BundledFab.IsChecked = bundled;
         }
 
         private string SelectedLogLevel()

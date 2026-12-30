@@ -113,10 +113,12 @@ function Assert-PackageCommands {
     $beforeSearch = $knownInstall -and $priorVersion -lt [Version]'3.10.2'
     $beforeWork = $knownInstall -and $priorVersion -lt [Version]'3.10.4'
     $beforeReview = $knownInstall -and $priorVersion -lt [Version]'4.0.0'
+    $beforeAi = $knownInstall -and $priorVersion -lt [Version]'4.0.9'
     $expectedCommands = @(
-        "U1L", "U1LX", "U1UL", "U13D", "U1D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U", "U1S", "U1C", "U1C20", "U1C25", "U1C38", "U1C51", "U1A", "U1SET", "U1DATA", "U1DWG", "U1PDF", "U1BP", "XLAYOUT", "XSEARCH", "XWORK", "XTRACE", "XDIFF", "XCHECK", "XSTS", "Xmerge", "Xauto", "U1HELP", "UNC_LOGIN",
+        "U1L", "U1LX", "U1UL", "U13D", "U1D", "U1DT", "U1R", "U1B", "U1Q1", "U1Q2", "U1Q4", "U1F", "U1U", "U1S", "U1C", "U1C20", "U1C25", "U1C38", "U1C51", "U1A", "U1SET", "U1DATA", "U1DWG", "U1PDF", "U1BP", "XLAYOUT", "XSEARCH", "XAI", "XWORK", "XTRACE", "XDIFF", "XCHECK", "XSTS", "Xmerge", "Xauto", "U1HELP", "UNC_LOGIN",
         "UNL", "UNLX", "UNR", "UNQ1", "UNQ2", "UNQ4", "UNADD")
     foreach ($requiredCommand in $expectedCommands) {
+        if ($beforeAi -and $requiredCommand -eq "XAI") { continue }
         if ($beforeSearch -and $requiredCommand -eq "XSEARCH") { continue }
         if ($beforeWork -and $requiredCommand -eq "XWORK") { continue }
         if ($beforeReview -and $requiredCommand -in "XTRACE", "XDIFF", "XCHECK") { continue }
@@ -179,6 +181,7 @@ function Get-PackageInfo {
         "PackageContents.xml",
         "UNCAD.dll", "NPOI.dll", "NPOI.OOXML.dll", "NPOI.OpenXml4Net.dll",
         "NPOI.OpenXmlFormats.dll", "ICSharpCode.SharpZipLib.dll", "BouncyCastle.Crypto.dll",
+        "EmbedIO.dll", "Swan.Lite.dll", "System.ValueTuple.dll",
         "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
         "Microsoft.Web.WebView2.Wpf.dll", "runtimes\win-x64\native\WebView2Loader.dll",
         "Wpf.Ui.dll", "Wpf.Ui.Abstractions.dll",
@@ -200,7 +203,7 @@ function Get-PackageInfo {
         "Plotters\PIA3\PMP Files\LA_pdf.pmp",
         "BOQ_Template.xlsx", "Resources\XFrameTemplate.dwg",
         "Web\QuickLineOrbit\index.html", "Web\QuickLineOrbit\styles.css",
-        "Web\QuickLineOrbit\app.js", "Web\QuickLineOrbit\vendor\three\LICENSE.txt",
+        "Web\QuickLineOrbit\app.js", "Web\QuickLineOrbit\LICENSE-Web.txt", "Web\QuickLineOrbit\vendor\three\LICENSE.txt",
         "Web\QuickLineOrbit\vendor\three\OrbitControls.js", "Web\QuickLineOrbit\vendor\three\three.core.min.js",
         "Web\QuickLineOrbit\vendor\three\three.module.min.js"
     )

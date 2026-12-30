@@ -29,6 +29,60 @@ namespace UNCAD.Tests
 
         public XLayoutSelectionWindowTests(ITestOutputHelper output) => _output = output;
 
+        [Theory]
+        [InlineData(640, 500)]
+        [InlineData(840, 700)]
+        public void MatrixMode_RestoresReadableChoiceAndKeepsFilteredSelection(int width, int height)
+        {
+            RunSta(() =>
+            {
+                var items = Items();
+                var window = new XLayoutSelectionWindow(items, XLayoutArrangeMode.MachineByUpstream)
+                {
+                    Width = width, Height = height, ShowActivated = false, ShowInTaskbar = false,
+                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = -3000
+                };
+                window.Show();
+                try
+                {
+                    Pump(2);
+                    var box = window.ArrangeModeBox;
+                    Assert.Equal(new[] { XLayoutArrangeMode.MachineReadiness, XLayoutArrangeMode.MachineIdOrder,
+                            XLayoutArrangeMode.Upstream, XLayoutArrangeMode.MachineByUpstream },
+                        box.Items.Cast<ComboBoxItem>().Select(i => (XLayoutArrangeMode)i.Tag));
+                    Assert.Equal(XLayoutArrangeMode.MachineByUpstream, window.ArrangeMode);
+                    var current = Assert.IsType<ComboBoxItem>(box.SelectedItem);
+                    Assert.Equal("XY · 机台行 × 上游列", current.Content);
+                    var label = new TextBlock { Text = (string)current.Content, FontFamily = box.FontFamily,
+                        FontWeight = box.FontWeight, FontSize = box.FontSize };
+                    label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    Assert.True(label.DesiredSize.Width + 48 <= box.ActualWidth, "方案名称与下拉箭头需完整显示");
+                    Assert.True(window.MatrixHint.IsVisible);
+                    Assert.Contains("同一列", window.MatrixHint.Text);
+                    Assert.Contains("留空", window.MatrixHint.Text);
+                    Assert.Contains("同格多图并排", window.MatrixHint.Text);
+                    Assert.Equal(window.MatrixHint.Text, AutomationProperties.GetHelpText(box));
+                    Assert.True(window.Tree.ActualHeight >= 60, "小窗口必须保留可操作的回路列表");
+
+                    window.Roots[0].Children[0].IsChecked = true;
+                    window.ApplyFilter("MQBAN03");
+                    box.SelectedIndex = 2;
+                    Assert.Equal(XLayoutArrangeMode.Upstream, window.ArrangeMode);
+                    Assert.Equal(Visibility.Collapsed, window.MatrixHint.Visibility);
+                    Assert.DoesNotContain("同一列", AutomationProperties.GetHelpText(box));
+                    box.SelectedIndex = 3;
+                    Assert.Equal(Visibility.Visible, window.MatrixHint.Visibility);
+                    Assert.Equal(2, window.VisibleCircuitCount);
+                    Assert.Same(items[0], Assert.Single(window.ComputeSelectedItems()));
+                    Click(window.ConfirmButton);
+                    Assert.True(window.Confirmed);
+                    Assert.Equal(XLayoutArrangeMode.MachineByUpstream, window.ArrangeMode);
+                    Assert.Same(items[0], Assert.Single(window.SelectedItems));
+                }
+                finally { if (window.IsVisible) CloseAfterRendering(window); }
+            });
+        }
+
         [Fact]
         public void Window_OpensWithNothingChecked_AndSearchDoesNotAutoCheck()
         {
@@ -39,6 +93,8 @@ namespace UNCAD.Tests
                 Pump(3);
 
                 // #46：打开窗口默认不勾选任何回路（不再预勾选全部）。
+                Assert.Equal(XLayoutArrangeMode.MachineReadiness, window.ArrangeMode);
+                Assert.Equal(Visibility.Collapsed, window.MatrixHint.Visibility);
                 Assert.Empty(window.ComputeSelectedItems());
                 Assert.Equal(3, window.Roots.Count);
                 Assert.Equal(2, window.Roots[0].Children.Count);

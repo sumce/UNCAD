@@ -102,8 +102,13 @@ namespace UNCAD.CadIntegration
                     scan.UnboundLabels, new FillSelection());
                 tr.Commit();
             }
-            Require(inspection.Segments.Count == 2,
-                "one cable + one red line in scope, got " + inspection.Segments.Count);
+            Require(scan.Segments.Count == 2 && inspection.Segments.Single().LineId == cable,
+                "recognise the legacy offset before making a cable plan");
+            Require(inspection.Connectivity?.Components.Count == 1,
+                "a freehand tray offset cannot cause a disconnected circuit");
+            Require(inspection.LayerPlan != null && !inspection.LayerPlan.Moves.Any(m => m.Key == redLine)
+                && !inspection.LayerPlan.Moves.Any(m => m.Key == trayText),
+                "freehand tray outputs cannot be moved to a governed layer");
 
             // 一趟桥架：长度取标注第二行（3500mm），宿主是红线旁边那根电缆。
             FillAnnotationRun run = inspection.AnnotationRuns.Single(item =>

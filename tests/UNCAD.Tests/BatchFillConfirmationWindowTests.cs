@@ -47,8 +47,7 @@ namespace UNCAD.Tests
                     new BatchFillConfirmationRow("C", "M2", "空表", "", 0),
                     new BatchFillConfirmationRow("D", "M2", "手填", "", 0, rowsToClear: 1)
                 };
-                var window = new BatchFillConfirmationWindow(rows,
-                    new Dictionary<string, QuickLineOrbitPreviewModel> { ["B"] = null });
+                var window = new BatchFillConfirmationWindow(rows);
                 try
                 {
                     UiShell.AdaptWindowToWorkArea(window, new Rect(0, 0, 911, 485));
@@ -60,7 +59,8 @@ namespace UNCAD.Tests
                     Assert.True(window.CancelButton.IsDefault);
                     Click(window.ConfirmButton);
                     Assert.False(window.Confirmed);
-                    Assert.Equal(Visibility.Visible, window.PreviewToggle.Visibility);
+                    Assert.True(window.OpenRouteWeb.IsVisible);
+                    Assert.True(window.FrameNavigation.IsVisible);
                     Assert.True(window.BatchGrid.ActualHeight >= 120);
                     Assert.True(window.BatchGrid.ActualWidth > 590);
                     window.ClearOnlyToggle.IsChecked = true;
@@ -71,9 +71,9 @@ namespace UNCAD.Tests
                     Assert.Contains("设备预留 80mm", window.BuildReviewSummary());
                     Assert.Contains("计划生成部分 BOQ", window.BuildReviewSummary());
                     Assert.Contains("图框 C", window.BuildReviewSummary());
-                    window.PreviewToggle.IsChecked = true;
-                    Assert.Equal(Visibility.Visible, window.PreviewHost.Visibility);
-                    window.PreviewToggle.IsChecked = false;
+                    Click(window.NextFrame);
+                    Assert.Same(rows[3], window.SelectedFrame);
+                    Click(window.PreviousFrame);
                     Assert.Same(rows[1], window.BatchGrid.SelectedItem);
                     window.ClearAcknowledged.IsChecked = true;
                     Assert.True(window.ConfirmButton.IsEnabled);

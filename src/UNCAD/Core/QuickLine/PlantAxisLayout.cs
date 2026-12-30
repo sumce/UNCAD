@@ -148,6 +148,10 @@ namespace UNCAD.Core.QuickLine
             return next < end && first != Pitch ? (double?)null : first;
         }
 
+        /// <summary>定位表偏移量按所在侧的实际半跨校验，允许表格的舍入误差。</summary>
+        internal bool ContainsOffset(long index, double offset, double rounding = 0)
+            => Math.Abs(offset) <= Math.Abs(Distance(index, index + (offset < 0 ? -1 : 1))) / 2 + rounding;
+
         /// <summary>
         /// 残差以轴号递增方向为正。线路比预期长时，两端分别借上游前侧、下游后侧的半跨。
         /// 短时借另外两侧。优先均分，窄侧容不下时按可用空间分摊，禁止拉伸网格。

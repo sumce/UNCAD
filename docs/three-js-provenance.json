@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "three.js",
-  "purpose": "U1U batch confirmation 3D route preview page (Web/QuickLineOrbit), loaded by WebView2 through a local virtual host. Web-only; no network access (CSP default-src 'self').",
+  "purpose": "UNCAD Web 3D route reconstruction and FAB survey browser (Web/QuickLineOrbit), served exclusively on the IPv4 loopback address with local static assets.",
   "license": "MIT",
   "licenseFile": "src/UNCAD/Web/QuickLineOrbit/vendor/three/LICENSE.txt",
   "vendoredDirectory": "src/UNCAD/Web/QuickLineOrbit/vendor/three",
@@ -16,7 +16,7 @@
     "verifiedUtc": "2026-12-15",
     "verification": "Compared the working tree with raw.githubusercontent.com at tag r185 after LF normalisation. three.core.min.js, three.module.min.js and LICENSE.txt are identical to upstream. OrbitControls.js differs only in its import specifier ('three' -> './three.module.min.js') so the standalone vendored page can load it without a bundler. npm registry three@0.185.1 reports the same gitHead as the r185 tag commit."
   },
-  "upgradePolicy": "Do not edit vendored files in place. Upgrade by replacing all four files from one upstream tag (or npm release), re-running the provenance comparison, updating the commit/tag/npmVersion and the LF-normalised SHA-256 values here, and verifying the local virtual-host page plus bundle payload allowlist (build.ps1 / release.ps1) in the same dedicated dependency PR. A security advisory for three.js is handled as a dependency PR, not mixed with feature work.",
+  "upgradePolicy": "Do not edit vendored files in place. Upgrade by replacing all four files from one upstream tag (or npm release), re-running the provenance comparison, updating the commit/tag/npmVersion and the LF-normalised SHA-256 values here, and verifying the loopback page plus bundle payload allowlist (build.ps1 / release.ps1) in the same dedicated dependency PR. A security advisory for three.js is handled as a dependency PR, not mixed with feature work.",
   "files": [
     {
       "path": "src/UNCAD/Web/QuickLineOrbit/vendor/three/three.core.min.js",

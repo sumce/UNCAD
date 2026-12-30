@@ -19,6 +19,7 @@ namespace UNCAD.Features.Fill
     /// </summary>
     internal sealed class FillRouteInspection
     {
+        internal bool AvoidAnnotations { get; set; }
         /// <summary>连通性体检（null=范围内没有线段）。报告级，绝不拦截写入。</summary>
         public CircuitConnectivityReport Connectivity { get; set; }
         /// <summary>图层矫正计划（null=UNC_FILL_LAYER_GOVERNOR 关闭）。</summary>
@@ -27,6 +28,7 @@ namespace UNCAD.Features.Fill
         public string LayerCorrectionText { get; set; }
         /// <summary>3D 路由预览模型（U1U 构建；null=没有带毫米标注的线段或构建失败）。</summary>
         public QuickLineOrbitPreviewModel Preview { get; set; }
+        internal UpstreamLocation Location { get; set; }
         /// <summary>本框已识别路由与恢复的旧 U1L 标签，供写事务复用。</summary>
         public List<QuickLineCadSegment> Segments { get; set; }
             = new List<QuickLineCadSegment>();
@@ -51,6 +53,9 @@ namespace UNCAD.Features.Fill
             = new List<RouteAnnotationTextBinding>();
         /// <summary>D-058：宿主线段已找不到的桥架/线管标注文字。</summary>
         public List<string> OrphanAnnotations { get; set; } = new List<string>();
+        /// <summary>原文相同的两个标注仍是两个可独立定位的对象。</summary>
+        internal Dictionary<string, (string Title, string Note)> AnnotationIssues { get; }
+            = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
         /// <summary>D-059：桥架/线管整趟清单（每趟一个标注、一个总长、若干宿主）。</summary>
         public List<FillAnnotationRun> AnnotationRuns { get; set; } = new List<FillAnnotationRun>();
         /// <summary>D-059：楼层摘要（「台账 2F→3F」），进识别摘要。</summary>
@@ -108,13 +113,18 @@ namespace UNCAD.Features.Fill
         /// </summary>
         internal static QuickLineScanResult Scan(CadContext ctx,
             FillDrawingStyleSettings styleSettings = null,
-            IReadOnlyList<FrameRectangle> boundaries = null)
+            IReadOnlyList<FrameRectangle> boundaries = null,
+            IReadOnlyCollection<ObjectId> reserveMarkerIds = null)
         {
             var timer = System.Diagnostics.Stopwatch.StartNew();
             var options = new QuickLineScanOptions
             {
                 IncludeUnlabelled = true,
                 FrameBoundaries = boundaries,
+                ExcludedLabelIds = reserveMarkerIds,
+                RecognizeManualHops = true,
+                SplitMultiLabelLines = styleSettings?.SplitMultiLabelLines
+                    ?? Settings.GetBool(ConfigKeys.FillSplitMultiLabelLines, true),
                 // 旧图框用线性标注代替短线时，把标注量出的那段当成电缆段
                 // （只影响填充/U1U 扫描；U1LX 仍只认 Line/Polyline）。
                 IncludeDimensionSegments = true,
@@ -150,7 +160,7 @@ namespace UNCAD.Features.Fill
         internal static FillRouteInspection InspectSelectionAndReport(
             CadContext ctx, FillSelection selection, MachineRow picked,
             bool updateMode, FillDrawingStyleSettings styleSettings = null,
-            IReadOnlyCollection<ObjectId> reserveMarkerIds = null)
+            IReadOnlyCollection<ObjectId> reserveMarkerIds = null, string machineSource = null)
         {
             string command = updateMode ? CommandIds.FillUpdate : CommandIds.Fill;
             System.Collections.Generic.IEnumerable<ObjectId> scope =
@@ -160,7 +170,8 @@ namespace UNCAD.Features.Fill
                     ?? Array.Empty<ObjectId>();
             FrameRectangle[] scanBoundaries = selection?.Region?.Boundary == null
                 ? null : new[] { selection.Region.Boundary };
-            QuickLineScanResult scan = Scan(ctx, styleSettings, scanBoundaries);
+            QuickLineScanResult scan = Scan(ctx, styleSettings, scanBoundaries, reserveMarkerIds);
+            using var positions = updateMode ? OpenPositions(ctx, machineSource) : null;
             var inspectTimer = System.Diagnostics.Stopwatch.StartNew();
             FillRouteInspection inspection;
             using (Transaction readTransaction =
@@ -173,9 +184,9 @@ namespace UNCAD.Features.Fill
                 inspection = Inspect(ctx, readTransaction, scope, scan.Segments,
                     selection?.Region?.Boundary, null, annotationTexts,
                     scan.UnboundLabels, selection, reserveMarkerIds: reserveMarkerIds);
-                // D-058：U1U 的 3D 预览（确认窗左半）。预览是展示件，失败不拦截写入。
+                // D-058：U1U 的 Web 3D 重建模型。预览是展示件，失败不拦截写入。
                 if (updateMode)
-                    AttachPreview(ctx, readTransaction, inspection, selection, picked);
+                    AttachPreview(ctx, readTransaction, inspection, selection, picked, positions: positions);
                 readTransaction.Commit();
             }
             inspectTimer.Stop();
@@ -193,21 +204,46 @@ namespace UNCAD.Features.Fill
             return inspection;
         }
 
+        internal static UpstreamPositionSession OpenPositions(CadContext ctx, string source)
+        {
+            try { return UpstreamPositionStore.Default.Open(source, Settings.GetBool(ConfigKeys.BundledFab, true)); }
+            catch (Exception ex)
+            {
+                Log.Warn("[U1U] 上游定位快照无法读取：" + ex.Message);
+                ctx.Write("\n[U1U] 上游定位快照不可用，沿用机台轴位。请在 U1SET 重新导入。");
+                return null;
+            }
+        }
+
         /// <summary>
         /// D-058：给一份体检结果挂上 3D 预览模型（U1U 专用，每框只建一次）。
         /// 场景构建抛异常时降级成一句诊断，绝不能把 U1U 主流程炸掉。
         /// </summary>
         internal static void AttachPreview(CadContext ctx,
             Transaction readTransaction, FillRouteInspection inspection,
-            FillSelection selection, MachineRow machine, PlantAxisLayout axisLayout = null)
+            FillSelection selection, MachineRow machine, PlantAxisLayout axisLayout = null,
+            UpstreamPositionSession positions = null)
         {
             if (inspection == null || inspection.PreviewAttempted) return;
             inspection.PreviewAttempted = true;
             try
             {
+                axisLayout = axisLayout ?? PlantAxisSettings.Current(
+                    message => ctx.Write("\n[U1U] " + message));
+                if (positions?.Info?.Enabled == true)
+                {
+                    try
+                    {
+                        inspection.Location = UpstreamLocation.Resolve(machine, axisLayout, positions.Find);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn("[U1U] 上游定位查询失败：" + ex.Message);
+                        inspection.RouteIssues.Add("无法读取上游定位，沿用机台轴位。请在 U1SET 重新导入。");
+                    }
+                }
                 inspection.Preview = BuildPreview(readTransaction, inspection,
-                    selection, machine, axisLayout ?? PlantAxisSettings.Current(
-                        message => ctx.Write("\n[U1U] " + message)));
+                    selection, machine, axisLayout);
             }
             catch (System.Exception ex)
             {
@@ -239,8 +275,7 @@ namespace UNCAD.Features.Fill
         /// 界内），EntityIds 仅作无边界时的回退——Collect 严格模式不收 Line。
         /// 平行标注输出按宿主电缆段判框（宿主在框内→输出在框内），红线实体
         /// 同样不在 EntityIds 里，按宿主归属才不会漏移。
-        /// D-058/D-059：连通性带断口容差（只有带毫米标的线段参与）；随后做线路识别
-        /// （整趟清单/标注线/无毫米标线段/无归属毫米标/轴位块/问题清单）。
+        /// D-058/D-059：先识别标注线，再分析电缆连通性和制定矫正计划。
         /// annotationTexts 为整图一次收集的桥架/线管标注文字（null 时无法做无元数据
         /// 文字的就近绑定）；unboundLabels 为整图一次扫描带回的没有归属线段的
         /// 毫米标（按边界取框内的）；selection 是本框的选集分区（判轴位块缺不缺）。
@@ -269,23 +304,6 @@ namespace UNCAD.Features.Fill
                 .ToList();
             long filterMilliseconds = phaseTimer.ElapsedMilliseconds;
 
-            // ② 连通性（特性②）：只分析，不拦截——D-054。
-            // D-058：两端都带毫米标的线段按断口容差接成一条链，接缝记入报告。
-            if (inScope.Count > 0)
-            {
-                var labelledHandles = new HashSet<string>(inScope
-                    .Where(item => item.HasMillimetreLabel)
-                    .Select(item => item.Key),
-                    StringComparer.OrdinalIgnoreCase);
-                inspection.Connectivity = CircuitConnectivityAnalyzer.Analyze(
-                    inScope.Select(item => new CircuitConnectivityAnalyzer
-                        .InputSegment(
-                            item.Key,
-                            new QuickLinePoint(item.StartPoint.X, item.StartPoint.Y),
-                            new QuickLinePoint(item.EndPoint.X, item.EndPoint.Y))),
-                    1.0, labelledHandles.Contains, inspection.GapTolerance);
-            }
-
             // ① 图层矫正计划（特性①）+ 特性D 通道归属共用一次归属收集：
             // 识别依据=扫描器认出的线段+匹配到的毫米标、ParallelAnnotationMetadata
             // 输出（KIND=U1Q/U1C，特性④归属）。3.3.0.1：只喂本框的线段（绝不
@@ -300,7 +318,7 @@ namespace UNCAD.Features.Fill
             List<ParallelAnnotationOwnershipEntry> outputs =
                 precollectedOutputs
                     ?? ParallelAnnotationOwnership.Collect(ctx, readTransaction, null,
-                        boundary == null ? null : new[] { boundary });
+                        boundary == null ? null : new[] { boundary }, includeIncomplete: boundary != null);
             if (boundary != null)
                 frameOutputs = FilterOutputsByHostFrame(outputs, inScope,
                     readTransaction, boundary);
@@ -308,25 +326,11 @@ namespace UNCAD.Features.Fill
             {
                 var scopeOnly = new HashSet<ObjectId>(scope
                     ?? Enumerable.Empty<ObjectId>());
-                frameOutputs = outputs.Where(entry => entry != null
+                frameOutputs = outputs.Where(entry => entry != null && !entry.InvalidRun
                     && scopeOnly.Contains(entry.EntityId)).ToList();
             }
             long ownershipMilliseconds = phaseTimer.ElapsedMilliseconds;
-            inspection.Segments = inScope;
             inspection.ParallelOutputs = frameOutputs;
-
-            if (governorEnabled && frameOutputs != null)
-            {
-                phaseTimer.Restart();
-                inspection.LayerPlan = LayerGovernorService.Plan(ctx, readTransaction,
-                    inScope, frameOutputs, null);
-                long layerPlanMilliseconds = phaseTimer.ElapsedMilliseconds;
-                if (inspection.LayerPlan != null && !inspection.LayerPlan.IsEmpty)
-                    inspection.LayerCorrectionText =
-                        inspection.LayerPlan.Counters.Describe();
-                if (precollectedOutputs == null)
-                    Log.Info("[PERF] 路由图层计划: " + layerPlanMilliseconds + " ms");
-            }
 
             // D-058/D-059：线路识别（整趟清单：元数据归属 → 红线就近 → 文字就近
             // → 认出标注线 → 没有毫米标的线段 / 没有归属的毫米标 / 缺失的轴位块
@@ -345,6 +349,39 @@ namespace UNCAD.Features.Fill
             FillRouteRecognitionStage.Recognize(inspection, inScope, frameOutputs,
                 boundary, outputs, annotationTexts, inspection.UnboundLabels, readTransaction,
                 selection);
+
+            // 手绘标注线没有 KIND，它既不是电缆断路，也不授权改层。连通性按腿；
+            // 一根折线共用一个物理实体，只要有一腿未确认为电缆，就不移整根线。
+            var offsets = new HashSet<string>(inspection.AnnotationLineHandles,
+                StringComparer.OrdinalIgnoreCase);
+            inspection.Segments = inScope.Where(s => !offsets.Contains(s.Key)).ToList();
+            if (inspection.Segments.Count > 0)
+            {
+                var labelled = new HashSet<string>(inspection.Segments
+                    .Where(s => s.HasMillimetreLabel && !s.HasAmbiguousLabel)
+                    .Select(s => s.Key), StringComparer.OrdinalIgnoreCase);
+                inspection.Connectivity = CircuitConnectivityAnalyzer.Analyze(
+                    inspection.Segments.Select(s => new CircuitConnectivityAnalyzer.InputSegment(
+                        s.Key, new QuickLinePoint(s.StartPoint.X, s.StartPoint.Y),
+                        new QuickLinePoint(s.EndPoint.X, s.EndPoint.Y))),
+                    1.0, labelled.Contains, inspection.GapTolerance);
+            }
+            inspection.RouteIssues.InsertRange(0, FillRouteRecognitionStage.BuildDrawingIssues(inspection));
+
+            if (governorEnabled)
+            {
+                phaseTimer.Restart();
+                var protectedIds = new HashSet<ObjectId>(inScope
+                    .Where(s => s.IsCompositeHop || !s.HasMillimetreLabel || s.HasAmbiguousLabel || offsets.Contains(s.Key))
+                    .SelectMany(s => s.PhysicalIds));
+                var cables = inspection.Segments.Where(s => !protectedIds.Contains(s.LineId)).ToList();
+                inspection.LayerPlan = LayerGovernorService.Plan(ctx, readTransaction,
+                    cables, frameOutputs, null);
+                if (inspection.LayerPlan != null && !inspection.LayerPlan.IsEmpty)
+                    inspection.LayerCorrectionText = inspection.LayerPlan.Counters.Describe();
+                if (precollectedOutputs == null)
+                    Log.Info("[PERF] 路由图层计划: " + phaseTimer.ElapsedMilliseconds + " ms");
+            }
 
             inspectTimer.Stop();
             if (precollectedOutputs == null)
@@ -365,7 +402,7 @@ namespace UNCAD.Features.Fill
                 return boundary.Contains(
                     (segment.StartPoint.X + segment.EndPoint.X) / 2.0,
                     (segment.StartPoint.Y + segment.EndPoint.Y) / 2.0);
-            return scope == null || scope.Contains(segment.LineId);
+            return scope == null || segment.PhysicalIds.All(scope.Contains);
         }
 
         /// <summary>
@@ -384,21 +421,21 @@ namespace UNCAD.Features.Fill
             List<QuickLineCadSegment> inScopeSegments,
             Transaction readTransaction, FrameRectangle boundary)
         {
-            // 宿主池=本框线段：解析得到宿主（≥1 条）即属本框；宿主在别的框
-            // 或已删（解析不到）都不进本框的计划。
-            Dictionary<string, List<QuickLineCadSegment>> hostMap =
-                ParallelAnnotationOwnership.MapHostSegments(outputs, inScopeSegments);
+            // 复制整框可能保留指向原框的 SOURCE/RUN。输出和全部宿主都必须在
+            // 本框才可参与写入。残缺的归属通过 allOutputs 留给只读预览核对。
+            var hosts = new HashSet<string>(inScopeSegments.SelectMany(s => s.PhysicalIds)
+                .Select(id => id.Handle.ToString()),
+                StringComparer.OrdinalIgnoreCase);
             return outputs.Where(entry =>
             {
                 if (entry == null || entry.EntityId.IsNull) return false;
-                if (hostMap.TryGetValue(entry.EntityId.Handle.ToString(),
-                        out List<QuickLineCadSegment> hosts)
-                    && hosts.Count > 0) return true;
-                return string.Equals(entry.Kind,
+                if (string.Equals(entry.Kind,
                     UNCAD.Core.Dwg.UncadLayerStandard.HoseAnnotationKind,
-                    StringComparison.OrdinalIgnoreCase)
-                    && OutputCenterInsideBoundary(readTransaction,
-                        entry.EntityId, boundary);
+                    StringComparison.OrdinalIgnoreCase))
+                    return OutputCenterInsideBoundary(readTransaction, entry.EntityId, boundary);
+                return !entry.InvalidRun && entry.HostHandles.Count > 0
+                    && entry.HostHandles.All(hosts.Contains)
+                    && OutputCenterInsideBoundary(readTransaction, entry.EntityId, boundary, allowTextAnchor: true);
             }).ToList();
         }
 
@@ -406,7 +443,7 @@ namespace UNCAD.Features.Fill
         /// 打不开/已删/取不到范围（锁定、空几何等）= 不属本框，不猜。</summary>
         private static bool OutputCenterInsideBoundary(
             Transaction readTransaction, ObjectId entityId,
-            FrameRectangle boundary)
+            FrameRectangle boundary, bool allowTextAnchor = false)
         {
             if (readTransaction == null || boundary == null
                 || entityId.IsNull || !entityId.IsValid) return false;
@@ -415,6 +452,11 @@ namespace UNCAD.Features.Fill
                 Entity entity = readTransaction.GetObject(entityId,
                     OpenMode.ForRead, true) as Entity;
                 if (entity == null || entity.IsErased) return false;
+                if (allowTextAnchor && (entity is DBText || entity is MText))
+                {
+                    var anchor = RouteAnnotationTextReader.TryReadTextAnchor(readTransaction, entityId);
+                    if (anchor.HasValue) return boundary.Contains(anchor.Value.X, anchor.Value.Y);
+                }
                 Extents3d extents = entity.GeometricExtents;
                 return boundary.Contains(
                     (extents.MinPoint.X + extents.MaxPoint.X) / 2.0,
@@ -431,7 +473,7 @@ namespace UNCAD.Features.Fill
         /// 毫米做距离）；路线端点图带断口容差（只有带毫米标的线段参与）。
         /// 两端按上游块/设备块就近判定，带不回轴位推断；毫米标原文按段句柄
         /// 带入，桥架/线管通道、软管、识别摘要与问题清单一并带入。
-        /// 没有带毫米标的线段时返回 null（窗体隐藏预览区）。
+        /// 没有带毫米标的线段时返回 null（网页提示无可重建的线路）。
         /// </summary>
         private static QuickLineOrbitPreviewModel BuildPreview(
             Transaction readTransaction, FillRouteInspection inspection,
@@ -453,17 +495,27 @@ namespace UNCAD.Features.Fill
                 item => item.LabelText ?? string.Empty,
                 StringComparer.OrdinalIgnoreCase);
             QuickLineRouteGraph route = QuickLineRouteConnector.Build(
-                labelled.Select(item => new QuickLineSegment(
-                    item.Key,
-                    new QuickLinePoint(item.StartPoint.X, item.StartPoint.Y),
-                    new QuickLinePoint(item.EndPoint.X, item.EndPoint.Y))),
-                inspection.GapTolerance);
-            QuickLineIsometricScene scene = QuickLineIsometricSceneBuilder.BuildMetricPreview(
-                route.Graph, distances, completed);
+                labelled.Select(FillRouteRecognitionStage.ToCoreSegment), inspection.GapTolerance);
+            // Only reported, unambiguous missing labels can produce a visual link.
+            // Offset lines, dimensions and hop geometry are not routing evidence.
+            var missing = new HashSet<string>(inspection.UnlabelledSegmentHandles,
+                StringComparer.OrdinalIgnoreCase);
+            var path = QuickLineIsometricSceneBuilder.BuildMetricPreview(route.Graph, distances, completed,
+                inspection.Segments.Where(s => missing.Contains(s.Key)
+                    && !s.HasMillimetreLabel && !s.HasAmbiguousLabel && !s.IsDimension
+                    && !s.IsBridgePolyline && !s.IsManualHop)
+                    .Select(FillRouteRecognitionStage.ToCoreSegment));
+            QuickLineIsometricScene scene = path.Scene;
+            UpstreamLocation location = inspection.Location;
+            // 精确定位只替换预览的上游基准。测向、轴网和诊断共用这一对轴位，
+            // 不改机台行、回路身份、图框标注或清单数据。
+            string upstreamAxis = location?.Axis ?? machine?.UpstreamAxis;
+            string downstreamAxis = machine?.DownstreamAxis;
             QuickLineRouteDirection direction =
-                FillRouteRecognitionStage.ResolveDirection(scene, route.Graph,
-                    labelled, readTransaction, selection, machine,
-                    out string directionSource, axisLayout);
+                FillRouteRecognitionStage.ResolveDirection(scene, path.Graph,
+                    labelled, readTransaction, selection, upstreamAxis, downstreamAxis,
+                    out string directionSource, axisLayout, location);
+            if (direction.IsResolved) scene = path.FromUpstream(direction.UpstreamNodeId);
             FillRouteRecognitionStage.AddSceneIssues(inspection, labelled, scene,
                 direction);
             var sceneNodes = scene.Nodes.ToDictionary(node => node.Id,
@@ -479,7 +531,7 @@ namespace UNCAD.Features.Fill
             QuickLineOrbitPreviewHose hose = FillRouteRecognitionStage.ReadHose(
                 readTransaction, selection, inspection.ParallelOutputs);
 
-            // D-059：楼层平面按台账的上游/设备楼层画；跨层时校验「上游楼层地面
+            // D-074：上游楼层优先取定位表，设备楼层仍取机台行。跨层时校验「上游楼层地面
             // 到设备端」的垂直距离（2F→3F 应在 7.6~7.8 m），不在就点名。
             // 3.8.0.3：从线路的基础点起量（端点段是立管时是立管底），插座盘再把
             // 离地那 1 m 加回来——以前直接拿两端高差去比，和 7.6~7.8 不是一个
@@ -489,22 +541,30 @@ namespace UNCAD.Features.Fill
             PreviewReferenceLevels.TryParseBaseFloor(rawLevels, out string baseFloorLabel);
             PreviewFloorPlan floors = PreviewFloorPlan.Plan(machine?.PanelFloor,
                 machine?.DeviceFloor, baseFloorLabel,
-                PreviewReferenceLevels.Parse(rawLevels));
+                PreviewReferenceLevels.Parse(rawLevels), location: location);
             inspection.FloorSummary = DescribeFloors(floors);
             PreviewCabinetKind cabinetKind = PreviewCabinet.KindOf(machine?.Next);
-            if (direction.IsResolved && floors != null)
+            if (direction.IsResolved && upstreamEndpoint.HasValue
+                && downstreamEndpoint.HasValue && floors != null)
             {
-                string riseWarning = floors.EvaluateRise(
-                    PreviewCabinet.BasePoint(upstreamEndpoint.Value,
-                        OtherEndOfIncidentSegment(scene, sceneNodes,
-                            direction.UpstreamNodeId)).Z,
-                    downstreamEndpoint.Value.Z,
-                    PreviewCabinet.RouteLiftMillimetres(cabinetKind));
+                bool fixedPosition = location?.CanAnchor == true;
+                bool port = fixedPosition && location.IsPort;
+                double reference = port ? upstreamEndpoint.Value.Z
+                    : PreviewCabinet.BasePoint(upstreamEndpoint.Value, OtherEndOfIncidentSegment(
+                        scene, sceneNodes, direction.UpstreamNodeId)).Z;
+                string riseWarning = null;
+                if (fixedPosition && !floors.GroundSceneZ.HasValue)
+                    riseWarning = "U1SET 缺少上游楼层地面标高，仅使用平面定位。";
+                // A symbolic vertical break preserves XY, but its height is unknown.
+                else if (path.UnmeasuredIds.Count == 0 && (!port || location.BlMillimetres.HasValue))
+                    riseWarning = floors.EvaluateRise(reference, downstreamEndpoint.Value.Z,
+                        port ? location.BlMillimetres.Value : PreviewCabinet.RouteLiftMillimetres(cabinetKind),
+                        fromGround: fixedPosition);
                 if (riseWarning != null) inspection.RouteIssues.Add(riseWarning);
             }
 
             // 按现场轴网核对，轴位错误只提示，保留台账原文和实际线路。
-            foreach (string label in new[] { machine?.UpstreamAxis, machine?.DownstreamAxis })
+            foreach (string label in new[] { upstreamAxis, downstreamAxis })
             {
                 string warning = QuickLineAxisSpan.SkippedWarning(label, axisLayout);
                 if (warning != null && !inspection.RouteIssues.Contains(warning))
@@ -515,14 +575,15 @@ namespace UNCAD.Features.Fill
             {
                 string axisWarning = QuickLineColumnGridPlanner.DescribeAxisMismatch(
                     upstreamEndpoint.Value, downstreamEndpoint.Value,
-                    machine?.UpstreamAxis, machine?.DownstreamAxis, layout: axisLayout);
+                    upstreamAxis, downstreamAxis, layout: axisLayout, location: location);
                 if (axisWarning != null) inspection.RouteIssues.Add(axisWarning);
             }
 
             inspection.RecognitionText = FillRouteRecognitionStage.BuildSummary(
-                inspection, scene.Segments.Count, directionSource, hose);
-            string upstreamAxis = machine?.UpstreamAxis;
-            string downstreamAxis = machine?.DownstreamAxis;
+                inspection, scene.Segments.Count - path.UnmeasuredIds.Count, directionSource, hose);
+            if (path.UnmeasuredIds.Count > 0)
+                inspection.RecognitionText += " · " + path.UnmeasuredIds.Count
+                    + " 处竖段缺毫米标，虚线仅示意走向，不计量，后续标高待核实";
             return QuickLineOrbitPreviewModel.FromScene(scene,
                 QuickLineAxisSpan.Describe(upstreamAxis, downstreamAxis, layout: axisLayout),
                 upstreamAxis, downstreamAxis, labelTexts, inspection.Channels,
@@ -530,7 +591,8 @@ namespace UNCAD.Features.Fill
                 direction.IsResolved, direction.Diagnostics,
                 hose, inspection.RecognitionText, inspection.RouteIssues,
                 floors, cabinetKind,
-                FillRouteRecognitionStage.ToPreviewRuns(inspection), axisLayout);
+                FillRouteRecognitionStage.ToPreviewRuns(inspection), axisLayout, location,
+                path.UnmeasuredIds);
         }
 
         /// <summary>
@@ -559,12 +621,12 @@ namespace UNCAD.Features.Fill
             return null;
         }
 
-        /// <summary>楼层摘要：「台账 2F→3F」「台账 3F」「U1SET 本层 2F」「楼层未识别」。</summary>
+        /// <summary>楼层摘要保留上游与设备的实际来源。</summary>
         internal static string DescribeFloors(PreviewFloorPlan floors)
         {
             if (floors == null || floors.Floors.Count == 0) return "楼层未识别";
             if (floors.CrossesFloors)
-                return "台账 " + floors.UpstreamSlab.Label + "→" + floors.DeviceSlab.Label;
+                return floors.Source + " " + floors.UpstreamSlab.Label + "→" + floors.DeviceSlab.Label;
             // 3.8.0.2：台账两端楼层都认不出、退回 U1SET「本层=…」时只画出一层平面，
             // 上下游那两块都是空的——取画出来的那一层（以前这里直接空引用，整个
             // 3D 预览跟着构建失败）。
@@ -600,9 +662,16 @@ namespace UNCAD.Features.Fill
             var trayByHost = new Dictionary<string,
                 Tuple<double, bool>>(StringComparer.OrdinalIgnoreCase);
             var conduitHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // 共用标注的文字与偏移线使用同一趟的签名，不能只排除文字留下空通道。
+            var shared = new HashSet<string>(outputs.Where(entry => entry != null
+                    && RouteAnnotationTextPlanner.IsSharedAnnotation(
+                        TryReadOutputText(readTransaction, entry.EntityId)))
+                .Select(FillRouteRecognitionStage.Signature), StringComparer.OrdinalIgnoreCase);
             foreach (ParallelAnnotationOwnershipEntry entry in outputs)
             {
                 if (entry == null || entry.EntityId.IsNull) continue;
+                if (shared.Count > 0 && shared.Contains(FillRouteRecognitionStage.Signature(entry)))
+                    continue;
                 bool isTray = string.Equals(entry.Kind, "U1Q",
                     StringComparison.OrdinalIgnoreCase);
                 bool isConduit = string.Equals(entry.Kind, "U1C",

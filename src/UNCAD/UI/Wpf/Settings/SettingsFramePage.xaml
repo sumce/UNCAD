@@ -145,12 +145,12 @@
             </controls:SettingGroup>
 
             <!-- 卡4：线路识别（D-058） -->
-            <controls:SettingGroup Title="线路识别与连通性（U1U 3D 预览）"
+            <controls:SettingGroup Title="线路识别与连通性（U1U Web 3D）"
                                    Subtitle="两端均带毫米标的线段在断口容差范围内接成一条路线（未标毫米线不参与）"
                                    Symbol="Connected24"
                                    CardStyle="{DynamicResource UncadCard}">
                 <controls:SettingRow Title="断口连接容差"
-                                     Description="0 表示只使用严格端点容差 1.0；预览中会报告被容差接通的断口"
+                                     Description="0 表示只使用严格端点容差 1.0；Web 3D 详情会报告被容差接通的断口"
                                      BadgeText="0–500" Keywords="断口 容差 连通性 3D"
                                      ShowDivider="False">
                     <ui:NumberBox x:Name="RouteGapTolerance" x:FieldModifier="internal" Width="200"

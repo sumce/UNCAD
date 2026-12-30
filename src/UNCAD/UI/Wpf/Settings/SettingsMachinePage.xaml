@@ -70,6 +70,60 @@
             <ui:InfoBar x:Name="MachineInfoBar" x:FieldModifier="internal"
                         Margin="0,4,0,0" IsOpen="False" IsClosable="True"
                         Severity="Informational" />
+
+            <controls:SettingGroup Title="U1U 上游定位" Symbol="Grid24"
+                                   Subtitle="选择同一目录下的任一份定位表，自动配对同前缀的另一份。导入和启停立即对本机这套机台台账生效。"
+                                   CardStyle="{DynamicResource UncadCard}">
+                <StackPanel>
+                    <controls:SettingRow Title="使用内置 FAB 定位库"
+                                         Description="未导入定位表时使用随包坐标，保存后生效。已导入或明确停用的来源优先。"
+                                         Keywords="FAB 盘柜 插接口 内置">
+                        <ui:ToggleSwitch x:Name="BundledFab" Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="使用内置 FAB 定位库" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="I-Line 盘位索引与母线插接口分层台账"
+                                         Description="按盘号或母线编号和口号定位。匹配后用定位表的坐标和楼层，BL+ 从母线所在楼层地面起算。"
+                                         Keywords="上游定位 柜心 口位 盘柜 ILine 母线插接箱 标高 U1U 轴位"
+                                         ShowDivider="False">
+                        <ui:Button x:Name="ImportPositions" Content="选择定位表…" Appearance="Primary"
+                                   Icon="{ui:SymbolIcon FolderOpen24}" />
+                    </controls:SettingRow>
+                    <WrapPanel Margin="8,4,8,6" VerticalAlignment="Center">
+                        <TextBlock Text="上图" VerticalAlignment="Center" />
+                        <ComboBox x:Name="UpperFloor" Width="86" Margin="8,0,14,4"
+                                  AutomationProperties.Name="上图对应楼层" />
+                        <TextBlock Text="下图" VerticalAlignment="Center" />
+                        <ComboBox x:Name="LowerFloor" Width="86" Margin="8,0,14,4"
+                                  AutomationProperties.Name="下图对应楼层" />
+                        <ui:Button x:Name="RefreshPositions" Content="重新导入" Margin="0,0,8,4"
+                                   ToolTip="用上次文件和当前楼层重新导入，失败时保留原快照" />
+                        <ui:Button x:Name="TogglePositions" Content="停用定位" Margin="0,0,0,4" />
+                    </WrapPanel>
+                    <Border Style="{DynamicResource UncadSunkenPanel}" Margin="4,4,4,8" Padding="14,10">
+                        <StackPanel>
+                            <TextBlock x:Name="PositionStatus" TextWrapping="Wrap" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource UncadTextPrimaryBrush}" />
+                            <TextBlock x:Name="PositionHint" Style="{DynamicResource UncadCaption}"
+                                       TextWrapping="Wrap" Margin="0,4,0,0" />
+                            <ProgressBar x:Name="ImportProgress" Margin="0,8,0,2" Height="3"
+                                         Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+                    <Grid x:Name="TrialPanel" Visibility="Collapsed" Margin="8,2,8,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:TextBox x:Name="TrialId" MaxLength="256" AutomationProperties.Name="试查上游编号"
+                                    PlaceholderText="输入盘号或母线编号和口号，可带括号轴位" />
+                        <ui:Button x:Name="FindPosition" Grid.Column="1" Content="试查位置" Margin="8,0,0,0" />
+                    </Grid>
+                    <TextBlock x:Name="TrialResult" TextWrapping="Wrap" Margin="8,0,8,4" Visibility="Collapsed"
+                               Foreground="{DynamicResource UncadTextPrimaryBrush}" />
+                    <ui:InfoBar x:Name="PositionError" Margin="0,4,0,0" IsOpen="False"
+                                IsClosable="True" Severity="Warning" />
+                </StackPanel>
+            </controls:SettingGroup>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

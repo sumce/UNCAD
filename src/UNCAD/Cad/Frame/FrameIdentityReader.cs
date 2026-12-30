@@ -90,6 +90,19 @@ namespace UNCAD.Cad.Frame
             return Read(transaction, region.EntityIds.ToArray(), true, definitions);
         }
 
+        /// <summary>与排版一致，优先读取图框自身的机台和回路。仅旧框缺字段时再用属性兜底。</summary>
+        internal static (string MachineId, string DeviceName) ReadForMerge(Transaction transaction,
+            FrameRegionGroup region, CadBlockDefinitionReader definitions, XmergeFrameReadings readings)
+        {
+            if (region == null) throw new ArgumentNullException(nameof(region));
+            if (readings == null) throw new ArgumentNullException(nameof(readings));
+            ObjectId[] ids = region.EntityIds.ToArray();
+            var source = CadSubmissionReader.Read(transaction, ids, definitions, mergeReadings: readings);
+            var identity = ReadArbitratedIdentity(transaction, ids, definitions, out _,
+                includeDeviceBlocks: false);
+            return SubmissionRecordExtractor.ExtractIdentity(source, identity);
+        }
+
         public static SubmissionRecord Read(CadContext ctx, Transaction transaction,
             ObjectId[] ids, bool inferLegacySocketPanels, CadBlockDefinitionReader definitions = null)
         {
@@ -118,14 +131,14 @@ namespace UNCAD.Cad.Frame
         /// </summary>
         private static FrameInfoJsonRecord ReadArbitratedIdentity(
             Transaction transaction, ObjectId[] ids, CadBlockDefinitionReader definitions,
-            out ExistingFillIdentity arbitrated)
+            out ExistingFillIdentity arbitrated, bool includeDeviceBlocks = true)
         {
             FillSelection selection = FillSelectionCollector.Split(transaction,
                 ids, false, definitions);
             string ownHandle = FrameInfoJsonBlockReader.OwnFrameHandle(transaction,
                 selection.FrameBlockIds);
             if (FillSelectionCollector.TryReadExistingIdentity(transaction, selection,
-                    ownHandle, out arbitrated, out _, out _))
+                    ownHandle, out arbitrated, out _, out _, includeDeviceBlocks))
             {
                 return new FrameInfoJsonRecord
                 {

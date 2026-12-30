@@ -164,6 +164,61 @@ namespace UNCAD.Tests
             Assert.Equal("A", run.Members[0].Handle);
         }
 
+        [Fact]
+        public void LabelledMember_PrefillUsesOneStandaloneLabelRegardlessOfRepeatedObservation()
+        {
+            var lengths = new ParallelRunLength();
+            lengths.Observe(0, 314, @"{\fArial;1532.5mm}", false);
+            lengths.Observe(0, 314, "1532.5 mm", false);
+            Assert.True(lengths.TryResolve(314, out double sum));
+            Assert.Equal(1532.5, sum);
+            lengths.Observe(0, 314, "1510mm", false);
+            Assert.False(lengths.TryResolve(314, out _));
+        }
+
+        [Fact]
+        public void BentMember_UsesEqualValuesOncePerLegAndKeepsOnlyUnlabelledGeometry()
+        {
+            var lengths = new ParallelRunLength();
+            lengths.Observe(3, 300, "1500mm", false);
+            lengths.Observe(1, 100, "1500mm", false);
+            lengths.Observe(1, 100, "1500mm", false);
+            Assert.True(lengths.TryResolve(600, out double sum));
+            Assert.Equal(3200, sum); // 第 2 段无标，保留其原长 200。
+            lengths.Observe(2, 200, "400mm", false);
+            Assert.True(lengths.TryResolve(600, out sum));
+            Assert.Equal(3400, sum);
+        }
+
+        [Fact]
+        public void BentMember_ConflictingOrAmbiguousLegCannotOverrideOtherLengths()
+        {
+            var lengths = new ParallelRunLength();
+            lengths.Observe(1, 100, "3000mm", true);
+            lengths.Observe(2, 200, "1500mm", false);
+            lengths.Observe(3, 300, "2300mm", false);
+            lengths.Observe(3, 300, "2400mm", false);
+            Assert.True(lengths.TryResolve(600, out double sum));
+            Assert.Equal(1900, sum);
+            lengths.Observe(0, 600, "9000mm", false);
+            Assert.False(lengths.TryResolve(600, out _)); // 整条与拆段不能混算。
+        }
+
+        [Fact]
+        public void Prefill_IgnoresNonCableTextAndUnresolvedChoices()
+        {
+            foreach (string text in new[] { "3000", "0mm", "4×10mm²", "软管 1500mm",
+                @"线管\P2000mm", @"共用桥架\P3000mm", @"梯形桥架100Wx100H\P3200mm" })
+            {
+                var lengths = new ParallelRunLength();
+                lengths.Observe(0, 100, text, false);
+                Assert.False(lengths.TryResolve(100, out _), text);
+            }
+            var ambiguous = new ParallelRunLength();
+            ambiguous.Observe(0, 100, "2300mm", true);
+            Assert.False(ambiguous.TryResolve(100, out _));
+        }
+
         private static ParallelRunMember Member(string handle, double length,
             params QuickLinePoint[] vertices)
             => MemberWithVertices(handle, length, vertices);

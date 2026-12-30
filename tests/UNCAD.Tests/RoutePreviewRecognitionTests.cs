@@ -231,54 +231,21 @@ namespace UNCAD.Tests
         {
             QuickLineOrbitPreviewEnvelope resolved = QuickLineOrbitPreviewEnvelope.Build(
                 ResolvedModel(hose: new QuickLineOrbitPreviewHose(2500.0, 100.0, "Ruanguan 块", false)));
-            QuickLine3dScene scene = QuickLineOrbitSceneBuilder.Build(resolved);
+            Assert.Equal(6000.0, resolved.Hose.Start.X, 6);
+            Assert.Equal(8500.0, resolved.Hose.End.X, 6);
+            Assert.Contains("100", resolved.Hose.Label);
+            Assert.Equal("48/V", resolved.UpstreamAxisLabel);
+            Assert.Equal("47/V", resolved.DownstreamAxisLabel);
+            Assert.NotNull(resolved.UpstreamEndpoint);
+            Assert.NotNull(resolved.DownstreamEndpoint);
 
-            QuickLine3dPrimitive hose = Assert.Single(scene.Primitives,
-                primitive => primitive.Kind == QuickLine3dPrimitiveKind.Tube
-                    && Math.Abs(primitive.A1x - 6000) < 1e-6
-                    && Math.Abs(primitive.B1x - 8500) < 1e-6);
-            Assert.Equal(QuickLine3dSceneGroupKind.Routes, hose.Group);
-            Assert.Equal(2, scene.Primitives.Count(primitive =>
-                primitive.Kind == QuickLine3dPrimitiveKind.Sphere
-                && primitive.Group == QuickLine3dSceneGroupKind.Routes));
-            Assert.Contains(scene.Labels, label => label.Text == "上游端  48/V"
-                && label.Kind == "directionUp");
-            Assert.Contains(scene.Labels, label => label.Text == "设备端  47/V"
-                && label.Kind == "directionDown");
-            Assert.Contains(scene.Labels, label => label.Text == "软管 ⌀100 · 2.5m"
-                && label.Kind == "hose");
-
-            QuickLine3dScene unknown = QuickLineOrbitSceneBuilder.Build(
-                QuickLineOrbitPreviewEnvelope.Build(ResolvedModel(resolved: false,
-                    hose: new QuickLineOrbitPreviewHose(2500.0, 100.0, "Ruanguan 块", false))));
-            Assert.DoesNotContain(unknown.Primitives, primitive =>
-                primitive.Kind == QuickLine3dPrimitiveKind.Sphere
-                && primitive.Group == QuickLine3dSceneGroupKind.Routes);
-            Assert.DoesNotContain(unknown.Labels, label =>
-                label.Kind == "directionUp" || label.Kind == "directionDown");
-            Assert.DoesNotContain(unknown.Labels, label => label.Kind == "hose");
-        }
-
-        [Fact]
-        public void SceneTexts_MentionHoseAndEnds()
-        {
-            QuickLineOrbitPreviewEnvelope resolved = QuickLineOrbitPreviewEnvelope.Build(
-                ResolvedModel(true, new QuickLineOrbitPreviewHose(2500.0, 100.0, "x", false),
-                    "识别 2 段带毫米标线段", new string[0]));
-            string legend = QuickLineOrbitSceneBuilder.BuildLegend(resolved);
-            Assert.Contains("绿管=软管(示意)", legend, StringComparison.Ordinal);
-            Assert.Contains("琥珀=上游端 绿=设备端", legend, StringComparison.Ordinal);
-            Assert.StartsWith("识别 2 段带毫米标线段", QuickLineOrbitSceneBuilder.BuildSummary(resolved),
-                StringComparison.Ordinal);
-            Assert.DoesNotContain("左键拖动", QuickLineOrbitSceneBuilder.BuildSummary(resolved),
-                StringComparison.Ordinal);
-
-            QuickLineOrbitPreviewEnvelope plain = QuickLineOrbitPreviewEnvelope.Build(
-                ResolvedModel(false));
-            Assert.DoesNotContain("软管", QuickLineOrbitSceneBuilder.BuildLegend(plain),
-                StringComparison.Ordinal);
-            Assert.Contains("上下游未确认：", QuickLineOrbitSceneBuilder.BuildSummary(plain),
-                StringComparison.Ordinal);
+            var unknown = QuickLineOrbitPreviewEnvelope.Build(ResolvedModel(resolved: false,
+                hose: new QuickLineOrbitPreviewHose(2500.0, 100.0, "Ruanguan 块", false)));
+            Assert.False(unknown.DirectionResolved);
+            Assert.Null(unknown.UpstreamEndpoint);
+            Assert.Null(unknown.DownstreamEndpoint);
+            Assert.Null(unknown.Hose);
+            Assert.Empty(unknown.EndpointPins);
         }
 
         // ---- 识别摘要与问题文案 ------------------------------------------------------

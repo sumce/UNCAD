@@ -13,6 +13,7 @@ namespace UNCAD.UI.Controls
         internal Func<FillReviewBlock> Check { get; set; }
         internal Action<string> CopyText { get; set; }
         internal bool RequiresRebuild { get; private set; }
+        internal event Action Invalidated;
 
         public ReviewStatusStrip() => InitializeComponent();
 
@@ -34,7 +35,11 @@ namespace UNCAD.UI.Controls
         {
             if (RequiresRebuild) return;
             RequiresRebuild = FillReviewSessionState.RequiresNewPlan(block);
-            if (RequiresRebuild) _confirm.IsEnabled = false;
+            if (RequiresRebuild)
+            {
+                _confirm.IsEnabled = false;
+                Invalidated?.Invoke();
+            }
             StatusText.Text = Describe(block);
             Visibility = block == FillReviewBlock.None ? Visibility.Collapsed : Visibility.Visible;
         }

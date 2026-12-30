@@ -3,6 +3,7 @@ using UNCAD.Cad;
 using UNCAD.Core.Contracts;
 using UNCAD.UI;
 using UNCAD.Infra;
+using UNCAD.Infra.RouteWeb;
 
 namespace UNCAD.Features.ConfigCenter
 {
@@ -33,10 +34,16 @@ namespace UNCAD.Features.ConfigCenter
         internal static bool Show()
         {
             var window = new SettingsWindow(0);
+            window.StartupPage.WebStatus.Text = RouteWebService.Status;
+            window.StartupPage.OpenWeb.IsEnabled = RouteWebService.Running;
+            window.StartupPage.OpenWeb.Click += (_, __) =>
+                window.StartupPage.WebStatus.Text = RouteWebService.OpenBrowser() ?? RouteWebService.Status;
             ModalWindowHost.Show(window);
             if (!window.Confirmed) return false;
             // 保存异常交由 CommandBase 记录失败，不能捕获后按成功收尾。
             window.Save();
+            if (!RouteWebService.ApplySettings())
+                System.Windows.MessageBox.Show(RouteWebService.Status, "UNCAD · Web 3D");
             return true;
         }
     }

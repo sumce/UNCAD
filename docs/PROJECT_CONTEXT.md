@@ -5,6 +5,143 @@ shorter than the historical release notes.
 
 ## Status
 
+- Locally packaged and installed [UNCAD 4.0.9.3](RELEASE-4.0.9.md) for the
+  current Windows user on 2026-12-28 (UTC+8). Internal distribution only.
+  Isolated commit `6b0d2720367c2af871507e8450fad81868f2a78b` follows local
+  tag `v4.0.9`. ZIP SHA-256
+  `EAFE31D6736038748195A9FF8DC5E2CEEC25C672CE9DDC02AEE4DF7C27195866`.
+  Debug and Release each passed 3,213 tests. Performance, migration,
+  package and VerifyUser checks passed. All 53 installed files match the ZIP.
+  The installed AutoCAD 2022 hose read/write test passed. On the same 742
+  drawing copies, the D-029 fix recovered 31 prefixed hose blocks and kept
+  all 678 previous matches. Six affected L1 previews retained their cable
+  segments and device axis deviations.
+
+- Locally packaged and installed [UNCAD 4.0.9.2](RELEASE-4.0.9.md) for the
+  current Windows user on 2026-12-28 (UTC+8). Internal distribution only.
+  Isolated commit `7738222c69accdaa5a6f91e516e9dee171dc9a6e` follows local
+  tag `v4.0.9`. ZIP SHA-256
+  `545DD6DF9A30AFFF60CBEBB5A8426574F8897B68D01488E2D7786FD8788E0E07`.
+  Debug and Release each passed 3,208 tests. Performance, migration,
+  package and VerifyUser checks passed. All 53 installed files match the ZIP.
+  D-083 displays missing verticals in Web 3D. Comparing the same 425 previews
+  with 4.0.9.1 found 33 unmeasured links in 31 circuits, unchanged lengths
+  for all 5,068 measured cable segments and identical coordinates for the other
+  394 circuits. Installed single-frame and batch checks agreed on four samples.
+
+- Locally packaged and installed [UNCAD 4.0.9.1](RELEASE-4.0.9.md) for the
+  current Windows user on 2026-12-28 (UTC+8). Internal distribution only.
+  Isolated commit `4fb2a398b7ce76352d2bf97b0e301fb404ba6eb7` follows local
+  tag `v4.0.9` at `dd171dd`. ZIP SHA-256
+  `9EA35CC3626591DA6F77534EF614768F01936CBC8982E95AC7601245EB515DA3`.
+  Debug and Release each passed 3,203 tests. Performance, migration, package
+  and VerifyUser checks passed. All 53 installed files match the ZIP.
+  On a 464-frame copy, 425 previews loaded, 422 shared the grid (187
+  estimated) and 3 were separate. 39 failed existing identity or workbook
+  matching. XAI found all 464 crop boundaries. Its test sketch read back
+  3 cables and 2 runs, with the tray spanning two cables and no unbound
+  labels. The HTTP test used synthetic input and a local mock only.
+
+- UNCAD [4.0.9.0](RELEASE-4.0.9.md) adds the U1U Web 3D batch view
+  (D-082) and opt-in XAI drawing-area reconstruction (D-081). A tray
+  annotation with adjoining height and length digits now asks for a
+  separator instead of creating a spurious cable. Internal distribution.
+
+- Locally packaged and installed UNCAD [4.0.8.1](RELEASE-4.0.8.md) for the
+  current Windows user on 2026-12-28 (UTC+8). Internal distribution only.
+  The isolated build `2e8b28f` follows tag `v4.0.8`. ZIP SHA-256
+  `36F992D9D6A40CDFD68FF1CDCA937C758B320941B19DF377A27930B6F279D25D`.
+  Debug and Release each passed 3,153 tests. Performance and migration
+  checks passed. VerifyUser passed and all 53 installed files match the
+  ZIP. The 464-frame copy retained 5,536 pairs and recovered 23 displaced
+  labels across 16 frames, also verified one frame at a time. The installed
+  build passed the curve, legacy tray and dead association CAD checks.
+  No public upload.
+
+- Locally packaged and installed [UNCAD 4.0.8.0](RELEASE-4.0.8.md) for the
+  current Windows user on 2026-12-28 (UTC+8). Internal distribution only.
+  U1F/U1U split multiple labels on straight lines after confirmation (D-079).
+  Web 3D highlights the device axis and warns above 1.25 bays (D-080).
+  - Isolated local tag `v4.0.8` at `d9f7635`, ZIP SHA-256
+    `BE857EFAB0A875C91E45B1CE4B9ECFDC24AAE2A4AC5DF5B82CE113D3FFC256C2`.
+    Full release gates passed with 3,153 Release tests. VerifyUser checked
+    all 53 files. No public upload.
+
+- Locally packaged [UNCAD 4.0.7.0](RELEASE-4.0.7.md), 2026-12-27 (UTC+8).
+  U1U uses a manually opened browser, an optional read-only loopback service
+  and the bundled company survey (D-078). Internal distribution only.
+  This build was packaged without changing the installed copy.
+  - Isolated local build `79a516a`, ZIP SHA-256
+    `3D51C780FCC6DCDA0B9F0F5D196AFA3A536B4F18D9131A7CB9462FE047BC2CBB`.
+    Debug and Release each passed 3,132 tests. The ZIP passed 38 AutoCAD
+    2022 Core Console checks and a CAD-to-browser integration test.
+    On a copy of 464 frames, 425 matched the cached workbook unambiguously.
+    The browser rendered all 425 routes (5,027 segments). All source DWGs
+    retained their original hashes.
+
+- Locally packaged [UNCAD 4.0.6.0](RELEASE-4.0.6.md), 2026-12-27 (UTC+8).
+  D-077 covers hand-drawn crossover recognition, Xauto and U1U label
+  clearance and XTRACE evidence. Includes the 4.0.5 changes below.
+  The public release remains unchanged.
+  - Local isolated build `06da17b`, ZIP SHA-256
+    `25DD360136DA7275799BFEB350F92C154E66597F80D0795E8CF238ED34EE211A`.
+    Debug and Release each passed 3,136 tests. The ZIP passed 38 AutoCAD
+    2022 Core Console checks. Clearance in both workflows preserved all
+    5,514 matched labels in a 464-frame test copy. Source drawings were
+    verified unchanged.
+- Local [UNCAD 4.0.5.0 candidate](RELEASE-4.0.5.md), 2026-12-27 (UTC+8).
+  Recognise copied and manual labels within their frame, identify
+  conflicting candidates in XTRACE, and prefill U1Q from individual
+  polyline legs (D-050 and D-059). The public release remains unchanged.
+- Installed [UNCAD 4.0.4.0](RELEASE-4.0.4.md) locally for the current
+  Windows user on 2026-12-27 (UTC+8).
+  XLAYOUT adds machine rows and aligned upstream columns (D-045, D-066).
+  U1U uses the surveyed upstream floor, axis and offsets when matched (D-074).
+  XMERGE streams source drawings, reuses verified alternate block
+  definitions and supports cancellation before the final target write.
+  Layout collection recognises static graphics whose base point is in a
+  different frame (D-022, D-066). The public release remains unchanged.
+  - Local isolated build `e554d08`, ZIP SHA-256
+    `83043EC2D48E884C78C78A834CBD9EB1F7FA68332B0A4B15085BA9561BEAE611`.
+    Debug and Release each passed 3,044 tests. The package passed 38
+    AutoCAD 2022 Core Console checks. VerifyUser passed, all 49 files
+    matched the ZIP and ten isolated checks on the installed copy passed.
+- Installed [UNCAD 4.0.3.2](RELEASE-4.0.3.md) locally for the current
+  Windows user on 2026-12-27 (UTC+8). XMERGE separates placement identity
+  from submission validation. It preserves and reports conflicting
+  upstream descriptions, axis and material fields together (D-076).
+  - Local isolated build `a59b8f6`, ZIP SHA-256
+    `B83AA07E1B453D8D0880326D563EA7917A2277DEBACD1835781E42078CC8BB90`.
+    Debug and Release each passed 3,015 tests. VerifyUser passed. All 49
+    installed files matched the ZIP and the 79 command registrations were
+    preserved. An isolated copy of the installed bundle passed 10 AutoCAD
+    2022 Core Console checks including a seven-drawing XMERGE fixture.
+    No interactive desktop session or customer drawings were used for
+    this patch. The public release remains unchanged.
+- Installed the local [UNCAD 4.0.3.1 candidate](RELEASE-4.0.3.md) for the
+  current Windows user on 2026-12-27 (UTC+8). It adds per-source I-Line
+  panel and bus plug locations to U1U. BL+ uses the ground of the bus
+  floor (D-074). Both review windows support a wider preview, full-pane
+  switching and separate route and floor camera views (D-075).
+  The public release remains unchanged.
+  - Patch `4.0.3.1` keeps the endpoint labels in view on short routes
+    and lists conflicting US/DS values after XMERGE without editing source
+    drawings (D-076).
+  - Local isolated build `86f00b2`, ZIP SHA-256
+    `6707DC1C05F312BD23434ED43A6D0DD0799874C8E92318F310155B20CE454531`.
+    Debug and Release each passed 3,010 tests. The ZIP passed 38 AutoCAD
+    Core Console checks. All 79 command registrations
+    matched 4.0.2. The packaged WebView2 preview passed 40 frame switches
+    and six layout cycles. VerifyUser passed and all 49 installed files
+    matched the ZIP. An isolated copy from the installation passed module
+    loading, XMERGE and route preview tests in AutoCAD 2022 Core Console.
+    Interactive desktop startup was not tested.
+  - This build supersedes the first local candidate `4.0.3.0`, which passed both
+    3,004-test suites and 38 Core Console checks before visual inspection
+    showed that WebView2 could lose both endpoint labels outside the viewport.
+    First ZIP SHA-256
+    `E243D7E8A644D512F9BF49ECF49F7BFCA533C10007089DF26EE973B39F7774B0`.
+
 - Local candidate [UNCAD 4.0.2](RELEASE-4.0.2.md) adds configurable plant
   axes in U1SET. U1U and U13D share centre distances and excluded letters
   under D-073. The existing installation and published version are unchanged.
@@ -349,7 +486,7 @@ descriptions are in `src/UNCAD/Infra/CommandHelpCatalog.cs`.
 | Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (grouped colour PDFs), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
 | Drawing helpers | `U1L`, `U1LX`, `U1UL` (millimetre-label alignment), `U13D`, `U1DT`, `U1C`/`U1C20`/`U1C25`/`U1C38`/`U1C51`, `U1R`, `U1B` (hose), `U1Q1`, `U1Q2`, `U1Q4` |
 | Project tools | `Xauto`, `XLAYOUT`, `XSTS`, `Xmerge`, `U1HELP`, `U1A` |
-| Review and navigation | `XWORK`, `XTRACE`, `XDIFF`, `XCHECK`, `XSEARCH` |
+| Review and navigation | `XWORK`, `XTRACE`, `XDIFF`, `XCHECK`, `XSEARCH`, `XAI` (visual reconstruction) |
 | Online account | `UNC_LOGIN` (WebView2 login; account + single-device online) |
 | Compatibility aliases | `UNL`, `UNLX`, `UNR`, `UNQ1`, `UNQ2`, `UNQ4`, `UNADD` |
 
@@ -411,8 +548,13 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
   the Ruanguan block -> floor planes from the workbook floors (own
   elevations), upstream cabinet by 盘柜类型, cross-floor rise check ->
   issues named (unlabelled lines, unbound labels, tolerated gaps, orphan
-  runs, missing axis blocks, skipped directions) -> preview model handed to
-  the confirmation window (floors + edge axis band + route + cabinet only)
+  runs, missing axis blocks, skipped directions) -> local Web 3D session.
+  Open manually for one circuit or select 全部回路 for the batch (D-082).
+
+XAI (D-081)
+  one selected frame -> bounded drawing-area PNG -> preview -> explicit
+  Responses submission or offline JSON -> validate and review -> optional
+  Web 3D and/or an independently placed CAD sketch
 ```
 
 ## Data Contracts
@@ -424,9 +566,9 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
 - Workbook refresh is explicit in `U1SET` or `U1DATA`. Both join the same
   in-flight request for a given snapshot key. The U1SET refresh button saves
   the source independently of other edits. The source may be a local/UNC
-  file or an HTTP/HTTPS URL (download-only, D-041). Drawing commands
-  never touch the network and nothing is uploaded — account/licence validation
-  is the only other network feature.
+  file or an HTTP/HTTPS URL (download-only, D-041). U1F and U1U never send
+  drawings to an external service. XAI is the sole opt-in drawing-area image
+  submission (D-081). It requires a separate user action for every request.
 - Outputs: one folder per machine — `<root>\<machine>\` holds that
   machine's BOQ, DWG and PDF together (D-042; no drawing-name or kind layer).
   (default root `Documents\UNCAD输出`).
@@ -498,18 +640,12 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
   hose; unknown or metadata-less outputs are never moved (no guessing). U1B
   label text follows the Ruanguan hose format and deliberately joins no
   statistics sum (hose metres still come from Ruanguan blocks only).
-  The U1U confirmation windows show a 3D route preview (WPF Viewport3D
-  perspective camera since 3.4.0) and a report-only connectivity column (isolated
-  segments are named, never a block). Preview and list split 50/50 with a
-  draggable GridSplitter (collapsed to zero when no preview). Each segment
-  shows its millimetre label in a camera-facing overlay; the ground shows
-  a two-way column grid (D-073 plant layout, toggleable, default on) with
-  endpoint axis pins (verbatim workbook text). When workbook regions match,
-  a single translation places the measured ends inside their respective bays;
-  numeric marks increase east and letters increase north. Tray (red dual lines +
-  translucent fill, width from the U1Q label, 200 default when unparsed) /
-  conduit (cyan dual lines) channel overlays come from
-  ParallelAnnotationOwnership host attribution.
+  U1U provides a report-only connectivity column and an optional Web 3D
+  session. The loopback viewer uses the plant grid, surveyed upstream
+  positions where available and the source floor's BL+ elevation. In batch
+  mode the current circuit retains its detailed labels, endpoint check and
+  inspection controls. Other circuits provide selectable geometry. Routes
+  without a shared placement remain separate. Neither mode writes to CAD.
 
 ## Performance Rules
 

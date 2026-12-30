@@ -19,6 +19,7 @@ namespace UNCAD.Infra
         public const string BatchPlot = "U1BP";
         public const string XLayout = "XLAYOUT";
         public const string Search = "XSEARCH";
+        public const string AiRebuild = "XAI";
         public const string Work = "XWORK";
         public const string Trace = "XTRACE";
         public const string Diff = "XDIFF";
@@ -83,6 +84,7 @@ namespace UNCAD.Infra
         public const string StatisticsFeatureCommands = LegacyStatistics;
         public const string XLayoutFeatureCommands = XLayout;
         public const string SearchFeatureCommands = Search;
+        public const string AiRebuildFeatureCommands = AiRebuild;
         public const string WorkFeatureCommands = Work;
         public const string TraceFeatureCommands = Trace + ";" + Diff + ";" + Check;
         public const string XstsFeatureCommands = Statistics;
@@ -110,7 +112,7 @@ namespace UNCAD.Infra
         public static IReadOnlyList<string> Canonical { get; } = new[]
         {
             Line, LineQuick, LineLabelAlign, Line3dBatchPreview, DimensionText, Arch, Hose, Tray100, Tray200, Tray400, Fill, FillUpdate, Submit,
-            Conduit, About, Settings, DataRefresh, DwgExport, XLayout, Search, Work, Trace, Diff, Check, Statistics, Merge, XAuto, Help, BatchPlot
+            Conduit, About, Settings, DataRefresh, DwgExport, XLayout, Search, AiRebuild, Work, Trace, Diff, Check, Statistics, Merge, XAuto, Help, BatchPlot
         };
 
         public static IReadOnlyList<string> Aliases { get; } = new[]
@@ -128,7 +130,7 @@ namespace UNCAD.Infra
         {
             Line, LineQuick, LineLabelAlign, Line3dBatchPreview, DimensionText, Arch, Hose, Tray100, Tray200, Tray400, Fill, FillUpdate, Submit,
             Conduit, Conduit20, Conduit25, Conduit38, Conduit51,
-            About, Settings, DataRefresh, DwgExport, XLayout, Search, Work, Trace, Diff, Check, Statistics, Merge, XAuto,
+            About, Settings, DataRefresh, DwgExport, XLayout, Search, AiRebuild, Work, Trace, Diff, Check, Statistics, Merge, XAuto,
             Help, ClientLogin,
             BatchPlot,
             PdfExport,

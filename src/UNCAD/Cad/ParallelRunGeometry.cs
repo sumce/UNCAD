@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using UNCAD.Core.Geometry;
@@ -11,7 +12,7 @@ namespace UNCAD.Cad
     /// <summary>
     /// D-050（2026-11-09）连续趟几何装配（Cad 侧）：
     /// ① 源曲线 → 有序顶点链（弧段按距离自适应采样后共线简化，直线只剩拐点）；
-    /// ② U1L 毫米标 → 成员线句柄映射（UNCAD_U1LX 元数据关联）；
+    /// ② 与 U1U 共用毫米标匹配，按源实体及折线段序号归集；
     /// ③ 趟长度推算——成员线有 U1L 标签用标签值，没有用几何长度兜底，
     ///    合计四舍五入到 10mm（统计契约 TextParser 要求桥架长度结尾为 0），
     ///    用户生成后仍可手改（桥架通常比电缆略长，推算只是初值）。
@@ -84,52 +85,49 @@ namespace UNCAD.Cad
             }
         }
 
-        /// <summary>当前空间里 U1L 毫米标 → 成员线句柄 的映射（一趟只扫一次）。</summary>
+        /// <summary>所有趟共用一次局部扫描。无关联手绘标和复制后失联的标注均按几何判定。</summary>
         internal static Dictionary<string, double> CollectU1LMillimetresByLineHandle(
-            CadContext ctx, Transaction transaction)
+            CadContext ctx, IReadOnlyList<ParallelRunMember> members)
         {
             var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            BlockTableRecord space;
-            try
+            if (members == null || members.Count == 0) return result;
+            var handles = new HashSet<string>(members.Select(m => m.Handle), StringComparer.OrdinalIgnoreCase);
+            var vertices = members.SelectMany(m => m.Vertices).ToArray();
+            if (vertices.Length == 0) return result;
+            var bounds = new FrameRectangle("", vertices.Min(p => p.X), vertices.Min(p => p.Y),
+                vertices.Max(p => p.X), vertices.Max(p => p.Y));
+            // 筛选窗口只限制读取范围，实际归属仍用真实图框。不要只传选中线，
+            // 否则旁边未选线的标注会失去自己的宿主，被错误分给选中的线。
+            var scan = QuickLineCadService.ScanDetailed(ctx, new QuickLineScanOptions
             {
-                space = transaction.GetObject(ctx.Db.CurrentSpaceId, OpenMode.ForRead,
-                    false) as BlockTableRecord;
-            }
-            catch { return result; }
-            if (space == null) return result;
-            foreach (ObjectId id in space)
+                SearchBounds = new[] { bounds },
+                FrameBoundaries = FrameRegionCollector.RouteBoundaries(ctx),
+                KeepUnframedSegments = true,
+                SplitBentPolylines = true,
+                SplitMultiLabelLines = Infra.Settings.GetBool(Infra.ConfigKeys.FillSplitMultiLabelLines, true),
+                ProtectManualHops = true,
+                IncludeUnlabelled = false
+            });
+
+            var lengths = new Dictionary<string, ParallelRunLength>(StringComparer.OrdinalIgnoreCase);
+            var dbTextClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText));
+            var mTextClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText));
+            foreach (var segment in scan.Segments)
             {
-                // 3.2.0.6（审计修复）：口径对齐扫描链路（DBText+MText）——此前只认
-                // 单行文字，MText 形态的 U1L 毫米标即使带句柄关联也不参与趟长度
-                // 推算，静默退回几何长度。
-                Entity entity;
-                try
-                {
-                    entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
-                }
-                catch { continue; }
-                if (!(entity is DBText || entity is MText)) continue;
-                string contents;
-                try
-                {
-                    contents = entity is MText mText
-                        ? UNCAD.Core.Text.TextParser.CleanMText(mText.Contents ?? "")
-                        : ((DBText)entity).TextString ?? "";
-                }
-                catch { continue; }
-                string lineHandle;
-                try
-                {
-                    lineHandle = QuickLineMetadataStore.ReadAssociatedLineHandle(entity);
-                }
-                catch { continue; }
-                if (string.IsNullOrWhiteSpace(lineHandle)
-                    || result.ContainsKey(lineHandle))
-                    continue;
-                if (Core.QuickLine.QuickLineMillimeterText.TryParseCad(contents,
-                        out double millimetres) && millimetres > 0)
-                    result[lineHandle] = millimetres;
+                string handle = segment.LineId.Handle.ToString();
+                if (!handles.Contains(handle) || !segment.HasMillimetreLabel || segment.IsDimension) continue;
+                // 尺寸观察值不能盖过文字原值，块内属性也不是 U1Q 的独立毫米标。
+                var labelClass = segment.LabelId.ObjectClass;
+                if (labelClass != dbTextClass && labelClass != mTextClass) continue;
+                if (!lengths.TryGetValue(handle, out var length))
+                    lengths.Add(handle, length = new ParallelRunLength());
+                length.Observe(segment.PartIndex, segment.Length, segment.LabelText,
+                    segment.HasAmbiguousLabel);
             }
+            foreach (var member in members)
+                if (lengths.TryGetValue(member.Handle, out var length)
+                    && length.TryResolve(member.LengthMm, out double millimetres))
+                    result[member.Handle] = millimetres;
             return result;
         }
 

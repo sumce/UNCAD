@@ -196,7 +196,7 @@ namespace UNCAD.Features.Fill
             // 路由体检：连通性报告、图层矫正计划和线路识别；U1U 另建 3D 预览（阶段类内，U1F 不建）。
             FillRouteInspection routeInspection =
                 FillRouteInspectionStage.InspectSelectionAndReport(ctx, selection,
-                    picked, updateMode, drawingStyle, markerExcludedIds);
+                    picked, updateMode, drawingStyle, markerExcludedIds, path);
 
             // 整机回路校验（U1SET 可关闭）。D-034：部分回路的 BOQ 会丢掉未选
             // 回路的工程量，宁可少生成也不能写错数。D-044（2026-11-03）：U1F 与
@@ -317,7 +317,8 @@ namespace UNCAD.Features.Fill
             Log.Info("U1F 审阅窗前清单: " + Describe(plan.Review));
             FillReviewStage.ShowReview(ctx, plan.Review, catalog, options.Planning,
                 updateMode, path, workbook, CommitReview, routeInspection,
-                hasReserveMarker: deviceReserveEraseIds.Count > 0);
+                hasReserveMarker: deviceReserveEraseIds.Count > 0,
+                frameHandle: selection.FrameBlockIds.Length == 1 ? selection.FrameBlockIds[0].Handle.ToString() : "");
 
             // 原命令现在返回；闭包只持有评审数据/ID，不持有事务或文档锁。
             bool CommitReview(FillReviewData review)
@@ -445,6 +446,7 @@ namespace UNCAD.Features.Fill
                     new[] { picked.MachineId });
                 int filled;
                 int layerGovernorMoved = 0;
+                string routeAdjustments = null;
                 var drawingStyleCorrection = new FillDrawingSettingsCorrectionResult();
                 XFrameMigrationResult xframeMigration;
                 FillWriteResult frameResult, deviceResult, ruanguanResult, frameInfoResult,
@@ -570,6 +572,10 @@ namespace UNCAD.Features.Fill
                         // 保证提交出去的图纸就是固定行高（D-027）。
                         CadTableFillWriter.FixGeneratedRowHeights(transaction,
                             selection.TableIds, startRow, clearRowCount);
+                        if (routeInspection != null)
+                            routeAdjustments = FillAnnotationStage.Apply(ctx, transaction,
+                                new[] { (selection, routeInspection) },
+                                updateMode && routeInspection.AvoidAnnotations);
                         transaction.Commit();
                     }
                 }
@@ -686,6 +692,7 @@ namespace UNCAD.Features.Fill
                     + upstreamStateResult.Blocks + " 个，上游轴位 " + upstreamAxisResult.Blocks
                     + " 个，下游轴位 " + downstreamAxisResult.Blocks + " 个。");
                 FillRouteInspectionStage.WriteWriteResult(ctx, command, routeInspection, layerGovernorMoved);
+                if (!string.IsNullOrEmpty(routeAdjustments)) ctx.Write("\n[" + command + "] " + routeAdjustments);
                 FillRouteInspectionStage.WriteDrawingStyleCorrectionResult(ctx,
                     command, drawingStyleCorrection);
                 if (deviceColorBlocks + upstreamColorBlocks > 0)

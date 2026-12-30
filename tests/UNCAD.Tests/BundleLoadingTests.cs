@@ -265,6 +265,7 @@ namespace UNCAD.Tests
                 "PackageContents.xml", "UNCAD.dll", "NPOI.dll", "NPOI.OOXML.dll",
                 "NPOI.OpenXml4Net.dll", "NPOI.OpenXmlFormats.dll",
                 "ICSharpCode.SharpZipLib.dll", "BouncyCastle.Crypto.dll",
+                "EmbedIO.dll", "Swan.Lite.dll", "System.ValueTuple.dll",
                 "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
                 "Microsoft.Web.WebView2.Wpf.dll",
                 "Wpf.Ui.dll", "Wpf.Ui.Abstractions.dll",
@@ -287,12 +288,13 @@ namespace UNCAD.Tests
                 "Plotters\\PIA2\\PMP Files\\LA_png.pmp",
                 "Plotters\\PIA3\\LA_pdf.pc3",
                 "Plotters\\PIA3\\PMP Files\\LA_pdf.pmp",
-                // 3.8.0.5：U1U 预览页（WebView2 + three.js，本地虚拟主机）随包发布；
+                // D-078。U1U 浏览器页面与本机服务依赖随包发布；
                 // 独立进程 WebV（UNCAD.Preview.exe）仍然退役。
                 "BOQ_Template.xlsx", "Resources\\XFrameTemplate.dwg",
                 "Web\\QuickLineOrbit\\index.html",
                 "Web\\QuickLineOrbit\\styles.css",
                 "Web\\QuickLineOrbit\\app.js",
+                "Web\\QuickLineOrbit\\LICENSE-Web.txt",
                 "Web\\QuickLineOrbit\\vendor\\three\\LICENSE.txt",
                 "Web\\QuickLineOrbit\\vendor\\three\\OrbitControls.js",
                 "Web\\QuickLineOrbit\\vendor\\three\\three.core.min.js",
@@ -316,7 +318,7 @@ namespace UNCAD.Tests
         [Fact]
         public void PackagePipeline_ShipsLocalPreviewPageButNoWebVProcess()
         {
-            // 3.8.0.5：U1U 预览页（Web/QuickLineOrbit，WebView2 + three.js）
+            // D-078。U1U 的 Web 3D 页面（Web/QuickLineOrbit，Vue + three.js）
             // 随包发布；独立进程 WebV（UNCAD.Preview.exe）仍然退役，3D 路径
             // 不得依赖 System.Management 预热或 OpenTK。
             string build = File.ReadAllText(RepoFile("build.ps1"));

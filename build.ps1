@@ -56,8 +56,8 @@ if (-not $SkipBundle) {
     Copy-Item -LiteralPath $webViewLoader -Destination $bundleWebViewLoader -Force
 
     # 3.8.0（D-059）：WebV（独立 WebView2 预览进程 UNCAD.Preview.exe）已整体删除；
-    # 构建输出里残留的旧进程文件不进 bundle。3.8.0.5 起 Web 目录重新承载 U1U
-    # 预览页（本地虚拟主机，不是独立进程），由下面显式复制。
+    # 构建输出里残留的旧进程文件不进 bundle。D-078 的 Web 目录承载 U1U
+    # 重建页。静态资源随包复制，按需开启本机服务。
     foreach ($stale in @("UNCAD.Preview.exe", "UNCAD.Preview.exe.config", "UNCAD.Preview.pdb")) {
         $stalePath = Join-Path $bundleDir $stale
         if (Test-Path -LiteralPath $stalePath) { Remove-Item -LiteralPath $stalePath -Recurse -Force }
@@ -71,7 +71,7 @@ if (-not $SkipBundle) {
     $bundleResources = Join-Path $bundleDir "Resources"
     if (-not (Test-Path $bundleResources)) { New-Item -ItemType Directory -Path $bundleResources -Force | Out-Null }
     Copy-Item -LiteralPath $frameTemplate -Destination (Join-Path $bundleResources "XFrameTemplate.dwg") -Force
-    # 3.8.0.5：U1U 预览页（WebView2 + three.js，本地虚拟主机加载）。
+    # D-078。U1U 的 Web 3D 静态资源由浏览器从本机服务加载。
     $webSource = Join-Path $outputDir "Web"
     if (-not (Test-Path (Join-Path $webSource "QuickLineOrbit\index.html") -PathType Leaf)) {
         throw "U1U preview page is missing: $webSource"
@@ -95,6 +95,7 @@ if (-not $SkipBundle) {
         "PackageContents.xml", "UNCAD.dll", "NPOI.dll", "NPOI.OOXML.dll",
         "NPOI.OpenXml4Net.dll", "NPOI.OpenXmlFormats.dll",
         "ICSharpCode.SharpZipLib.dll", "BouncyCastle.Crypto.dll",
+        "EmbedIO.dll", "Swan.Lite.dll", "System.ValueTuple.dll",
         "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
         "Microsoft.Web.WebView2.Wpf.dll", "runtimes\win-x64\native\WebView2Loader.dll",
         "Wpf.Ui.dll", "Wpf.Ui.Abstractions.dll",
@@ -116,7 +117,7 @@ if (-not $SkipBundle) {
         "Plotters\PIA3\PMP Files\LA_pdf.pmp",
         "BOQ_Template.xlsx", "Resources\XFrameTemplate.dwg",
         "Web\QuickLineOrbit\index.html", "Web\QuickLineOrbit\styles.css",
-        "Web\QuickLineOrbit\app.js", "Web\QuickLineOrbit\vendor\three\LICENSE.txt",
+        "Web\QuickLineOrbit\app.js", "Web\QuickLineOrbit\LICENSE-Web.txt", "Web\QuickLineOrbit\vendor\three\LICENSE.txt",
         "Web\QuickLineOrbit\vendor\three\OrbitControls.js", "Web\QuickLineOrbit\vendor\three\three.core.min.js",
         "Web\QuickLineOrbit\vendor\three\three.module.min.js"
     )

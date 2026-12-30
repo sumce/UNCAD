@@ -16,6 +16,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="System.Net.Http" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
@@ -29,6 +30,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\src\RouteWeb\test\synthetic-survey.tsv" Link="Fixtures\synthetic-survey.tsv" CopyToOutputDirectory="PreserveNewest" />
     <!-- 真实台账脱敏夹具（tools/FixtureSanitizer 生成，生成时已过泄漏检查）随测试输出复制。 -->
     <None Include="..\Fixtures\*.xlsx" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- #33 合成 Golden Fixture 库：只含自造机台/回路数据，工作簿由

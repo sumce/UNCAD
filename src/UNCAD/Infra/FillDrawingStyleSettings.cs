@@ -16,6 +16,7 @@ namespace UNCAD.Infra
         public double CableTextOffset { get; private set; }
         public string CableTextPosition { get; private set; }
         public bool CorrectCableLabelPlacement { get; private set; }
+        public bool SplitMultiLabelLines { get; private set; }
         public double AdjacentLabelAngleToleranceRadians
             => CorrectCableLabelPlacement ? Math.PI / 12.0 : 0.18;
         public double StaleLabelAssociationMaximumDistance
@@ -40,6 +41,7 @@ namespace UNCAD.Infra
                 CableTextHeight = Positive(ConfigKeys.UnlHeight, 180.0),
                 CableTextOffset = NonNegative(ConfigKeys.UnlOffset, 0.0),
                 CableTextPosition = cablePosition,
+                SplitMultiLabelLines = Settings.GetBool(ConfigKeys.FillSplitMultiLabelLines, true),
                 CorrectCableLabelPlacement = Settings.GetBool(
                     ConfigKeys.FillCorrectCableLabelPlacement, false),
                 TrayTextHeight = Positive(ConfigKeys.UnqHeight, 180.0),

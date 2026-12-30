@@ -117,12 +117,8 @@ namespace UNCAD.Core.QuickLine
     }
 
     /// <summary>
-    /// U1U 确认窗左侧 3D 预览的场景模型——由 QuickLineIsometricSceneBuilder
-    /// .BuildAll（带毫米标）重建后整体**地面归零**（所有节点 Z 减去最小 Z，
-    /// 「最低的那条线段的端点高度为 0」），附上游/下游轴位摘要文字与轴位原文。
-    /// 3.3.5（D-054 Amendment）：渲染内核换 WebView2+three.js（3.3.2 曾换
-    /// HelixToolkit.Wpf，现场反馈不可用后退役），本数据模型与 FromScene 构建
-    /// 链始终不变（窗体只绘制，不重建场景——几何推导在信封构建器）。
+    /// U1U 的 Web 3D 场景模型。按毫米标重建带标线段，再根据楼层、设备类型和
+    /// 已确认的上游位置处理标高。QuickLineOrbitPreviewEnvelope 为浏览器生成几何快照。
     /// </summary>
     public sealed class QuickLineOrbitPreviewModel
     {
@@ -140,14 +136,18 @@ namespace UNCAD.Core.QuickLine
             PreviewFloorPlan floors = null,
             PreviewCabinetKind cabinetKind = PreviewCabinetKind.None,
             IReadOnlyList<QuickLineOrbitPreviewAnnotationRun> annotationRuns = null,
-            PlantAxisLayout axisLayout = null)
+            PlantAxisLayout axisLayout = null, UpstreamLocation location = null)
         {
             Segments = segments ?? Array.Empty<QuickLineOrbitPreviewSegment>();
-            AxisSummary = axisSummary ?? string.Empty;
             AxisLayout = axisLayout ?? PlantAxisLayout.Default;
+            Location = location;
             Diagnostics = diagnostics ?? Array.Empty<string>();
-            UpstreamAxisLabel = upstreamAxisLabel ?? string.Empty;
+            UpstreamAxisLabel = location?.Axis ?? upstreamAxisLabel ?? string.Empty;
             DownstreamAxisLabel = downstreamAxisLabel ?? string.Empty;
+            // 两个渲染器、轴位钉和摘要使用同一个上游交点，不在模型里混入旧台账轴位。
+            AxisSummary = location?.CanAnchor == true
+                ? QuickLineAxisSpan.Describe(UpstreamAxisLabel, DownstreamAxisLabel, layout: AxisLayout)
+                : axisSummary ?? string.Empty;
             UpstreamEndpoint = upstreamEndpoint;
             DownstreamEndpoint = downstreamEndpoint;
             UpstreamType = upstreamType ?? string.Empty;
@@ -164,10 +164,13 @@ namespace UNCAD.Core.QuickLine
         }
 
         public IReadOnlyList<QuickLineOrbitPreviewSegment> Segments { get; }
+        public IReadOnlyList<QuickLinePreviewLink> UnmeasuredLinks { get; private set; }
+            = Array.Empty<QuickLinePreviewLink>();
         internal PlantAxisLayout AxisLayout { get; }
+        public UpstreamLocation Location { get; }
         /// <summary>上游/下游轴位摘要（如「上游 48/V ↔ 下游 37/V · Δ11 跨 × 4.8m ≈ 52.8m」）。</summary>
         public string AxisSummary { get; }
-        /// <summary>3.3.1（特性C）：上游轴位原文（QuickLineAxisSpan 解析前的台账原文）。</summary>
+        /// <summary>上游定位表最近轴交点；未定位时保留台账轴位原文。</summary>
         public string UpstreamAxisLabel { get; }
         /// <summary>3.3.1（特性C）：下游轴位原文。</summary>
         public string DownstreamAxisLabel { get; }
@@ -183,7 +186,7 @@ namespace UNCAD.Core.QuickLine
         public string RecognitionSummary { get; }
         /// <summary>D-058：识别出的问题（无毫米标的线段、被容差接上的断口、非等测方向等）。</summary>
         public IReadOnlyList<string> RouteIssues { get; }
-        /// <summary>D-059：要画的楼层平面（台账上下游楼层）；null = 一层都定不出来。</summary>
+        /// <summary>D-059、D-074：由上游和设备所在楼层确定的楼层平面。</summary>
         public PreviewFloorPlan Floors { get; }
         /// <summary>D-059：上游柜的类型（I-Line 盘落地 / 插座盘离地 1 m / 母线插接口）。</summary>
         public PreviewCabinetKind CabinetKind { get; }
@@ -213,7 +216,8 @@ namespace UNCAD.Core.QuickLine
             PreviewFloorPlan floors = null,
             PreviewCabinetKind cabinetKind = PreviewCabinetKind.None,
             IReadOnlyList<QuickLineOrbitPreviewAnnotationRun> annotationRuns = null,
-            PlantAxisLayout axisLayout = null)
+            PlantAxisLayout axisLayout = null, UpstreamLocation location = null,
+            ISet<string> unmeasuredIds = null)
         {
             if (scene == null || scene.Segments.Count == 0) return null;
             double minZ = scene.Nodes.Count == 0
@@ -226,12 +230,18 @@ namespace UNCAD.Core.QuickLine
                 StringComparer.OrdinalIgnoreCase);
             var segments = new List<QuickLineOrbitPreviewSegment>(
                 scene.Segments.Count);
+            var links = new List<QuickLinePreviewLink>();
             foreach (QuickLineIsometricSegment segment in scene.Segments)
             {
                 if (!positions.TryGetValue(segment.StartNodeId,
                     out QuickLineSpatialPoint start)
                     || !positions.TryGetValue(segment.EndNodeId,
                     out QuickLineSpatialPoint end)) continue;
+                if (unmeasuredIds?.Contains(segment.Id) == true)
+                {
+                    links.Add(new QuickLinePreviewLink(segment.Id, start, end));
+                    continue;
+                }
                 string label = null;
                 if (labelTexts != null
                     && labelTexts.TryGetValue(segment.Id, out string foundLabel))
@@ -250,12 +260,33 @@ namespace UNCAD.Core.QuickLine
             // 3.8.0.2：图框里画不出地面——插座盘的出线在楼层地面 + 1 m，整条
             // 线路直接抬高 1 m（盘的方块只是占位）。
             double lift = PreviewCabinet.RouteLiftMillimetres(cabinetKind);
+            if (location?.CanAnchor == true && directionResolved && upstream.HasValue
+                && floors?.GroundSceneZ is double ground)
+            {
+                // 口位标高就是上游端点标高，竖向首段可能向下。不能把最低点当作口位，
+                // 也不能先抬高一次再把 BL+ 加到立管上。落地柜仍从立管底部起算。
+                if (location.IsPort && location.BlMillimetres.HasValue)
+                    lift = ground + location.BlMillimetres.Value - upstream.Value.Z;
+                else if (!location.IsPort)
+                {
+                    QuickLineSpatialPoint? other = null;
+                    foreach (var segment in segments)
+                    {
+                        if (segment.Start.Equals(upstream.Value)) other = segment.End;
+                        else if (segment.End.Equals(upstream.Value)) other = segment.Start;
+                        if (other.HasValue) break;
+                    }
+                    lift = ground - PreviewCabinet.BasePoint(upstream.Value, other).Z;
+                }
+            }
             if (lift != 0.0)
             {
                 segments = segments.Select(segment => new QuickLineOrbitPreviewSegment(
                     segment.Id, Lift(segment.Start, lift), Lift(segment.End, lift),
                     segment.Axis, segment.DistanceMillimetres, segment.Completed,
                     segment.LabelText, segment.Channel)).ToList();
+                links = links.Select(link => new QuickLinePreviewLink(
+                    link.Id, Lift(link.Start, lift), Lift(link.End, lift))).ToList();
                 upstream = Lift(upstream, lift);
                 downstream = Lift(downstream, lift);
             }
@@ -263,7 +294,10 @@ namespace UNCAD.Core.QuickLine
                 scene.Diagnostics, upstreamAxisLabel, downstreamAxisLabel,
                 upstream, downstream,
                 upstreamType, directionResolved, directionDiagnostics,
-                hose, recognitionSummary, routeIssues, floors, cabinetKind, annotationRuns, axisLayout);
+                hose, recognitionSummary, routeIssues, floors, cabinetKind, annotationRuns, axisLayout, location)
+            {
+                UnmeasuredLinks = links
+            };
         }
 
         private static QuickLineSpatialPoint Lift(QuickLineSpatialPoint point,

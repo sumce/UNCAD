@@ -562,8 +562,9 @@ namespace UNCAD.UI
         internal void ZoomAt(Point pointer, double delta)
         {
             double factor = Math.Pow(1.15, -delta / 120.0);
+            double verticalTan = Math.Tan(Math.PI / 6);
             double oldHeight = _orthographicMode ? _orthoHeight
-                : 2 * _distance * Math.Tan(Math.PI / 6);
+                : 2 * _distance * verticalTan;
             if (_orthographicMode)
                 _orthoHeight = Clamp(_orthoHeight * factor,
                     MinZoomDistance * 0.5, MaxZoomDistance * 4.0);
@@ -571,7 +572,7 @@ namespace UNCAD.UI
                 _distance = Clamp(_distance * factor,
                     MinZoomDistance, MaxZoomDistance);
             double newHeight = _orthographicMode ? _orthoHeight
-                : 2 * _distance * Math.Tan(Math.PI / 6);
+                : 2 * _distance * verticalTan;
             double shift = (oldHeight - newHeight) / Math.Max(ActualHeight, 1);
             CameraBasis(out Vector3D right, out Vector3D up);
             Vector3D offset = right * ((pointer.X - ActualWidth / 2) * shift)
@@ -641,9 +642,9 @@ namespace UNCAD.UI
             else
             {
                 eye = CameraPosition();
-                // three.js 60° 是**垂直**视场；WPF FieldOfView 是**水平**视场
+                // three.js 使用垂直视场；WPF FieldOfView 是水平视场
                 // ——按纵横比换算，保证同样的取景感。
-                double verticalTan = Math.Tan(30.0 * Math.PI / 180.0);
+                double verticalTan = Math.Tan(Math.PI / 6);
                 double horizontalFov = 2.0 * Math.Atan(verticalTan
                     * Math.Max(aspect, 0.1)) * 180.0 / Math.PI;
                 _perspective.FieldOfView = Clamp(horizontalFov, 10.0, 170.0);
@@ -928,20 +929,15 @@ namespace UNCAD.UI
             QuickLine3dSceneLabel scene = entry.Scene;
             if (!TryProject(scene.X, scene.Y, scene.Z,
                     out double x, out double y)) return false;
-            double dx = 0.0;
-            double dy = -1.0;
-            if (TryProject(scene.X + scene.DirectionX, scene.Y + scene.DirectionY,
-                    scene.Z + scene.DirectionZ, out double px, out double py))
-            {
-                double vx = px - x;
-                double vy = py - y;
-                double length = Math.Sqrt(vx * vx + vy * vy);
-                if (length > 1e-6)
-                {
-                    dx = vx / length;
-                    dy = vy / length;
-                }
-            }
+            // 齐次方向向量 w=0。沿投影直线取切向，不依赖「中点再加整段」
+            // 是否还留在视口里，否则放大时斜线上的文字会突然变成竖排。
+            var direction = _worldToScreen.Transform(new Point4D(
+                scene.DirectionX, scene.DirectionY, scene.DirectionZ, 0));
+            double vx = direction.X * ActualWidth - (2 * x - ActualWidth) * direction.W;
+            double vy = -direction.Y * ActualHeight + (ActualHeight - 2 * y) * direction.W;
+            double length = Math.Sqrt(vx * vx + vy * vy);
+            double dx = length > 1e-9 ? vx / length : 0;
+            double dy = length > 1e-9 ? vy / length : -1;
             if (Math.Abs(dx) <= 0.08)
             {
                 dx = 0.0;
@@ -1100,6 +1096,8 @@ namespace UNCAD.UI
                     x + dx - labelWidth / 2.0 - 3,
                     y + dy - labelHeight / 2.0 - 3,
                     labelWidth + 6, labelHeight + 6);
+                if ((axis || kind == "axisEdge") && (candidate.Left < 0 || candidate.Top < 0
+                    || candidate.Right > ActualWidth || candidate.Bottom > ActualHeight)) continue;
                 double overlap = OverlapArea(candidate);
                 if (overlap <= 0.0)
                 {

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using UNCAD.Core.QuickLine;
 using Wpf.Ui.Controls;
 
 namespace UNCAD.UI
@@ -78,18 +77,15 @@ namespace UNCAD.UI
     /// <summary>
     /// 批量 U1U 写入前的整批确认窗（3.0 WPF 版，D-038 首个迁移窗体）。
     /// 模式 P2 工作台：上下文条 + 表格 + 底部操作条（docs/UI-3.0-DESIGN.md）。
-    /// 3.3.0（D-054）：加「连通性」列（报告级，不拦截）；选中行左侧 3D 路由
-    /// 预览切换到该图框场景（previewsByFrameHandle 由批量链路预建后传入）；
+    /// 「连通性」列仅供核对。选中行通过 RouteSelectionChanged 通知
+    /// Web 3D 更新当前图框，浏览器可以独立浏览其他行。
     /// 底部可显示图层矫正报告（特性①）。
     /// </summary>
     public sealed partial class BatchFillConfirmationWindow : FluentWindow
     {
-        /// <summary>3.3.1（D-054 Amendment）：对半分列的最小宽度保护（窗口
-        /// MinWidth=900 的约 30%——GridSplitter 拖不穿，两侧内容始终可用）。</summary>
-        internal const double PreviewMinimumPixels = 420.0;
-
         /// <summary>用户点了“确认更新”为 true；关闭/取消/Esc 一律 false。</summary>
         public bool Confirmed { get; private set; }
+        internal bool AvoidAnnotations => AvoidRouteLabels.IsChecked == true;
 
         public string Heading => "将按图框边界批量更新 " + _rowCount + " 个已填图框";
         public string Footer => _rowCount + " 个图框 · 图纸写入失败整批回滚，BOQ 输出失败不回退图纸";
@@ -97,10 +93,10 @@ namespace UNCAD.UI
         private readonly int _rowCount;
         private readonly IReadOnlyList<BatchFillConfirmationRow> _rows;
         private readonly List<BatchFillConfirmationRow> _clearing;
-        private readonly Dictionary<string, QuickLineOrbitPreviewModel> _previews;
+        internal event Action RouteSelectionChanged;
+        internal BatchFillConfirmationRow SelectedFrame => BatchGrid.SelectedItem as BatchFillConfirmationRow;
 
         public BatchFillConfirmationWindow(IReadOnlyList<BatchFillConfirmationRow> rows,
-            IReadOnlyDictionary<string, QuickLineOrbitPreviewModel> previewsByFrameHandle = null,
             string layerCorrectionText = null)
         {
             _rows = rows ?? Array.Empty<BatchFillConfirmationRow>();
@@ -109,7 +105,6 @@ namespace UNCAD.UI
             InitializeComponent();
             ReviewStatus.Bind(ConfirmButton, BuildReviewSummary);
             UiShell.ApplyFluentTheme(this);
-            // 3.8.0.5：默认 1440×820，但不超过屏幕工作区。
             Width = Math.Min(Width, Math.Max(960.0,
                 SystemParameters.WorkArea.Width - 32.0));
             Height = Math.Min(Height, Math.Max(600.0,
@@ -126,33 +121,23 @@ namespace UNCAD.UI
                 ConfirmButton.Content = $"确认更新全部 {_rowCount} 框";
                 BatchGrid.SelectedItem = _clearing[0];
             }
-            _previews = new Dictionary<string, QuickLineOrbitPreviewModel>(
-                StringComparer.OrdinalIgnoreCase);
-            if (previewsByFrameHandle != null)
-            {
-                foreach (KeyValuePair<string, QuickLineOrbitPreviewModel> pair
-                    in previewsByFrameHandle)
-                    if (pair.Key != null && !_previews.ContainsKey(pair.Key))
-                        _previews[pair.Key] = pair.Value;
-            }
-            // 有清空风险时优先选中受影响的图框。预览仅在布局允许或用户切换时构建。
+            // 有清空风险时优先选中受影响的图框。
             if (_rowCount > 0 && BatchGrid.SelectedIndex < 0) BatchGrid.SelectedIndex = 0;
             if (!string.IsNullOrWhiteSpace(layerCorrectionText))
             {
                 LayerGovernorText.Text = layerCorrectionText;
                 LayerGovernorText.Visibility = Visibility.Visible;
             }
-            UiShell.ObserveCompact(this, UpdateLayoutMode);
+            UpdateNavigation();
         }
 
         internal string BuildReviewSummary()
             => string.Join(Environment.NewLine, _rows.Select(row =>
                 $"机台 {row.MachineId} · 回路 {row.DeviceName} · 上游 {row.UpstreamId} · 图框 {row.FrameHandle} · 清单 {row.Impact}"));
 
-        private void OnPreviewToggle(object sender, RoutedEventArgs e)
-            => UpdateLayoutMode(UiShell.IsCompact(this));
+        private bool? _denseColumns;
 
-        // 按表格自身宽度响应预览分栏和分隔条拖动。隐藏列仍可在选中行详情中核对。
+        // 按表格自身宽度调整列。隐藏列仍可在选中行详情中核对。
         private void OnBatchGridSizeChanged(object sender, SizeChangedEventArgs e)
         {
             if (!e.WidthChanged || e.NewSize.Width <= 0) return;
@@ -161,22 +146,16 @@ namespace UNCAD.UI
             SwitchColumn.Visibility = width >= 910 ? Visibility.Visible : Visibility.Collapsed;
             ReferenceColumn.Visibility = width >= 770 ? Visibility.Visible : Visibility.Collapsed;
             DeviationColumn.Visibility = width >= 650 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        private void UpdateLayoutMode(bool compact)
-        {
-            if (_previews.Count == 0) return;
-            bool previewOnly = compact && PreviewToggle.IsChecked == true;
-            PreviewToggle.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-            PreviewToggle.Content = previewOnly ? "返回清单" : "查看线路预览";
-            PreviewColumn.MinWidth = compact ? 0 : PreviewMinimumPixels;
-            PreviewColumn.Width = compact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-            ReviewColumn.Width = new GridLength(1, GridUnitType.Star);
-            PreviewSplitter.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            Grid.SetColumn(PreviewHost, previewOnly ? 2 : 0);
-            PreviewHost.Visibility = !compact || previewOnly ? Visibility.Visible : Visibility.Collapsed;
-            BatchGrid.Visibility = previewOnly ? Visibility.Collapsed : Visibility.Visible;
-            ShowPreviewForSelectedRow();
+            double optional = new[] { DeviceColumn, SwitchColumn, ReferenceColumn, DeviationColumn }
+                .Where(c => c.Visibility == Visibility.Visible).Sum(c => c.Width.Value);
+            bool dense = width - optional < 676;
+            if (_denseColumns == dense) return;
+            _denseColumns = dense;
+            HandleColumn.Width = new DataGridLength(dense ? 58 : 72);
+            MachineColumn.Width = new DataGridLength(dense ? 74 : 100);
+            UpstreamColumn.Width = new DataGridLength(dense ? 84 : 130);
+            ItemsColumn.Width = new DataGridLength(dense ? 86 : 100);
+            ConnectionColumn.Width = new DataGridLength(dense ? 88 : 140);
         }
 
         private void OnClearFilter(object sender, RoutedEventArgs e)
@@ -185,7 +164,7 @@ namespace UNCAD.UI
             BatchGrid.ItemsSource = filtered ? _clearing : _rows;
             ClearOnlyToggle.Content = filtered ? "显示全部图框" : "只看将清空的框";
             BatchGrid.SelectedIndex = 0;
-            PreviewToggle.IsChecked = false;
+            UpdateNavigation();
         }
 
         private void OnClearAcknowledged(object sender, RoutedEventArgs e)
@@ -194,14 +173,13 @@ namespace UNCAD.UI
             CancelButton.IsDefault = !ConfirmButton.IsEnabled;
         }
 
-        /// <summary>当前预览展示的场景模型（测试断言用；无预览为 null）。</summary>
-        internal QuickLineOrbitPreviewModel CurrentPreview => OrbitPreview.Model;
-
         private void OnGridSelectionChanged(object sender,
             SelectionChangedEventArgs e)
         {
-            ShowPreviewForSelectedRow();
+            UpdateNavigation();
+            RouteSelectionChanged?.Invoke();
             // D-056：详情条同步选中行的关键差异字段（同名回路一眼可辨）。
+            if (BatchGrid.SelectedItem == null) DetailText.Text = "";
             if (BatchGrid.SelectedItem is BatchFillConfirmationRow row)
                 DetailText.Text = "机台 " + row.MachineId + " · 回路(表格) " + row.DeviceName
                     + (row.WillUpdateDeviceBlockName
@@ -215,21 +193,28 @@ namespace UNCAD.UI
                     + " · 图框 " + row.FrameHandle + " · 清单 " + row.Impact;
         }
 
+        private void OnNavigate(object sender, RoutedEventArgs e)
+        {
+            int next = BatchGrid.SelectedIndex + (sender == NextFrame ? 1 : -1);
+            if (next < 0 || next >= BatchGrid.Items.Count) return;
+            BatchGrid.SelectedIndex = next;
+            BatchGrid.ScrollIntoView(BatchGrid.SelectedItem);
+        }
+
+        private void UpdateNavigation()
+        {
+            int index = BatchGrid.SelectedIndex;
+            int count = BatchGrid.Items.Count;
+            FrameIndex.Text = (index + 1) + " / " + count;
+            PreviousFrame.IsEnabled = index > 0;
+            NextFrame.IsEnabled = index + 1 < count;
+        }
+
         private void OnDetailToggle(object sender, RoutedEventArgs e)
         {
             bool expanded = DetailText.Visibility != Visibility.Visible;
             DetailText.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
             DetailToggle.Content = expanded ? "详情 ▴" : "详情 ▾";
-        }
-
-        /// <summary>选中行 → 该图框的预建场景；没有场景的行显示占位提示。</summary>
-        private void ShowPreviewForSelectedRow()
-        {
-            if (PreviewHost.Visibility != Visibility.Visible) return;
-            string handle = (BatchGrid.SelectedItem as BatchFillConfirmationRow)
-                ?.FrameHandle;
-            _previews.TryGetValue(handle ?? "", out QuickLineOrbitPreviewModel model);
-            OrbitPreview.SetModel(model);
         }
 
         private void OnConfirm(object sender, RoutedEventArgs e)

@@ -35,6 +35,75 @@ namespace UNCAD.Tests
                 directionResolved: true);
 
         [Fact]
+        public void SurveyedAxisDrivesBothRenderersAndSkippedLetterChecks()
+        {
+            var location = UpstreamLocationTests.Match(inputAxis: "8/I", floor: "4F");
+            var up = new QuickLineSpatialPoint(70, 150, 4900);
+            var down = new QuickLineSpatialPoint(70, -2850, 4900);
+            var segments = new[] { new QuickLineOrbitPreviewSegment("a", up, down,
+                QuickLineSpatialAxis.Y, 3000, true) };
+            var model = new QuickLineOrbitPreviewModel(segments, "上游 8/I", null,
+                "8/I", "9/F", up, down, directionResolved: true, location: location,
+                cabinetKind: PreviewCabinetKind.BusPlugBox);
+            var envelope = QuickLineOrbitPreviewEnvelope.Build(model);
+
+            Assert.Equal("8/F", model.UpstreamAxisLabel);
+            Assert.Equal("8/F", envelope.UpstreamAxisLabel);
+            Assert.Equal("8/F", envelope.EndpointPins[0].Text);
+            Assert.Equal(QuickLineAxisSpan.Describe("8/F", "9/F"), envelope.AxisSummary);
+            Assert.Empty(envelope.DirectionDiagnostics);
+            Assert.Equal(1070, envelope.GridAnchor.X);
+            Assert.Equal(1950, envelope.GridAnchor.Y);
+            Assert.Equal(70, envelope.Cabinet.CenterX);
+            Assert.Equal(150, envelope.Cabinet.CenterY);
+            Assert.Equal(3000, Assert.Single(envelope.Segments).DistanceMillimetres);
+
+            var grid = QuickLineColumnGridPlanner.Plan(segments, "8/I", "9/F", up, down, true,
+                location: location);
+            Assert.Empty(grid.Diagnostics);
+        }
+
+        [Fact]
+        public void InvalidDeviceAxisCannotRotateTheFixedGridOrReviveWorkbookOrigin()
+        {
+            var location = UpstreamLocationTests.Match(port: false, inputAxis: "19/F");
+            var up = new QuickLineSpatialPoint(0, 0, 0);
+            var down = new QuickLineSpatialPoint(7600, 0, 0);
+            var segments = new[] { new QuickLineOrbitPreviewSegment("a", up, down,
+                QuickLineSpatialAxis.X, 7600, true) };
+            var grid = QuickLineColumnGridPlanner.Plan(segments, "19/F", "20/F", up, down,
+                true, location: location);
+            Assert.False(grid.NumericAxisIsX);
+            Assert.Equal(1000, grid.GridAnchor.X);
+            Assert.Equal(1800, grid.GridAnchor.Y);
+            Assert.Contains("已固定上游", Assert.Single(grid.Diagnostics));
+
+            var direction = QuickLineRouteDirectionPlanner.Resolve(new[]
+            {
+                new QuickLineRouteDirectionEndpoint("a", up),
+                new QuickLineRouteDirectionEndpoint("b", down)
+            }, null, null, false, false, "19/F", "20/F", location: location);
+            Assert.False(direction.IsResolved);
+            Assert.Contains("上游定位点", Assert.Single(direction.Diagnostics));
+        }
+
+        [Fact]
+        public void UnverifiedLocationRetainsWorkbookAxisAndDiagnostic()
+        {
+            var location = UpstreamLocationTests.Match(evidence: "仅文字");
+            var up = new QuickLineSpatialPoint(0, 0, 0);
+            var down = new QuickLineSpatialPoint(0, -4800, 0);
+            var segments = new[] { new QuickLineOrbitPreviewSegment("a", up, down,
+                QuickLineSpatialAxis.Y, 4800, true) };
+            var model = new QuickLineOrbitPreviewModel(segments, "上游 8/I", null,
+                "8/I", "9/F", up, down, directionResolved: true, location: location);
+            var envelope = QuickLineOrbitPreviewEnvelope.Build(model);
+            Assert.Equal("8/I", envelope.UpstreamAxisLabel);
+            Assert.Equal("上游 8/I", envelope.AxisSummary);
+            Assert.Contains("跳过的字母", Assert.Single(envelope.DirectionDiagnostics));
+        }
+
+        [Fact]
         public void Build_NullOrEmptyModel_ReturnsNull()
         {
             Assert.Null(QuickLineOrbitPreviewEnvelope.Build(null));

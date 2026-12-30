@@ -8,6 +8,18 @@ namespace UNCAD.Tests
     public sealed class XLayoutDiagnosticTests
     {
         [Fact]
+        public void LayoutDoesNotAskForADeviceBlockItCannotUse()
+        {
+            Assert.False(UNCAD.Core.Fill.ExistingFillIdentityResolver.TryResolve(
+                new[] { "M1-POWER" }, new[] { "M1" }, new string[0], out _, out string reason));
+            string text = XLayoutDiagnostics.DescribeFrameIdentityFailure(
+                "FA", null, 1, 2, 49, reason);
+            Assert.Contains("MACHINEID-DEVICE", text);
+            Assert.Contains("排除", text);
+            Assert.DoesNotContain("设备块", text);
+        }
+
+        [Fact]
         public void DescribeFrameIdentityFailureIncludesLocationAndHandle()
         {
             var boundary = new FrameRectangle("208AE", 100, 200, 500, 800);

@@ -409,6 +409,9 @@ namespace UNCAD.Features.XLayout
                     ? string.Join("；", writeResult.Notes) : "";
                 string scopeNote = "全图共 " + regions.TotalFrameCount + " 个图框，初始选中 "
                     + items.Count + " 个，本次参与 " + arrangedItems.Count + " 个"
+                    + (writeResult.ColumnLabels > 0 ? "，XY 排列 "
+                        + placements.Select(p => p.RowIndex).Distinct().Count() + " 行 × "
+                        + writeResult.ColumnLabels + " 列" : "")
                     + (writerNote.Length > 0 ? "；" + writerNote : "")
                     + (ownershipNote.Length > 0 ? "；" + ownershipNote : "") + "。";
                 Log.Info("[XLAYOUT] 排版完成：" + scopeNote + "原位跳过 "
@@ -416,6 +419,7 @@ namespace UNCAD.Features.XLayout
                     + " / 更新 " + writeResult.RowLabelsUpdated + " / 复用 "
                     + writeResult.RowLabelsReused + " / 原位保留 " + writeResult.RowLabelsPreserved
                     + " / 清理 " + writeResult.RowLabelsErased
+                    + "，上游列头 " + writeResult.ColumnLabels + " / 清理 " + writeResult.ColumnLabelsErased
                     + "；清理旧提示线 " + writeResult.MarkersErased + " 条，重画提示框 "
                     + writeResult.MarkersDrawn + " 个（黄 " + writeResult.DuplicateMarkers
                     + "、红 " + writeResult.ConflictMarkers + "、橙 "

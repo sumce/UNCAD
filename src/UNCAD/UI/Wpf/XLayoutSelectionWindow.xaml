@@ -119,25 +119,26 @@
                           Subtitle="搜索只影响列表显示。所有已勾选的图框都会参与排版，包括筛选外的图框。"
                           BodyMargin="24,12,24,10">
         <controls:DialogFrame.HeaderSubContent>
-            <WrapPanel Margin="0,4,0,0" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Margin="0,0,12,4">
-                    <TextBlock Text="排列方案" VerticalAlignment="Center" Style="{DynamicResource UncadBody}"
-                               Margin="0,0,10,0" />
-                    <ComboBox x:Name="ArrangeModeBox" x:FieldModifier="internal" Width="220"
-                              AutomationProperties.Name="排列方案" ToolTip="行内回路按机台 Excel 行顺序排列"
-                              VerticalAlignment="Center" SelectionChanged="OnArrangeModeChanged">
-                        <ComboBoxItem Content="按机台完整性（完整在前）" />
-                        <ComboBoxItem Content="按机台ID顺序" />
-                        <ComboBoxItem Content="按上游编号（同上游一行）" />
-                    </ComboBox>
-                </StackPanel>
-                <ui:Button x:Name="ExpandAllButton" Content="展开" Margin="0,0,6,4" Click="OnExpandAll" />
-                <ui:Button x:Name="CollapseAllButton" Content="折叠" Margin="0,0,12,4" Click="OnCollapseAll" />
-                <ui:Button x:Name="ImportListButton" Content="导入清单…" Margin="0,0,0,4"
-                           Icon="{ui:SymbolIcon FolderOpen24}"
-                           ToolTip="从 Excel/CSV 清单导入机台ID、回路名称和可选上游编号，按清单重新勾选，可继续手动调整"
-                           Click="OnImportList" />
-            </WrapPanel>
+            <StackPanel Margin="0,4,0,0">
+                <WrapPanel VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,12,4">
+                        <TextBlock Text="排列方案" VerticalAlignment="Center" Style="{DynamicResource UncadBody}"
+                                   Margin="0,0,10,0" />
+                        <ComboBox x:Name="ArrangeModeBox" x:FieldModifier="internal" Width="232"
+                                  AutomationProperties.Name="排列方案" SelectedValuePath="Tag"
+                                  VerticalAlignment="Center" SelectionChanged="OnArrangeModeChanged" />
+                    </StackPanel>
+                    <ui:Button x:Name="ExpandAllButton" Content="展开" Margin="0,0,6,4" Click="OnExpandAll" />
+                    <ui:Button x:Name="CollapseAllButton" Content="折叠" Margin="0,0,12,4" Click="OnCollapseAll" />
+                    <ui:Button x:Name="ImportListButton" Content="导入清单…" Margin="0,0,0,4"
+                               Icon="{ui:SymbolIcon FolderOpen24}"
+                               ToolTip="从 Excel/CSV 清单导入机台ID、回路名称和可选上游编号，按清单重新勾选，可继续手动调整"
+                               Click="OnImportList" />
+                </WrapPanel>
+                <TextBlock x:Name="MatrixHint" x:FieldModifier="internal" Visibility="Collapsed"
+                           Style="{DynamicResource UncadCaption}" TextWrapping="Wrap"
+                           Text="每个机台一行，相同上游编号排在同一列。无图处留空，同格多图并排。" />
+            </StackPanel>
         </controls:DialogFrame.HeaderSubContent>
 
         <Grid>

@@ -124,6 +124,8 @@ namespace UNCAD.UI
                 new RibbonPanelDefinition("统计",
                     Large(Button("机台工作台", CommandIds.Work,
                           "选择图框，核对同机台回路，补选后继续更新清单或出图", "工作台")),
+                    Large(Button("视觉重构", CommandIds.AiRebuild,
+                          "选中一个问题图框，预览绘图区后发送给 AI，或导入 JSON，在空白处生成独立路线")),
                     Large(Button("图内搜索", CommandIds.Search,
                           "查找当前空间或选区中的文字、块属性、表格、标注、块名和图层，按 Enter 连续定位")),
                     Stack(

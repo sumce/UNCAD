@@ -54,6 +54,12 @@
                                       SpinButtonPlacementMode="Compact" ClearButtonEnabled="False"
                                       Minimum="0" Maximum="100000" />
                     </controls:SettingRow>
+                    <controls:SettingRow Title="U1F/U1U 自动拆分一线多标"
+                                         Description="确认填充或更新时，按毫米数比例拆分直线，把每个标注移到对应线段中间。"
+                                         Keywords="老图 多个毫米标 按比例 分段 断开 电缆">
+                        <ui:ToggleSwitch x:Name="SplitMultiLabelLines" x:FieldModifier="internal"
+                                         ToolTip="默认开启。例如一根直线标了 1000mm 和 2000mm，将拆成 1:2 的两段。保留两端位置，归属不清时跳过。" />
+                    </controls:SettingRow>
                     <controls:SettingRow Title="U1F/U1U 自动矫正毫米标位置与角度"
                                          Description="仅归位带 U1L 关联的毫米标，不改文字内容与字高"
                                          Keywords="矫正 归位 角度 U1UL" ShowDivider="False">
@@ -254,9 +260,9 @@
                 </StackPanel>
             </controls:SettingGroup>
 
-            <!-- 楼层标高清单（U1U 3D 预览，D-059） -->
-            <controls:SettingGroup Title="楼层标高清单（U1U 3D 预览）"
-                                   Subtitle="定义各楼层地面/高架地板面标高（毫米），用于 3D 预览楼层平面与跨层高差校验"
+            <!-- 楼层标高清单（U1U Web 3D，D-059） -->
+            <controls:SettingGroup Title="楼层标高清单（U1U Web 3D）"
+                                   Subtitle="定义各楼层地面/高架地板面标高（毫米），用于 Web 3D 楼层平面与跨层高差校验"
                                    Symbol="Grid24"
                                    CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>

@@ -84,7 +84,13 @@ namespace UNCAD.Features.Unl
 
             perfWatch.Restart();
             IReadOnlyList<QuickLineCadSegment> scanned = QuickLineCadService.Scan(ctx,
-                new QuickLineScanOptions { IncludeUnlabelled = true });
+                new QuickLineScanOptions
+                {
+                    IncludeUnlabelled = true,
+                    RecognizeManualHops = true,
+                    SplitMultiLabelLines = Settings.GetBool(ConfigKeys.FillSplitMultiLabelLines, true),
+                    FrameBoundaries = regions.Groups.Select(group => group.Boundary).ToArray()
+                });
             long scanMilliseconds = perfWatch.ElapsedMilliseconds;
             var frames = new List<BatchFrameData>();
             var ordered = regions.Groups
@@ -200,12 +206,12 @@ namespace UNCAD.Features.Unl
             IReadOnlyList<QuickLineCadSegment> labelled, QuickLineGraph graph)
         {
             var distances = labelled.ToDictionary(
-                item => item.LineId.Handle.ToString(),
+                item => item.Key,
                 item => item.LabelMillimetres.Value,
                 StringComparer.OrdinalIgnoreCase);
             var completed = new HashSet<string>(labelled
                 .Where(item => item.HasCompletionMarker)
-                .Select(item => item.LineId.Handle.ToString()),
+                .Select(item => item.Key),
                 StringComparer.OrdinalIgnoreCase);
             return QuickLineIsometricSceneBuilder.BuildMetricPreview(graph, distances,
                 completed);
@@ -259,7 +265,7 @@ namespace UNCAD.Features.Unl
             IReadOnlyList<QuickLineCadSegment> labelled, double gapTolerance)
             => QuickLineRouteConnector.Build((labelled ?? Array.Empty<QuickLineCadSegment>())
                 .Select(item => new QuickLineSegment(
-                    item.LineId.Handle.ToString(),
+                    item.Key,
                     new QuickLinePoint(item.StartPoint.X, item.StartPoint.Y),
                     new QuickLinePoint(item.EndPoint.X, item.EndPoint.Y))),
                 gapTolerance).Graph;

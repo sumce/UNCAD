@@ -75,6 +75,13 @@ namespace UNCAD.Infra
         public const string UpdateNotesSeenVersion = "UNC_UPDATE_NOTES_SEEN_VERSION";
         // 启动全屏品牌动画（"1"=开启,默认）
         public const string StartupSplashEnabled = "UNC_STARTUP_SPLASH_ENABLED";
+        public const string RouteWebEnabled = "UNC_ROUTE_WEB_ENABLED";
+        public const string RouteWebPort = "UNC_ROUTE_WEB_PORT";
+        // D-081：仅本机用户可配。故意排除在 ConfigShareService 的 public 白名单外。
+        internal const string AiEndpoint = "UNC_AI_ENDPOINT";
+        internal const string AiModel = "UNC_AI_MODEL";
+        internal const string AiCredential = "UNC_AI_CREDENTIAL";
+        public const string BundledFab = "UNC_BUNDLED_FAB";
         // 插件窗体主题（"light"=浅色,默认 / "dark"=深色 / "system"=跟随 Windows 应用模式）。
         // 只按窗口合并资源，不写 AutoCAD 的 Application.Current 资源；未知值回落浅色。
         public const string UiTheme = "UNC_UI_THEME";
@@ -126,6 +133,7 @@ namespace UNCAD.Infra
         // 输出目录结构（"1"=开启，默认开启）：按图纸名建子目录 / BOQ、DWG、PDF 分目录。
         // 整机回路校验：生成 BOQ/DWG 前要求该机台的所有回路都在本次选集中（"1"=开启，默认开启）。
         public const string FillDeviceReserveAutoDetect = "UNC_FILL_DEVICE_RESERVE_AUTO";
+        public const string FillSplitMultiLabelLines = "UNC_FILL_SPLIT_MULTI_LABEL_LINES";
         // U1F/U1U 可选地按 U1SET 位置/偏移归位 U1L 毫米标；默认关闭。
         public const string FillCorrectCableLabelPlacement =
             "UNC_FILL_CORRECT_CABLE_LABEL_PLACEMENT";

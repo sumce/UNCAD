@@ -25,13 +25,19 @@ namespace UNCAD.Features.Fill
             BoqCatalogIndex catalog, FillPlanningOptions planning, bool updateMode,
             string path, FillWorkbookSnapshot workbook,
             Func<FillReviewData, bool> commit, FillRouteInspection routeInspection = null,
-            bool hasReserveMarker = false)
+            bool hasReserveMarker = false, string frameHandle = "")
         {
             var window = new FillReviewWindow(review, catalog, planning, updateMode,
-                updateMode ? routeInspection?.Preview : null,
-                routeInspection?.LayerCorrectionText, hasReserveMarker);
+                routeInspection?.LayerCorrectionText, hasReserveMarker,
+                updateMode ? routeInspection?.Location : null, routeInspection?.Preview?.DirectionResolved == true);
+            if (updateMode) FillRouteWeb.Attach(window, review, routeInspection, frameHandle);
             FillReviewSession.Show(ctx, window, window.ReviewStatus, () => window.Confirmed,
-                () => commit(window.Data), path, workbook,
+                () =>
+                {
+                    if (updateMode && routeInspection != null)
+                        routeInspection.AvoidAnnotations = window.AvoidAnnotations;
+                    return commit(window.Data);
+                }, path, workbook,
                 updateMode ? CommandIds.FillUpdate : CommandIds.Fill);
         }
 

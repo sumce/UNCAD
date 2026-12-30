@@ -16,6 +16,8 @@ $all = @($manifest.ApplicationPackage.Components.ComponentEntry |
     ForEach-Object { $_.Commands.Command } | ForEach-Object { [string]$_.Global })
 if ($all -notcontains 'XSEARCH') { throw 'Missing XSEARCH in current manifest.' }
 if ($all -notcontains 'XWORK') { throw 'Missing XWORK in current manifest.' }
+if ($all -notcontains 'XAI') { throw 'Missing XAI in current manifest.' }
+$beforeAi = @($all | Where-Object { $_ -ne 'XAI' })
 $beforeReview = @($all | Where-Object { $_ -notin 'XTRACE','XDIFF','XCHECK' })
 $beforeWork = @($beforeReview | Where-Object { $_ -ne 'XWORK' })
 $previous = @($beforeWork | Where-Object { $_ -ne 'XSEARCH' })
@@ -31,6 +33,9 @@ function Assert-RejectedManifest {
 }
 
 & $commandCheck -DeclaredCommands $all -AppVersion $manifest.ApplicationPackage.AppVersion
+& $commandCheck -DeclaredCommands $beforeAi -AppVersion '4.0.8.1' -ExistingInstallation
+Assert-RejectedManifest $beforeAi '4.0.8.1' $false 'missing: XAI'
+Assert-RejectedManifest $beforeAi '4.0.9' $true 'missing: XAI'
 foreach ($command in 'XTRACE','XDIFF','XCHECK') {
     if ($all -notcontains $command) { throw "Missing $command in current manifest." }
     $partial = @($all | Where-Object { $_ -ne $command })

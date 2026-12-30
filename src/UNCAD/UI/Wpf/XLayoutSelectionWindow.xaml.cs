@@ -128,7 +128,8 @@ namespace UNCAD.UI
         public XLayoutFilterList ImportedFilter { get; private set; }
 
         /// <summary>用户选择的排列方案（D-045）；未动下拉时 = 构造传入的初始值。</summary>
-        public Core.Dwg.XLayoutArrangeMode ArrangeMode => SelectedArrangeMode();
+        public XLayoutArrangeMode ArrangeMode => ArrangeModeBox.SelectedValue is XLayoutArrangeMode mode
+            ? mode : XLayoutArrangeMode.MachineReadiness;
 
         /// <summary>当前筛选关键词（调试/测试用）。</summary>
         public IReadOnlyList<string> Terms => _terms;
@@ -225,9 +226,7 @@ namespace UNCAD.UI
                 }
             };
             DataObject.AddPastingHandler(FilterBox, OnFilterBoxPasting);
-            ArrangeModeBox.SelectedIndex = arrangeMode
-                == Core.Dwg.XLayoutArrangeMode.MachineIdOrder ? 1
-                : arrangeMode == Core.Dwg.XLayoutArrangeMode.Upstream ? 2 : 0;
+            PopulateArrangeModes(arrangeMode);
             PopulateRegionBox();
             _initialized = true;
             RebuildTree("");
@@ -561,19 +560,33 @@ namespace UNCAD.UI
 
         // ---------- 排列方案（D-045） ----------
 
-        private Core.Dwg.XLayoutArrangeMode SelectedArrangeMode()
+        private void PopulateArrangeModes(XLayoutArrangeMode selected)
         {
-            switch (ArrangeModeBox.SelectedIndex)
+            // 方案值与下拉顺序解耦。与设置和结果窗共用名称，保留原有分组提示。
+            foreach (XLayoutArrangeMode mode in Enum.GetValues(typeof(XLayoutArrangeMode)))
             {
-                case 1: return Core.Dwg.XLayoutArrangeMode.MachineIdOrder;
-                case 2: return Core.Dwg.XLayoutArrangeMode.Upstream;
-                default: return Core.Dwg.XLayoutArrangeMode.MachineReadiness;
+                string suffix = mode == XLayoutArrangeMode.MachineReadiness ? "（完整在前）"
+                    : mode == XLayoutArrangeMode.Upstream ? "（同上游一行）" : "";
+                ArrangeModeBox.Items.Add(new System.Windows.Controls.ComboBoxItem
+                {
+                    Tag = mode,
+                    Content = XLayoutArrangeModes.DisplayName(mode) + suffix,
+                    ToolTip = mode == XLayoutArrangeMode.MachineByUpstream
+                        ? MatrixHint.Text : "行内回路按机台 Excel 行顺序排列"
+                });
             }
+            ArrangeModeBox.SelectedValue = Enum.IsDefined(typeof(XLayoutArrangeMode), selected)
+                ? selected : XLayoutArrangeMode.MachineReadiness;
         }
 
         private void OnArrangeModeChanged(object sender, SelectionChangedEventArgs e)
         {
-            // 选择即生效：确认时窗口的 ArrangeMode 属性读取当前下拉值。
+            if (!(ArrangeModeBox.SelectedItem is System.Windows.Controls.ComboBoxItem option)) return;
+            MatrixHint.Visibility = option.Tag is XLayoutArrangeMode.MachineByUpstream
+                ? Visibility.Visible : Visibility.Collapsed;
+            ArrangeModeBox.ToolTip = option.ToolTip;
+            System.Windows.Automation.AutomationProperties.SetHelpText(ArrangeModeBox,
+                option.ToolTip as string);
         }
 
         // ---------- 按钮 ----------

@@ -659,7 +659,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             catch { }
         }
 
-        private static string HashFile(string path)
+        internal static string HashFile(string path)
         {
             using (SHA256 sha = SHA256.Create())
             using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read,

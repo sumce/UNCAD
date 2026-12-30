@@ -49,7 +49,7 @@
         </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
             <TextBlock VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
-                       Text="开始合并前会在同一事务里克隆全部选中图纸；列表为空时无法开始。" />
+                       Text="保留源图。标注冲突会在合并后列出。" />
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">

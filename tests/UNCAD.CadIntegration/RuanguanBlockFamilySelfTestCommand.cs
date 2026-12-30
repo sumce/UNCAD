@@ -12,12 +12,12 @@ using UNCAD.Cad.Frame;
 namespace UNCAD.CadIntegration
 {
     /// <summary>
-    /// 软管块族（Ruanguan / Ruanguan_GW）的真机自检。
+    /// 软管块族及合图重名编号的真机自检。
     ///
     /// 断言三件事：
-    /// 1. 图框选择把 Ruanguan 与 Ruanguan_GW 都识别为软管块，而黏连名 RuanguanXYZ 不是；
-    /// 2. 两者的软管长度都能读出来（同一套属性规则）；
-    /// 3. U1C/U1F 的写入路径能给两者写入"管径+长度"标签，且不碰非软管块。
+    /// 1. 图框选择识别原名、派生名和带前置重名编号的软管块，排除黏连名；
+    /// 2. 各块的长度都能读出，重复选择同一实体只计一次；
+    /// 3. U1C/U1F 的写入路径更新软管标签，且不碰非软管块。
     ///
     /// 之所以要真机跑：识别发生在块定义读取与属性集合遍历上，
     /// 单元测试只能覆盖块名判定本身（BlockNameNormalizerTests）。
@@ -26,6 +26,7 @@ namespace UNCAD.CadIntegration
     {
         private const string FamilyName = "Ruanguan";
         private const string VariantName = "Ruanguan_GW";
+        private const string PrefixedName = "$1$Ruanguan";
         private const string StrangerName = "RuanguanXYZ";
         private const string LengthTag = "长度";
         private const string LengthValue = "2000mm";
@@ -48,12 +49,15 @@ namespace UNCAD.CadIntegration
                         VariantName, 91001000d));
                     inserted.Add(InsertFixture(ctx, document.Database, transaction,
                         StrangerName, 91002000d));
+                    inserted.Add(InsertFixture(ctx, document.Database, transaction,
+                        PrefixedName, 91003000d));
                     transaction.Commit();
                 }
 
                 ObjectId familyId = inserted[0];
                 ObjectId variantId = inserted[1];
                 ObjectId strangerId = inserted[2];
+                ObjectId prefixedId = inserted[3];
 
                 FillSelection selection = FillSelectionCollector.Split(ctx,
                     inserted.ToArray());
@@ -61,40 +65,43 @@ namespace UNCAD.CadIntegration
                 Require(selection.RuanguanBlockIds.Contains(familyId),
                     "Ruanguan 没有被识别为软管块。");
                 Require(selection.RuanguanBlockIds.Contains(variantId),
-                    "Ruanguan_GW 没有被识别为软管块（本版新增的家族变体）。");
+                    "Ruanguan_GW 没有被识别为软管块。");
+                Require(selection.RuanguanBlockIds.Contains(prefixedId),
+                    "$1$Ruanguan 没有被识别为软管块。");
                 Require(!selection.RuanguanBlockIds.Contains(strangerId),
                     "RuanguanXYZ 被误识别为软管块（黏连名不属于家族）。");
-                Require(selection.RuanguanBlockIds.Length == 2,
-                    "软管块数量应为 2，实际 " + selection.RuanguanBlockIds.Length + "。");
+                Require(selection.RuanguanBlockIds.Length == 3,
+                    "软管块数量应为 3，实际 " + selection.RuanguanBlockIds.Length + "。");
 
-                // 两个不同实体各 2m，不应因属性内容相同而少算一块；同一实体重复选择只计一次。
+                // 不同实体各 2m，不应因属性内容相同而少算一块；同一实体重复选择只计一次。
                 foreach (ObjectId id in selection.RuanguanBlockIds)
                     Require(FillSelectionCollector.ReadRuanguanLengthMeters(ctx, new[] { id }) == "2",
                         "单个软管块 " + id.Handle + " 应为 2 米。");
                 string meters = FillSelectionCollector.ReadRuanguanLengthMeters(ctx,
                     selection.RuanguanBlockIds);
                 Info("读取到的软管长度：" + meters + "M");
-                Require(meters == "4", "两个软管块合计应为 4（各 " + LengthValue + "），实际 '"
+                Require(meters == "6", "三个软管块合计应为 6（各 " + LengthValue + "），实际 '"
                     + meters + "'。");
                 Require(FillSelectionCollector.ReadRuanguanLengthMeters(ctx,
-                    new[] { familyId, variantId, familyId }) == "4", "重复软管块不应重复计数。");
+                    new[] { familyId, variantId, prefixedId, prefixedId }) == "6", "重复软管块不应重复计数。");
 
                 FillWriteResult written;
                 using (Transaction transaction = document.Database.TransactionManager
                     .StartTransaction())
                 {
                     written = RuanguanBlockWriter.FillModelAndLength(ctx, transaction,
-                        new[] { familyId, variantId, strangerId }, "20");
+                        inserted.ToArray(), "20");
                     transaction.Commit();
                 }
                 Info("写入的软管块：" + written.Blocks + " 个块 / " + written.Values + " 项属性");
-                Require(written.Blocks == 2,
-                    "写入路径应更新 2 个软管块（Ruanguan 与 Ruanguan_GW），实际 "
+                Require(written.Blocks == 3,
+                    "写入路径应更新 3 个软管块，实际 "
                     + written.Blocks + "。");
 
                 string expected = "20mm软管:2000mm";
                 AssertLabel(document.Database, familyId, expected, FamilyName);
                 AssertLabel(document.Database, variantId, expected, VariantName);
+                AssertLabel(document.Database, prefixedId, expected, PrefixedName);
                 AssertUnchanged(document.Database, strangerId, StrangerName);
 
                 Pass(document);

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Infra;
+using UNCAD.Infra.RouteWeb;
 using UNCAD.UI;
 
 [assembly: ExtensionApplication(typeof(UNCAD.Bootstrap))]
@@ -29,6 +30,8 @@ namespace UNCAD
             // 但只在 U1SET"刷新"或 U1DATA 时显式触发，启动时不自动刷新。
             if (SupportsStartupUi())
             {
+                if (!RouteWebService.ApplySettings())
+                    doc?.Editor.WriteMessage("\n[UNCAD] " + RouteWebService.Status);
                 Autodesk.AutoCAD.ApplicationServices.Application.Idle += OnStartupSplashIdle;
                 _startupSplashIdleAttached = true;
             }
@@ -265,6 +268,7 @@ namespace UNCAD
 
         public void Terminate()
         {
+            RouteWebService.Stop();
             RibbonBuilder.Terminate();
             if (_licenseIdleAttached)
             {

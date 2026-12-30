@@ -197,9 +197,12 @@ namespace UNCAD.Cad
                         StringComparer.OrdinalIgnoreCase)
                     : SnapshotPreviousOutputs(existingOutputs,
                         options.AnnotationKind, memberHandles);
-            Dictionary<string, double> u1LMillimetres =
-                suppliedU1lMillimetres
-                ?? ParallelRunGeometry.CollectU1LMillimetresByLineHandle(ctx, transaction);
+            // D-050：仅新建/重画桥架需要预填。线管沿用人工占位，设置矫正和
+            // Xauto 已有原趟标注，不得再次扫图覆盖其长度。
+            Dictionary<string, double> u1LMillimetres = suppliedU1lMillimetres;
+            if (u1LMillimetres == null && migratedRunOutputs == null
+                && string.Equals(options.AnnotationKind, "U1Q", StringComparison.OrdinalIgnoreCase))
+                u1LMillimetres = ParallelRunGeometry.CollectU1LMillimetresByLineHandle(ctx, members);
             ObjectId styleId = StyleManager.GetDrawingStandardStyle(ctx, transaction);
             // 旧版（无元数据）单行标注快照：整批收集一次，逐趟比对。
             List<LegacyLabel> legacy = collectLegacyLabels

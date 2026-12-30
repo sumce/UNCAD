@@ -149,8 +149,49 @@ namespace UNCAD.Tests
             }, 450.0);
 
             Assert.Equal(0, plan.RelaidSegmentCount);
+            Assert.Empty(plan.Depths);
             Assert.Contains(plan.Diagnostics, item =>
-                item.Contains("开洞 Polyline") && item.Contains("B"));
+                item.Contains("含开洞或毫米标归属不明，已保护整条线路") && item.Contains("B"));
+        }
+
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, true)]
+        [InlineData(true, true, false)]
+        [InlineData(true, false, true)]
+        public void ProtectedMember_BlocksMovesAndCrossingDepthForBothNeighbours(
+            bool polyline, bool missingLabel, bool fitFrame)
+        {
+            var protectedChain = new[]
+            {
+                Input("before", new QuickLinePoint(0, 0), new QuickLinePoint(1000, 0), 1300),
+                new SketchProportionInput("protected", new QuickLinePoint(1000.5, 0),
+                    new QuickLinePoint(2000, 0), missingLabel ? (double?)null : 1250,
+                    true, false, isPolyline: polyline, isBridgePolyline: true),
+                Input("after", new QuickLinePoint(2000, 0), new QuickLinePoint(3000, 0), 1800)
+            };
+            var free = Input("separate", new QuickLinePoint(10000, 0),
+                new QuickLinePoint(10000 + 1000 * Cos30, 1000 * Sin30), 2200);
+            var plan = SketchProportionPlanner.Plan(protectedChain.Concat(new[] { free }).ToArray(),
+                100, 1.0, fitFrame ? new SketchProportionTarget(10000, 0, 5000, 4000) : null);
+            Assert.Equal("separate", Assert.Single(plan.Moves).Id);
+            Assert.Equal("separate", Assert.Single(plan.Depths.Keys));
+            Assert.Contains(plan.Diagnostics, message =>
+                message.Contains("protected") && message.Contains("已保护整条线路"));
+
+            foreach (var member in protectedChain)
+            {
+                Assert.False(plan.Depths.TryGetValue(member.Id, out var depth));
+                double middle = (member.Start.X + member.End.X) * 0.5;
+                var crossings = RouteCrossingPlanner.Plan(new[]
+                {
+                    new RouteCrossingSegment(member.Id, member.Start, member.End, depth),
+                    new RouteCrossingSegment("passing", new QuickLinePoint(middle, -500),
+                        new QuickLinePoint(middle, 500), plan.Depths["separate"])
+                }, 100);
+                Assert.Empty(crossings.Hops);
+                Assert.Contains("缺少等测深度", Assert.Single(crossings.Skipped));
+            }
         }
 
         [Fact]

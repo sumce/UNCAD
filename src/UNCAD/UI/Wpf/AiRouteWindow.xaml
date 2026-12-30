@@ -1,0 +1,141 @@
+<ui:FluentWindow x:Class="UNCAD.UI.AiRouteWindow" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    Title="UNCAD · 视觉重构" Width="1270" Height="830" MinWidth="870" MinHeight="500"
+    WindowBackdropType="None" ExtendsContentIntoTitleBar="True" WindowStartupLocation="CenterOwner"
+    Background="{DynamicResource UncadCanvasBrush}" FontFamily="Microsoft YaHei UI, Segoe UI">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <ui:TitleBar Grid.Row="0" Title="UNCAD · 视觉重构"/>
+        <Border x:Name="HeaderBand" Grid.Row="1" Background="{DynamicResource UncadHeaderSurfaceBrush}" Padding="20,10,20,13"
+                BorderBrush="{DynamicResource UncadBorderSubtleBrush}" BorderThickness="0,0,0,1">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock x:Name="Heading" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="Destination" Margin="0,5,8,0" TextTrimming="CharacterEllipsis"
+                               Style="{DynamicResource UncadCaption}"/>
+                    <TextBlock Text="仅发送左侧原图，图中可见的编号和文字也会发给该服务。请先检查范围。" TextWrapping="Wrap"
+                               Style="{DynamicResource UncadCaption}" Margin="0,3,8,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <ui:Button x:Name="ImportButton" Content="导入 JSON" Margin="0,0,8,0" Click="ImportClick"/>
+                    <ui:Button x:Name="SendButton" Content="发送图片识别" Appearance="Primary" Click="SendClick"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+        <Grid Grid.Row="2" x:Name="BodyGrid" Margin="16,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.4*" MinWidth="344"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*" MinWidth="435"/>
+            </Grid.ColumnDefinitions>
+            <Border Background="#18222E" CornerRadius="8">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <DockPanel Margin="14,10,14,0">
+                        <CheckBox x:Name="ShowOverlay" DockPanel.Dock="Right" Foreground="White" IsChecked="True"
+                                  Content="叠加重构" IsEnabled="False" Checked="OverlayChange" Unchecked="OverlayChange"/>
+                        <TextBlock Text="绘图区预览" FontSize="14" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Border Grid.Row="1" ClipToBounds="True" Background="Transparent" x:Name="ImageFrame"
+                            MouseWheel="Zoom" MouseLeftButtonDown="PanStart" MouseLeftButtonUp="PanEnd" MouseMove="PanMove">
+                        <Viewbox Stretch="Uniform" x:Name="ZoomBox" RenderTransformOrigin="0.5,0.5">
+                            <Grid Width="1000" Height="1000">
+                                <Image x:Name="Picture" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <Canvas x:Name="Overlay" IsHitTestVisible="False"/>
+                            </Grid>
+                        </Viewbox>
+                    </Border>
+                    <TextBlock x:Name="CaptureNote" Grid.Row="2" Margin="14,5,14,12" FontSize="12"
+                               Foreground="#CCD9EB" TextWrapping="Wrap"/>
+                </Grid>
+            </Border>
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" Background="Transparent"/>
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel>
+                    <ui:Button x:Name="SaveButton" Content="导出 JSON" DockPanel.Dock="Right" Click="SaveClick" IsEnabled="False"/>
+                    <TextBlock FontWeight="SemiBold" FontSize="17" VerticalAlignment="Center" Text="路线核对"/>
+                </DockPanel>
+                <TextBlock Grid.Row="1" x:Name="Summary" TextWrapping="Wrap" Margin="0,7,0,10" FontSize="13"/>
+                <TabControl Grid.Row="2" x:Name="Pages">
+                    <TabItem Header="电缆与整趟标注">
+                        <Grid Margin="5">
+                            <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <ListBox x:Name="Rows" HorizontalContentAlignment="Stretch" SelectionChanged="PickRow"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Padding" Value="6,2"/>
+                                        <Setter Property="MinHeight" Value="30"/>
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="3,2">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Id}"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Caption}" TextWrapping="Wrap" Margin="0,0,6,0"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding Display}" FontWeight="SemiBold"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="EmptyHint" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center"
+                                       TextWrapping="Wrap" Margin="22" Style="{DynamicResource UncadCaption}"
+                                       Text="先核对左侧绘图区，再点击「发送图片识别」。&#x0a;已有重构结果时，可以直接导入或粘贴 JSON。"/>
+                            <StackPanel x:Name="EditBar" Grid.Row="1" Margin="0,8,0,0" Orientation="Horizontal" Visibility="Collapsed">
+                                <TextBlock x:Name="LengthLabel" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <ui:TextBox x:Name="LengthBox" TextChanged="LengthEdited" Width="95" MaxLength="7" AutomationProperties.Name="所选长度"/>
+                                <TextBlock Text="mm" VerticalAlignment="Center" Margin="5,0,10,0"/>
+                                <ui:Button x:Name="ApplyLength" Content="修改长度" Click="ChangeLength" IsEnabled="False"/>
+                            </StackPanel>
+                        </Grid>
+                    </TabItem>
+                    <TabItem Header="JSON">
+                        <Grid Margin="5">
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                            <TextBlock Style="{DynamicResource UncadCaption}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                Text="从上游 C1 顺序编号。左上角是 (0,0)，右下角是 (1000,1000)。修改后点「校验 JSON」。"/>
+                            <TextBox x:Name="Editor" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True" FontFamily="Consolas, Microsoft YaHei UI"
+                                     FontSize="13" TextWrapping="NoWrap" Padding="8" VerticalContentAlignment="Top"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     AutomationProperties.Name="路线 JSON" TextChanged="JsonChanged"/>
+                        </Grid>
+                    </TabItem>
+                </TabControl>
+                <WrapPanel Grid.Row="3" Orientation="Horizontal" Margin="0,9,0,8" x:Name="Actions">
+                    <ui:Button Content="校验 JSON" Click="ValidateClick"/>
+                    <ui:Button x:Name="ReverseButton" Content="反转上下游" Margin="7,0" IsEnabled="False" Click="ReverseClick"/>
+                    <ui:Button x:Name="ConfirmButton" Content="确认 C1 起点" Margin="0,0,7,0" Visibility="Collapsed" Click="ConfirmClick"/>
+                    <ui:Button x:Name="WebButton" Content="打开 Web 3D" IsEnabled="False" Click="WebClick"/>
+                </WrapPanel>
+                <Border Grid.Row="4" CornerRadius="6" Padding="10,8" Background="{DynamicResource UncadHeaderSurfaceBrush}">
+                    <ScrollViewer x:Name="StatusScroll" VerticalScrollBarVisibility="Auto" MaxHeight="82">
+                        <TextBlock x:Name="Status" TextWrapping="Wrap" FontSize="12" LineHeight="19"/>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+        </Grid>
+        <Border x:Name="FooterBand" Grid.Row="3" Background="{DynamicResource UncadHeaderSurfaceBrush}" Padding="18,13"
+                BorderThickness="0,1,0,0" BorderBrush="{DynamicResource UncadBorderSubtleBrush}">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <ui:Button Content="关闭" Click="CloseClick" IsCancel="True" MinWidth="80" Margin="8,0"/>
+                    <ui:Button x:Name="DrawButton" Content="指定上游起点并绘制" Appearance="Primary" IsEnabled="False" Click="DrawClick"/>
+                </StackPanel>
+                <CheckBox x:Name="Reviewed" Content="已核对上游、长度和整趟覆盖范围。在空白处新建草图，保留原图框。"
+                          Checked="ReviewChange" Unchecked="ReviewChange" IsEnabled="False"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</ui:FluentWindow>

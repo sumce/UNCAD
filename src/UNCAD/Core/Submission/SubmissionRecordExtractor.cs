@@ -55,9 +55,9 @@ namespace UNCAD.Core.Submission
             bool inferLegacySocketPanels)
             => Extract(source, inferLegacySocketPanels, null);
 
-        /// <summary>Core extraction overload used by CAD readers that found frame metadata.</summary>
-        internal static SubmissionRecord Extract(SubmissionSourceData source,
-            bool inferLegacySocketPanels, FrameInfoJsonRecord persistedIdentity)
+        /// <summary>仅解析机台与回路。合并排版无须提取清单或选定上游、轴位和材料。</summary>
+        internal static (string MachineId, string DeviceName) ExtractIdentity(
+            SubmissionSourceData source, FrameInfoJsonRecord persistedIdentity)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             string persistedMachineId = (persistedIdentity?.MachineId ?? "").Trim();
@@ -91,7 +91,14 @@ namespace UNCAD.Core.Submission
                 throw new InvalidDataException("框选内容中未读取到机台ID（MACHINEID-POWER/MACHINEID-DEVICE）。");
             if (deviceName.Length == 0)
                 throw new InvalidDataException("框选内容中未读取到设备名称（DEVICENAME/MACHINEID-DEVICE）。");
+            return (machineId, deviceName);
+        }
 
+        /// <summary>Core extraction overload used by CAD readers that found frame metadata.</summary>
+        internal static SubmissionRecord Extract(SubmissionSourceData source,
+            bool inferLegacySocketPanels, FrameInfoJsonRecord persistedIdentity)
+        {
+            var (machineId, deviceName) = ExtractIdentity(source, persistedIdentity);
             string upstreamInfo = Unique(source, ConnectionBlockFiller.TagUpstreamInfo);
             List<string> infoLines = TextParser.SplitMTextLines(upstreamInfo)
                 .Select(TextParser.CleanMText).Where(v => !string.IsNullOrWhiteSpace(v)).ToList();

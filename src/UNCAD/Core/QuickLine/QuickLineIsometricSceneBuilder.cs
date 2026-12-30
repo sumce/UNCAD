@@ -23,6 +23,43 @@ namespace UNCAD.Core.QuickLine
             => BuildAll(graph, distancesMillimetres, distancesMillimetres,
                 completedSegmentIds);
 
+        /// <summary>U1U retains the labelled metric scale, including across display-only breaks.</summary>
+        internal static QuickLinePreviewPath BuildMetricPreview(QuickLineGraph measured,
+            IReadOnlyDictionary<string, double> distances, ISet<string> completed,
+            IEnumerable<QuickLineSegment> unlabelled)
+        {
+            var links = QuickLinePreviewPath.FindVerticalLinks(measured, unlabelled);
+            if (links.Count > 0)
+            {
+                // Retain the original labelled-to-labelled gap joins. A new neighbour
+                // within the wider tolerance makes the visual path ambiguous.
+                var graph = QuickLineGraph.Build(measured.Segments.Concat(links),
+                    measured.EndpointTolerance);
+                if (QuickLinePreviewPath.IsSinglePath(graph) && HasCommonProjection(graph))
+                {
+                    var ids = new HashSet<string>(links.Select(link => link.Id),
+                        StringComparer.OrdinalIgnoreCase);
+                    var lengths = distances.ToDictionary(p => p.Key, p => p.Value,
+                        StringComparer.OrdinalIgnoreCase);
+                    var display = new Dictionary<string, double>(lengths, StringComparer.OrdinalIgnoreCase);
+                    // Reserve a visible break in the sketch, independent of CAD scale.
+                    // Zero is only the temporary embedding's weight, never a label.
+                    double spacing = Math.Max(450, Math.Min(1200, lengths.Values.Sum() * 0.03));
+                    foreach (var link in links)
+                    {
+                        lengths.Add(link.Id, 0);
+                        display.Add(link.Id, spacing);
+                    }
+                    var scene = BuildAll(graph, lengths, display, completed);
+                    if (scene.ComponentCount == 1 && scene.Segments.Count == graph.Segments.Count)
+                        return new QuickLinePreviewPath(graph, scene, ids);
+                }
+            }
+            return new QuickLinePreviewPath(measured,
+                BuildMetricPreview(measured, distances, completed),
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
         /// <summary>Creates the blank southeast-isometric drawing workspace.</summary>
         public static QuickLineIsometricScene CreateDrawingScene()
             => new QuickLineIsometricScene("N1",
@@ -228,6 +265,14 @@ namespace UNCAD.Core.QuickLine
             return new QuickLineIsometricScene(rootNodeId ?? "N1", resolvedProjection,
                 nodes, segments, diagnostics, branch);
         }
+
+        // A display-only break must not force separate sketches into a single
+        // projection family and discard the legs that no longer fit it.
+        private static bool HasCommonProjection(QuickLineGraph graph)
+            => graph.Segments.All(s => TryClassify(s, DefaultAngleToleranceDegrees,
+                    QuickLineProjectionMode.Isometric, out _))
+                || graph.Segments.All(s => TryClassify(s, DefaultAngleToleranceDegrees,
+                    QuickLineProjectionMode.Orthographic, out _));
 
         public static bool TryClassify(QuickLineSegment segment,
             double angleToleranceDegrees, out QuickLineSpatialAxis axis,

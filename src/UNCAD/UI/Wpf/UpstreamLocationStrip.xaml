@@ -1,0 +1,17 @@
+<UserControl x:Class="UNCAD.UI.UpstreamLocationStrip"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed" UseLayoutRounding="True">
+    <Border Padding="12,8" Background="{DynamicResource UncadSurfaceBrush}"
+            BorderThickness="0,0,0,1" BorderBrush="{DynamicResource UncadBorderSubtleBrush}">
+        <StackPanel>
+            <TextBlock x:Name="PositionText" Foreground="{DynamicResource UncadTextPrimaryBrush}"
+                       FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" />
+            <TextBlock x:Name="SourceText" Margin="0,3,0,0" Style="{DynamicResource UncadCaption}"
+                       TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="36"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+            <TextBlock x:Name="WarningText" Margin="0,3,0,0" Style="{DynamicResource UncadCaption}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource UncadWarningFgBrush}" />
+        </StackPanel>
+    </Border>
+</UserControl>

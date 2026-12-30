@@ -210,6 +210,8 @@ namespace UNCAD.Tests
                     box => (box.Text ?? "").Contains("桥架"));
                 Assert.Equal("2000mm", page.UnlText.Text);
                 Assert.Contains(FindAll<TextBlock>(page), block => block.Text == "文字高度");
+                Assert.Equal(Settings.GetBool(ConfigKeys.FillSplitMultiLabelLines, true),
+                    page.SplitMultiLabelLines.IsChecked);
                 Assert.Equal(Settings.GetBool(
                     ConfigKeys.FillCorrectCableLabelPlacement, false),
                     page.CorrectCableLabelPlacement.IsChecked);
@@ -227,8 +229,11 @@ namespace UNCAD.Tests
                 Pump(3);
                 SettingsMachinePage page = window.MachinePage;
                 Assert.Equal(5, window.SelectedPageIndex);
-                // D-041：数据源卡 + 快照状态卡，两张卡片。
-                Assert.Equal(2, FindAll<Wpf.Ui.Controls.Card>(page).Count);
+                // 机台数据源、机台快照、独立的 U1U 上游定位。
+                Assert.Equal(3, FindAll<Wpf.Ui.Controls.Card>(page).Count);
+                Assert.Equal("选择定位表…", Convert.ToString(page.ImportPositions.Content));
+                Assert.Contains("2F", page.UpperFloor.Items.Cast<string>());
+                Assert.Contains("1F", page.LowerFloor.Items.Cast<string>());
                 Assert.Equal("浏览…", Convert.ToString(page.BrowseExcelButton.Content));
                 Assert.Equal("保存来源并刷新", Convert.ToString(page.RefreshButton.Content));
                 Assert.False(string.IsNullOrWhiteSpace(
@@ -514,7 +519,7 @@ namespace UNCAD.Tests
         // ---------- 源级契约（接线与配置键零增减） ----------
 
         [Fact]
-        public void ConfigKeys_ExactSameSetAsWinFormsVersion()
+        public void ConfigKeys_AllLoadedAndSavedSettingsAreRegistered()
         {
             string source = ReadSource("SettingsWindow.xaml.cs");
             var found = new SortedSet<string>(Regex.Matches(source,
@@ -540,7 +545,8 @@ namespace UNCAD.Tests
                 "UnaddBridgeEnabled", "UnaddConduitEnabled",
                 "TraceDeltaMm", "TraceCheckRoutes", "TracePadding",
                 "LocateCorners", "WorkPadding", "SearchPadding",
-                "StartupSplashEnabled",
+                "StartupSplashEnabled", "RouteWebEnabled", "RouteWebPort", "BundledFab",
+                "AiEndpoint", "AiModel",
                 // UX-001：插件窗体主题偏好（界面与启动页），只影响窗体级资源。
                 "UiTheme",
                 "StyleName", "StyleFont", "StyleBigFont", "StyleWidth",
@@ -556,7 +562,7 @@ namespace UNCAD.Tests
                 "CableReserveILine", "CableReserveSocket", "CableReserveBusbar",
                 "CableLengthDiffThresholdMeters",
                 "FillDeviceReserveAutoDetect", "FillRequireAllCircuits",
-                "FillLayerGovernor", "FillCorrectCableLabelPlacement",
+                "FillLayerGovernor", "FillCorrectCableLabelPlacement", "FillSplitMultiLabelLines",
                 "LogLevel", "LogRetentionDays", "HistoryRetentionMonths",
                 // 3.6.0（D-057）：U1SET「图框与排版」页——制图信息表六列模板、
                 // 清单标题模板、XLAYOUT 排版参数。
@@ -580,6 +586,8 @@ namespace UNCAD.Tests
                 @"ConfigKeys\.FillLayerGovernor\b").Count);
             Assert.Equal(2, Regex.Matches(source,
                 @"ConfigKeys\.FillCorrectCableLabelPlacement\b").Count);
+            Assert.Equal(2, Regex.Matches(source,
+                @"ConfigKeys\.FillSplitMultiLabelLines\b").Count);
             // UX-001：主题偏好必须既有读取（LoadValues）又有写回（Save）。
             Assert.Equal(2, Regex.Matches(source, @"ConfigKeys\.UiTheme\b").Count);
         }

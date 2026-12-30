@@ -25,6 +25,21 @@ namespace UNCAD.Core.QuickLine
         public const int DefaultMaximumSeeds = 6;
         public const int DefaultMaximumChain = 32;
 
+        // 保持与 FindRedLineChains 相同的优先级，预览还要比较前两条链能否可靠区分。
+        internal static double SeedScore(RouteAnnotationTextStamp text,
+            QuickLineSegment line, bool ownCurve = false)
+        {
+            double height = Math.Max(text.Height, 1.0);
+            double radius = Math.Max(height * SearchHeightFactor, SearchMinimum)
+                + text.ExtentRadiusMillimetres;
+            double distance = DistanceToSegment(text.Center, line);
+            if (ownCurve) return distance;
+            if (distance > radius) return double.PositiveInfinity;
+            return IsParallelToText(text, line)
+                && distance <= Math.Max(height * 3.0, SearchMinimum * 1.5)
+                ? distance : distance + radius;
+        }
+
         /// <summary>
         /// 返回候选链（每条 = 一组相连的线段 id），先平行、后距离。besideRedLine
         /// = 文字旁边确实有候选红线（false 时调用方才退回「就近电缆」绑定）。
@@ -48,24 +63,13 @@ namespace UNCAD.Core.QuickLine
                     && (excludedIds == null || !excludedIds.Contains(line.Id)))
                 .ToList();
             if (candidates.Count == 0) return result;
-            QuickLinePoint center = stamp.Center;
-            double height = Math.Max(stamp.Height, 1.0);
-            double radius = Math.Max(height * SearchHeightFactor, SearchMinimum)
-                + stamp.ExtentRadiusMillimetres;
             // 平行的近线优先；远处的「平行」线不比近处的不平行线优先（竖排
             // 文字旁边很容易有一根不相干的竖线）。
-            double parallelReach = Math.Max(height * 3.0, SearchMinimum * 1.5);
             List<QuickLineSegment> seeds = candidates
-                .Select(line => new
-                {
-                    Line = line,
-                    Distance = DistanceToSegment(center, line),
-                    Parallel = IsParallelToText(stamp, line)
-                })
-                .Where(item => item.Distance <= radius)
-                .OrderBy(item => item.Parallel && item.Distance <= parallelReach
-                    ? item.Distance : item.Distance + radius)
-                .ThenBy(item => item.Distance)
+                .Select(line => new { Line = line, Score = SeedScore(stamp, line) })
+                .Where(item => !double.IsInfinity(item.Score))
+                .OrderBy(item => item.Score)
+                .ThenBy(item => DistanceToSegment(stamp.Center, item.Line))
                 .Select(item => item.Line)
                 .Take(maximumSeeds)
                 .ToList();
@@ -150,7 +154,7 @@ namespace UNCAD.Core.QuickLine
                 || double.IsInfinity(toleranceRadians)
                 || toleranceRadians < 0.0 || toleranceRadians > Math.PI / 2.0)
                 return false;
-            double difference = Math.Abs(NormalizeAngle(first) - NormalizeAngle(second));
+            double difference = Math.Abs(NormalizeAngle(first) - NormalizeAngle(second)) % Math.PI;
             difference = Math.Min(difference, Math.PI - difference);
             return difference <= toleranceRadians;
         }

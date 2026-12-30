@@ -7,7 +7,6 @@ using UNCAD.Cad;
 using UNCAD.Cad.Frame;
 using UNCAD.Cad.QuickLine;
 using UNCAD.Core.Dwg;
-using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Geometry;
 using UNCAD.Core.QuickLine;
@@ -46,7 +45,6 @@ namespace UNCAD.Features.Fill
     internal static class FillRouteRecognitionStage
     {
         private const int HandlesShownPerIssue = 6;
-        private const double RedLineChainTolerance = 50.0;
         private const string ByMetadata = "元数据";
         private const string ByRedLine = "红线就近";
 
@@ -69,22 +67,21 @@ namespace UNCAD.Features.Fill
             List<QuickLineCadSegment> labelled = inScope
                 .Where(item => item != null && item.HasMillimetreLabel).ToList();
             List<QuickLineCadSegment> unlabelled = inScope
-                .Where(item => item != null && !item.HasMillimetreLabel).ToList();
+                .Where(item => item != null && !item.HasMillimetreLabel
+                    && !item.HasAmbiguousLabel).ToList();
 
             // ① 元数据直接归属上的整趟（通道已由 BuildChannels 建好，这里只登清单）。
+            var keysByHandle = labelled.SelectMany(item => item.PhysicalIds,
+                    (item, id) => new { Handle = id.Handle.ToString(), item.Key })
+                .ToLookup(item => item.Handle, item => item.Key, StringComparer.OrdinalIgnoreCase);
             foreach (var group in (frameOutputs ?? new List<ParallelAnnotationOwnershipEntry>())
                 .Where(entry => entry != null && IsTrayOrConduit(entry.Kind))
-                .GroupBy(Signature))
-                RegisterRun(inspection, group.ToList(), ByMetadata, labelled,
-                    readTransaction);
+                .GroupBy(Signature, StringComparer.OrdinalIgnoreCase))
+                RegisterRun(inspection, group.ToList(), keysByHandle, readTransaction);
 
-            // ② 元数据对不上的整趟：红线就近恢复（恢复不了的进孤立清单）。
-            RecoverByRedLines(inspection, labelled, frameOutputs, allOutputs,
-                boundary, readTransaction);
-
-            // ③ 没有元数据的标注文字：先找旁边的红线，再退回就近电缆。
-            BindFreeAnnotationTexts(inspection, labelled, unlabelled, boundary,
-                annotationTexts);
+            // ② 被复制后失效的来源与手工旧图共用只读恢复，不回写关联。
+            RecoverAnnotations(inspection, labelled, unlabelled, frameOutputs,
+                allOutputs, boundary, annotationTexts, readTransaction);
 
             // 紧贴带通道电缆线段的平行线＝桥架/线管自己的标注线，不是漏标的电缆线。
             HashSet<string> offsetLines = RouteAnnotationLineClassifier.FindOffsetLines(
@@ -96,13 +93,13 @@ namespace UNCAD.Features.Fill
             foreach (QuickLineCadSegment line in unlabelled)
             {
                 string handle = line.Key;
-                if (offsetLines.Contains(handle) || knownAnnotationLines.Contains(handle))
+                if (knownAnnotationLines.Contains(handle)) continue;
+                if (offsetLines.Contains(handle) && knownAnnotationLines.Add(handle))
                     inspection.AnnotationLineHandles.Add(handle);
                 else
                     inspection.UnlabelledSegmentHandles.Add(handle);
             }
 
-            inspection.RouteIssues.AddRange(BuildDrawingIssues(inspection));
             inspection.RouteIssues.AddRange(BuildUnboundLabelIssues(unboundLabels));
             inspection.RouteIssues.AddRange(BuildAxisBlockIssues(selection));
         }
@@ -118,9 +115,16 @@ namespace UNCAD.Features.Fill
                     + "（不影响写入）。");
                 return;
             }
+            if (inspection.Location != null)
+            {
+                var location = inspection.Location;
+                ctx.Write("\n[" + command + "] 上游定位：" + location.Caption + " · " + location.Details
+                    + (location.Warning.Length > 0 && location.Warning != location.Details
+                        ? " · " + location.Warning : ""));
+            }
             if (inspection.Preview == null)
             {
-                ctx.Write("\n[" + command + "] 线路识别：图框内没有带毫米标的 U1L 线段，左侧无 3D 预览。");
+                ctx.Write("\n[" + command + "] 线路识别：图框内没有匹配到带毫米标的电缆线段，无法重建三维路线。");
             }
             else
             {
@@ -131,7 +135,7 @@ namespace UNCAD.Features.Fill
         }
 
         /// <summary>
-        /// 识别摘要一句话（3D 窗格底部与命令行共用）：桥架/线管按「趟」计，
+        /// 识别摘要一句话（Web 3D 详情与命令行共用）：桥架/线管按「趟」计，
         /// 长度是各趟标注上的整趟总长之和。
         /// </summary>
         internal static string BuildSummary(FillRouteInspection inspection,
@@ -204,14 +208,14 @@ namespace UNCAD.Features.Fill
         /// <summary>
         /// 路线两端：离上游块最近的末端是上游端，离设备块最近的末端是设备端
         /// （Core QuickLineRouteDirectionPlanner.ResolveFromAnchors）；两个块都
-        /// 定位不到时 Core 自己退回工作簿轴位推断。上游端优先用上游轴位块、
+        /// 定位不到时 Core 才使用预览轴位推断。上游端优先用上游轴位块、
         /// 设备端优先用下游轴位块（没有才退回信息块/设备块）。
         /// </summary>
         internal static QuickLineRouteDirection ResolveDirection(
             QuickLineIsometricScene scene, QuickLineGraph graph,
             List<QuickLineCadSegment> labelled, Transaction transaction,
-            FillSelection selection, MachineRow machine, out string source,
-            PlantAxisLayout axisLayout = null)
+            FillSelection selection, string upstreamAxis, string downstreamAxis, out string source,
+            PlantAxisLayout axisLayout = null, UpstreamLocation location = null)
         {
             var segmentById = new Dictionary<string, QuickLineIsometricSegment>(
                 StringComparer.OrdinalIgnoreCase);
@@ -243,9 +247,9 @@ namespace UNCAD.Features.Fill
                 selection?.DownstreamAxisBlockIds, selection?.DeviceBlockIds);
             QuickLineRouteDirection direction = QuickLineRouteDirectionPlanner
                 .ResolveFromAnchors(scene, terminals, allEndpoints, upstream, device,
-                    machine?.UpstreamAxis, machine?.DownstreamAxis, layout: axisLayout);
+                    upstreamAxis, downstreamAxis, layout: axisLayout, location: location);
             source = DescribeDirectionSource(direction.IsResolved,
-                upstream.Count > 0, device.Count > 0);
+                upstream.Count > 0, device.Count > 0, location?.CanAnchor == true);
             return direction;
         }
 
@@ -307,10 +311,16 @@ namespace UNCAD.Features.Fill
                    StringComparison.OrdinalIgnoreCase);
 
         /// <summary>同一趟输出的签名：种类 + 宿主句柄集（SOURCE/RUN）。</summary>
-        private static string Signature(ParallelAnnotationOwnershipEntry entry)
-            => (entry?.Kind ?? "").ToUpperInvariant() + "|"
-                + string.Join("|", (entry?.HostHandles ?? new List<string>())
-                    .OrderBy(handle => handle, StringComparer.OrdinalIgnoreCase));
+        internal static string Signature(ParallelAnnotationOwnershipEntry entry)
+        {
+            if (entry == null) return string.Empty;
+            // 残缺的 RUN 不能用仅剩的一部分宿主认领同框里的另一趟。
+            string group = entry.InvalidRun || entry.HostHandles.Count == 0
+                ? "#" + (entry.EntityId.IsNull ? "" : Handle(entry))
+                : string.Join("|", entry.HostHandles.OrderBy(handle => handle,
+                    StringComparer.OrdinalIgnoreCase));
+            return (entry.Kind ?? "").ToUpperInvariant() + "|" + group;
+        }
 
         private static RouteAnnotationTextKind KindOf(string kind)
             => string.Equals(kind, UncadLayerStandard.TrayAnnotationKind,
@@ -324,22 +334,20 @@ namespace UNCAD.Features.Fill
             ParallelAnnotationOwnershipEntry entry)
             => FillRouteInspectionStage.TryReadOutputText(transaction, entry.EntityId);
 
-        /// <summary>
-        /// 登记一趟。forcedHosts 为空时宿主＝这趟元数据里落在本框带毫米标线段上的
-        /// 句柄；非空时是按红线恢复出来的宿主。
-        /// </summary>
+        /// <summary>仅登记本框已验证的元数据，通道已由 BuildChannels 建好。</summary>
         private static void RegisterRun(FillRouteInspection inspection,
-            List<ParallelAnnotationOwnershipEntry> entries, string recoveredBy,
-            List<QuickLineCadSegment> labelled, Transaction transaction,
-            IReadOnlyList<string> forcedHosts = null)
+            List<ParallelAnnotationOwnershipEntry> entries,
+            ILookup<string, string> keysByHandle, Transaction transaction)
         {
+            var labels = entries.Select(entry => OutputText(transaction, entry))
+                .Where(text => !string.IsNullOrWhiteSpace(text)).ToList();
+            if (labels.Any(RouteAnnotationTextPlanner.IsSharedAnnotation)) return;
             var run = new FillAnnotationRun
             {
                 Kind = KindOf(entries[0].Kind),
-                RecoveredBy = recoveredBy
+                RecoveredBy = ByMetadata
             };
-            string labelText = entries.Select(entry => OutputText(transaction, entry))
-                .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text));
+            string labelText = labels.FirstOrDefault();
             if (labelText != null)
             {
                 run.Label = FirstLine(labelText);
@@ -352,32 +360,11 @@ namespace UNCAD.Features.Fill
             }
             // 宿主句柄 → 本框里的线段键。带拐角的多段线拆成了几段、共用一个句柄：
             // 元数据指向这个句柄时，拆出的每一段都是这一趟的宿主。
-            Dictionary<string, List<string>> keysByHandle = labelled
-                .GroupBy(item => item.LineId.Handle.ToString(),
-                    StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(group => group.Key,
-                    group => group.Select(item => item.Key).ToList(),
-                    StringComparer.OrdinalIgnoreCase);
-            IEnumerable<string> hosts = forcedHosts ?? entries
-                .SelectMany(entry => entry.HostHandles)
-                .Where(handle => keysByHandle.ContainsKey(handle))
-                .SelectMany(handle => keysByHandle[handle]);
+            IEnumerable<string> hosts = entries[0].HostHandles.SelectMany(handle => keysByHandle[handle]);
             run.HostHandles.AddRange(hosts.Distinct(StringComparer.OrdinalIgnoreCase));
             if (run.HostHandles.Count == 0) return;
-            // 元数据直接归属的通道已由 BuildChannels 建好（宽度取最宽），这里
-            // 只给靠红线/文字恢复的趟补通道。
-            if (recoveredBy != ByMetadata) ApplyChannel(inspection, run);
             inspection.AnnotationRuns.Add(run);
-            if (recoveredBy == ByRedLine)
-                inspection.RouteIssues.Add(RunName(run.Kind) + "标注「" + run.Label
-                    + "」的宿主按红线就近恢复：" + run.HostHandles.Count + " 段电缆（"
-                    + JoinHandles(run.HostHandles) + "），整趟 " + LengthText(run));
         }
-
-        private static string LengthText(FillAnnotationRun run)
-            => run.LengthMillimetres.HasValue
-                ? PreviewFloorPlan.Meters(run.LengthMillimetres.Value) + "m"
-                : "长度未标注";
 
         private static void ApplyChannel(FillRouteInspection inspection, FillAnnotationRun run)
         {
@@ -404,206 +391,152 @@ namespace UNCAD.Features.Fill
             }
         }
 
-        // ---- ② 红线就近恢复 ----------------------------------------------------------
+        // ---- ② 失效归属与手工旧图 ------------------------------------------------------
 
-        /// <summary>
-        /// 元数据宿主对不上的趟（源线被合并/删除）：读它自己的红线，把相邻的、
-        /// 没有标注的同类红线也并进来（一个标注代表几趟），拆成小段逐段找最近的
-        /// 带毫米标电缆。一段都找不到的进孤立清单。
-        /// </summary>
-        private static void RecoverByRedLines(FillRouteInspection inspection,
-            List<QuickLineCadSegment> labelled,
+        private static void RecoverAnnotations(FillRouteInspection inspection,
+            List<QuickLineCadSegment> labelled, List<QuickLineCadSegment> unlabelled,
             List<ParallelAnnotationOwnershipEntry> frameOutputs,
             List<ParallelAnnotationOwnershipEntry> allOutputs, FrameRectangle boundary,
-            Transaction transaction)
+            IReadOnlyList<RouteAnnotationTextEntity> annotationTexts, Transaction transaction)
         {
-            if (boundary == null || transaction == null || allOutputs == null) return;
+            if (boundary == null) return;
             var attributed = new HashSet<string>((frameOutputs
-                    ?? new List<ParallelAnnotationOwnershipEntry>())
-                .Where(entry => entry != null).Select(Handle),
+                ?? new List<ParallelAnnotationOwnershipEntry>()).Where(e => e != null).Select(Handle),
                 StringComparer.OrdinalIgnoreCase);
-            List<IGrouping<string, ParallelAnnotationOwnershipEntry>> groups = allOutputs
-                .Where(entry => entry != null && IsTrayOrConduit(entry.Kind))
-                .GroupBy(Signature).ToList();
-
-            // 没有自己标注的同类红线：留给相邻那一趟并入。
-            var labelLessCurves = new List<IReadOnlyList<QuickLinePoint>>();
-            var labelLessKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (IGrouping<string, ParallelAnnotationOwnershipEntry> group in groups)
+            var texts = new Dictionary<string, RouteAnnotationTextStamp>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entity in annotationTexts ?? Array.Empty<RouteAnnotationTextEntity>())
             {
-                if (group.Any(entry => attributed.Contains(Handle(entry)))) continue;
-                if (group.Any(entry => CurveOf(transaction, entry) == null)) continue;
-                foreach (ParallelAnnotationOwnershipEntry entry in group)
-                    AddCurve(labelLessCurves, CurveOf(transaction, entry));
-                labelLessKeys.Add(group.Key);
+                var stamp = entity?.Stamp;
+                if (stamp == null || (!InBoundary(boundary, stamp.Anchor)
+                    && !InBoundary(boundary, stamp.Center))) continue;
+                if (stamp.Kind == RouteAnnotationTextKind.Tray
+                    && RouteAnnotationTextPlanner.HasUnseparatedTraySpec(stamp.Text))
+                {
+                    string note = "桥架标注「" + FirstLine(stamp.Text) + "」(#" + stamp.EntityId
+                        + ") 未区分规格和长度，请在两者之间加空格。未计入电缆长度。";
+                    inspection.RouteIssues.Add(note);
+                    inspection.AnnotationIssues[stamp.EntityId] = ("桥架长度待确认", note);
+                }
+                if (!attributed.Contains(stamp.EntityId)) texts[stamp.EntityId] = stamp;
             }
 
-            List<QuickLineSegment> cables = labelled.Select(ToCoreSegment).ToList();
-            foreach (IGrouping<string, ParallelAnnotationOwnershipEntry> group in groups)
+            var lines = new List<QuickLineSegment>();
+            var kinds = new Dictionary<string, RouteAnnotationTextKind>(StringComparer.OrdinalIgnoreCase);
+            var staleGroups = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // 复制图框常保留原 SOURCE/RUN。先按本框位置筛选，再看旧签名，
+            // 否则同一个来源在原框与复制框中的两份输出会被错误地并成一趟。
+            if (transaction != null)
             {
-                if (labelLessKeys.Contains(group.Key)
-                    || group.Any(entry => attributed.Contains(Handle(entry)))) continue;
-                var pieces = new List<IReadOnlyList<QuickLinePoint>>();
-                var labels = new List<ParallelAnnotationOwnershipEntry>();
-                foreach (ParallelAnnotationOwnershipEntry entry in group)
+                foreach (var entry in allOutputs ?? new List<ParallelAnnotationOwnershipEntry>())
                 {
-                    IReadOnlyList<QuickLinePoint> piece = CurveOf(transaction, entry);
-                    if (piece != null) AddCurve(pieces, piece);
-                    else labels.Add(entry);
-                }
-                if (labels.Count == 0) continue;
-                // 这趟得跟本框有关：红线或标注文字落在图框边界里。
-                bool touches = pieces.Any(piece => piece.Any(point =>
-                    boundary.Contains(point.X, point.Y)));
-                if (!touches)
-                    touches = labels.Any(entry =>
+                    if (entry == null || entry.EntityId.IsNull || !IsTrayOrConduit(entry.Kind)) continue;
+                    string id = Handle(entry);
+                    if (attributed.Contains(id)) continue;
+                    var points = RouteAnnotationTextReader.ReadCurvePoints(transaction, entry.EntityId);
+                    if (points != null)
                     {
-                        Point3d? anchor = RouteAnnotationTextReader.TryReadTextAnchor(
-                            transaction, entry.EntityId);
-                        return anchor.HasValue
-                            && boundary.Contains(anchor.Value.X, anchor.Value.Y);
-                    });
-                if (!touches) continue;
-
-                var merged = new List<IReadOnlyList<QuickLinePoint>>(pieces);
-                foreach (IReadOnlyList<QuickLinePoint> candidate in labelLessCurves)
-                    if (TouchesAny(candidate, merged, RedLineChainTolerance))
-                        merged.Add(candidate);
-                IReadOnlyList<string> hosts = RouteAnnotationHostRecovery.ResolveHosts(
-                    merged, cables);
-                if (hosts.Count > 0)
-                {
-                    RegisterRun(inspection, group.ToList(), ByRedLine, labelled,
-                        transaction, hosts);
-                    continue;
+                        if (points.Count < 2 || !points.All(point => InBoundary(boundary, point))) continue;
+                        foreach (var segment in CurvePieces(id, points))
+                        {
+                            lines.Add(segment);
+                            staleGroups[segment.Id] = Signature(entry);
+                            kinds[segment.Id] = KindOf(entry.Kind);
+                        }
+                        continue;
+                    }
+                    if (!texts.TryGetValue(id, out var stamp))
+                    {
+                        Point3d? anchor = RouteAnnotationTextReader.TryReadTextAnchor(transaction, entry.EntityId);
+                        if (!anchor.HasValue || !boundary.Contains(anchor.Value.X, anchor.Value.Y)) continue;
+                        string text = OutputText(transaction, entry);
+                        if (string.IsNullOrWhiteSpace(text)) continue;
+                        stamp = new RouteAnnotationTextStamp(id, text,
+                            new QuickLinePoint(anchor.Value.X, anchor.Value.Y), null, true, KindOf(entry.Kind));
+                        texts.Add(id, stamp);
+                    }
+                    if (stamp.Kind != KindOf(entry.Kind))
+                    {
+                        texts.Remove(id);
+                        string note = "标注「" + FirstLine(stamp.Text)
+                            + "」与原桥架/线管类型冲突，请核对 #" + id;
+                        inspection.RouteIssues.Add(note);
+                        inspection.AnnotationIssues[id] = ("标注类型冲突", note);
+                        continue;
+                    }
+                    staleGroups[id] = Signature(entry);
                 }
-                foreach (ParallelAnnotationOwnershipEntry entry in labels)
-                    inspection.OrphanAnnotations.Add(FirstLine(
-                        OutputText(transaction, entry) ?? string.Empty));
             }
-        }
-
-        /// <summary>一条输出实体的折线：红线=顶点序列；文字/其它=null。</summary>
-        private static IReadOnlyList<QuickLinePoint> CurveOf(Transaction transaction,
-            ParallelAnnotationOwnershipEntry entry)
-            => entry == null || entry.EntityId.IsNull ? null
-                : RouteAnnotationTextReader.ReadCurvePoints(transaction, entry.EntityId);
-
-        private static void AddCurve(List<IReadOnlyList<QuickLinePoint>> target,
-            IReadOnlyList<QuickLinePoint> piece)
-        {
-            if (piece != null && piece.Count >= 2) target.Add(piece);
-        }
-
-        private static bool TouchesAny(IReadOnlyList<QuickLinePoint> candidate,
-            List<IReadOnlyList<QuickLinePoint>> accepted, double tolerance)
-        {
-            if (candidate == null || candidate.Count == 0 || accepted.Count == 0)
-                return false;
-            QuickLinePoint a = candidate[0];
-            QuickLinePoint b = candidate[candidate.Count - 1];
-            foreach (IReadOnlyList<QuickLinePoint> piece in accepted)
-                foreach (QuickLinePoint end in new[] { piece[0], piece[piece.Count - 1] })
-                    if (end.DistanceTo(a) <= tolerance || end.DistanceTo(b) <= tolerance)
-                        return true;
-            return false;
-        }
-
-        // ---- ③ 没有元数据的标注文字 ------------------------------------------------------
-
-        private static void BindFreeAnnotationTexts(FillRouteInspection inspection,
-            List<QuickLineCadSegment> labelled, List<QuickLineCadSegment> unlabelled,
-            FrameRectangle boundary,
-            IReadOnlyList<RouteAnnotationTextEntity> annotationTexts)
-        {
-            if (boundary == null || annotationTexts == null) return;
-            List<RouteAnnotationTextEntity> frameTexts = annotationTexts
-                .Where(item => InBoundary(boundary, item.Stamp.Anchor)
-                    || InBoundary(boundary, item.Stamp.Center))
-                .ToList();
-            if (frameTexts.Count == 0) return;
-            var taken = new HashSet<string>(inspection.Channels.Keys,
-                StringComparer.OrdinalIgnoreCase);
+            if (texts.Count == 0) return;
+            foreach (QuickLineCadSegment item in unlabelled)
+            {
+                if (item.IsDimension || staleGroups.ContainsKey(item.Key)) continue;
+                lines.Add(ToCoreSegment(item));
+                // 仅排除明显属于另一类的偏移线。图层不能独立证明归属，也不写回。
+                if (transaction == null || item.LineId.IsNull) continue;
+                try
+                {
+                    var entity = transaction.GetObject(item.LineId, OpenMode.ForRead) as Entity;
+                    if (string.Equals(entity?.Layer, UncadLayerStandard.TrayLayerName,
+                        StringComparison.OrdinalIgnoreCase)) kinds[item.Key] = RouteAnnotationTextKind.Tray;
+                    if (string.Equals(entity?.Layer, UncadLayerStandard.ConduitLayerName,
+                        StringComparison.OrdinalIgnoreCase)) kinds[item.Key] = RouteAnnotationTextKind.Conduit;
+                }
+                catch (Autodesk.AutoCAD.Runtime.Exception) { }
+            }
+            var owned = new HashSet<string>(inspection.Channels.Keys, StringComparer.OrdinalIgnoreCase);
+            var recovered = RouteAnnotationPreviewRecovery.Resolve(texts.Values, lines,
+                labelled.Select(ToCoreSegment).ToList(), owned, kinds, staleGroups);
             var usedLines = new HashSet<string>(inspection.AnnotationLineHandles,
                 StringComparer.OrdinalIgnoreCase);
-            List<QuickLineSegment> cables = labelled.Select(ToCoreSegment).ToList();
-            List<QuickLineSegment> unlabelledLines = unlabelled
-                .Select(ToCoreSegment).ToList();
-            foreach (RouteAnnotationTextEntity text in frameTexts
-                .Where(item => !item.Stamp.HasOwnershipMetadata
-                    && item.Stamp.Kind != RouteAnnotationTextKind.None)
-                .OrderBy(item => item.Stamp.EntityId, StringComparer.OrdinalIgnoreCase))
+            foreach (var match in recovered)
             {
-                // 先找标注旁边的红线：没有元数据的红线会被扫描成「没有毫米标的
-                // 普通线段」，它紧贴标注；旧图框的文字可能和红线不平行，所以按
-                // 文字外框中心找、按距离排序，再逐条候选链验证宿主。
-                IReadOnlyList<IReadOnlyList<QuickLineSegment>> chains =
-                    RouteAnnotationLineRecovery.FindRedLineChains(text.Stamp,
-                        unlabelledLines, usedLines, out bool besideRedLine);
-                List<string> hosts = new List<string>();
-                IReadOnlyList<QuickLineSegment> acceptedChain = null;
-                foreach (IReadOnlyList<QuickLineSegment> chain in chains)
+                var stamp = match.Text;
+                if (match.Ambiguous)
                 {
-                    List<string> found = RouteAnnotationHostRecovery.ResolveHosts(
-                        chain, cables)
-                        .Where(host => !taken.Contains(host)).ToList();
-                    if (found.Count == 0) continue;
-                    hosts = found;
-                    acceptedChain = chain;
-                    break;
-                }
-                if (hosts.Count > 0)
-                {
-                    // 这条（这些）红线就是这趟桥架/线管的标注线，不能又当成
-                    // 「没有毫米标的电缆线」再报一次。
-                    foreach (QuickLineSegment line in acceptedChain)
-                    {
-                        if (usedLines.Add(line.Id))
-                            inspection.AnnotationLineHandles.Add(line.Id);
-                    }
-                    var run = new FillAnnotationRun
-                    {
-                        Kind = text.Stamp.Kind,
-                        Label = FirstLine(text.Stamp.Text),
-                        RecoveredBy = ByRedLine,
-                        LengthMillimetres = RouteAnnotationTextPlanner
-                            .ParseLengthMillimetres(text.Stamp.Text)
-                    };
-                    if (run.Kind == RouteAnnotationTextKind.Tray
-                        && RouteAnnotationTextPlanner.TryParseTrayWidthMillimetres(
-                            text.Stamp.Text, out double width))
-                        run.TrayWidthMillimetres = width;
-                    run.HostHandles.AddRange(hosts);
-                    ApplyChannel(inspection, run);
-                    foreach (string host in hosts) taken.Add(host);
-                    inspection.AnnotationRuns.Add(run);
-                    inspection.RouteIssues.Add(RunName(run.Kind) + "标注「" + run.Label
-                        + "」没有归属元数据，按旁边的红线就近归属到 " + hosts.Count
-                        + " 段电缆（" + JoinHandles(hosts) + "），整趟 " + LengthText(run));
+                    string note = RunName(stamp.Kind) + "标注「" + FirstLine(stamp.Text)
+                        + "」(#" + stamp.EntityId + ") 归属不明确，请核对相邻偏移线和电缆。";
+                    inspection.RouteIssues.Add(note);
+                    inspection.AnnotationIssues[stamp.EntityId] = ("标注归属不明确", note);
                     continue;
                 }
-                // 标注旁边根本没有红线：退回就近的一根带毫米标电缆（只算这一段）。
-                // 有红线但找不到宿主电缆的，照旧进孤立清单（BuildDrawingIssues 点名）。
-                if (besideRedLine) { NoteOrphan(inspection, text.Stamp.Text); continue; }
-                foreach (RouteAnnotationTextBinding binding in RouteAnnotationTextPlanner.Bind(
-                    new[] { text.Stamp }, cables, taken))
+                if (match.Hosts.Count == 0)
                 {
-                    var run = new FillAnnotationRun
-                    {
-                        Kind = binding.Kind,
-                        Label = FirstLine(binding.Text),
-                        RecoveredBy = "文字就近",
-                        LengthMillimetres = RouteAnnotationTextPlanner
-                            .ParseLengthMillimetres(binding.Text),
-                        TrayWidthMillimetres = binding.TrayWidthMillimetres
-                    };
-                    run.HostHandles.Add(binding.SegmentId);
-                    ApplyChannel(inspection, run);
-                    taken.Add(binding.SegmentId);
-                    inspection.AnnotationRuns.Add(run);
-                    inspection.TextBoundAnnotations.Add(binding);
+                    NoteOrphan(inspection, stamp.Text);
+                    inspection.AnnotationIssues[stamp.EntityId] = ("标注缺少宿主",
+                        RunName(stamp.Kind) + "标注「" + FirstLine(stamp.Text) + "」没有找到对应线路。");
+                    continue;
                 }
+                var run = new FillAnnotationRun
+                {
+                    Kind = stamp.Kind,
+                    Label = FirstLine(stamp.Text),
+                    RecoveredBy = match.TextBinding == null ? ByRedLine : "文字就近",
+                    LengthMillimetres = RouteAnnotationTextPlanner.ParseLengthMillimetres(stamp.Text)
+                };
+                if (run.Kind == RouteAnnotationTextKind.Tray
+                    && RouteAnnotationTextPlanner.TryParseTrayWidthMillimetres(stamp.Text, out double width))
+                    run.TrayWidthMillimetres = width;
+                run.HostHandles.AddRange(match.Hosts);
+                ApplyChannel(inspection, run);
+                inspection.AnnotationRuns.Add(run);
+                if (match.TextBinding != null)
+                {
+                    inspection.TextBoundAnnotations.Add(match.TextBinding);
+                    continue;
+                }
+                // 文字、偏移线和电缆已唯一匹配。保留整趟的 RecoveredBy 依据，无需再次核对。
+                foreach (QuickLineSegment line in match.Lines)
+                    if (usedLines.Add(line.Id)) inspection.AnnotationLineHandles.Add(line.Id);
             }
+        }
+
+        private static IEnumerable<QuickLineSegment> CurvePieces(string id,
+            IReadOnlyList<QuickLinePoint> points)
+        {
+            for (int i = 1; i < points.Count; i++)
+                if (points[i - 1].DistanceTo(points[i]) > 1e-6)
+                    yield return new QuickLineSegment(points.Count == 2 ? id : id + "/" + i,
+                        points[i - 1], points[i]);
         }
 
         private static void NoteOrphan(FillRouteInspection inspection, string text)
@@ -635,7 +568,8 @@ namespace UNCAD.Features.Fill
                     + (gaps.Count > HandlesShownPerIssue ? " 等" : string.Empty));
             foreach (RouteAnnotationTextBinding binding in inspection.TextBoundAnnotations)
                 issues.Add(RunName(binding.Kind) + "标注「" + FirstLine(binding.Text)
-                    + "」没有归属元数据，已就近绑定到线段 "
+                    + (binding.StaleSource ? "」原关联失效，仅在预览中按文字就近匹配到线段 "
+                        : "」没有归属元数据，已就近绑定到线段 ")
                     + binding.SegmentId + "（只算这一段）");
             foreach (string text in inspection.OrphanAnnotations)
                 issues.Add("桥架/线管标注「" + text
@@ -649,12 +583,18 @@ namespace UNCAD.Features.Fill
         {
             var issues = new List<string>();
             var listed = new List<string>();
+            var ambiguous = new List<string>();
             foreach (QuickLineUnboundLabel label in unboundLabels
                 ?? Array.Empty<QuickLineUnboundLabel>())
             {
                 if (!IsReportableUnbound(label)) continue;
-                listed.Add("「" + label.Text.Trim() + "」(" + label.Handle + ")");
+                (label.IsAmbiguous ? ambiguous : listed)
+                    .Add("「" + label.Text.Trim() + "」(" + label.Handle + ")");
             }
+            if (ambiguous.Count > 0)
+                issues.Add(ambiguous.Count + " 个毫米标归属不明确，请核对文字与线段的位置："
+                    + string.Join("、", ambiguous.Take(HandlesShownPerIssue))
+                    + (ambiguous.Count > HandlesShownPerIssue ? " 等 " + ambiguous.Count + " 个" : ""));
             if (listed.Count == 0) return issues;
             issues.Add(listed.Count + " 个毫米标没有归属线段（每个毫米标必须归属一条线段；"
                 + "请检查是否漏画线段，或把毫米标挪回它的线段旁）："
@@ -668,7 +608,7 @@ namespace UNCAD.Features.Fill
         /// 的毫米文字，且没有悬空关联）不是电缆毫米标，不报。
         /// </summary>
         internal static bool IsReportableUnbound(QuickLineUnboundLabel label)
-            => label != null && (label.AssociationDangling
+            => label != null && (label.IsAmbiguous || label.AssociationDangling
                 || !DeviceReserveMarker.IsHorizontal(label.Rotation)
                 || !DeviceReserveMarker.TryParseMillimeters(label.Text, out _));
 
@@ -688,13 +628,14 @@ namespace UNCAD.Features.Fill
             => kind == RouteAnnotationTextKind.Tray ? "桥架" : "线管";
 
         private static string DescribeDirectionSource(bool resolved,
-            bool hasUpstreamBlock, bool hasDeviceBlock)
+            bool hasUpstreamBlock, bool hasDeviceBlock, bool located)
         {
             if (!resolved) return "上下游两端未确认";
             if (hasUpstreamBlock && hasDeviceBlock)
                 return "上游端/设备端＝离上游块/设备块最近的路线末端";
             if (hasUpstreamBlock) return "上游端＝离上游块最近的末端，设备端＝另一末端";
             if (hasDeviceBlock) return "设备端＝离设备块最近的末端，上游端＝另一末端";
+            if (located) return "上下游两端按上游定位和设备轴位推断（图框没有可定位的连接块）";
             return "上下游两端按工作簿轴位推断（图框没有可定位的连接块）";
         }
 
@@ -758,7 +699,7 @@ namespace UNCAD.Features.Fill
             return null;
         }
 
-        private static QuickLineSegment ToCoreSegment(QuickLineCadSegment item)
+        internal static QuickLineSegment ToCoreSegment(QuickLineCadSegment item)
             => new QuickLineSegment(item.Key,
                 new QuickLinePoint(item.StartPoint.X, item.StartPoint.Y),
                 new QuickLinePoint(item.EndPoint.X, item.EndPoint.Y));
@@ -766,7 +707,7 @@ namespace UNCAD.Features.Fill
         private static string FirstLine(string text)
         {
             List<string> lines = TextParser.SplitMTextLines(text ?? string.Empty);
-            return lines.Count > 0 ? lines[0] : string.Empty;
+            return lines.Count > 0 ? RouteAnnotationTextPlanner.DisplayText(lines[0]) : string.Empty;
         }
 
         private static string JoinHandles(IEnumerable<string> handles)

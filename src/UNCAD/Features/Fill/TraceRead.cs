@@ -44,7 +44,8 @@ namespace UNCAD.Features.Fill
                 .ToDictionary(r => r.Handle, StringComparer.OrdinalIgnoreCase);
             progress?.Invoke(0, ids.Length);
             var routes = Settings.Trace.CheckRoutes
-                ? new TraceRoutes(ctx, regions.Groups) : null;
+                ? new TraceRoutes(ctx, regions.Groups, region => _fill.DeviceReserveAutoDetect
+                    || rows[region.Handle].Frame.Warning.Length > 0) : null;
             foreach (var region in regions.Groups)
             {
                 var row = rows[region.Handle];
@@ -91,7 +92,7 @@ namespace UNCAD.Features.Fill
             if (selection.TableIds.Length != 1)
                 parts.Add(new TraceEvidence(TraceKind.Issue, "清单表数量异常",
                     $"框内有 {selection.TableIds.Length} 个清单表，更新需要一个。", handle: region.Handle));
-            var markers = DeviceReserveMarkerReader.Collect(tr, selection.TextIds);
+            var markers = routes?.Markers(region) ?? DeviceReserveMarkerReader.Collect(tr, selection.TextIds);
             string cableInfo = string.IsNullOrWhiteSpace(row.Frame.Record?.DeviceReserveMm)
                 && row.Frame.Warning.Length == 0
                 ? CadBlockAttributeWriter.ReadFirstTagged(tr, selection.FrameBlockIds, FrameBlockFiller.TagCable)
@@ -103,9 +104,9 @@ namespace UNCAD.Features.Fill
             var lines = routes?.Inspect(ctx, tr, selection, _targets, parts, excluded);
             void Record(ObjectId source, string text, StatContribution hit)
             {
-                string line = "";
-                lines?.TryGetValue((source, hit.Kind), out line);
-                parts.Add(TraceEvidence.From(hit, _targets.Register(source), text, line));
+                TraceRouteLink link = default;
+                lines?.TryGetValue((source, hit.Kind), out link);
+                parts.Add(TraceEvidence.From(hit, _targets.Register(source), text, link));
             }
             var result = FillStatisticsModule.Execute(ctx, tr, selection.TextIds, _fill.MmPerGrid,
                 selection.StatisticsScopeComplete, _stats, excluded, Record);

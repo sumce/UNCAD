@@ -122,7 +122,21 @@ namespace UNCAD.Tests
             Assert.Contains("u1LMillimetres.TryGetValue(member.Handle", source);
             Assert.Contains("member.LengthMm", source); // 无标签段的几何兜底
             Assert.Contains("LengthRoundingMm", source);
-            Assert.Contains("QuickLineMetadataStore.ReadAssociatedLineHandle", source);
+            Assert.Contains("QuickLineCadService.ScanDetailed(", source);
+            Assert.Contains("SplitBentPolylines = true", source);
+            Assert.Contains("SearchBounds =", source);
+            Assert.Contains("FrameBoundaries =", source);
+            Assert.Contains("KeepUnframedSegments = true", source);
+            Assert.Contains("segment.PartIndex", source);
+            Assert.Contains("segment.HasAmbiguousLabel", source);
+            Assert.DoesNotContain("QuickLineMetadataStore.ReadAssociatedLineHandle", source);
+            string annotator = Read("src", "UNCAD", "Cad", "ParallelCurveAnnotator.cs");
+            int collect = annotator.IndexOf("ParallelRunGeometry.CollectU1LMillimetresByLineHandle(",
+                StringComparison.Ordinal);
+            int create = annotator.IndexOf("foreach (Core.Geometry.ParallelRun run in runs)",
+                StringComparison.Ordinal);
+            Assert.True(collect > 0 && collect < create);
+            Assert.Contains("string.Equals(options.AnnotationKind, \"U1Q\"", annotator.Substring(0, collect));
         }
 
         private static string Read(params string[] parts)

@@ -41,7 +41,7 @@ namespace UNCAD.Core.QuickLine
         /// （3.3.0 前这些线根本不进扫描，邻线重排后已经会撕开，现在是显式防守）。
         /// </summary>
         public bool IsPolyline { get; }
-        /// <summary>带 bulge 的开洞 Polyline（U1R/Xauto 开洞产物）。</summary>
+        /// <summary>整条线路必须保护。包括开洞多段线、手画开洞组成线和毫米标归属不明的线。</summary>
         public bool IsBridgePolyline { get; }
         /// <summary>样条弦可用于预览，但不能当独立直线移动端点。</summary>
         public bool IsSpline { get; }
@@ -336,15 +336,18 @@ namespace UNCAD.Core.QuickLine
             // LWPOLYLINE，3.3.0 起进入扫描）整分量跳过并点名——重排只搬 Line
             // 端点，Polyline 搬不动；比 3.3.0 前更安全（此前这些线不进扫描，
             // 邻线重排后直接把开洞草图撕开）。
+            // 优先点名保护原因，不因普通多段线或无标段先被遍历到就漏掉开洞。
+            QuickLineSegment protectedSegment = component.FirstOrDefault(
+                item => inputsById[item.Id].IsBridgePolyline);
+            if (protectedSegment != null)
+            {
+                diagnostics.Add("线段 " + protectedSegment.Id
+                    + " 含开洞或毫米标归属不明，已保护整条线路。");
+                return null;
+            }
             foreach (QuickLineSegment segment in component)
             {
                 SketchProportionInput current = inputsById[segment.Id];
-                if (current.IsBridgePolyline)
-                {
-                    diagnostics.Add("分量包含 U1R/Xauto 开洞 Polyline 线段 "
-                        + segment.Id + "，整分量未重排（开洞几何不参与比例重排）。");
-                    return null;
-                }
                 if (current.IsPolyline || current.IsSpline)
                 {
                     diagnostics.Add("分量包含" + (current.IsSpline ? "样条曲线 " : "多段线 ") + segment.Id

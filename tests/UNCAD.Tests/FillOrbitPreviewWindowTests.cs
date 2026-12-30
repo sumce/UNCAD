@@ -17,322 +17,10 @@ using Xunit;
 
 namespace UNCAD.Tests
 {
-    /// <summary>
-    /// 3.4.0：U1U/U13D 3D 预览内核换 **WPF 原生 Viewport3D**（用户指令
-    /// 「算了 用 Viewport3D吧」——WebView2 用户数据目录锁在本机同步阻塞
-    /// STA 线程，「正在启动三维渲染器」白屏反复复发；浏览器内核整条路
-    /// 退役，D-054 3.3.5 的 WebView2 选型一并作废）。断言口径随内核调整：
-    /// 窗口宿主存在、模型数据正确传入、布局回退保持，**全部数据级**——
-    /// SetModel 同步建场景（无任何异步初始化，「启动中」这个状态不存在），
-    /// 场景构建与 GPU 光栅化解耦；新增场景构建器/批量适配器的图元级断言。
-    /// </summary>
+    /// <summary>U1U outputs a browser-independent geometry snapshot. U13D keeps the native viewport.</summary>
     [Collection("WpfUiSerial")]
     public sealed class FillOrbitPreviewWindowTests
     {
-        [Fact]
-        public void FillReviewWindow_ShowsPreviewAndLayerTextOnlyWhenProvided()
-        {
-            WpfStaRunner.Run(delegate
-            {
-                    var data = FillReviewData.Create(
-                        new MachineRow { MachineId = "M1", CircuitName = "设备A" },
-                        new List<TableFillRow>());
-                    var plain = new FillReviewWindow(data,
-                        new Core.Excel.BoqCatalogIndex(null),
-                        FillPlanningOptions.Default, true);
-                    plain.Show();
-                    Pump(2);
-                    // 无预览/无报告（U1F/旧行为）：两侧附加区都隐藏；预览列
-                    // 宽回 0、分隔条隐藏（清单独占整行）。
-                    Assert.Equal(Visibility.Collapsed, plain.PreviewHost.Visibility);
-                    Assert.Equal(Visibility.Collapsed,
-                        plain.PreviewSplitter.Visibility);
-                    Assert.Equal(0.0, plain.PreviewColumn.Width.Value);
-                    Assert.Equal(Visibility.Collapsed,
-                        plain.LayerGovernorText.Visibility);
-                    plain.Close();
-
-                    var withPreview = new FillReviewWindow(data,
-                        new Core.Excel.BoqCatalogIndex(null),
-                        FillPlanningOptions.Default, true,
-                        PreviewModel("上游 48/V ↔ 下游 37/V · Δ11 跨 × 4.8m ≈ 52.8m"),
-                        "图层矫正：6 个实体移正（电缆 3/桥架 2/线管 1/无法判定 0）");
-                    withPreview.Show();
-                    Pump(3);
-                    Assert.Equal(Visibility.Visible, withPreview.PreviewHost.Visibility);
-                    // 3.3.1（D-054 Amendment）：预览与清单对半分——两个 Star 列 +
-                    // GridSplitter（可拖），最小宽度保护约 30%（3.3.2 布局不变）。
-                    Assert.Equal(Visibility.Visible,
-                        withPreview.PreviewSplitter.Visibility);
-                    Assert.Equal(GridUnitType.Star,
-                        withPreview.PreviewColumn.Width.GridUnitType);
-                    Assert.Equal(GridUnitType.Star,
-                        withPreview.ReviewColumn.Width.GridUnitType);
-                    Assert.True(withPreview.PreviewColumn.MinWidth >= 250.0,
-                        "预览列最小宽度保护（拖不穿）");
-                    Assert.True(withPreview.ReviewColumn.MinWidth >= 250.0,
-                        "清单列最小宽度保护（拖不穿）");
-                    Assert.True(double.IsNaN(withPreview.PreviewHost.Width),
-                        "预览宿主不再固定 300px 窄条（Fill 占满左列）");
-                    Assert.Equal(Visibility.Visible,
-                        withPreview.LayerGovernorText.Visibility);
-                    // 模型正确传入（数据级，不断言渲染像素）。
-                    Assert.Contains("Δ11 跨", withPreview.OrbitPreview.Model.AxisSummary,
-                        StringComparison.Ordinal);
-                    Assert.Equal(2, withPreview.OrbitPreview.Model.Segments.Count);
-                    Assert.Equal(2, withPreview.OrbitPreview.BuiltSegmentLineCount);
-                    Assert.Contains("图层矫正", withPreview.LayerGovernorText.Text,
-                        StringComparison.Ordinal);
-                    withPreview.Close();
-            });
-        }
-
-        [Fact]
-        public void BatchWindow_PreviewFollowsSelectedRowAndShowsColumns()
-        {
-            WpfStaRunner.Run(delegate
-            {
-                    var previewByHandle = new Dictionary<string, QuickLineOrbitPreviewModel>
-                    {
-                        ["H1"] = PreviewModel("上游 48/V ↔ 下游 37/V"),
-                        ["H2"] = PreviewModel("上游 50/W ↔ 下游 49/W")
-                    };
-                    var window = new BatchFillConfirmationWindow(new List<BatchFillConfirmationRow>
-                        {
-                            new BatchFillConfirmationRow("H1", "M1", "设备A", "Running", 4,
-                                "✔ 5 段一条链"),
-                            new BatchFillConfirmationRow("H2", "M2", "设备B", "有", 6,
-                                "⚠ 孤立段：2A0F、3B1E")
-                        }, previewByHandle,
-                        "图层矫正：3 个实体移正（电缆 1/桥架 2/线管 0/无法判定 0）");
-                    window.Show();
-                    Pump(3);
-
-                    Assert.Equal(Visibility.Visible, window.PreviewHost.Visibility);
-                    // 3.3.1（D-054 Amendment）：对半分布局（Star 列 + Splitter）。
-                    Assert.Equal(Visibility.Visible,
-                        window.PreviewSplitter.Visibility);
-                    Assert.Equal(GridUnitType.Star,
-                        window.PreviewColumn.Width.GridUnitType);
-                    Assert.Equal(GridUnitType.Star,
-                        window.ReviewColumn.Width.GridUnitType);
-                    Assert.True(double.IsNaN(window.PreviewHost.Width),
-                        "预览宿主不再固定 320px 窄条");
-                    Assert.Contains("图层矫正", window.LayerGovernorText.Text,
-                        StringComparison.Ordinal);
-                    Assert.Equal("✔ 5 段一条链",
-                        ((BatchFillConfirmationRow)window.BatchGrid.Items[0])
-                            .ConnectivityText);
-                    Assert.Equal("⚠ 孤立段：2A0F、3B1E",
-                        ((BatchFillConfirmationRow)window.BatchGrid.Items[1])
-                            .ConnectivityText);
-
-                    // 选中第二行 → 预览切到 H2 的场景。
-                    window.BatchGrid.SelectedItem = window.BatchGrid.Items[1];
-                    Pump(2);
-                    Assert.Equal(previewByHandle["H2"], window.CurrentPreview);
-                    Assert.Contains("50/W", window.CurrentPreview.AxisSummary,
-                        StringComparison.Ordinal);
-                    Assert.Equal(2, window.OrbitPreview.BuiltSegmentLineCount);
-
-                    // 切回第一行。
-                    window.BatchGrid.SelectedItem = window.BatchGrid.Items[0];
-                    Pump(2);
-                    Assert.Equal(previewByHandle["H1"], window.CurrentPreview);
-                    window.Close();
-            });
-        }
-
-        [Fact]
-        public void BatchWindow_WithoutPreviews_KeepsLegacyLayout()
-        {
-            WpfStaRunner.Run(delegate
-            {
-                    var window = new BatchFillConfirmationWindow(
-                        new List<BatchFillConfirmationRow>
-                        {
-                            new BatchFillConfirmationRow("3A5F", "M-2F-01", "注塑机",
-                                "Running", 42)
-                        });
-                    window.Show();
-                    Pump(2);
-                    // 没有预建场景（如整批图纸都没有带毫米标的线段）→ 预览区隐藏，
-                    // 行为与旧版一致；连通性列默认「—」。3.3.1/3.3.2：预览列宽
-                    // 回 0、分隔条隐藏，清单独占整行。
-                    Assert.Equal(Visibility.Collapsed, window.PreviewHost.Visibility);
-                    Assert.Equal(Visibility.Collapsed,
-                        window.PreviewSplitter.Visibility);
-                    Assert.Equal(0.0, window.PreviewColumn.Width.Value);
-                    Assert.Equal(Visibility.Collapsed,
-                        window.LayerGovernorText.Visibility);
-                    Assert.Equal("—",
-                        ((BatchFillConfirmationRow)window.BatchGrid.Items[0])
-                            .ConnectivityText);
-                    window.Close();
-            });
-        }
-
-        [Fact]
-        public void OrbitControl_HostsEnvelopeAndFallsBackToHint()
-        {
-            WpfStaRunner.Run(delegate
-            {
-                    var control = new QuickLineOrbitPreviewControl();
-                    control.Width = 320;
-                    control.Height = 260;
-                    var host = new Window
-                    {
-                        Content = control,
-                        Width = 360,
-                        Height = 320,
-                        WindowStyle = WindowStyle.ToolWindow
-                    };
-                    host.Show();
-                    Pump(3);
-
-                    // 无模型：提示文字可见、信封不构建（SetModel 同步，无任何
-                    // 异步初始化——「正在启动三维渲染器」这个状态不存在了）。
-                    Assert.Null(control.Model);
-                    Assert.Equal(0, control.BuiltSegmentLineCount);
-
-                    control.SetModel(PreviewModel("摘要"));
-                    Pump(2);
-                    Assert.NotNull(control.Model);
-                    Assert.Equal(2, control.BuiltSegmentLineCount);
-
-                    // 切回空场景 → 提示回退、信封清空。
-                    control.SetModel(null);
-                    Pump(2);
-                    Assert.Null(control.Model);
-                    Assert.Equal(0, control.BuiltSegmentLineCount);
-                    host.Close();
-            });
-        }
-
-        [Fact]
-        public void OrbitControl_BuildsPreviewEnhancementsAndTogglesGrid()
-        {
-            WpfStaRunner.Run(delegate
-            {
-                // 3.3.1 四特性齐备的模型：段毫米标（B）+ 柱网/端点轴位/两向
-                // 标签（C）+ 桥架/线管通道（D）。计数器取信封（渲染内核无关）。
-                // 3.8.0（D-059）：轴位只在有楼层平面时画——平面没了就没有柱网。
-                var model = new QuickLineOrbitPreviewModel(new List<QuickLineOrbitPreviewSegment>
-                {
-                        new QuickLineOrbitPreviewSegment("s1",
-                            new QuickLineSpatialPoint(0, 0, 0),
-                            new QuickLineSpatialPoint(0, 9600, 0),
-                            QuickLineSpatialAxis.X, 9600, true,
-                            "9600mm",
-                            new QuickLineOrbitPreviewChannel(400.0, false, false)),
-                        new QuickLineOrbitPreviewSegment("s2",
-                            new QuickLineSpatialPoint(0, 9600, 0),
-                            new QuickLineSpatialPoint(0, 9600, 2500),
-                            QuickLineSpatialAxis.Z, 2500, true,
-                            "2500mm",
-                            new QuickLineOrbitPreviewChannel(null, false, true))
-                    }, "上游 48/V ↔ 下游 46/V", new List<string>(),
-                        "48/V", "46/V",
-                        new QuickLineSpatialPoint(0, 0, 0),
-                        new QuickLineSpatialPoint(0, 9600, 2500),
-                        directionResolved: true,
-                        floors: PreviewFloorPlan.Plan("2F", "3F", null,
-                            PreviewReferenceLevels.Parse(PreviewReferenceLevels.DefaultList)));
-                var control = new QuickLineOrbitPreviewControl();
-                control.Width = 320;
-                control.Height = 260;
-                var host = new Window
-                {
-                    Content = control,
-                    Width = 360,
-                    Height = 320,
-                    WindowStyle = WindowStyle.ToolWindow
-                };
-                host.Show();
-                Pump(3);
-
-                control.SetModel(model);
-                Pump(2);
-                Assert.Equal(2, control.BuiltSegmentLineCount);
-                // 特性B：两条段毫米标都构建。
-                Assert.Equal(2, control.BuiltLabelCount);
-                // D-059：台账 2F→3F → 两块楼层平面。
-                Assert.Equal(2, control.BuiltFloorCount);
-                // 特性C：柱网线 + 数字轴刻度 + 字母轴标签 + 两端端点轴位钉。
-                Assert.True(control.BuiltColumnGridLineCount >= 3,
-                    "柱网线至少覆盖平面（X/Y 两向）");
-                Assert.True(control.BuiltAxisTickCount >= 2,
-                    "两端数字轴可解析时数字刻度要画");
-                Assert.True(control.BuiltLetterLabelCount >= 1,
-                    "两端字母轴可解析时字母标签要画（3.3.2 两向柱网）");
-                Assert.Equal(2, control.BuiltEndpointPinCount);
-                // 特性D：桥架双线 1 段 + 线管双线 1 段。
-                Assert.Equal(1, control.BuiltTrayChannelCount);
-                Assert.Equal(1, control.BuiltConduitChannelCount);
-
-                // 轴位开关：关掉只影响柱网/两向标签，路由、通道、平面照常。
-                Assert.True(control.ColumnGridEnabled);
-                var viewport = FindViewport(control);
-                control.ToggleColumnGrid();
-                Pump(2);
-                Assert.False(control.ColumnGridEnabled);
-                Assert.False(viewport.IsGroupVisible(QuickLine3dSceneGroupKind.Grid));
-                Assert.Equal(0, control.BuiltColumnGridLineCount);
-                Assert.Equal(0, control.BuiltAxisTickCount);
-                Assert.Equal(0, control.BuiltLetterLabelCount);
-                Assert.Equal(2, control.BuiltSegmentLineCount);
-                Assert.Equal(2, control.BuiltLabelCount);
-                Assert.Equal(1, control.BuiltTrayChannelCount);
-                Assert.Equal(1, control.BuiltConduitChannelCount);
-                Assert.Equal(2, control.BuiltFloorCount);
-
-                // 重新开回：柱网与两向标签恢复（开关是显示语义，规划不丢）。
-                control.ToggleColumnGrid();
-                Pump(2);
-                Assert.True(control.BuiltColumnGridLineCount >= 3);
-                Assert.True(control.BuiltAxisTickCount >= 2);
-
-                // 参照建筑（华夫板/柱子/工字钢）已整体去掉：场景里没有这些组。
-                Assert.False(viewport.HasGroup(QuickLine3dSceneGroupKind.Columns));
-                Assert.False(viewport.HasGroup(QuickLine3dSceneGroupKind.Detail));
-                host.Close();
-            });
-        }
-
-        [Fact]
-        public void OrbitControl_BuildsNativeSceneSynchronously()
-        {
-            WpfStaRunner.Run(delegate
-            {
-                // 3.4.0 内核换血的核心契约：SetModel 当场把场景画进 Viewport3D
-                // （网格/标签同步可见），不存在任何「启动中」中间态。
-                var control = new QuickLineOrbitPreviewControl();
-                control.Width = 640;
-                control.Height = 480;
-                var host = new Window
-                {
-                    Content = control,
-                    Width = 680,
-                    Height = 540,
-                    WindowStyle = WindowStyle.ToolWindow
-                };
-                host.Show();
-                Pump(3);
-                control.SetModel(FloorSampleModel());
-                Pump(2);
-                QuickLine3dViewportControl viewport = FindViewport(control);
-                Assert.NotNull(viewport);
-                Assert.True(viewport.MeshCount > 0, "路由网格必须同步建好");
-                Assert.True(viewport.TriangleCount > 0);
-                Assert.True(viewport.LabelCount >= 8,
-                    "楼层名 + 两端牌子 + 米数 + 整趟标签必须同步进叠加层");
-                // 双击复位口径：复位后相机仍在（复位是纯数学，不出异常即通）。
-                viewport.ResetCamera();
-                Pump(1);
-                host.Close();
-            });
-        }
-
         /// <summary>
         /// 3.8.0 样例：2F 上游 I-Line 盘 → 桥架 → 立管上 3F → 线管 → 设备，
         /// 上游 48/V、设备 37/V。lift 是整条线路离楼层的抬升量（插座盘 1000）。
@@ -378,112 +66,33 @@ namespace UNCAD.Tests
                 });
         }
 
-        [Fact]
-        public void OrbitSceneBuilder_DrawsOnlyFloorsAxesRouteAndCabinet()
-        {
-            // D-059：场景里只有楼层平面、柱网、线路（含通道/软管）、上游柜和牌子。
-            QuickLineOrbitPreviewEnvelope envelope = QuickLineOrbitPreviewEnvelope.Build(
-                FloorSampleModel());
-            QuickLine3dScene scene = QuickLineOrbitSceneBuilder.Build(envelope);
-
-            // 参照建筑整体去掉：没有华夫板，也没有柱子/结构细节组。
-            Assert.DoesNotContain(scene.Primitives, primitive =>
-                primitive.Group == QuickLine3dSceneGroupKind.Columns
-                || primitive.Group == QuickLine3dSceneGroupKind.Detail);
-            // 楼层平面只画边框+柱网，不画半透明面——面会写深度，从楼上看会把
-            // 另一侧的电缆/标签挡住（3.8.0.1）。盒子只有上游柜一个。
-            Assert.DoesNotContain(scene.Primitives, primitive =>
-                primitive.Kind == QuickLine3dPrimitiveKind.Quad
-                && primitive.Group == QuickLine3dSceneGroupKind.Reference);
-            QuickLine3dPrimitive cabinet = Assert.Single(scene.Primitives,
-                primitive => primitive.Kind == QuickLine3dPrimitiveKind.Box);
-            Assert.Equal(QuickLine3dSceneGroupKind.Reference, cabinet.Group);
-            // I-Line 盘落在 2F 地面：底面 0、高 2200、立在上游端点（0,0）的背后。
-            Assert.Equal(0.0, cabinet.A1z - cabinet.Sizez / 2.0, 6);
-            Assert.Equal(2200.0, cabinet.Sizez, 6);
-            Assert.True(cabinet.A1x < 0.0, "柜子放在路线的反方向");
-            // 柱网：最低层和最高层各一套。
-            Assert.Contains(scene.Primitives, primitive =>
-                primitive.Group == QuickLine3dSceneGroupKind.Grid
-                && Math.Abs(primitive.A1z) < 1e-6);
-            Assert.Contains(scene.Primitives, primitive =>
-                primitive.Group == QuickLine3dSceneGroupKind.Grid
-                && Math.Abs(primitive.A1z - 7800.0) < 1e-6);
-
-            // 牌子：楼层名、柜子、整趟桥架/线管、米数（改成米）、两端（带轴位）。
-            Assert.Contains(scene.Labels, label => label.Kind == "floor"
-                && label.Text.StartsWith("2F", StringComparison.Ordinal)
-                && label.Text.EndsWith("±0.00", StringComparison.Ordinal));
-            Assert.Contains(scene.Labels, label => label.Kind == "floor"
-                && label.Text.StartsWith("3F", StringComparison.Ordinal)
-                && label.Text.EndsWith("+7.80", StringComparison.Ordinal));
-            Assert.Contains(scene.Labels, label => label.Kind == "cabinet"
-                && label.Text.StartsWith("I-Line盘", StringComparison.Ordinal));
-            Assert.Contains(scene.Labels, label => label.Kind == "tray"
-                && label.Text == "桥架 400 · 19.2m");
-            Assert.Contains(scene.Labels, label => label.Kind == "conduit"
-                && label.Text == "线管 · 9.6m");
-            Assert.Contains(scene.Labels, label => label.Kind == "hose"
-                && label.Text == "软管 ⌀100 · 2.5m");
-            foreach (string metres in new[] { "14.4 m", "4.8 m", "7.8 m" })
-                Assert.Contains(scene.Labels, label => label.Kind == "mm"
-                    && label.Text == metres);
-            Assert.Contains(scene.Labels, label => label.Kind == "directionUp"
-                && label.Text == "上游端  48/V");
-            Assert.Contains(scene.Labels, label => label.Kind == "directionDown"
-                && label.Text == "设备端  37/V");
-            // 轴位边标：数字一排、字母一排，贴在 3F 平面的两条外边上。
-            Assert.Contains(scene.Labels, label => label.Kind == "axisEdge"
-                && label.Text == "48");
-            Assert.Contains(scene.Labels, label => label.Kind == "axisEdge"
-                && label.Text == "V");
-            // 旧的参照层标签不再出现。
-            Assert.DoesNotContain(scene.Labels, label =>
-                label.Text.IndexOf("母线", StringComparison.Ordinal) >= 0
-                || label.Text.IndexOf("1F地面", StringComparison.Ordinal) >= 0
-                || label.Text.IndexOf("华夫", StringComparison.Ordinal) >= 0
-                || label.Text.IndexOf("葡萄架", StringComparison.Ordinal) >= 0);
-            // 取景把楼层平面和柜顶都框进来：中心在两层平面之间（略抬高），
-            // 相机距离按整块场景算。
-            Assert.True(scene.Centerz > 3900.0 && scene.Centerz < 5200.0,
-                "实际 " + scene.Centerz);
-            Assert.True(scene.CameraDistance > 20000.0);
-        }
 
         [Fact]
-        public void OrbitSceneBuilder_SceneStaysLight()
+        public void WebGeometry_CarriesWireframeFloorsLabelsAndRunDirections()
         {
-            // 卡顿的根源是参照建筑的三角形数和半透明材质；只剩平面+柱网+线路后，
-            // 同样 5 段路线的场景必须远小于 3.7.0 的 7880 个三角形。
-            WpfStaRunner.Run(delegate
+            var data = QuickLineOrbitPreviewEnvelope.Build(FloorSampleModel());
+            Assert.Equal(new[] { "2F", "3F" }, data.Floors.Select(x => x.Label));
+            Assert.All(data.Floors, floor =>
             {
-                var control = new QuickLineOrbitPreviewControl();
-                control.Width = 640;
-                control.Height = 480;
-                var host = new Window
-                {
-                    Content = control,
-                    Width = 680,
-                    Height = 540,
-                    WindowStyle = WindowStyle.ToolWindow
-                };
-                host.Show();
-                Pump(3);
-                control.SetModel(FloorSampleModel());
-                Pump(2);
-                QuickLine3dViewportControl viewport = FindViewport(control);
-                Assert.True(viewport.TriangleCount > 0);
-                Assert.True(viewport.TriangleCount < 2500,
-                    "三角形数应远小于参照建筑时代，实际 " + viewport.TriangleCount);
-                Assert.Equal(2, control.BuiltFloorCount);
-                Assert.Equal(2, control.BuiltTrayChannelCount);
-                Assert.Equal(1, control.BuiltConduitChannelCount);
-                host.Close();
+                Assert.NotEmpty(floor.GridLines);
+                Assert.Equal(0, floor.GridLines.Count % 2);
             });
+            Assert.Equal(2200, data.Cabinet.Height, 6);
+            Assert.True(data.Cabinet.CenterX < 0);
+            Assert.Equal(2500, data.Hose.LengthMillimetres, 6);
+            Assert.Contains(data.RunLabels, r => r.Text.Contains("桥架") && r.Text.Contains("19.2"));
+            Assert.Contains(data.RunLabels, r => r.Text.Contains("线管") && r.Text.Contains("9.6"));
+            Assert.NotEmpty(data.AxisEdgeLabels);
+            Assert.Equal(2, data.EndpointPins.Count);
+            var riser = Assert.Single(data.SegmentLabels, x => x.Text == "7800mm");
+            Assert.Equal(7800.0, riser.DirectionZ, 6);
+            Assert.Equal(3900.0, riser.Z, 6);
+            Assert.All(data.RunLabels.Concat(data.SegmentLabels), label =>
+                Assert.True(label.DirectionX != 0 || label.DirectionY != 0 || label.DirectionZ != 0));
         }
 
         [Fact]
-        public void OrbitSceneBuilder_CabinetFollowsKindFloorAndRiserBase()
+        public void WebGeometry_CabinetFollowsKindFloorAndRiserBase()
         {
             // D-059：I-Line 盘落地；插座盘离地 1 m；母线插接口按端点高度；
             // 端点段是向上的立管时，基础点取立管底。
@@ -505,21 +114,7 @@ namespace UNCAD.Tests
             Assert.True(socket.Cabinet.SizeX > 600.0 || socket.Cabinet.SizeY > 600.0,
                 "placeholder footprint is scaled up: " + socket.Cabinet.SizeX
                 + " x " + socket.Cabinet.SizeY);
-            QuickLine3dScene socketScene = QuickLineOrbitSceneBuilder.Build(socket);
-            QuickLine3dSceneLabel socketLabel = Assert.Single(socketScene.Labels,
-                label => label.Kind == "cabinet"
-                    && label.Text.IndexOf("离地 1 m", StringComparison.Ordinal) >= 0);
-            Assert.Equal(socket.Cabinet.CenterX, socketLabel.X, 6);
-            Assert.True(socketLabel.Z >= socket.Cabinet.BaseZ
-                && socketLabel.Z <= socket.Cabinet.TopZ,
-                "柜子标签在柜子高度范围内，实际 Z " + socketLabel.Z);
-            // 从楼层地面（0）到柜底（1000）有一根细支架，离地 1 m 一眼可见。
-            Assert.Contains(socketScene.Primitives, primitive =>
-                primitive.Kind == QuickLine3dPrimitiveKind.Tube
-                && primitive.Group == QuickLine3dSceneGroupKind.Reference
-                && Math.Abs(primitive.A1z) < 1e-6
-                && Math.Abs(primitive.B1z - 1000.0) < 1e-6);
-
+            Assert.Equal(1000, socket.Cabinet.BaseZ - socket.Cabinet.MountingFloorZ.Value, 6);
             QuickLineOrbitPreviewEnvelope plug = QuickLineOrbitPreviewEnvelope.Build(
                 FloorSampleModel(PreviewCabinetKind.BusPlugBox));
             Assert.Equal(0.0 - 350.0, plug.Cabinet.BaseZ, 6);
@@ -551,63 +146,6 @@ namespace UNCAD.Tests
             Assert.Null(QuickLineOrbitPreviewEnvelope.Build(
                 FloorSampleModel(PreviewCabinetKind.None)).Cabinet);
         }
-
-        [Fact]
-        public void OrbitControl_LongRouteRendersWithoutBayLimit()
-        {
-            // 3.7.0 及之前参照建筑按「占用柱跨」铺，超过 4096 跨直接报错不出图；
-            // 楼层平面是一整块矩形，再长的路线也照常出图。
-            WpfStaRunner.Run(delegate
-            {
-                var control = new QuickLineOrbitPreviewControl();
-                control.SetModel(new QuickLineOrbitPreviewModel(new[]
-                {
-                    new QuickLineOrbitPreviewSegment("long",
-                        new QuickLineSpatialPoint(0, 0, 0),
-                        new QuickLineSpatialPoint(1000000000, 0, 0),
-                        QuickLineSpatialAxis.X, 1000000000, true)
-                }, "", new List<string>()));
-                Assert.True(FindViewport(control).TriangleCount > 0);
-                Assert.DoesNotContain(control.Children.OfType<TextBlock>(),
-                    text => text.Visibility == Visibility.Visible
-                        && text.Text.IndexOf("4096", StringComparison.Ordinal) >= 0);
-                control.SetModel(null);
-                Assert.Equal(0, FindViewport(control).TriangleCount);
-            });
-        }
-
-        [Fact]
-        public void OrbitControl_ShowsAtMostThreeIssuesThenACount()
-        {
-            // D-058：窗格点名线路识别问题（最多 3 条 + 计数），放在不挡鼠标的
-            // 半透明底衬上；没有问题时问题行收起。
-            WpfStaRunner.Run(delegate
-            {
-                var control = new QuickLineOrbitPreviewControl();
-                control.SetModel(PreviewModel(""));
-                var withIssues = new QuickLineOrbitPreviewModel(new[]
-                {
-                    new QuickLineOrbitPreviewSegment("s1",
-                        new QuickLineSpatialPoint(0, 0, 0),
-                        new QuickLineSpatialPoint(3000, 0, 0),
-                        QuickLineSpatialAxis.X, 3000, true)
-                }, "", new List<string>(), recognitionSummary: "识别 1 段",
-                    routeIssues: new[] { "问题一", "问题二", "问题三", "问题四", "问题五" });
-                control.SetModel(withIssues);
-                Assert.StartsWith("⚠ 问题一\n⚠ 问题二\n⚠ 问题三\n…另有 2 项，详见命令行输出",
-                    control.BuildIssueText(control.CurrentEnvelope),
-                    StringComparison.Ordinal);
-                Border info = Assert.Single(control.Children.OfType<Border>());
-                Assert.Equal(Visibility.Visible, info.Visibility);
-                Assert.False(info.IsHitTestVisible);
-                Assert.Contains("识别 1 段", QuickLineOrbitSceneBuilder.BuildSummary(
-                    control.CurrentEnvelope), StringComparison.Ordinal);
-
-                control.SetModel(PreviewModel(""));
-                Assert.Equal(string.Empty, control.BuildIssueText(control.CurrentEnvelope));
-            });
-        }
-
 
         [Fact]
         public void BatchSceneAdapter_BuildsSceneAndPanelFromFeatureEnvelope()
@@ -917,29 +455,6 @@ namespace UNCAD.Tests
         }
 
         [Fact]
-        public void OrbitControl_ReusesSameModelAndRetainsHiddenAxesBetweenFrames()
-        {
-            // 3.8.0：柱子/参照/结构三个开关随参照建筑一起去掉，显隐记忆只留
-            // 「轴位」——同一模型不重建场景，换图框后轴位仍保持关。
-            WpfStaRunner.Run(() =>
-            {
-                var control = new QuickLineOrbitPreviewControl();
-                var model = PreviewModel("first");
-                control.SetModel(model);
-                control.ToggleColumnGrid();
-                var viewport = FindViewport(control);
-                var surface = viewport.Children.OfType<Viewport3D>().Single();
-                var visuals = surface.Children.Cast<Visual3D>().ToArray();
-                control.SetModel(model);
-                Assert.Equal(visuals, surface.Children.Cast<Visual3D>());
-                control.SetModel(PreviewModel("second"));
-                Assert.False(control.ColumnGridEnabled);
-                Assert.False(viewport.IsGroupVisible(QuickLine3dSceneGroupKind.Grid));
-                Assert.True(viewport.IsGroupVisible(QuickLine3dSceneGroupKind.Routes));
-            });
-        }
-
-        [Fact]
         public void ViewportControl_TogglesGroupsAndLabelKinds()
         {
             WpfStaRunner.Run(delegate
@@ -992,22 +507,14 @@ namespace UNCAD.Tests
         }
 
         [Fact]
-        public void ViewportControl_ShortRouteCanZoomOutFromFullBuilding()
+        public void ViewportControl_ShortRouteCanZoomOut()
         {
             WpfStaRunner.Run(delegate
             {
-                var model = new QuickLineOrbitPreviewModel(new[]
-                {
-                    new QuickLineOrbitPreviewSegment("short",
-                        new QuickLineSpatialPoint(0, 0, 0),
-                        new QuickLineSpatialPoint(10, 0, 0),
-                        QuickLineSpatialAxis.X, 10, true)
-                }, "", new List<string>());
-                var envelope = QuickLineOrbitPreviewEnvelope.Build(model,
-                    PreviewReferenceLevels.Parse(PreviewReferenceLevels.DefaultList),
-                    "2F地面");
+                var scene = new QuickLine3dScene();
+                scene.AddTube(QuickLine3dSceneGroupKind.Routes, 0,0,0,10,0,0,1,Colors.Red);
                 var viewport = new QuickLine3dViewportControl();
-                viewport.SetScene(QuickLineOrbitSceneBuilder.Build(envelope));
+                viewport.SetScene(scene);
                 var surface = viewport.Children.OfType<Viewport3D>().Single();
                 var camera = (PerspectiveCamera)surface.Camera;
                 double before = camera.LookDirection.Length;
@@ -1251,30 +758,6 @@ namespace UNCAD.Tests
         }
 
         [Fact]
-        public void OrbitSceneBuilder_MillimetreLabelsCarryTheirSegmentDirection()
-        {
-            // 场景里每块米数/整趟/软管牌子都带上自己那条线的方向，锚点就是线段中点。
-            QuickLineOrbitPreviewEnvelope envelope = QuickLineOrbitPreviewEnvelope.Build(
-                FloorSampleModel());
-            QuickLine3dScene scene = QuickLineOrbitSceneBuilder.Build(envelope);
-            QuickLine3dSceneLabel riser = Assert.Single(scene.Labels,
-                label => label.Kind == "mm" && label.Text == "7.8 m");
-            Assert.True(riser.HasDirection);
-            Assert.Equal(0.0, riser.DirectionX, 6);
-            Assert.Equal(0.0, riser.DirectionY, 6);
-            Assert.Equal(7800.0, riser.DirectionZ, 6);
-            Assert.Equal(7800.0 / 2.0, riser.Z, 6);
-            QuickLine3dSceneLabel tray = Assert.Single(scene.Labels,
-                label => label.Kind == "tray");
-            Assert.True(tray.HasDirection);
-            Assert.Equal(0.0, tray.Z, 6);
-            Assert.True(scene.Labels.Where(label => label.Kind == "mm"
-                    || label.Kind == "tray" || label.Kind == "conduit"
-                    || label.Kind == "hose")
-                .All(label => label.HasDirection));
-        }
-
-        [Fact]
         public void ViewportControl_CrowdedChipsStayVisible()
         {
             // 3.8.0.2：桥架整趟、楼层名这些牌子挤不下也照常显示（全撞时落在撞得
@@ -1362,10 +845,6 @@ namespace UNCAD.Tests
             }
         }
 
-        /// <summary>
-        /// 从宿主控件里取出视口。3.8.0.5 起窗口挂的是 QuickLineOrbitWebHost
-        /// （WebView2 层 + WPF 兜底层），视口在兜底层里，递归查找。
-        /// </summary>
         private static QuickLine3dViewportControl FindViewport(
             DependencyObject control)
         {
@@ -1396,12 +875,7 @@ namespace UNCAD.Tests
             return null;
         }
 
-    /// <summary>
-    /// 共享单 STA 线程运行器（3.3.2 为 Helix 视口而立，3.3.5/3.4.0 两换内核
-    /// 后保留）：WPF 窗体/主题资源在同一进程多 STA 线程间复用会炸测试宿主，
-    /// WpfUiSerial 集合内全部窗体测试收敛到本运行器的单一 STA 线程。
-    /// 3.4.0 起没有 WebView2 自启开关可关——原生场景构建天然无头安全。
-    /// </summary>
+    /// <summary>All WPF tests share a single STA dispatcher.</summary>
     internal static class WpfStaRunner
     {
         private static Dispatcher _dispatcher;
@@ -1409,9 +883,6 @@ namespace UNCAD.Tests
         private static void Ensure()
         {
             if (_dispatcher != null) return;
-            // 3.8.0.5：无头测试不启动 WebView2——预览由 WPF 兜底层照常出图，
-            // 场景数据/计数/标签断言全部走同一份信封。
-            QuickLineOrbitWebHost.DefaultAutoInitialize = false;
             using (var ready = new ManualResetEvent(false))
             {
                 var thread = new Thread(new ThreadStart(delegate
@@ -1439,189 +910,6 @@ namespace UNCAD.Tests
             if (failure != null) throw failure;
         }
     }
-
-        [Fact]
-        public void WebHost_OnlyCurrentNonemptyRenderedSceneCanCoverWpf()
-        {
-            WpfStaRunner.Run(delegate
-            {
-                string sent = null;
-                var host = new QuickLineOrbitWebHost(json => sent = json);
-                var browser = (FrameworkElement)host.Children[1];
-                host.SetModel(PreviewModel("A"));
-                host.HandlePageMessage("{\"type\":\"ready\"}");
-                Assert.Contains("\"sceneId\":1", sent);
-                Assert.Equal(1.0, browser.Width);
-                const string first = "{\"type\":\"rendered\",\"sceneId\":1,\"segments\":2}";
-                host.HandlePageMessage(first);
-                Assert.True(double.IsNaN(browser.Width));
-                host.SetModel(PreviewModel("B"));
-                host.HandlePageMessage(first);
-                Assert.False(host.PageRendered);
-                Assert.Equal(1.0, browser.Width);
-                host.HandlePageMessage("{\"type\":\"rendered\",\"sceneId\":2,\"segments\":2}");
-                Assert.True(host.PageRendered);
-                host.SetModel(null);
-                Assert.False(host.PageRendered);
-                Assert.Equal(1.0, browser.Width);
-            });
-        }
-
-        [Fact]
-        public void WebHost_FailedDeliveryLeavesWpfAndReportsReason()
-        {
-            WpfStaRunner.Run(delegate
-            {
-                var host = new QuickLineOrbitWebHost(json => throw new InvalidOperationException("test-send"));
-                host.SetModel(PreviewModel("A"));
-                host.HandlePageMessage("{\"type\":\"ready\"}");
-                Assert.True(host.PageFailed);
-                Assert.Contains("test-send", host.ErrorBannerText);
-                Assert.Equal(2, host.BuiltSegmentLineCount);
-                Assert.Equal(Visibility.Collapsed, host.Children[1].Visibility);
-            });
-        }
-
-        [Fact]
-        public void WebHost_ForwardsModelCountersAndFallsBackToWpf()
-        {
-            // 3.8.0.5：新宿主＝WebView2 主渲染 + WPF 兜底。无头测试关掉页面
-            // 自动初始化：SetModel 同步建 WPF 场景并转发全部数据级计数器；
-            // 页面侧失败时收起浏览器、亮出原因，WPF 场景照常可用（不空白）。
-            WpfStaRunner.Run(delegate
-            {
-                var host = new QuickLineOrbitWebHost();
-                var window = new Window { Content = host, Width = 420, Height = 320 };
-                window.Show();
-                Pump(2);
-                Assert.Null(host.Model);
-                Assert.Equal(0, host.BuiltSegmentLineCount);
-                Assert.NotNull(FindViewport(host));
-
-                host.SetModel(PreviewModel("上游 48/V ↔ 下游 37/V"));
-                Assert.NotNull(host.Model);
-                Assert.Equal(2, host.BuiltSegmentLineCount);
-                Assert.Equal(0, host.BuiltLabelCount);   // 该样例段没有毫米标
-                Assert.Equal(0, host.BuiltFloorCount);   // 该样例没有楼层平面
-                Assert.False(host.PageFailed);
-
-                host.ShowFatalError("模拟：页面不可用，已改用内置渲染");
-                Assert.True(host.PageFailed);
-                Assert.Contains("模拟", host.ErrorBannerText);
-                // 兜底场景不受影响：模型/计数/视口都还在。
-                Assert.NotNull(host.Model);
-                Assert.Equal(2, host.BuiltSegmentLineCount);
-                Assert.NotNull(FindViewport(host));
-                window.Close();
-            });
-        }
-
-        [Fact]
-        public void FillReviewWindow_HalfAndHalf_ListOnTheRight()
-        {
-            // 3.8.0.5（用户口径「对半砍，清单确认在那一半」）：窗口放大到
-            // 1440×900，左右两个 Star 列各占一半；3D 最小 420px（拖不窄）；
-            // 有预览时右半默认就是清单选择表格。
-            WpfStaRunner.Run(delegate
-            {
-                var data = FillReviewData.Create(
-                    new MachineRow { MachineId = "M1", CircuitName = "设备A" },
-                    new List<TableFillRow>());
-                var window = new FillReviewWindow(data,
-                    new Core.Excel.BoqCatalogIndex(null),
-                    FillPlanningOptions.Default, true,
-                    PreviewModel("上游 48/V ↔ 下游 37/V"), null);
-                window.Show();
-                Pump(3);
-                // 默认 1440×900；不超过屏幕工作区（小屏/高缩放下会自动收）。
-                double expectedWidth = Math.Min(1440.0, Math.Max(960.0,
-                    SystemParameters.WorkArea.Width - 32.0));
-                double expectedHeight = Math.Min(900.0, Math.Max(640.0,
-                    SystemParameters.WorkArea.Height - 32.0));
-                Assert.Equal(expectedWidth, window.Width);
-                Assert.Equal(expectedHeight, window.Height);
-                Assert.Equal(GridUnitType.Star,
-                    window.PreviewColumn.Width.GridUnitType);
-                Assert.Equal(GridUnitType.Star,
-                    window.ReviewColumn.Width.GridUnitType);
-                Assert.Equal(FillReviewWindow.PreviewMinimumPixels,
-                    window.PreviewColumn.MinWidth);
-                Assert.True(window.PreviewColumn.MinWidth >= 420.0);
-                Assert.True(window.ReviewColumn.MinWidth >= 520.0);
-                Assert.Equal(1, window.ReviewTabs.SelectedIndex);
-                window.Close();
-            });
-        }
-
-        [Fact]
-        public void WebHost_RealWebView2LoadsAndRendersTheLocalPage()
-        {
-            // 真 WebView2 探针（默认跳过）：本机装 Edge WebView2 Runtime 时用
-            // UNCAD_PREVIEW_WEBVIEW=1 运行，验证「控制器创建 → 本地页面加载 →
-            // ready → 首帧 rendered」整条链（最怕的白屏/初始化卡死在这里看）。
-            if (Environment.GetEnvironmentVariable("UNCAD_PREVIEW_WEBVIEW") != "1")
-                return;
-            WpfStaRunner.Run(delegate
-            {
-                QuickLineOrbitWebHost.DefaultAutoInitialize = true;
-                try
-                {
-                    string root = FindRepoRoot();
-                    var host = new QuickLineOrbitWebHost
-                    {
-                        WebRootOverride = Path.Combine(root, "src", "UNCAD",
-                            "Web", "QuickLineOrbit"),
-                        Width = 800,
-                        Height = 600
-                    };
-                    var window = new Window
-                    {
-                        Content = host, Width = 820, Height = 640
-                    };
-                    window.Show();
-                    Pump(2);
-                    host.SetModel(PreviewModel("上游 48/V ↔ 下游 37/V"));
-                    DateTime deadline = DateTime.UtcNow.AddSeconds(40);
-                    while (!host.PageRendered && !host.PageFailed
-                        && DateTime.UtcNow < deadline)
-                        Pump(1);
-                    Assert.False(host.PageFailed, host.ErrorBannerText);
-                    Assert.True(host.PageReady, "页面未在 40s 内就绪");
-                    Assert.True(host.PageRendered, "页面没有回报首帧");
-                    Assert.Equal(2, host.RenderedSegmentCount);
-                    window.Close();
-                }
-                finally
-                {
-                    QuickLineOrbitWebHost.DefaultAutoInitialize = false;
-                }
-            });
-        }
-
-        private static string FindRepoRoot()
-        {
-            string directory = AppDomain.CurrentDomain.BaseDirectory;
-            while (!string.IsNullOrEmpty(directory))
-            {
-                if (File.Exists(Path.Combine(directory, "UNCAD.slnx")))
-                    return directory;
-                directory = Path.GetDirectoryName(directory);
-            }
-            throw new DirectoryNotFoundException("repo root not found");
-        }
-
-        internal static QuickLineOrbitPreviewModel PreviewModel(string axisSummary)
-            => new QuickLineOrbitPreviewModel(new List<QuickLineOrbitPreviewSegment>
-            {
-                new QuickLineOrbitPreviewSegment("s1",
-                    new QuickLineSpatialPoint(0, 0, 0),
-                    new QuickLineSpatialPoint(4000, 0, 0),
-                    QuickLineSpatialAxis.X, 4000, true),
-                new QuickLineOrbitPreviewSegment("s2",
-                    new QuickLineSpatialPoint(4000, 0, 0),
-                    new QuickLineSpatialPoint(4000, 0, 2500),
-                    QuickLineSpatialAxis.Z, 2500, true)
-            }, axisSummary, new List<string>());
 
         private static void Pump(int rounds)
         {

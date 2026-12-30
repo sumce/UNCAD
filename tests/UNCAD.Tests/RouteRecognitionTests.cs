@@ -321,10 +321,49 @@ namespace UNCAD.Tests
         [InlineData("桥架250 0mm", RouteAnnotationTextKind.None)]
         // 用户口径（2026-11-25）「共用桥架不用管」：共用桥架维持原样，不进这条规则。
         [InlineData("共用桥架200*100 3000mm", RouteAnnotationTextKind.None)]
+        [InlineData("共用梯形桥架200Wx100H\\P3000mm", RouteAnnotationTextKind.None)]
+        [InlineData("梯形桥架200Wx100H\\P3000mm\\P共用", RouteAnnotationTextKind.None)]
         public void Text_ClassifiesTrayAndConduitLabels(string text,
             RouteAnnotationTextKind expected)
         {
             Assert.Equal(expected, RouteAnnotationTextPlanner.Classify(text));
+        }
+
+        [Theory]
+        [InlineData("桥架100*1002700mm")]
+        [InlineData("桥架100x1002700mm")]
+        [InlineData("梯形桥架100×1002700 mm")]
+        [InlineData(@"{\C1;桥架100*1002700mm}")]
+        public void JoinedTrayDimensions_NeverCreateAKilometreCableOrGuessTheRun(string text)
+        {
+            Assert.True(RouteAnnotationTextPlanner.HasUnseparatedTraySpec(text));
+            Assert.Equal(RouteAnnotationTextKind.Tray, RouteAnnotationTextPlanner.Classify(text));
+            Assert.Null(RouteAnnotationTextPlanner.ParseLengthMillimetres(text));
+            Assert.False(QuickLineMillimeterText.TryExtractSingleCad(text, out _));
+        }
+
+        [Theory]
+        [InlineData("桥架100*100 2700mm")]
+        [InlineData(@"桥架100*100\P2700mm")]
+        [InlineData("梯形桥架100Wx100H2700mm")]
+        public void SeparatedTrayDimensions_KeepTheRealRunLength(string text)
+        {
+            Assert.False(RouteAnnotationTextPlanner.HasUnseparatedTraySpec(text));
+            Assert.Equal(2700.0, RouteAnnotationTextPlanner.ParseLengthMillimetres(text));
+            Assert.False(QuickLineMillimeterText.TryExtractSingleCad(text, out _));
+        }
+
+        [Theory]
+        [InlineData("%%c20线管 3200mm", 3200)]
+        [InlineData("%%C25线管 3000mm", 3000)]
+        [InlineData(@"{\fArial Unicode MS|b0|i0|c134|p34;%%c\fSimSun|b0|i0|c134|p2;20线管 4000mm}", 4000)]
+        [InlineData(@"%%c20线管\P11900mm", 11900)]
+        public void LegacyCadDiameterRemainsAConduitAndNeverACable(string text, int length)
+        {
+            Assert.Equal(RouteAnnotationTextKind.Conduit, RouteAnnotationTextPlanner.Classify(text));
+            Assert.Equal(length, RouteAnnotationTextPlanner.ParseLengthMillimetres(text));
+            Assert.False(QuickLineMillimeterText.TryExtractSingleCad(text, out _));
+            Assert.Contains("Ø",RouteAnnotationTextPlanner.DisplayText(text));
         }
 
         private static RouteAnnotationTextStamp Text(string id, string content,
@@ -333,6 +372,172 @@ namespace UNCAD.Tests
             => new RouteAnnotationTextStamp(id, content, new QuickLinePoint(x, y),
                 rotation, owned,
                 kind ?? RouteAnnotationTextPlanner.Classify(content));
+
+        private static IReadOnlyList<RoutePreviewMatch> Recover(
+            RouteAnnotationTextStamp[] texts, QuickLineSegment[] offsets, QuickLineSegment[] cables,
+            Dictionary<string, RouteAnnotationTextKind> kinds = null,
+            Dictionary<string, string> staleGroups = null, params string[] owned)
+            => RouteAnnotationPreviewRecovery.Resolve(texts, offsets.ToList(), cables.ToList(),
+                new HashSet<string>(owned), kinds ?? new Dictionary<string, RouteAnnotationTextKind>(),
+                staleGroups ?? new Dictionary<string, string>());
+
+        [Fact]
+        public void Recovery_SharedMultilineTrayNeverSuppliesLengthWidthOrHost()
+        {
+            const string label = "梯形桥架200Wx100H\\P3000mm\\P共用";
+            Assert.Null(RouteAnnotationTextPlanner.ParseLengthMillimetres(label));
+            Assert.False(RouteAnnotationTextPlanner.TryParseTrayWidthMillimetres(label, out _));
+            Assert.Empty(Recover(new[] { Text("t", label, 500, 60, 0, true, RouteAnnotationTextKind.Tray) },
+                new[] { Segment("r", 0, 30, 1000, 30) },
+                new[] { Segment("c", 0, 0, 1000, 0) },
+                staleGroups: new Dictionary<string, string> { ["t"] = "U1Q|old" }));
+        }
+
+        [Fact]
+        public void Recovery_OneLongHandDrawnOffsetCoversConsecutiveReversedCablePiecesOnce()
+        {
+            const string label = "梯形桥架200Wx100H-6100mm";
+            var match = Assert.Single(Recover(new[] { Text("t", label, 1500, 80, Math.PI / 2) },
+                new[] { Segment("r", 100, 40, 5900, 40) },
+                new[] { Segment("c2", 6000, 0, 3000, 0), Segment("c1", 0, 0, 3000, 0),
+                    Segment("far", 0, 1800, 6000, 1800) }));
+            Assert.False(match.Ambiguous);
+            Assert.Equal(new[] { "c1", "c2" }, match.Hosts);
+            Assert.Equal("r", Assert.Single(match.Lines).Id);
+            Assert.Equal(6100.0, RouteAnnotationTextPlanner.ParseLengthMillimetres(match.Text.Text));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Recovery_AdjacentTrayAndConduitStopAtEachOthersSeedInEitherOrder(bool reverse)
+        {
+            var texts = new[] { Text("tray", "桥架200*100 3000mm", 1500, 80, 0),
+                Text("tube", "线管25 3000mm", 4500, 80, 0) };
+            var offsets = new[] { Segment("r1", 0, 30, 3000, 30), Segment("r2", 3000, 30, 6000, 30) };
+            var cables = new[] { Segment("c1", 0, 0, 3000, 0), Segment("c2", 3000, 0, 6000, 0) };
+            if (reverse) { Array.Reverse(texts); Array.Reverse(offsets); Array.Reverse(cables); }
+            var matches = Recover(texts, offsets, cables);
+            var tray = matches.Single(item => item.Text.Kind == RouteAnnotationTextKind.Tray);
+            var tube = matches.Single(item => item.Text.Kind == RouteAnnotationTextKind.Conduit);
+            Assert.Equal("r1", Assert.Single(tray.Lines).Id);
+            Assert.Equal("r2", Assert.Single(tube.Lines).Id);
+            Assert.Equal("c1", Assert.Single(tray.Hosts));
+            Assert.Equal("c2", Assert.Single(tube.Hosts));
+        }
+
+        [Fact]
+        public void Recovery_OnlyJoinsTheUnlabelledContinuationOfTheSameKind()
+        {
+            var texts = new[] { Text("t", "桥架200*100 6000mm", 1500, 60, 0) };
+            var offsets = new[] { Segment("r1", 0, 40, 3000, 40), Segment("r2", 3000, 40, 6000, 40) };
+            var cables = new[] { Segment("c1", 0, 0, 3000, 0), Segment("c2", 3000, 0, 6000, 0) };
+            var kinds = new Dictionary<string, RouteAnnotationTextKind>
+            {
+                ["r1"] = RouteAnnotationTextKind.Tray, ["r2"] = RouteAnnotationTextKind.Conduit
+            };
+            Assert.Equal("c1", Assert.Single(Assert.Single(Recover(texts, offsets, cables, kinds)).Hosts));
+            kinds["r2"] = RouteAnnotationTextKind.Tray;
+            var sameKind = Assert.Single(Recover(texts, offsets, cables, kinds));
+            Assert.Equal(new[] { "c1", "c2" }, sameKind.Hosts);
+            Assert.Equal(2, sameKind.Lines.Count);
+        }
+
+        [Fact]
+        public void Recovery_CopiedStaleSourceMayUseLocalGeometryButNeverClaimsAnOwnedHost()
+        {
+            var texts = new[] { Text("t", "梯形桥架200Wx100H\\P4500mm", 1500, 300, Math.PI / 2, true) };
+            var offsets = new[] { Segment("r", 0, 30, 3000, 30) };
+            var cables = new[] { Segment("local", 0, 0, 3000, 0) };
+            var stale = new Dictionary<string, string> { ["t"] = "U1Q|old", ["r"] = "U1Q|old" };
+            Assert.Empty(Recover(texts, offsets, cables));
+            var restored = Assert.Single(Recover(texts, offsets, cables, staleGroups: stale));
+            Assert.Equal("local", Assert.Single(restored.Hosts));
+            Assert.Null(restored.TextBinding);
+            var taken = Assert.Single(Recover(texts, offsets, cables, null, stale, "local"));
+            Assert.True(taken.Ambiguous);
+            Assert.Empty(taken.Hosts);
+            Assert.Empty(taken.Lines);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Recovery_EquallyGoodParallelCablesAreNotResolvedByListOrder(bool reverse)
+        {
+            var cables = new[] { Segment("a", 0, -100, 4000, -100), Segment("b", 0, 100, 4000, 100) };
+            if (reverse) Array.Reverse(cables);
+            var texts = new[] { Text("t", "桥架200*100 4000mm", 2000, 0, 0) };
+            var offsets = new[] { Segment("r", 0, 0, 4000, 0) };
+            foreach (var lines in new[] { offsets, Array.Empty<QuickLineSegment>() })
+            {
+                var item = Assert.Single(Recover(texts, lines, cables));
+                Assert.True(item.Ambiguous);
+                Assert.Null(item.TextBinding);
+                Assert.Empty(item.Lines);
+                Assert.Empty(item.Hosts);
+            }
+        }
+
+        [Fact]
+        public void Recovery_ParallelSeedsWithinChainToleranceAreStillCompetingAlternatives()
+        {
+            var match = Assert.Single(Recover(new[] { Text("t", "桥架200*100 4000mm", 2000, 0, 0) },
+                new[] { Segment("r1", 0, 20, 4000, 20), Segment("r2", 0, -20, 4000, -20) },
+                new[] { Segment("c", 0, 0, 4000, 0) }));
+            Assert.True(match.Ambiguous);
+            Assert.Empty(match.Hosts);
+            Assert.Empty(match.Lines);
+        }
+
+        [Fact]
+        public void Recovery_DuplicateContinuationsDoNotAcquireTheFirstBranch()
+        {
+            var result = RouteAnnotationHostRecovery.ResolveForPreview(
+                new[] { Segment("r", 0, 20, 6000, 20) },
+                new List<QuickLineSegment> { Segment("start", 0, 0, 3000, 0),
+                    Segment("a", 3000, 0, 6000, 0), Segment("b", 6000, 0, 3000, 0) },
+                out bool ambiguous);
+            Assert.True(ambiguous);
+            Assert.Empty(result);
+        }
+
+        [Fact]
+        public void Recovery_CompetingTextOnlyLabelsDoNotGrabTheSameHost()
+        {
+            var result = Recover(new[] { Text("tray", "桥架200*100 4000mm", 1500, 100, 0),
+                    Text("tube", "线管25 4000mm", 2600, 100, 0) }, Array.Empty<QuickLineSegment>(),
+                new[] { Segment("c", 0, 0, 4000, 0) });
+            Assert.Equal(2, result.Count);
+            Assert.All(result, item =>
+            {
+                Assert.True(item.Ambiguous);
+                Assert.Null(item.TextBinding);
+                Assert.Empty(item.Hosts);
+            });
+        }
+
+        [Fact]
+        public void Recovery_StaleTextWithoutOffsetExplainsItsSingleSegmentFallback()
+        {
+            var text = Text("t", "线管25 3000mm", 1500, 120, 0, true);
+            var match = Assert.Single(Recover(new[] { text }, Array.Empty<QuickLineSegment>(),
+                new[] { Segment("local", 0, 0, 3000, 0), Segment("next", 3000, 0, 6000, 0) },
+                staleGroups: new Dictionary<string, string> { ["t"] = "U1C|#t" }));
+            Assert.Equal("local", Assert.Single(match.Hosts));
+            Assert.True(match.TextBinding.StaleSource);
+            Assert.Empty(match.Lines);
+        }
+
+        [Fact]
+        public void Recovery_AReversedVerticalLineIsStillPerpendicularToHorizontalText()
+        {
+            var text = Text("t", "线管25 3000mm", 1500, 120, 0);
+            Assert.False(RouteAnnotationLineRecovery.IsParallelToText(text,
+                Segment("vertical", 0, 3000, 0, 0)));
+            Assert.True(RouteAnnotationLineRecovery.IsParallelToText(text,
+                Segment("horizontal", 3000, 0, 0, 0)));
+        }
 
         [Fact]
         public void Text_BindsToTheNearestParallelLabelledSegment()

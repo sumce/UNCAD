@@ -145,7 +145,7 @@ namespace UNCAD.Tests
             // D-058：只有 U1U（updateMode）挂 3D 预览；挂预览包在 try/catch 里，
             // 场景构建失败只降级成诊断，绝不拦截写入。
             Assert.Contains("if (updateMode)", stage);
-            Assert.Contains("AttachPreview(ctx, readTransaction, inspection, selection, picked)",
+            Assert.Contains("AttachPreview(ctx, readTransaction, inspection, selection, picked, positions: positions)",
                 stage);
             Assert.Contains("inspection.Preview = BuildPreview(", stage);
             Assert.Contains("3D 预览场景构建失败", stage);
@@ -183,7 +183,7 @@ namespace UNCAD.Tests
             // Xauto 把标记带给 Planner（含开洞 Polyline 的分量整分量跳过）。
             string xauto = Source("src", "UNCAD", "Features", "XAuto",
                 "XAutoFeature.cs");
-            Assert.Contains("item.IsPolyline, item.IsBridgePolyline", xauto);
+            Assert.Contains("item.IsPolyline || item.IsManualHop, item.IsBridgePolyline || item.HasAmbiguousLabel", xauto);
         }
 
         [Fact]

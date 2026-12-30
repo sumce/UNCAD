@@ -482,6 +482,20 @@ if (Test-Path -LiteralPath $webRoot -PathType Container) {
     }
 }
 
+# Vite emits this header from the modules with rendered code. Reading the shipped
+# file works for both restore profiles and requires no Node installation.
+$webEntry = Join-Path $webRoot "app.js"
+$header = @(Get-Content -LiteralPath $webEntry -TotalCount 2 -Encoding UTF8)
+if ($header.Count -ne 2 -or $header[1] -notmatch '^UNCAD_WEB_COMPONENTS (\[.*\])$') {
+    Fail "Missing Web 3D runtime inventory. Rebuild src/RouteWeb."
+}
+$webRuntime = @(ConvertFrom-Json -InputObject $Matches[1])
+foreach ($dependency in $webRuntime) {
+    if (!$dependency.name -or !$dependency.version -or !$dependency.license) {
+        Fail "Incomplete Web 3D component record."
+    }
+}
+
 $laReadmePath = Join-Path $root "vendor\la-batchplot\README.md"
 $laLicensePath = Join-Path $root "vendor\la-batchplot\LICENSE"
 if (-not (Test-Path -LiteralPath $laReadmePath -PathType Leaf) -or
@@ -653,6 +667,7 @@ $inventory = [ordered]@{
         }
         laBatchPlot = $laVendored
     }
+    webRuntime = $webRuntime
     webAssets = @($webAssets | ForEach-Object { $_ })
     platformDependencies = @($platformDependencies | ForEach-Object { $_ })
     vulnerabilityScan = $scan
@@ -699,6 +714,18 @@ foreach ($package in $packageInventory) {
         )
     }
     $sbomComponents.Add([pscustomobject]$component)
+}
+foreach ($dependency in $webRuntime) {
+    $purl = "pkg:npm/" + $dependency.name.Replace("@","%40") + "@" + $dependency.version
+    $sbomComponents.Add([pscustomobject][ordered]@{
+        "bom-ref" = $purl
+        type = "library"
+        name = $dependency.name
+        version = $dependency.version
+        purl = $purl
+        licenses = @([ordered]@{ license = [ordered]@{ id = $dependency.license } })
+        properties = @([ordered]@{ name = "file"; value = "Web/QuickLineOrbit/app.js" })
+    })
 }
 foreach ($three in $threeComponents) {
     $fileProperties = @()
@@ -830,6 +857,7 @@ $lines.Add("")
 $lines.Add("- three.js $($threeProvenance.upstream.npmVersion) (tag $($threeProvenance.upstream.tag), commit ``$($threeProvenance.upstream.commit)``), MIT; provenance: ``docs/three-js-provenance.json``. Verified files: $($threeFiles.Count).")
 $lines.Add("- LA BatchPlot / PianNoCN $($laVendored.version), upstream ``$($laVendored.upstreamRepository)`` commit ``$($laVendored.upstreamCommit)``, MIT; licence file SHA-256 ``$($laVendored.licenseSha256)``.")
 $webCount = $webAssets.Count
+$lines.Add("- Web 3D JavaScript components in app.js: " + (($webRuntime | ForEach-Object { $_.name + "@" + $_.version + " (" + $_.license + ")" }) -join ", "))
 $lines.Add("- Web assets under ``src/UNCAD/Web/QuickLineOrbit``: $webCount file(s); see ``webAssets`` in the JSON inventory.")
 foreach ($platform in $platformDependencies) {
     $lines.Add("- Platform dependency: $($platform.name) ($($platform.provider); $($platform.redistribution)) — $($platform.purpose)")

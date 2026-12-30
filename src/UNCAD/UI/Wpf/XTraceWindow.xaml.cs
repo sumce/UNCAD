@@ -320,12 +320,19 @@ namespace UNCAD.UI
         {
             if (UiShell.TrySelectDoubleClickedRow(Parts, e) && Locate.IsEnabled) Request(TraceAction.Locate);
         }
+        internal bool TryNavigateKey(Key key, ModifierKeys modifiers)
+        {
+            if (_busy || key != Key.F3 || !Next.IsEnabled) return false;
+            Navigate((modifiers & ModifierKeys.Shift) != 0);
+            return true;
+        }
+
         private void OnKey(object sender, KeyEventArgs e)
         {
             if (_busy) return;
             if (TableInteraction.TryHandleShortcut(e, Query, Copy)) { e.Handled = true; return; }
+            if (TryNavigateKey(e.Key, Keyboard.Modifiers)) { e.Handled = true; return; }
             if (e.Key == Key.F5 && Refresh.IsEnabled) Request(TraceAction.Refresh);
-            else if (e.Key == Key.F3 && Next.IsEnabled) Navigate((Keyboard.Modifiers & ModifierKeys.Shift) != 0);
             else if (e.Key == Key.Enter && Parts.IsKeyboardFocusWithin && Locate.IsEnabled) Request(TraceAction.Locate);
             else if (e.Key == Key.Enter && (Frames.IsKeyboardFocusWithin || Query.IsKeyboardFocusWithin)
                 && LocateFrame.IsEnabled) Request(TraceAction.Frame);

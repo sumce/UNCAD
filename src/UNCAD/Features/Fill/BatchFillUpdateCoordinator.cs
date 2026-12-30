@@ -110,8 +110,11 @@ namespace UNCAD.Features.Fill
                 regions.All(region => region.Boundary != null)
                     ? regions.Select(region => region.Boundary).ToArray() : null;
             var axisLayout = PlantAxisSettings.Current(message => ctx.Write("\n[U1U] " + message));
+            using var positions = FillRouteInspectionStage.OpenPositions(ctx, path);
+            var markers = DeviceReserveMarkerReader.CollectByFrame(ctx, regions,
+                _ => options.DeviceReserveAutoDetect, out var excludedMarkers);
             UNCAD.Cad.QuickLine.QuickLineScanResult routeScan =
-                FillRouteInspectionStage.Scan(ctx, drawingStyle, regionBounds);
+                FillRouteInspectionStage.Scan(ctx, drawingStyle, regionBounds, excludedMarkers);
             // 千/万级图框：进度窗让用户看到进展，不再“无响应”。
             var preflightProgress = new ProgressWindow("U1U 批量预检");
             preflightProgress.Show();
@@ -131,7 +134,7 @@ namespace UNCAD.Features.Fill
                 var ownershipTimer = System.Diagnostics.Stopwatch.StartNew();
                 parallelOutputs =
                     UNCAD.Cad.ParallelAnnotationOwnership.Collect(
-                        ctx, readTransaction, null, regionBounds);
+                        ctx, readTransaction, null, regionBounds, includeIncomplete: true);
                 annotationTexts = UNCAD.Cad.QuickLine.RouteAnnotationTextReader.Collect(
                     ctx, readTransaction, regionBounds);
                 ownershipTimer.Stop();
@@ -145,7 +148,8 @@ namespace UNCAD.Features.Fill
                     BatchFillUpdatePreflight.Build(ctx, readTransaction, region,
                         options, workbook, plans, errors, catalogRequests,
                         definitions, statisticsSettings, routeScan.Segments, parallelOutputs,
-                        null, circuitAmbiguities, annotationTexts, routeScan.UnboundLabels, axisLayout);
+                        null, circuitAmbiguities, annotationTexts, routeScan.UnboundLabels, axisLayout, positions,
+                        markers.TryGetValue(region, out var candidates) ? candidates : null);
                     clock.Stop();
                     preflightDone++;
                     Log.Info("U1U 批量预检 图框 " + region.Handle + ": "
@@ -190,7 +194,8 @@ namespace UNCAD.Features.Fill
                             ambiguity.Region, options, workbook, plans, errors,
                             catalogRequests, new CadBlockDefinitionReader(retryTransaction),
                             statisticsSettings, routeScan.Segments, parallelOutputs, resolved, null, annotationTexts,
-                            routeScan.UnboundLabels, axisLayout);
+                            routeScan.UnboundLabels, axisLayout, positions,
+                            markers.TryGetValue(ambiguity.Region, out var candidates) ? candidates : null);
                         retryTransaction.Commit();
                     }
                 }
@@ -445,18 +450,10 @@ namespace UNCAD.Features.Fill
             BatchFillUpdatePreflight.InspectEmptyPlans(ctx, plans, options);
             var confirmationRows = plans.Select(plan =>
                 BatchFillUpdatePreflight.BuildConfirmationRow(plan, options)).ToList();
-            // D-058：确认窗左侧 3D 预览按图框预建（预检阶段逐框构建，选中行切换）。
             // 整批图层矫正汇总进底部报告行。
-            var previewsByFrame = new Dictionary<string,
-                UNCAD.Core.QuickLine.QuickLineOrbitPreviewModel>(
-                StringComparer.OrdinalIgnoreCase);
             var layerCounters = new UNCAD.Core.Dwg.UncadLayerCorrectionCounters();
             foreach (BatchFillUpdatePlan plan in plans)
             {
-                if (plan.RouteInspection?.Preview != null
-                    && !previewsByFrame.ContainsKey(plan.Region.Handle))
-                    previewsByFrame.Add(plan.Region.Handle,
-                        plan.RouteInspection.Preview);
                 if (plan.RouteInspection?.LayerPlan != null)
                 {
                     layerCounters.CableEntities +=
@@ -478,8 +475,8 @@ namespace UNCAD.Features.Fill
             string layerCorrectionText = layerCounters.IsEmpty
                 ? null : layerCounters.Describe();
             // 3.0 WPF 窗体（D-038）：结果用 Confirmed 表达，取消/关闭/Esc 一律 false。
-            var confirmationWindow = new BatchFillConfirmationWindow(confirmationRows,
-                previewsByFrame, layerCorrectionText);
+            var confirmationWindow = new BatchFillConfirmationWindow(confirmationRows, layerCorrectionText);
+            FillRouteWeb.Attach(confirmationWindow, confirmationRows, plans);
             FillReviewSession.Show(ctx, confirmationWindow, confirmationWindow.ReviewStatus,
                 () => confirmationWindow.Confirmed, CommitReview,
                 path, workbook, CommandIds.FillUpdate);
@@ -511,6 +508,7 @@ namespace UNCAD.Features.Fill
                 int frameBlocks = 0;
                 int attributeValues = 0;
                 int layerGovernorMoved = 0;
+                string routeAdjustments = null;
                 int correctedCableLabels = 0;
                 int correctedTrayRuns = 0;
                 int correctedConduitRuns = 0;
@@ -694,6 +692,9 @@ namespace UNCAD.Features.Fill
                         foreach (BatchFillUpdatePlan plan in plans)
                             CadTableFillWriter.FixGeneratedRowHeights(transaction,
                                 plan.Selection.TableIds, options.StartRow, options.ClearRows);
+                        routeAdjustments = FillAnnotationStage.Apply(ctx, transaction,
+                            plans.Select(p => (p.Selection, p.RouteInspection)),
+                            confirmationWindow.AvoidAnnotations);
                         transaction.Commit();
                     }
                 }
@@ -812,6 +813,7 @@ namespace UNCAD.Features.Fill
                         + " " + xframeMigration.Frames
                         + " 个，BOQ 表替换 " + xframeMigration.BoqTables
                         + " 个，制图信息表替换 " + xframeMigration.DrawingInfoTables + " 个。");
+                if (!string.IsNullOrEmpty(routeAdjustments)) ctx.Write("\n[U1U] " + routeAdjustments);
                 if (layerGovernorMoved > 0)
                     ctx.Write("\n[U1U] 图层矫正完成：" + layerGovernorMoved
                         + " 个实体已移正到法定图层（U_CABLE/U_TRAY/U_CONDUIT/U_HOSE）。");

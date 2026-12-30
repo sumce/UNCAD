@@ -464,16 +464,10 @@ namespace UNCAD.Tests
         // ---------------- 源码契约：3.3.6.2 现场反馈（3D 预览时效性/模态窗快关竞态） ----------------
 
         [Fact]
-        public void Preview3d_WebView2PageIsLocalOnly_WpfRendererStaysTheFallback()
+        public void U1u_Web3dIsExplicitAndReadOnly_WithoutAnEmbeddedRenderer()
         {
-            // 3.8.0.5（用户指令「3D 预览换成 WebView2」）：U1U 预览主内核回到
-            // WebView2 + three.js（本地虚拟主机页面）；WPF Viewport3D 保留为
-            // **自动兜底**——WebView2 不可用时预览照常可用，绝不空白。
-            // 独立进程 WebV（UNCAD.Preview.exe）仍然退役，不在此列。
-            string orbit = Read("src", "UNCAD", "UI", "Wpf",
-                "QuickLineOrbitPreviewControl.cs");
-            string host = Read("src", "UNCAD", "UI", "Wpf",
-                "QuickLineOrbitWebHost.cs");
+            string host = Read("src", "UNCAD", "Infra", "RouteWeb", "LoopbackWebHost.cs");
+            string service = Read("src", "UNCAD", "Infra", "RouteWeb", "RouteWebService.cs");
             string review = Read("src", "UNCAD", "UI", "Wpf",
                 "FillReviewWindow.xaml");
             string batch = Read("src", "UNCAD", "UI", "Wpf",
@@ -488,56 +482,25 @@ namespace UNCAD.Tests
             string csproj = Read("src", "UNCAD", "UNCAD.csproj");
             string solution = Read("UNCAD.slnx");
 
-            // 兜底 WPF 渲染器保持纯 WPF、同步建场景（无浏览器依赖）。
-            Assert.DoesNotContain("Microsoft.Web.WebView2", orbit,
-                StringComparison.Ordinal);
-            Assert.DoesNotContain("CoreWebView2", orbit, StringComparison.Ordinal);
-            Assert.Contains("QuickLineOrbitSceneBuilder.Build", orbit,
-                StringComparison.Ordinal);
-            Assert.Contains("SetScene", orbit, StringComparison.Ordinal);
-
-            // 新宿主：共享环境 + 本地虚拟主机 + 导航/权限/下载全部锁死。
-            Assert.Contains("SharedWebView2Environment.EnsureControllerAsync",
-                host, StringComparison.Ordinal);
-            Assert.DoesNotContain("CoreWebView2Environment.CreateAsync", host,
-                StringComparison.Ordinal);
-            Assert.Contains("SetVirtualHostNameToFolderMapping", host,
-                StringComparison.Ordinal);
-            Assert.Contains("CoreWebView2HostResourceAccessKind.Deny", host,
-                StringComparison.Ordinal);
-            Assert.Contains("OnNavigationStarting", host,
-                StringComparison.Ordinal);
-            Assert.Contains("args.Cancel = true", host,
-                StringComparison.Ordinal);
-            Assert.Contains("AreHostObjectsAllowed = false", host,
-                StringComparison.Ordinal);
-            Assert.Contains("DownloadStarting", host, StringComparison.Ordinal);
-            Assert.Contains("PermissionRequested", host,
-                StringComparison.Ordinal);
-            Assert.Contains("ProcessFailed", host, StringComparison.Ordinal);
-            // 失败退回 WPF 兜底（收起浏览器、亮出原因）。
-            Assert.Contains("ShowFatalError", host, StringComparison.Ordinal);
-            Assert.Contains("Visibility.Collapsed", host,
-                StringComparison.Ordinal);
-
-            // 两个确认窗都挂新宿主（左右对半）。
-            Assert.Contains("local:QuickLineOrbitWebHost", review,
-                StringComparison.Ordinal);
-            Assert.Contains("local:QuickLineOrbitWebHost", batch,
-                StringComparison.Ordinal);
-
-            // 页面资产：本地 CSP、只回 ready / renderError，消息三件可处理。
-            string page = Read("src", "UNCAD", "Web", "QuickLineOrbit",
-                "index.html");
+            foreach (string page in new[] { review, batch })
+            {
+                Assert.Contains("OpenRouteWeb", page);
+                Assert.DoesNotContain("QuickLineOrbitWebHost", page);
+                Assert.DoesNotContain("PreviewHost", page);
+                Assert.DoesNotContain("Viewport3D", page);
+            }
+            Assert.Contains("127.0.0.1", host);
+            Assert.Contains("Content-Security-Policy", host);
+            Assert.Contains("frame-ancestors 'none'", host);
+            Assert.Contains("RouteWebEnabled, false", service);
+            Assert.Contains("RouteWebService.ApplySettings()", bootstrap);
+            Assert.Contains("RouteWebService.Stop()", bootstrap);
+            Assert.DoesNotContain("OpenBrowser(", bootstrap);
+            Assert.DoesNotContain("Process.Start", host);
             string app = Read("src", "UNCAD", "Web", "QuickLineOrbit", "app.js");
-            Assert.Contains("Content-Security-Policy", page,
-                StringComparison.Ordinal);
-            Assert.Contains("default-src 'self'", page, StringComparison.Ordinal);
-            Assert.Contains("type: 'ready'", app, StringComparison.Ordinal);
-            Assert.Contains("type: 'renderError'", app, StringComparison.Ordinal);
-            Assert.Contains("'initialize'", app, StringComparison.Ordinal);
-            Assert.Contains("=== 'resetCamera'", app, StringComparison.Ordinal);
-            Assert.Contains("=== 'setColumnGrid'", app, StringComparison.Ordinal);
+            Assert.DoesNotContain("chrome.webview", app);
+            Assert.Contains("WebSocket", app);
+            Assert.Contains("(Evan) You", app);
             Assert.True(File.Exists(Repo("src", "UNCAD", "Web", "QuickLineOrbit",
                 "vendor", "three", "three.module.min.js")),
                 "three.js vendor 必须随页面发布");
@@ -551,6 +514,9 @@ namespace UNCAD.Tests
             // 独立进程 WebV 与它的预热器不得回魂。
             foreach (string[] retired in new[]
             {
+                new[] { "src", "UNCAD", "UI", "Wpf", "QuickLineOrbitPreviewControl.cs" },
+                new[] { "src", "UNCAD", "UI", "Wpf", "QuickLineOrbitSceneBuilder.cs" },
+                new[] { "src", "UNCAD", "UI", "Wpf", "QuickLineOrbitWebHost.cs" },
                 new[] { "src", "UNCAD", "UI", "Wpf", "QuickLineWebPreview.cs" },
                 new[] { "src", "UNCAD", "UI", "Wpf", "QuickLineWebPreviewControl.cs" },
                 new[] { "src", "UNCAD", "UI", "Wpf", "OrbitPrewarmHost.cs" },

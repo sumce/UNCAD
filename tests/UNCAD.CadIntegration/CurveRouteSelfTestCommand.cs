@@ -161,6 +161,7 @@ namespace UNCAD.CadIntegration
             }
             VerifyDuplicateAssociation(ctx, o + 100000);
             VerifySuppressedDimension(ctx, o + 200000);
+            MultiLabelRegression.Run(ctx, o + 300000);
         }
 
         private static void VerifySuppressedDimension(CadContext ctx, double origin)
@@ -219,6 +220,18 @@ namespace UNCAD.CadIntegration
             QuickLineCadSegment updated = Find(Scan(), first);
             Require(updated.HasCompletionMarker && updated.LabelMillimetres == 4200,
                 "an old dimension must not override the confirmed measurement");
+            using (var tr = ctx.Db.TransactionManager.StartTransaction())
+            {
+                // A copy left beside the same cable is a genuine edit conflict.
+                var copy = (DBText)tr.GetObject(duplicate, OpenMode.ForWrite);
+                copy.Position = a + new Vector3d(1500, 100, 0);
+                tr.Commit();
+            }
+            var conflict = Find(Scan(), first);
+            Require(conflict.HasAmbiguousLabel
+                && !QuickLineCadService.TryWriteSegmentMillimetre(ctx, conflict, 8600)
+                && Find(Scan(), first).LabelMillimetres == 4200,
+                "two plausible live labels cannot be edited as though they were unique");
         }
 
         private static QuickLineCadSegment Find(QuickLineScanResult scan, ObjectId id)

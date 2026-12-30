@@ -278,13 +278,8 @@ namespace UNCAD.CadIntegration
                 "socket panel bottom = upstream end (floor + 1 m)");
             Near(socketEnvelope.Cabinet.MountingFloorZ.Value, 0.0,
                 "socket panel stands on the 2F floor plane");
-            QuickLine3dScene socketScene = QuickLineOrbitSceneBuilder.Build(socketEnvelope);
-            Require(socketScene.Primitives.Any(primitive =>
-                    primitive.Kind == QuickLine3dPrimitiveKind.Tube
-                    && primitive.Group == QuickLine3dSceneGroupKind.Reference
-                    && Math.Abs(primitive.A1z) < 1e-6
-                    && Math.Abs(primitive.B1z - 1000.0) < 1e-6),
-                "socket panel: stand from the floor to the panel bottom");
+            Near(socketEnvelope.Cabinet.BaseZ - socketEnvelope.Cabinet.MountingFloorZ.Value,
+                1000.0, "web scene: socket stand from the floor to the panel bottom");
             // 3.8.0.3：跨层校验从 2F 地面量到设备端——插座盘离地那 1 m 要加回来
             // （线路竖向 3 m + 离地 1 m = 4 m；以前报的是 3 m）。
             string socketRise = socketInspection.RouteIssues.Single(issue =>
@@ -337,7 +332,9 @@ namespace UNCAD.CadIntegration
                 "axis/grid mismatch named in the issues");
 
             // 同一组实际图元切换轴网，不能改变毫米标实测，也不能让楼层网格补回跳过的字母。
-            QuickLineOrbitPreviewEnvelope WithAxes(string from, string to, PlantAxisLayout layout)
+            QuickLineOrbitPreviewEnvelope WithAxes(string from, string to, PlantAxisLayout layout,
+                UpstreamPositionSession positions = null, string fr = "", string kind = "I-Line盘",
+                string panelFloor = "2F")
             {
                 using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
                 {
@@ -348,15 +345,30 @@ namespace UNCAD.CadIntegration
                     };
                     var inspected = FillRouteInspectionStage.Inspect(ctx, tr, new ObjectId[0],
                         scanned, boundary, null, null, scan.UnboundLabels, selected);
+                    var row = new MachineRow
+                    {
+                        MachineId = "SELFTEST-PREVIEW", CircuitName = "回路",
+                        PanelFloor = panelFloor, DeviceFloor = "3F", Next = kind, Fr = fr,
+                        UpstreamAxis = from, DownstreamAxis = to
+                    };
                     FillRouteInspectionStage.AttachPreview(ctx, tr, inspected, selected,
-                        new MachineRow
-                        {
-                            MachineId = "SELFTEST-PREVIEW", CircuitName = "回路",
-                            PanelFloor = "2F", DeviceFloor = "3F", Next = "I-Line盘",
-                            UpstreamAxis = from, DownstreamAxis = to
-                        }, layout);
+                        row, layout, positions);
                     Require(inspected.Preview != null && inspected.Preview.DirectionResolved,
                         "axis profile preview " + inspected.PreviewFailure);
+                    Require(row.PanelFloor == panelFloor && row.UpstreamAxis == from
+                        && row.DownstreamAxis == to && row.Fr == fr, "preview must not change machine data");
+                    if (inspected.Location?.CanAnchor == true)
+                    {
+                        Require(inspected.Preview.UpstreamAxisLabel == "61/H"
+                            && inspected.Preview.DownstreamAxisLabel == to
+                            && inspected.Preview.Floors.UpstreamFloor == 2
+                            && inspected.Preview.Floors.DeviceFloor == 3
+                            && inspected.FloorSummary.Contains("定位")
+                            && inspected.FloorSummary.Contains("2F→3F"),
+                            "use the local upstream point and device ledger floor: " + inspected.FloorSummary);
+                        Require(!inspected.RouteIssues.Any(s => s.Contains("61/I")),
+                            "stale machine upstream axis must not trigger a skipped-axis warning");
+                    }
                     Require(!inspected.RouteIssues.Any(text => text.Contains("轴位与图面距离对不上")),
                         "route should fit " + from + " to " + to);
                     Near(inspected.Preview.Segments.Sum(s => s.DistanceMillimetres), 13800,
@@ -381,22 +393,90 @@ namespace UNCAD.CadIntegration
                 && customGrid.LetterLabels.Any(t => t.Text == "I"), "custom layout snapshot");
             Near(customGrid.NumericTicks.Single(t => t.Text == "62").X, 10800, "custom centre");
 
-            // D-059/3.8.0.1：场景只有楼层线框、轴网、线路、柜子——没有参照建筑；
-            // 楼层不画半透明面（会挡住跨层线路），只画边框和柱网。
-            QuickLine3dScene scene = QuickLineOrbitSceneBuilder.Build(envelope);
-            Require(scene != null, "scene builds");
-            Require(scene.Primitives.Count(primitive =>
-                    primitive.Group == QuickLine3dSceneGroupKind.Reference
-                    && primitive.Kind == QuickLine3dPrimitiveKind.Quad) == 0,
-                "floor planes are wireframe, not filled quads");
-            Require(scene.Labels.Any(label => label.Kind == "floor"
-                    && label.Text.StartsWith("2F", StringComparison.Ordinal))
-                && scene.Labels.Any(label => label.Kind == "floor"
-                    && label.Text.StartsWith("3F", StringComparison.Ordinal)),
-                "both floor labels present");
-            Require(scene.Primitives.Count(primitive =>
-                    primitive.Kind == QuickLine3dPrimitiveKind.WaffleCell) == 0,
-                "no waffle plate in the preview");
+            // 合成两份 Excel，走真实导入、SQLite、连接块测向和预览。每次仍核对 13800 mm。
+            using (var fixture = new PositionFixture())
+            using (var positions = fixture.Open())
+            {
+                // 台账上游楼层、禁用轴和 FR 括号内的旧轴位都不能覆盖定位表。
+                var panel = WithAxes("61/I", "61/K", PlantAxisLayout.Default,
+                    positions, "1N-01C1A-PP-01 35（61/I）", panelFloor: "1F");
+                Near(panel.GridAnchor.X, 450, "cabinet letter offset");
+                Near(panel.GridAnchor.Y, 1000, "cabinet number offset");
+                Near(panel.Cabinet.CenterX, panel.UpstreamEndpoint.X, "cabinet centre");
+                var bus = WithAxes("61/I", "61/K", PlantAxisLayout.Default,
+                    positions, "1N-01C1A-83(61/I)", "母线插接口", panelFloor: "3F");
+                Near(bus.GridAnchor.X, 800, "bus letter offset");
+                Near(bus.GridAnchor.Y, -750, "bus number offset");
+                Near(bus.UpstreamEndpoint.Z, 4280, "bus BL+ above 2F ground");
+                Near(bus.DownstreamEndpoint.Z, 7280, "route translated only once");
+                Require(bus.RouteIssues.Any(s => s.Contains("跨层高度不符") && s.Contains("4.28")),
+                    "rise check uses the plug's measured height");
+                var fallback = WithAxes("61/H", "61/K", PlantAxisLayout.Default,
+                    positions, "1N-01C1A-84(61/H)", "母线插接口");
+                Require(fallback.UpstreamAxisLabel == byLetter.UpstreamAxisLabel,
+                    "unmatched port retains machine upstream axis");
+                Near(fallback.GridAnchor.X, byLetter.GridAnchor.X, "unmatched port cannot borrow port 83");
+                Near(fallback.GridAnchor.Y, byLetter.GridAnchor.Y, "unmatched port uses machine grid");
+            }
+
+            // D-078: the browser receives the same wireframe grid and floor labels.
+            Require(envelope.Floors.All(f => f.GridLines.Count > 0 && f.GridLines.Count % 2 == 0),
+                "web floor grids contain complete line pairs");
+            Require(envelope.Floors.Any(f => f.Label.StartsWith("2F", StringComparison.Ordinal))
+                && envelope.Floors.Any(f => f.Label.StartsWith("3F", StringComparison.Ordinal)),
+                "web scene includes both floors");
+            var feed = new UNCAD.Infra.RouteWeb.RouteWebFeed();
+            string active = feed.Begin(new[] { new UNCAD.Infra.RouteWeb.RouteWebEntry(
+                "CAD", "TEST", "U", "A1", inspection.Preview) }, 0);
+            string payload = System.Text.Encoding.UTF8.GetString(feed.Read(active, 0));
+            Require(payload.Contains("\"Segments\"") && payload.Contains("\"GridLines\"")
+                && payload.Contains("\"Hose\"") && payload.Contains("\"tray\""),
+                "review snapshot carries CAD geometry, hose, and tray");
+            // Exercise the installed listener and its dependencies inside AutoCAD, with no
+            // user settings, browser launch, external requests or access to a working DWG.
+            using (var host = new UNCAD.Infra.RouteWeb.LoopbackWebHost(feed, 0))
+            {
+                var ticket = new Uri(host.LaunchUrl).Fragment.Substring(1);
+                string Read(string path)
+                {
+                    var request = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(host.Origin + path);
+                    request.Proxy = null;
+                    request.Timeout = request.ReadWriteTimeout = 5000;
+                    request.AllowAutoRedirect = false;
+                    request.KeepAlive = false;
+                    request.Headers[System.Net.HttpRequestHeader.Authorization] = "Bearer " + ticket;
+                    using var response = request.GetResponse();
+                    using var reader = new StreamReader(response.GetResponseStream());
+                    return reader.ReadToEnd();
+                }
+                Require(Read("/").Contains("app.js"), "in-process browser assets");
+                Require(Read("/scene/" + active + "/0") == payload, "live CAD snapshot over loopback");
+                CheckBrowserIfRequested(host, feed, active);
+            }
+            feed.End(active);
+            Require(feed.Read(active, 0) == null, "closed reviews can no longer be fetched");
+        }
+
+        // Test assembly only. The optional browser test connects over an ephemeral, private
+        // named pipe so the launch credential never appears in a command line, file or log.
+        private static void CheckBrowserIfRequested(Infra.RouteWeb.LoopbackWebHost host,
+            Infra.RouteWeb.RouteWebFeed feed, string active)
+        {
+            if (!Guid.TryParseExact(Environment.GetEnvironmentVariable("UNCAD_WEB_CAD_PIPE"), "N", out var id)) return;
+            using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", "uncad-test-" + id.ToString("N"),
+                System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+            pipe.Connect(5000);
+            using var output = new StreamWriter(pipe, new System.Text.UTF8Encoding(false), 128, true) { AutoFlush = true };
+            using var input = new StreamReader(pipe, System.Text.Encoding.UTF8, false, 128, leaveOpen: true);
+            void Await(string expected)
+            {
+                var reply = input.ReadLineAsync();
+                Require(reply.Wait(20000) && reply.Result == expected, "browser phase " + expected);
+            }
+            output.WriteLine(host.LaunchUrl);
+            Await("rendered");
+            feed.Update(active, 0, true);
+            Await("retired");
         }
 
         private static ObjectId Line(CadContext ctx, Transaction tr, double x1, double y1,

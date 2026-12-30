@@ -18,41 +18,27 @@
                           Subtitle="可直接在 CAD 中缩放、平移并核对图纸；未匹配型号必须显式替换或删除后再确认。"
                           BodyMargin="24,10,24,8">
         <controls:DialogFrame.HeaderExtra>
-            <ui:Button x:Name="SwitchPreviewButton" Content="查看线路预览"
-                       Visibility="Collapsed" Click="OnSwitchPreview" />
+            <ui:Button x:Name="OpenRouteWeb" Content="打开 Web 3D" Padding="14,6"
+                       ToolTip="在浏览器查看当前回路，服务开关位于 U1SET → 界面与启动"
+                       AutomationProperties.Name="打开 Web 3D" />
         </controls:DialogFrame.HeaderExtra>
         <controls:DialogFrame.HeaderSubContent>
-            <!-- 3.3.0（D-054 特性①）：图层矫正报告（有计划才显示）。 -->
-            <TextBlock x:Name="LayerGovernorText"
-                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
-                       Style="{DynamicResource UncadCaption}"
-                       Foreground="{DynamicResource UncadInkBrush}"
-                       Visibility="Collapsed" />
+            <StackPanel>
+                <local:UpstreamLocationStrip x:Name="LocationStrip" />
+                <TextBlock x:Name="StaleLocationHint" TextWrapping="Wrap" Visibility="Collapsed"
+                           Foreground="{DynamicResource UncadWarningFgBrush}" Style="{DynamicResource UncadCaption}"
+                           Text="定位所需的编号、盘柜类型或轴位已更改。已暂停 Web 同步，恢复原值或重新执行 U1U 可重新定位。" />
+                <TextBlock x:Name="LayerGovernorText"
+                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                           Style="{DynamicResource UncadCaption}"
+                           Foreground="{DynamicResource UncadInkBrush}"
+                           Visibility="Collapsed" />
+            </StackPanel>
         </controls:DialogFrame.HeaderSubContent>
 
         <Grid x:Name="BodyGrid">
-            <Grid.ColumnDefinitions>
-                <!-- 3.3.1（D-054 Amendment）：预览与清单对半分（两个 Star 列 +
-                     GridSplitter 可拖，最小宽度保护）；无预览（U1F/旧行为）
-                     预览列宽回 0、分隔条隐藏。 -->
-                <ColumnDefinition x:Name="PreviewColumn" Width="0" MinWidth="0" />
-                <ColumnDefinition x:Name="PreviewSplitterColumn" Width="Auto" />
-                <ColumnDefinition x:Name="ReviewColumn" Width="*" MinWidth="520" />
-            </Grid.ColumnDefinitions>
-            <Border x:Name="PreviewHost" Grid.Column="0" Margin="0,0,6,0"
-                    Padding="0" Visibility="Collapsed"
-                    Background="{DynamicResource UncadSurfaceBrush}"
-                    BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
-                    BorderThickness="1" CornerRadius="8">
-                <local:QuickLineOrbitWebHost x:Name="OrbitPreview" />
-            </Border>
-            <GridSplitter x:Name="PreviewSplitter" Grid.Column="1" Width="8"
-                          Margin="0" Visibility="Collapsed"
-                          Background="Transparent" HorizontalAlignment="Center"
-                          VerticalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
-                          Cursor="SizeWE" />
-            <TabControl x:Name="ReviewTabs" Grid.Column="2"
+            <TabControl x:Name="ReviewTabs"
                         Style="{DynamicResource UncadTabControl}">
                 <TabItem Header="基础信息">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,6,6,4">
@@ -183,7 +169,7 @@
                                         <TextBlock Grid.Row="0" Grid.Column="2" Text="下游轴位" Style="{DynamicResource UncadFormLabel}" />
                                         <ui:TextBox x:Name="DownstreamBox" AutomationProperties.Name="下游轴位"
                                                     Grid.Row="0" Grid.Column="3" Margin="0,4,0,4" />
-                                        <TextBlock Grid.Row="1" Grid.Column="2" Text="上游轴位" Style="{DynamicResource UncadFormLabel}" />
+                                        <TextBlock x:Name="UpstreamAxisLabel" Grid.Row="1" Grid.Column="2" Text="上游轴位" Style="{DynamicResource UncadFormLabel}" />
                                         <ui:TextBox x:Name="UpstreamBox" AutomationProperties.Name="上游轴位"
                                                     Grid.Row="1" Grid.Column="3" Margin="0,4,0,4" />
                                     </Grid>
@@ -210,20 +196,20 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <WrapPanel Grid.Column="0" VerticalAlignment="Center">
-                                <ui:Button x:Name="AddManualButton" Content="从固定清单添加"
+                                <ui:Button x:Name="AddManualButton" Content="从固定清单添加" ToolTip="从固定清单添加"
                                            Margin="0,0,6,6" Icon="{ui:SymbolIcon Add24}"
                                            Click="OnAddCatalogItem" />
-                                <ui:Button x:Name="ReplaceItemButton" Content="替换为固定清单"
+                                <ui:Button x:Name="ReplaceItemButton" Content="替换为固定清单" ToolTip="替换为固定清单"
                                            Margin="0,0,6,6" Click="OnReplaceSelectedItem" />
                                 <ui:Button x:Name="ResolveMissingButton" Content="选择未匹配项"
                                            Margin="0,0,6,6" Click="OnResolveFirstUnmatched" />
                                 <ui:Button x:Name="RemoveItemButton" Content="删除选中项"
                                            Appearance="Danger" Margin="0,0,14,6" Click="OnRemoveSelectedItem" />
-                                <ui:Button Content="全部勾选" Margin="0,0,6,6" Click="OnCheckAll" />
-                                <ui:Button Content="全部取消" Margin="0,0,6,6" Click="OnUncheckAll" />
-                                <ui:Button Content="恢复默认" Margin="0,0,10,6" Click="OnRestoreDefaults" />
+                                <ui:Button x:Name="SelectAllRows" Content="全部勾选" Margin="0,0,6,6" Click="OnCheckAll" />
+                                <ui:Button x:Name="ClearAllRows" Content="全部取消" Margin="0,0,6,6" Click="OnUncheckAll" />
+                                <ui:Button Content="恢复默认" Margin="0,0,0,6" Click="OnRestoreDefaults" />
                             </WrapPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,6">
+                            <StackPanel x:Name="FullCount" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,6">
                                 <TextBlock x:Name="CountText" VerticalAlignment="Center" FontSize="12"
                                            Margin="0,0,10,0"
                                            Foreground="{DynamicResource UncadTextSecondaryBrush}" />
@@ -244,6 +230,9 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <DockPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="BriefCount" FontSize="12" FontWeight="SemiBold"
+                                               Visibility="Collapsed" Text="{Binding Text, ElementName=CountText}"
+                                               Foreground="{Binding Foreground, ElementName=CountText}" />
                                     <TextBlock x:Name="LiveIdentityText"
                                                FontSize="12" FontWeight="SemiBold" MaxWidth="300"
                                                TextTrimming="CharacterEllipsis"
@@ -295,7 +284,7 @@
                                 </Style>
                             </DataGrid.RowStyle>
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn Header="生成" Width="56">
+                                <DataGridTemplateColumn x:Name="IncludeColumn" Header="生成" Width="56">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -304,9 +293,17 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn Header="类别" Binding="{Binding CategoryLabel}" Width="76" IsReadOnly="True" />
-                                <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="140" IsReadOnly="True" />
-                                <DataGridTextColumn Header="特征 / 型号" Binding="{Binding Description}" Width="*" MinWidth="200" IsReadOnly="True">
+                                <DataGridTextColumn x:Name="CategoryColumn" Header="类别" Binding="{Binding CategoryLabel}" Width="76" IsReadOnly="True" />
+                                <DataGridTextColumn x:Name="NameColumn" Header="名称" Binding="{Binding Name}" Width="140" IsReadOnly="True">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                            <Setter Property="ToolTip" Value="{Binding Name}" />
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn x:Name="SpecColumn" Header="特征 / 型号" Binding="{Binding Description}" Width="*" MinWidth="200" IsReadOnly="True">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="VerticalAlignment" Value="Center" />
@@ -315,8 +312,8 @@
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Header="单位" Binding="{Binding Unit}" Width="56" IsReadOnly="True" />
-                                <DataGridTextColumn Header="数量 / 长度" Width="90"
+                                <DataGridTextColumn x:Name="UnitColumn" Header="单位" Binding="{Binding Unit}" Width="56" IsReadOnly="True" />
+                                <DataGridTextColumn x:Name="QuantityColumn" Header="数量 / 长度" Width="90"
                                                     Binding="{Binding Quantity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
@@ -325,7 +322,15 @@
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Header="项目编码" Binding="{Binding Code}" Width="86" IsReadOnly="True" />
+                                <DataGridTextColumn x:Name="CodeColumn" Header="项目编码" Binding="{Binding Code}" Width="86" IsReadOnly="True">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                            <Setter Property="ToolTip" Value="{Binding Code}" />
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
                             </DataGrid.Columns>
                         </DataGrid>
                     </Grid>
@@ -341,8 +346,13 @@
             </StackPanel>
         </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
-            <TextBlock x:Name="CommitImpact" VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
+            <WrapPanel VerticalAlignment="Center">
+                <CheckBox x:Name="AvoidRouteLabels" Content="标注避让" Visibility="Collapsed"
+                          VerticalAlignment="Center" Margin="0,0,16,0"
+                          ToolTip="确认更新时，避让碰线或重叠的毫米标、上下游轴号和上游信息。保持接线点与标值，无安全位置则保留原位。" />
+                <TextBlock x:Name="CommitImpact" VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"
                        TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            </WrapPanel>
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">

@@ -32,6 +32,51 @@
                 </controls:SettingRow>
             </controls:SettingGroup>
 
+            <controls:SettingGroup Title="Web 3D 工作台"
+                                   Subtitle="保存后生效。网页只在点击「打开 Web 3D」时打开，切换 U1U 图框时实时同步。"
+                                   Symbol="Window24" CardStyle="{DynamicResource UncadCard}">
+                <StackPanel>
+                    <controls:SettingRow Title="启用本机 Web 服务"
+                                         Description="仅监听 127.0.0.1，提供三维重建、盘柜和母线口位查找。关闭后断开已连接的网页。"
+                                         Keywords="Web 3D 三维 重建 U1U WebSocket 实时 预览 路由 盘柜 母线">
+                        <ui:ToggleSwitch x:Name="WebEnabled" Style="{DynamicResource UncadRowToggleSwitch}"
+                                         Content="启用本机 Web 服务" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="本机端口" Description="0 自动选择空闲端口。需要固定端口时输入 1024 至 65535。"
+                                         Keywords="Web 端口 127.0.0.1 HTTP localhost" ShowDivider="False">
+                        <ui:TextBox x:Name="WebPort" Width="120" MaxLength="5" AutomationProperties.Name="Web 服务端口"
+                                    IsEnabled="{Binding IsChecked, ElementName=WebEnabled}" />
+                    </controls:SettingRow>
+                    <DockPanel Margin="8,4,8,8">
+                        <ui:Button x:Name="OpenWeb" Content="打开 Web 3D" DockPanel.Dock="Right" Margin="10,0,0,0"
+                                   IsEnabled="False" ToolTip="请先保存设置，再从这里或 U1U 确认页打开" />
+                        <TextBlock x:Name="WebStatus" TextWrapping="Wrap" VerticalAlignment="Center"
+                                   Style="{DynamicResource UncadCaption}" Text="保存后从 U1U 确认页打开。" />
+                    </DockPanel>
+                </StackPanel>
+            </controls:SettingGroup>
+            <controls:SettingGroup Title="AI Engine · 视觉重构"
+                                   Subtitle="仅 XAI 会在你预览并点击发送后，将方形绘图区图片交给指定服务。U1U、U1F 不调用 AI。"
+                                   Symbol="Image24" CardStyle="{DynamicResource UncadCard}">
+                <StackPanel>
+                    <controls:SettingRow Title="接口地址" Description="OpenAI Responses API，可填服务根地址或完整的 /v1/responses 路径。"
+                                         Keywords="AI XAI 视觉重构 OpenAI API 服务 地址">
+                        <ui:TextBox x:Name="AiEndpoint" Width="302" MaxLength="512" AutomationProperties.Name="AI 接口地址" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="模型" Description="需要支持图片输入和结构化 JSON 输出。" Keywords="模型 model">
+                        <ui:TextBox x:Name="AiModel" Width="220" MaxLength="128" AutomationProperties.Name="AI 模型" />
+                    </controls:SettingRow>
+                    <controls:SettingRow Title="API Key" Description="仅当前 Windows 用户可用。更换地址请重新输入，留空将清除旧地址的密钥。"
+                                         Keywords="密钥 API Key XAI" ShowDivider="False">
+                        <StackPanel Width="238">
+                            <PasswordBox x:Name="AiKey" MaxLength="2048" MinHeight="32" Padding="8,4"
+                                         VerticalContentAlignment="Center" AutomationProperties.Name="AI API Key" />
+                            <TextBlock x:Name="AiKeyStatus" Margin="0,5,0,2" Style="{DynamicResource UncadCaption}" />
+                            <CheckBox x:Name="AiClear" Content="清除已保存的密钥" />
+                        </StackPanel>
+                    </controls:SettingRow>
+                </StackPanel>
+            </controls:SettingGroup>
             <controls:SettingGroup Title="界面外观"
                                    Subtitle="只影响插件窗体；不修改 AutoCAD 自身界面与全局资源（保存后生效）"
                                    Symbol="Color24"

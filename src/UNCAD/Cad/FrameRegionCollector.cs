@@ -330,7 +330,9 @@ namespace UNCAD.Cad
             var blocks = new List<ObjectId>();
             var blockType = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
             var tableType = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Table));
-            using (var transaction = database.TransactionManager.StartOpenCloseTransaction())
+            // U1Q 可能在外层写事务中预填长度。此处使用可嵌套的普通事务，
+            // 避免 OpenCloseTransaction 关闭空间记录时丢掉外层刚追加的实体。
+            using (var transaction = database.TransactionManager.StartTransaction())
             {
                 var space = (BlockTableRecord)transaction.GetObject(spaceId, OpenMode.ForRead);
                 foreach (ObjectId id in space)
@@ -338,8 +340,17 @@ namespace UNCAD.Cad
                     var type = id.ObjectClass;
                     if (type.IsDerivedFrom(blockType) && !type.IsDerivedFrom(tableType)) blocks.Add(id);
                 }
+                transaction.Commit();
             }
             return CollectCore(database, spaceId, blocks.ToArray(), false, true, identityOnly: true);
+        }
+
+        /// <summary>直接选线时也按图框隔离候选。无框的独立草图仍可识别。</summary>
+        internal static FrameRectangle[] RouteBoundaries(CadContext ctx)
+        {
+            var boundaries = CollectIdentities(ctx.Db, ctx.CurrentSpaceId).Groups
+                .Select(group => group.Boundary).Where(b => b != null).ToArray();
+            return boundaries.Length == 0 ? null : boundaries;
         }
 
         /// <summary>Collects every model-space entity for style-preserving DWG export.</summary>
@@ -528,9 +539,17 @@ namespace UNCAD.Cad
                         // lower-left corner. Use the visible center so a table on an adjacent
                         // border stays with the frame containing its cells.
                         if (entity is BlockReference block && !(entity is Table)
-                            && IsFinite(block.Position)
-                            && TryAssignAtAnchor(boundaryIndex, block.Position, id))
-                            continue;
+                            && IsFinite(block.Position))
+                        {
+                            if (includeAllEntities && groups.Length > 1
+                                && TryFindDetachedGraphicOwner(transaction, boundaryIndex, block,
+                                    out FrameRegionGroup visible))
+                            {
+                                visible.EntityIds.Add(id);
+                                continue;
+                            }
+                            if (TryAssignAtAnchor(boundaryIndex, block.Position, id)) continue;
+                        }
 
                         // Statistics annotations have an authored text anchor. Treat it as
                         // authoritative: malformed dimensions can report geometric extents
@@ -674,6 +693,9 @@ namespace UNCAD.Cad
 
                 XLayoutOwnershipEntity candidate = DescribeOwnershipEntity(entity);
                 if (candidate == null) continue;
+                if (candidate.HasBounds && entity is BlockReference graphic && !(entity is Table)
+                    && TryFindDetachedGraphicOwner(transaction, boundaryIndex, graphic, out _))
+                    candidate.AnchorIsAuthoritative = false;
                 var candidates = new List<XLayoutOwnershipFrame>();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (candidate.HasAnchor)
@@ -1562,6 +1584,37 @@ namespace UNCAD.Cad
                 }
             }
             return owner;
+        }
+
+        // 某些纯图形块的基点远在可见图形之外。单张图看不出，合并后基点
+        // 可能落进相邻机台。仅当外包框完整属于唯一另一框时采用可见位置。
+        // 设备、上游、属性块、动态块以及跨框或歧义的对象保留原归属规则。
+        private static bool TryFindDetachedGraphicOwner(Transaction transaction,
+            FrameBoundaryIndex index, BlockReference block, out FrameRegionGroup owner)
+        {
+            owner = null;
+            if (!IsFinite(block.Position) || block.AttributeCollection.Count != 0
+                || block.IsDynamicBlock || !TryBounds(block, out double minX, out double minY,
+                    out double maxX, out double maxY, true)) return false;
+            Point3d point = block.Position;
+            if (point.X >= minX && point.X <= maxX && point.Y >= minY && point.Y <= maxY)
+                return false;
+            FrameRegionGroup atInsert = FindAnchorOwner(index, point, out var overlaps);
+            if (atInsert == null || overlaps != null || atInsert.IsStatisticsExclusion
+                || atInsert.Boundary.Intersects(minX, minY, maxX, maxY)
+                || HasKnownFillTag(transaction, block)) return false;
+            var definition = (BlockTableRecord)transaction.GetObject(block.BlockTableRecord, OpenMode.ForRead);
+            if (definition.IsAnonymous || definition.IsFromExternalReference
+                || definition.IsDependent || definition.HasAttributeDefinitions) return false;
+            foreach (var group in index.QueryBounds(minX, minY, maxX, maxY))
+            {
+                var bounds = group.Boundary;
+                if (!bounds.Intersects(minX, minY, maxX, maxY)) continue;
+                if (owner != null || group.IsStatisticsExclusion || !bounds.Contains(minX, minY)
+                    || !bounds.Contains(maxX, maxY)) return false;
+                owner = group;
+            }
+            return owner != null;
         }
 
         private static bool TryAssignAtAnchor(FrameBoundaryIndex boundaryIndex,

@@ -27,9 +27,37 @@ namespace UNCAD.CadIntegration
             Application.DocumentManager.MdiActiveDocument.Editor.WriteMessage("\n" + result + "\n");
         }
 
+        private static void VerifyPendingRouteSurvivesBoundaryScan(CadContext ctx)
+        {
+            // U1Q 在外层写事务里查图框。仅检查 IsErased 不足以发现源线从空间枚举消失。
+            int initialCount;
+            using (var write = ctx.Db.TransactionManager.StartTransaction())
+            {
+                var space = (BlockTableRecord)write.GetObject(ctx.CurrentSpaceId, OpenMode.ForWrite);
+                initialCount = space.Cast<ObjectId>().Count();
+                var host = ctx.AddToCurrentSpace(write, new Line(
+                    new Point3d(84100000, 84200000, 0), new Point3d(84104000, 84200000, 0)));
+                Require(space.Cast<ObjectId>().Contains(host), "pending host before boundary scan");
+                FrameRegionCollector.RouteBoundaries(ctx);
+                Require(space.Cast<ObjectId>().Contains(host), "boundary scan removed pending host");
+                Require(QuickLineCadService.Scan(ctx, new QuickLineScanOptions
+                {
+                    FrameBoundaries = new[] { new FrameRectangle("host", 84099000, 84199000, 84105000, 84201000) }
+                }).Count(s => s.LineId == host) == 1, "pending host unavailable to route scan");
+                write.Abort();
+            }
+            using (var read = ctx.Db.TransactionManager.StartTransaction())
+            {
+                var space = (BlockTableRecord)read.GetObject(ctx.CurrentSpaceId, OpenMode.ForRead);
+                Require(space.Cast<ObjectId>().Count() == initialCount, "boundary scan committed the caller's edits");
+                read.Commit();
+            }
+        }
+
         private static void RunCore()
         {
             var ctx = new CadContext(Application.DocumentManager.MdiActiveDocument);
+            VerifyPendingRouteSurvivesBoundaryScan(ctx);
             const double origin = 500000000;
             const int count = 3000;
             var lineIds = new List<ObjectId>();

@@ -107,6 +107,8 @@ namespace UNCAD.Features.XAuto
                 if (group.Boundary == null) { allBoundsKnown = false; break; }
                 scanBoundsList.Add(group.Boundary);
             }
+            var frameBoundaries = allBoundsKnown && scanBoundsList.Count > 0
+                ? scanBoundsList.ToArray() : null;
             if (allBoundsKnown && directCurveIds.Count > 0)
             {
                 if (looseSearchBounds != null) scanBoundsList.Add(looseSearchBounds);
@@ -116,12 +118,18 @@ namespace UNCAD.Features.XAuto
                 allBoundsKnown && scanBoundsList.Count > 0
                     ? scanBoundsList.ToArray() : null;
 
-            IReadOnlyList<QuickLineCadSegment> scanned =
-                QuickLineCadService.Scan(ctx, new QuickLineScanOptions
-                {
-                    IncludeUnlabelled = true,
-                    FrameBoundaries = scanBoundaries
-                });
+            Fill.DeviceReserveMarkerReader.CollectByFrame(ctx, regions.Groups,
+                _ => true, out var reserveMarkers);
+            var scanOptions = new QuickLineScanOptions
+            {
+                IncludeUnlabelled = true,
+                ProtectManualHops = true,
+                FrameBoundaries = frameBoundaries,
+                SearchBounds = scanBoundaries,
+                KeepUnframedSegments = directCurveIds.Count > 0,
+                ExcludedLabelIds = reserveMarkers
+            };
+            IReadOnlyList<QuickLineCadSegment> scanned = QuickLineCadService.Scan(ctx, scanOptions);
             List<FramePlan> frames = BucketSegmentsByScope(regions.Groups,
                 directCurveIds, directBlockIds, looseSearchBounds, scanned, ctx);
             if (frames.Count == 0 || frames.All(f => f.Segments.Count == 0))
@@ -159,10 +167,10 @@ namespace UNCAD.Features.XAuto
                     item.LineId.Handle.ToString(),
                     new QuickLinePoint(item.StartPoint.X, item.StartPoint.Y),
                     new QuickLinePoint(item.EndPoint.X, item.EndPoint.Y),
-                    item.LabelMillimetres, item.HasCompletionMarker,
+                    item.HasAmbiguousLabel ? null : item.LabelMillimetres, item.HasCompletionMarker,
                     QuickLineMillimeterText.IsPlaceholder(item.LabelText),
                     EstimateLabelWidthUnits(item.LabelText, textHeight),
-                    item.IsPolyline, item.IsBridgePolyline,
+                    item.IsPolyline || item.IsManualHop, item.IsBridgePolyline || item.HasAmbiguousLabel,
                     isSpline: item.LineId.ObjectClass.DxfName == "SPLINE"))
                     .ToList();
                 // 3.2.0.1（D-053 修订）：重排目标 = 图框可用空间——草图整体按
@@ -199,7 +207,8 @@ namespace UNCAD.Features.XAuto
                 + (parallelMigrator.PlannedRunCount > 0
                     ? "，检测可迁移桥架/线管 " + parallelMigrator.PlannedRunCount + " 趟。"
                     : "。"));
-            if (totalMoves == 0 && crossing.HopCount == 0)
+            bool relayout = totalMoves != 0 || crossing.HopCount != 0;
+            if (!relayout && !frames.Any(f => f.Segments.Any(s => s.HasMillimetreLabel || s.IsManualHop)))
             {
                 if (diagnostics.Count > 0)
                     foreach (string diagnostic in diagnostics)
@@ -208,7 +217,8 @@ namespace UNCAD.Features.XAuto
                 ctx.Operation?.Complete("重排 0 段，开洞 0 个，提示 " + diagnostics.Count + " 条");
                 return;
             }
-            if (!Confirm(ctx, diagnostics))
+            string action = Confirm(ctx, diagnostics, relayout);
+            if (action == null)
             {
                 ctx.Write("\n[Xauto] 已取消，图纸未修改。");
                 ctx.Operation?.Cancel("已取消重排，图纸未修改");
@@ -217,32 +227,53 @@ namespace UNCAD.Features.XAuto
 
             XAutoParallelMigrator.MigrationStats migrationStats = null;
             int movedEndpointBlocks = 0;
-            int opened;
+            int opened = 0;
+            string adjustments;
+            if (action != "Proceed")
+            {
+                totalMoves = 0;
+                foreach (FramePlan frame in frames) frame.MovesById.Clear();
+            }
+            // 重排始终保护开洞分量。只在迁移结束后，将确认过的标注绑定到完整弦。
+            IReadOnlyList<QuickLineCadSegment> grouped = null;
+            if (scanned.Any(s => (s.IsManualHop && !s.IsCompleteManualHop)
+                || (s.IsPolyline && !s.IsBridgePolyline)))
+            {
+                scanOptions.RecognizeManualHops = true;
+                scanOptions.ProtectManualHops = false;
+                scanOptions.SplitBentPolylines = true;
+                grouped = QuickLineCadService.Scan(ctx, scanOptions);
+            }
             using (Transaction tr = ctx.Db.TransactionManager.StartTransaction())
             {
                 try
                 {
-                    // 3.2.0.6（审计修复，D-053×D-050 交界）+ 3.8.x 桥架/线管/连接块迁移：
-                    // 可整趟重建的标准/老图 U1Q/U1C 交由 XAutoParallelMigrator 在重排+开洞
-                    // 后按新几何重绘并保留原文字；仅无法重建的跨选区/无文字实体走原兜底平移改挂。
-                    Dictionary<string, List<ObjectId>> allOutputs =
-                        ParallelCurveAnnotator.CollectBySourceHandle(ctx, tr);
-                    Dictionary<string, List<ObjectId>> fallbackOutputs =
-                        parallelMigrator.BuildFallbackOutputMap(allOutputs);
-                    var movedHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    var hopHandleMap = new Dictionary<string, string>(
-                        StringComparer.OrdinalIgnoreCase);
-                    var postMoveMidpoints = new Dictionary<string, Point3d>(
-                        StringComparer.OrdinalIgnoreCase);
+                    if (action == "Proceed")
+                    {
+                        // 3.2.0.6（审计修复，D-053×D-050 交界）+ 3.8.x 桥架/线管/连接块迁移：
+                        // 可整趟重建的标准/老图 U1Q/U1C 交由 XAutoParallelMigrator 在重排+开洞
+                        // 后按新几何重绘并保留原文字；仅无法重建的跨选区/无文字实体走原兜底平移改挂。
+                        Dictionary<string, List<ObjectId>> allOutputs =
+                            ParallelCurveAnnotator.CollectBySourceHandle(ctx, tr);
+                        Dictionary<string, List<ObjectId>> fallbackOutputs =
+                            parallelMigrator.BuildFallbackOutputMap(allOutputs);
+                        var movedHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var hopHandleMap = new Dictionary<string, string>(
+                            StringComparer.OrdinalIgnoreCase);
+                        var postMoveMidpoints = new Dictionary<string, Point3d>(
+                            StringComparer.OrdinalIgnoreCase);
 
-                    ApplyMoves(ctx, tr, frames, fallbackOutputs,
-                        movedHandles, postMoveMidpoints);
-                    movedEndpointBlocks = XAutoEndpointBlockMigrator.MoveConnectedBlocks(
-                        ctx, tr, frames.Select(f => f.ToScopeDescriptor()).ToList());
-                    opened = ApplyHops(ctx, tr, frames, crossing, diameter, fallbackOutputs,
-                        hopHandleMap, postMoveMidpoints);
-                    migrationStats = parallelMigrator.MigrateAfterRelayoutAndHops(
-                        ctx, tr, movedHandles, hopHandleMap, postMoveMidpoints);
+                        ApplyMoves(ctx, tr, frames, fallbackOutputs,
+                            movedHandles, postMoveMidpoints);
+                        movedEndpointBlocks = XAutoEndpointBlockMigrator.MoveConnectedBlocks(
+                            ctx, tr, frames.Select(f => f.ToScopeDescriptor()).ToList());
+                        opened = ApplyHops(ctx, tr, frames, crossing, diameter, fallbackOutputs,
+                            hopHandleMap, postMoveMidpoints);
+                        migrationStats = parallelMigrator.MigrateAfterRelayoutAndHops(
+                            ctx, tr, movedHandles, hopHandleMap, postMoveMidpoints);
+                    }
+                    if (grouped != null) RouteAnnotationCorrection.UseAnnotationSegments(scopes, grouped);
+                    adjustments = RouteAnnotationCorrection.Apply(ctx, tr, scopes);
                     tr.Commit();
                     ctx.Operation?.Transaction(OperationTransactionResult.Committed);
                 }
@@ -266,6 +297,7 @@ namespace UNCAD.Features.XAuto
                 + (migratedRuns > 0 ? "，迁移桥架/线管 " + migratedRuns + " 趟" : "")
                 + ((migrationStats?.LegacyTextsMoved ?? 0) > 0
                     ? "，平移独立标注文字 " + migrationStats.LegacyTextsMoved + " 处" : "")
+                + "，" + adjustments
                 + "（一次 U 可整体撤销）。";
             ctx.Write("\n[Xauto] 完成：" + summary);
             ctx.Operation?.Complete(summary);
@@ -277,7 +309,8 @@ namespace UNCAD.Features.XAuto
             bool showAll)
             => showAll ? diagnostics : diagnostics.Take(PreviewLimit);
 
-        private static bool Confirm(CadContext ctx, IReadOnlyList<string> diagnostics)
+        private static string Confirm(CadContext ctx, IReadOnlyList<string> diagnostics,
+            bool relayout)
         {
             if (diagnostics.Count > 0)
             {
@@ -288,19 +321,22 @@ namespace UNCAD.Features.XAuto
             }
             while (true)
             {
-                var options = new PromptKeywordOptions("\n[Xauto] 确认重排并开拱桥")
+                var options = new PromptKeywordOptions(relayout
+                    ? "\n[Xauto] 执行重排、开洞与标注避让，或选择单项"
+                    : "\n[Xauto] 无需重排，选择要处理的标注")
                     { AllowNone = true };
-                options.Keywords.Add("Proceed", "Proceed", "执行(P)");
+                if (relayout) options.Keywords.Add("Proceed", "Proceed", "执行(P)");
+                options.Keywords.Add("Avoid", "Avoid", "只避让(A)");
                 if (diagnostics.Count > PreviewLimit)
                     options.Keywords.Add("Details", "Details", "查看全部(D)");
                 options.Keywords.Add("Cancel", "Cancel", "取消(C)");
-                options.Keywords.Default = "Proceed";
+                options.Keywords.Default = relayout ? "Proceed" : "Avoid";
                 PromptResult choice = ctx.Ed.GetKeywords(options);
-                if (choice.Status != PromptStatus.OK) return false;
+                if (choice.Status != PromptStatus.OK) return null;
                 if (!string.Equals(choice.StringResult, "Details",
                         StringComparison.OrdinalIgnoreCase))
-                    return string.Equals(choice.StringResult, "Proceed",
-                        StringComparison.OrdinalIgnoreCase);
+                    return new[] { "Proceed", "Avoid" }.FirstOrDefault(k =>
+                        string.Equals(k, choice.StringResult, StringComparison.OrdinalIgnoreCase));
                 // 查看全部只展开已算出的诊断，返回确认提示，仍未开启写事务。
                 foreach (string diagnostic in PreflightDetails(diagnostics, true))
                     ctx.Write("\n[Xauto] " + diagnostic);
@@ -629,7 +665,7 @@ namespace UNCAD.Features.XAuto
                 // 3.3.0（D-054）：开洞 Polyline 的弦参与交叉检测，但不在其上
                 // 二次开洞（拱桥几何按直线两端规划，替换会丢失原有洞口）——
                 // 点名跳过，交用户手动处理。
-                if (segment.IsPolyline)
+                if (segment.IsPolyline || segment.IsManualHop || segment.HasAmbiguousLabel)
                 {
                     ctx.Write("\n[Xauto] 线段 " + pair.Key
                         + " 是开洞多段线，交叉跳过（不在其上二次开洞）。");

@@ -1,5 +1,9 @@
 using System;
 using System.IO;
+using System.Linq;
+using UNCAD.Core.Dwg;
+using UNCAD.Core.Geometry;
+using UNCAD.Core.Submission;
 using UNCAD.Features.XLayout;
 using UNCAD.Infra;
 using Xunit;
@@ -9,6 +13,102 @@ namespace UNCAD.Tests
     [Collection("OperationLogDirectory")]
     public sealed class XmergeFeatureContractTests
     {
+        [Fact]
+        public void Xmerge_OnlyConflictingValuesWithinOneAxisNeedReview()
+        {
+            var readings = new XmergeFrameReadings();
+            Assert.True(readings.Capture("UPSTREAM_INFO", "P-01", "A"));
+            Assert.True(readings.Capture("MACHINEID-POWER", "M1-POWER", "A"));
+            Assert.False(readings.Capture("DS_INFO", "1/A", "A"));
+            Assert.True(readings.Capture("ds", "11/A", "B"));
+            Assert.True(readings.Capture(" DS ", " 11 / a ", "C"));
+            readings.Capture("DS", "", "D");
+            readings.Capture("US", "12/B", "E");
+            Assert.Empty(readings.Conflicts());
+            readings.Capture("DS", "12/B", "F");
+            readings.Capture("DS", "12/B", "F");
+            var ds = Assert.Single(readings.Conflicts());
+            Assert.Equal("DS", ds.Tag);
+            Assert.Equal("11/A (#B、#C)  ·  12/B (#F)", ds.Details);
+            readings.Capture("US", "13/C", "10");
+            Assert.Equal("12/B (#E)  ·  13/C (#10)", readings.Conflicts().Single(c => c.Tag == "US").Details);
+            Assert.Equal(2, readings.Conflicts().Count());
+        }
+
+        [Theory]
+        [InlineData("DS")]
+        [InlineData("US")]
+        [InlineData("UPSTREAM_INFO")]
+        [InlineData("CABLE_INFO")]
+        [InlineData("BRIDGE_FRAME_INFO")]
+        [InlineData("CONDUIT_INFO")]
+        public void Xmerge_DoesNotLoosenSubmissionValidation(string tag)
+        {
+            var source = new SubmissionSourceData();
+            source.AddAttribute("MACHINEID-POWER", "M1-POWER");
+            source.AddAttribute("MACHINEID-DEVICE", "M1-C1");
+            source.AddAttribute(tag, "11/A");
+            source.AddAttribute(tag, "12/B");
+            var id = SubmissionRecordExtractor.ExtractIdentity(source, null);
+            Assert.Equal(("M1", "C1"), id);
+            var readings = new XmergeFrameReadings();
+            Assert.True(readings.Capture(tag, "11/A", "1"));
+            Assert.True(readings.Capture(tag, "12/B", "2"));
+            Assert.Equal(tag, Assert.Single(readings.Conflicts()).Tag);
+            var error = Assert.Throws<InvalidDataException>(() => SubmissionRecordExtractor.Extract(source));
+            Assert.Contains("多个不同的 " + tag, error.Message);
+        }
+
+        [Fact]
+        public void Xmerge_ReportsAllDifferencesIncludingDifferentDetailsOnTheSamePanel()
+        {
+            var readings = new XmergeFrameReadings();
+            readings.Capture("UPSTREAM_INFO", @"PP-1(1/A)\P16 A", "1A");
+            readings.Capture("upstream_info", @"pp-1(1/A)\P16A", "1B");
+            Assert.Empty(readings.Conflicts());
+            readings.Capture("UPSTREAM_INFO", @"PP-1(1/A)\P20 A", "2F");
+            readings.Capture("DS", "1/A", "48");
+            readings.Capture("DS", "2/A", "49");
+            var issues = readings.Conflicts().ToArray();
+            Assert.Equal(new[] { "UPSTREAM_INFO", "DS" }, issues.Select(i => i.Tag));
+            Assert.Contains("16 A (#1A、#1B)", issues[0].Details);
+            Assert.Contains("20 A (#2F)", issues[0].Details);
+            var missing = new SubmissionSourceData();
+            missing.AddAttribute("MACHINEID-POWER", "M1-POWER");
+            missing.AddAttribute("MACHINEID-POWER", "M2-POWER");
+            missing.AddAttribute("DEVICENAME", "C1");
+            Assert.Throws<InvalidDataException>(() => SubmissionRecordExtractor.ExtractIdentity(missing, null));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Xmerge_AxisReviewOnlyAfterCommitAndListingFailureNeverReportsMergeFailure(bool fail)
+        {
+            var item = new XLayoutFrameItem("M1", "C1", new FrameRectangle("60", 50, 20, 150, 90));
+            var placement = new XLayoutPlacement(item, 1200, -300, 0, "");
+            var result = new XmergeResult { FileCount = 4, FrameCount = 4, EntityCount = 32,
+                Conflicts = Enumerable.Range(1, 4).Select(i =>
+                    new XmergeConflict(i + ".dwg", "60", "DS", "11/A (#B)  ·  12/B (#F)", placement, 2)).ToArray() };
+            bool regenerated = false, reviewed = false;
+            string message = "";
+            var entry = Record(op => XmergeFeature.RunSelection(op, true, 4, () => result,
+                () => regenerated = true, text => message = text, actual =>
+                {
+                    reviewed = regenerated && ReferenceEquals(result, actual);
+                    if (fail) throw new InvalidOperationException("模拟核对窗异常");
+                }));
+            Assert.True(reviewed);
+            Assert.Equal("SUCCESS", entry.Result);
+            Assert.Equal(OperationTransactionResult.Committed, entry.TransactionResult);
+            Assert.Contains("标注冲突 4 项", message);
+            Assert.Contains("源框 #60", message);
+            Assert.Contains("DS 下游轴位", message);
+            Assert.Contains("12/B (#F)", message);
+            Assert.Contains(fail ? "4.dwg" : "另有 1 项", message);
+            if (fail) Assert.Contains("无需再次合并", message);
+        }
+
         [Theory]
         [InlineData(false, 1, false)]
         [InlineData(true, 0, false)]
@@ -32,10 +132,13 @@ namespace UNCAD.Tests
         public void Xmerge_RegenFailureReportsCommittedMergeAndSkippedFiles()
         {
             string message = "";
+            bool reviewed = false;
             var entry = Record(operation => XmergeFeature.RunSelection(operation, true, 2,
                 () => new XmergeResult { FileCount = 1, FrameCount = 1, EntityCount = 4,
                     SkippedFiles = new[] { "broken.dwg" } },
-                () => throw new InvalidOperationException("模拟刷新失败"), text => message = text));
+                () => throw new InvalidOperationException("模拟刷新失败"), text => message = text,
+                _ => reviewed = true));
+            Assert.False(reviewed);
             Assert.Equal("SUCCESS", entry.Result);
             Assert.Equal(OperationTransactionResult.Committed, entry.TransactionResult);
             Assert.Contains("REGEN", message);
@@ -106,7 +209,8 @@ namespace UNCAD.Tests
             Assert.Contains("BlockTableRecord.ModelSpace", service);
             Assert.Contains("new Database(true, true)", service);
             Assert.Contains("FrameRegionCollector.CollectForLayout(", service);
-            Assert.Contains("FrameIdentityReader.Read(transaction, group", service);
+            Assert.Contains("FrameIdentityReader.ReadForMerge(transaction, group", service);
+            Assert.Contains("Conflicts = reviews", service);
             Assert.Contains("DuplicateRecordCloning.Ignore", service);
             Assert.Contains("DuplicateRecordCloning.Replace", service);
             Assert.Contains("DuplicateRecordCloning.MangleName", service);

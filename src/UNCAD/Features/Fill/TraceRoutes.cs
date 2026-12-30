@@ -26,18 +26,26 @@ namespace UNCAD.Features.Fill
         private readonly List<ParallelAnnotationOwnershipEntry> _outputs;
         private readonly double _gap;
         private readonly string _error;
+        private readonly Dictionary<FrameRegionGroup, DeviceReserveMarkerReader.Result> _markers;
 
-        internal TraceRoutes(CadContext ctx, IReadOnlyList<FrameRegionGroup> regions)
+        internal DeviceReserveMarkerReader.Result Markers(FrameRegionGroup region)
+            => _markers != null && _markers.TryGetValue(region, out var result) ? result : null;
+
+        internal TraceRoutes(CadContext ctx, IReadOnlyList<FrameRegionGroup> regions,
+            Func<FrameRegionGroup, bool> excludeSoleMarker)
         {
             try
             {
                 var boundaries = regions.Select(r => r.Boundary).ToArray();
                 _gap = QuickLineRouteSettings.GapTolerance();
-                var scan = FillRouteInspectionStage.Scan(ctx, FillDrawingStyleSettings.Capture(), boundaries);
+                _markers = DeviceReserveMarkerReader.CollectByFrame(ctx, regions, excludeSoleMarker,
+                    out var excludedMarkers);
+                var scan = FillRouteInspectionStage.Scan(ctx, FillDrawingStyleSettings.Capture(), boundaries,
+                    excludedMarkers);
                 List<RouteAnnotationTextEntity> texts;
                 using (var tr = ctx.Db.TransactionManager.StartTransaction())
                 {
-                    _outputs = ParallelAnnotationOwnership.Collect(ctx, tr, null, boundaries);
+                    _outputs = ParallelAnnotationOwnership.Collect(ctx, tr, null, boundaries, includeIncomplete: true);
                     texts = RouteAnnotationTextReader.Collect(ctx, tr, boundaries);
                     tr.Commit();
                 }
@@ -94,12 +102,12 @@ namespace UNCAD.Features.Fill
             return frames;
         }
 
-        internal Dictionary<(ObjectId Source, StatKind Kind), string> Inspect(CadContext ctx, Transaction tr,
+        internal Dictionary<(ObjectId Source, StatKind Kind), TraceRouteLink> Inspect(CadContext ctx, Transaction tr,
             FillSelection selection, TraceTargets targets, List<TraceEvidence> parts,
             IReadOnlyCollection<ObjectId> reserveMarkerIds)
         {
             var region = selection.Region;
-            var byLabel = new Dictionary<(ObjectId, StatKind), string>();
+            var byLabel = new Dictionary<(ObjectId, StatKind), TraceRouteLink>();
             void Flag(string title, string note, string source = "", string line = "")
                 => parts.Add(new TraceEvidence(TraceKind.Issue, title, note,
                     handle: source.Length == 0 && line.Length == 0 ? region.Handle : source, line: line));
@@ -124,23 +132,35 @@ namespace UNCAD.Features.Fill
             }
 
             // 多个宿主时保留标注本身作定位依据，不任取其中一条线。
-            void Link(ObjectId label, string key, StatKind kind = StatKind.Cable)
+            void Link(ObjectId label, string key, StatKind kind = StatKind.Cable,
+                bool byPosition = false, bool manualHop = false)
             {
                 if (label.IsNull) return;
                 var source = (label, kind);
-                if (byLabel.TryGetValue(source, out string prior) && prior != key)
-                    byLabel[source] = "";
-                else byLabel[source] = key;
+                var link = new TraceRouteLink(key, byPosition, manualHop);
+                byLabel[source] = byLabel.TryGetValue(source, out var prior) ? prior.Merge(link) : link;
             }
             var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var segment in inspection.Segments)
             {
                 string key = targets.Register(segment);
-                if (segment.HasMillimetreLabel) Link(segment.LabelId, key);
+                if (segment.HasAmbiguousLabel)
+                {
+                    Link(segment.LabelId, "");
+                    foreach (var label in segment.RestoredLabelIds ?? Array.Empty<ObjectId>())
+                        Link(label, "");
+                    if (segment.HasMillimetreLabel)
+                        Flag("毫米标归属不明确", "同一线段存在冲突的长度标注，请核对。", line: key);
+                    continue;
+                }
+                if (segment.HasMillimetreLabel)
+                    Link(segment.LabelId, key, byPosition: segment.IsGeometricLabel,
+                        manualHop: segment.IsManualHop);
                 if (segment.HasMillimetreLabel && segment.PartIndex == 0 && inspection.ParallelOutputs.Count > 0)
-                    hosts.Add(key);
+                    foreach (ObjectId id in segment.PhysicalIds)
+                        hosts.Add(id.Handle.ToString());
                 foreach (var label in segment.RestoredLabelIds ?? Array.Empty<ObjectId>())
-                    Link(label, key);
+                    Link(label, key, byPosition: true, manualHop: segment.IsManualHop);
             }
             // 平行标注只关联本框元数据明确、与统计类别相符的唯一宿主。
             // 多段趟、拆腿、无效 RUN 和预览的就近恢复都不能指认某一根线。
@@ -156,11 +176,26 @@ namespace UNCAD.Features.Fill
             foreach (string key in inspection.UnlabelledSegmentHandles)
                 Flag("线段缺少毫米标", "未识别到长度标注。请检查是否为电缆线段。", line: key);
             foreach (var label in inspection.UnboundLabels.Where(FillRouteRecognitionStage.IsReportableUnbound))
-                Flag("毫米标未关联", "「" + label.Text + "」未找到对应线段。请核对标注位置。", targets.Register(label.EntityId));
+                if (label.IsAmbiguous)
+                {
+                    Link(label.EntityId, "");
+                    Flag("毫米标归属不明确", "「" + label.Text + "」存在相互竞争的线段或标注，已跳过自动配对。请核对位置。",
+                        targets.Register(label.EntityId));
+                }
+                else
+                    Flag("毫米标未关联", "「" + label.Text + "」未找到对应线段。请核对标注位置。", targets.Register(label.EntityId));
             foreach (var error in FillRouteRecognitionStage.BuildAxisBlockIssues(selection))
                 Flag("缺少轴位块", error);
-            foreach (string text in inspection.OrphanAnnotations)
-                Flag("标注缺少宿主", "桥架或线管标注「" + text + "」没有找到对应线路。");
+            // 只从本框本轮确实扫描到的实体取定位目标，不按文字相同或旧来源句柄猜。
+            if (inspection.AnnotationIssues.Count > 0)
+            {
+                var local = region.EntityIds.Concat(_frames[region].Texts.Select(t => t.EntityId))
+                    .Where(id => !id.IsNull).Distinct().ToDictionary(id => id.Handle.ToString(),
+                        StringComparer.OrdinalIgnoreCase);
+                foreach (var issue in inspection.AnnotationIssues)
+                    Flag(issue.Value.Title, issue.Value.Note, local.TryGetValue(issue.Key, out var id)
+                        ? targets.Register(id) : "");
+            }
 
             var connectivity = inspection.Connectivity;
             if (connectivity?.Components.Count > 1)

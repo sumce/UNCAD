@@ -7,13 +7,14 @@ using System.Text.RegularExpressions;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using FontDescriptor = Autodesk.AutoCAD.GraphicsInterface.FontDescriptor;
 using Autodesk.AutoCAD.Runtime;
 using UNCAD.Cad;
 using UNCAD.Features.XLayout;
 
 namespace UNCAD.CadIntegration
 {
-    public sealed class XmergeSelfTestCommand
+    public sealed partial class XmergeSelfTestCommand
     {
         private static readonly Regex MangledName = new Regex(@"\$\d+\$",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -49,6 +50,7 @@ namespace UNCAD.CadIntegration
                 XmergeResult result = XmergeService.Merge(ctx, sources);
                 Require(result.FileCount == 4, "source count");
                 Require(result.FrameCount == 4, "frame count");
+                Require(result.Conflicts.Length == 0, "ordinary merge produced an axis review");
                 Require(result.EntityCount == 20, "imported entity count");
                 Require(result.UnplacedEntityCount == 0, "unplaced entity count");
                 foreach (string path in sources)
@@ -215,6 +217,10 @@ namespace UNCAD.CadIntegration
 
                 VerifyOtherLayoutIsProtected(tempRoot);
                 VerifySameBoundsDifferentGeometry(tempRoot);
+                VerifyConflictReview(tempRoot);
+                VerifyTrueTypeClone();
+                VerifyTextPlacement();
+                VerifyStreamingAndCancellation(tempRoot);
                 VerifyUnreadableFileTolerance(ctx, document.Database, tempRoot);
                 Pass(document);
             }
@@ -230,6 +236,169 @@ namespace UNCAD.CadIntegration
             {
                 try { Directory.Delete(tempRoot, true); } catch { }
             }
+        }
+
+        private static void VerifyTextPlacement()
+        {
+            using var text = new DBText();
+            text.TextString = "PROJECT_NAME";
+            text.Justify = AttachmentPoint.BottomCenter;
+            var anchor = new Point3d(38937.0997816124, -85323.7334467079, 0);
+            text.AlignmentPoint = anchor;
+            var original = new XmergeService.TextPlacement(text);
+            text.Position += new Vector3d(20.62755798, 0, 0);
+            text.AlignmentPoint = anchor + new Vector3d(0, -1e-10, 0);
+            Require(original.Matches(new XmergeService.TextPlacement(text)),
+                "host reflow or sub-nanometre alignment roundoff rejected");
+            text.AlignmentPoint = anchor + new Vector3d(0, 0.01, 0);
+            Require(!original.Matches(new XmergeService.TextPlacement(text)),
+                "real alignment point displacement accepted");
+            text.AlignmentPoint = anchor;
+            text.WidthFactor = 0.8;
+            Require(!original.Matches(new XmergeService.TextPlacement(text)),
+                "changed text width accepted");
+            text.HorizontalMode = TextHorizontalMode.TextFit;
+            var fitted = new XmergeService.TextPlacement(text);
+            text.Position += new Vector3d(1, 0, 0);
+            Require(!fitted.Matches(new XmergeService.TextPlacement(text)),
+                "changed fit start point accepted");
+        }
+
+        private static void VerifyTrueTypeClone()
+        {
+            var original = new FontDescriptor("Example", false, false, 134, 34);
+            Require(XmergeService.SameResolvedFont("example.ttf", "", original, original),
+                "identical TrueType descriptor rejected when AutoCAD dropped the filename");
+            Require(!XmergeService.SameResolvedFont("example.shx", "", original, original)
+                && !XmergeService.SameResolvedFont("example.ttf", "other.ttf", original, original)
+                && !XmergeService.SameResolvedFont("example.ttf", "", original,
+                    new FontDescriptor("Other", false, false, 134, 34))
+                && !XmergeService.SameResolvedFont("example.ttf", "", original,
+                    new FontDescriptor("Example", true, false, 134, 34))
+                && !XmergeService.SameResolvedFont("example.ttf", "", original,
+                    new FontDescriptor("Example", false, false, 0, 34)),
+                "different file, font or character set was silently accepted");
+        }
+
+        private static void VerifyStreamingAndCancellation(string tempRoot)
+        {
+            string[] files = Enumerable.Range(0, 8)
+                .Select(i => Path.Combine(tempRoot, "batch-" + i + ".dwg")).ToArray();
+            for (int i = 0; i < files.Length; i++)
+                CreateSource(files[i], "xframe", "S" + i, "C" + i, i % 2 == 0 ? 100 : 120);
+            var hashes = files.Select(FileHash).ToArray();
+            using (var db = new Database(true, true))
+            {
+                AddExistingTargetLine(db);
+                foreach (var stop in new[] { XmergeStage.Sources, XmergeStage.Layout, XmergeStage.Verifying })
+                {
+                    bool cancelled = false;
+                    try
+                    {
+                        XmergeService.Merge(db, files, null, (stage, done, total, _) =>
+                        {
+                            Require(stage != XmergeStage.Committing, "cancel arrived after commit started");
+                            if (stage == stop && done == (stage == XmergeStage.Sources ? 4 : total))
+                                throw new OperationCanceledException();
+                        });
+                    }
+                    catch (OperationCanceledException) { cancelled = true; }
+                    Require(cancelled && CurrentEntityCount(db) == 1,
+                        "cancel left a partial import in the target");
+                }
+            }
+            using (var db = new Database(true, true))
+            {
+                int reads = 0, commits = 0;
+                var merged = XmergeService.Merge(db, files, null, (stage, done, total, _) =>
+                {
+                    if (stage == XmergeStage.Sources && done > 0)
+                        Require(++reads == done && total == files.Length, "file completed twice");
+                    if (stage == XmergeStage.Committing)
+                        Require(++commits == 1 && CurrentEntityCount(db) == 0,
+                            "target was already changed at commit boundary");
+                });
+                Require(reads == files.Length && commits == 1 && merged.FrameCount == files.Length
+                    && CurrentEntityCount(db) == files.Length * 5, "incomplete batch or duplicate entities");
+                Require(merged.IsolatedFileCount == 1 && merged.ReusedDefinitionCount == 3
+                    && merged.SourceCloneAttempts == files.Length + 1,
+                    $"unexpected retry count {merged.IsolatedFileCount}/{merged.ReusedDefinitionCount}/{merged.SourceCloneAttempts}");
+                using var tx = db.TransactionManager.StartTransaction();
+                var model = (BlockTableRecord)tx.GetObject(db.CurrentSpaceId, OpenMode.ForRead);
+                var frames = model.Cast<ObjectId>().Select(id => tx.GetObject(id, OpenMode.ForRead))
+                    .OfType<BlockReference>().Where(b => !(b is Table)).ToList();
+                Require(frames.Count == files.Length && frames.All(b => FrameRegionCollector.IsSupportedFrame(tx, b))
+                    && frames.Select(b => b.BlockTableRecord).Distinct().Count() == 2,
+                    "isolated frames are unreadable or were duplicated per source");
+                Require(frames.Count(b => Math.Abs(FrameRegionCollector.ReadBoundary(tx, b).Width - 120) < 1e-5) == 4,
+                    "variant reuse changed frame widths");
+            }
+            Require(hashes.SequenceEqual(files.Select(FileHash)), "cancel or successful merge wrote a source file");
+        }
+
+        private static void VerifyConflictReview(string tempRoot)
+        {
+            var a = Path.Combine(tempRoot, "axis-a.dwg");
+            var b = Path.Combine(tempRoot, "axis-b.dwg");
+            var bad = Path.Combine(tempRoot, "missing-machine.dwg");
+            CreateSource(a, "xframe", "M6", "PUMP", repeatedTag: "DS");
+            CreateSource(b, "xframe", "M6", "FAN", repeatedTag: "US");
+            CreateSource(bad, "xframe", "", "");
+            var files = new List<string> { a, b };
+            string[] tags = { "UPSTREAM_INFO", "CABLE_INFO", "BRIDGE_FRAME_INFO", "CONDUIT_INFO", "DEVICENAME" };
+            foreach (string tag in tags)
+            {
+                string path = Path.Combine(tempRoot, tag + ".dwg");
+                CreateSource(path, "xframe", "M6", "C" + files.Count, repeatedTag: tag);
+                files.Add(path);
+            }
+            var hashes = files.ToDictionary(path => path, FileHash);
+            using (var db = new Database(true, true))
+            {
+                bool rejected = false;
+                try { XmergeService.Merge(db, new[] { a, bad }); }
+                catch (InvalidDataException ex) { rejected = ex.Message.Contains("missing-machine.dwg"); }
+                Require(rejected && CurrentEntityCount(db) == 0,
+                    "unreadable machine was swallowed or partially committed");
+                XmergeResult merged = XmergeService.Merge(db, files);
+                Require(merged.FileCount == files.Count && merged.FrameCount == files.Count
+                    && merged.EntityCount == 7 * files.Count, "conflict removed a drawing or its marks");
+                Require(merged.Conflicts.Length == files.Count, "review should be per frame and tag");
+                foreach (string tag in tags)
+                    Require(merged.Conflicts.Count(row => row.Tag == tag &&
+                        Path.GetFileNameWithoutExtension(row.FilePath) == tag) == 1, "missing conflict " + tag);
+                var ds = merged.Conflicts.Single(row => row.FilePath == a && row.Circuit == "PUMP");
+                var us = merged.Conflicts.Single(row => row.FilePath == b && row.Circuit == "FAN");
+                Require(ds.Field == "DS 下游轴位" && us.Field == "US 上游轴位" &&
+                    merged.Conflicts.All(row => row.Values.Contains("11/A (#") &&
+                        row.Values.Contains("12/B (#")), "axis details and source block handles");
+                Require(ds.Target.MinX != us.Target.MinX || ds.Target.MinY != us.Target.MinY,
+                    "distinct merged frames share one location");
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    var model = (BlockTableRecord)tr.GetObject(db.CurrentSpaceId, OpenMode.ForRead);
+                    var values = new List<string>();
+                    foreach (ObjectId id in model)
+                    {
+                        if (!(tr.GetObject(id, OpenMode.ForRead) is BlockReference block) || block is Table)
+                            continue;
+                        foreach (ObjectId attr in block.AttributeCollection)
+                        {
+                            var item = (AttributeReference)tr.GetObject(attr, OpenMode.ForRead);
+                            if (item.Tag != "DS" && item.Tag != "US" && !tags.Contains(item.Tag)) continue;
+                            values.Add(item.Tag + "=" + item.TextString);
+                            var target = merged.Conflicts.Single(row => row.Tag == item.Tag).Target;
+                            Require(target.Contains(block.Position.X, block.Position.Y),
+                                "axis review points to the wrong merged frame");
+                        }
+                    }
+                    var expected = tags.Concat(new[] { "DS", "US" }).SelectMany(tag =>
+                        new[] { tag + "=11/A", tag + "=12/B" });
+                    Require(values.OrderBy(s => s).SequenceEqual(expected.OrderBy(s => s)),
+                        "conflicting tags or values changed in the destination");
+                }
+            }
+            Require(files.All(path => hashes[path] == FileHash(path)), "axis review changed a source DWG");
         }
 
         private static void VerifySameBoundsDifferentGeometry(string tempRoot)
@@ -281,8 +450,12 @@ namespace UNCAD.CadIntegration
                     transaction.Commit();
                 }
                 Require(CurrentEntityCount(database) == 0, "expected empty model space");
+                bool undoBefore = database.UndoRecording;
                 XmergeResult result = XmergeService.Merge(database, new[] { source });
+                Require(undoBefore == database.UndoRecording, "merge changed the target undo setting");
                 Require(result.FrameCount == 1, "other layout prevented isolated import");
+                Require(CurrentEntityCount(database) == result.EntityCount,
+                    "isolated retry left entities from the failed clone");
                 using (var transaction = database.TransactionManager.StartTransaction())
                 {
                     var reference = (BlockReference)transaction.GetObject(paperFrame, OpenMode.ForRead);
@@ -375,7 +548,8 @@ namespace UNCAD.CadIntegration
         private static void CreateSource(string path, string frameName,
             string machineId, string deviceName, double width = 100d,
             bool includeFrameInfo = false, string standardFont = "arial.ttf",
-            double standardXScale = 0.85d, bool emptyText = false, int diagonal = 0)
+            double standardXScale = 0.85d, bool emptyText = false, int diagonal = 0,
+            string repeatedTag = null, int extraLines = 0)
         {
             using (var database = new Database(true, true))
             {
@@ -434,10 +608,31 @@ namespace UNCAD.CadIntegration
                         AddAttributeReference(database, transaction, frame, frameInfo,
                             "{\"machineId\":\"" + machineId + "\"}");
 
+                    if (repeatedTag != null)
+                    {
+                        var marker = new BlockTableRecord { Name = repeatedTag + "_TEST" };
+                        ObjectId markerId = blocks.Add(marker);
+                        transaction.AddNewlyCreatedDBObject(marker, true);
+                        var tag = AddAttribute(transaction, marker, repeatedTag, Point3d.Origin);
+                        for (int i = 0; i < 2; ++i)
+                        {
+                            var insert = new BlockReference(new Point3d(35 + 25 * i, 15, 0), markerId);
+                            model.AppendEntity(insert);
+                            transaction.AddNewlyCreatedDBObject(insert, true);
+                            AddAttributeReference(database, transaction, insert, tag, i == 0 ? "11/A" : "12/B");
+                        }
+                    }
                     var inside = new Line(new Point3d(20, 30, 0),
                         new Point3d(width - 20, 30, 0));
                     model.AppendEntity(inside);
                     transaction.AddNewlyCreatedDBObject(inside, true);
+                    for (int i = 0; i < extraLines; ++i)
+                    {
+                        var line = new Line(new Point3d(10, 32 + i * 0.25, 0),
+                            new Point3d(width - 10, 32 + i * 0.25, 0));
+                        model.AppendEntity(line);
+                        transaction.AddNewlyCreatedDBObject(line, true);
+                    }
                     var text = new DBText();
                     text.SetDatabaseDefaults(database);
                     text.TextStyleId = standard.ObjectId;

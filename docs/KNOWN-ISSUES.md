@@ -128,16 +128,16 @@ deferred, or important for support diagnosis.
 
 ## Xauto Scope Limits (3.2.0)
 
-- Hopped Polylines (lines a manual U1R already converted) take part in
-  neither the proportion relay nor the crossing detection: the scanner
-  reads LINE entities only. After a relay their hop positions no longer
-  match the moved geometry — erase the old hops and rerun Xauto (it lays
-  its own hops at the final crossings).
+- D-077 protects components with existing hops. A branch at a shoulder,
+  missing length mark or conflicting marks can prevent a hand-drawn
+  crossover from resolving as one logical cable. Use XTRACE to inspect it.
 - Crossing detection covers the U1L lines of the box-selected frames only;
   a line crossing *into* the selection from a frame outside it is not
   examined. Crossings between two selected frames are detected.
-- The relay does not de-collide mm labels: densely clamped short segments
-  can end up with labels close together; adjust by hand if needed.
+- Clearance keeps anchors and centres on the same segment. Very short or
+  crowded segments may have no safe position. The summary counts these
+  marks and they stay in place. Use Xauto's clearance-only action after
+  making room. U1U requires the clearance checkbox.
 - Unconfirmed placeholder labels (trailing 00mm without a completion
   marker) relay by their current drawn length — their mm value is neither
   guessed nor rewritten; run U1LX to confirm them, then rerun Xauto.
@@ -155,7 +155,8 @@ deferred, or important for support diagnosis.
   groups, invalid axes, and zero or multiple region matches leave cabinet and
   endpoint-axis markers hidden and report why; they do not block fill or BOQ
   work.
-- U1U preview (D-059) draws the workbook's upstream/device floors only. A frame
+- U1U preview (D-059, D-074) uses the surveyed upstream floor when available,
+  otherwise the workbook's upstream floor. The device floor comes from the workbook. A frame
   whose workbook floors cannot be read falls back to the U1SET "本层=" line;
   with neither, no floor plane is drawn (the route still shows). Floor
   elevations come from the U1SET level list, unknown floors are extrapolated at
@@ -180,15 +181,12 @@ deferred, or important for support diagnosis.
   Likewise bent-polyline legs (fill/U1U scan only) are identified as
   `handle/seq` in the issue lists; U1LX and U1UL still see the whole polyline
   as one chord, and U1UL does not reposition the labels of its legs.
-- U1U preview (3.8.0.5) runs WebView2 + three.js with the WPF renderer as
-  fallback. The WebView2 controller can take 6–33 s to become ready on a cold
-  profile; the pane shows the WPF scene from the first moment and swaps only
-  after the page reports its first frame, so the wait is invisible. If the
-  runtime is missing or the controller times out, the pane stays on WPF and
-  shows the reason — preview data and BOQ work are unaffected. The page fits
-  the camera to the route and lays labels out with same-frame collision
-  avoidance (axis labels hide first); the far edge axis band is deliberately
-  not drawn (a large slab would cover the view in numbers/letters).
+- The optional U1U Web 3D workspace (D-078) requires a local browser with
+  WebGL 2 and graphics acceleration. If the selected port is unavailable,
+  choose 0 in U1SET and reopen the page from CAD. Closing the review clears
+  the route. The independent survey remains available until the service
+  stops. Equipment shapes illustrate surveyed locations. An unconfirmed
+  port number cannot establish electrical connectivity or availability.
 - U1U and U13D use the U1SET plant layout (D-073). Older drawings using I,
   O or Z need the matching exclusion list. A workbook label with an excluded
   letter stays visible and is reported for review. Clear the exclusion list

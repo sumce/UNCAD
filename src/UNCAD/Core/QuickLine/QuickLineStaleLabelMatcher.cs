@@ -12,7 +12,13 @@ namespace UNCAD.Core.QuickLine
         public static int FindUniqueNearestPath(QuickLinePoint point,
             IReadOnlyList<IReadOnlyList<QuickLinePoint>> paths,
             double maximumDistance, double ambiguityTolerance)
+            => FindUniqueNearestPath(point, paths, maximumDistance, ambiguityTolerance, out _);
+
+        internal static int FindUniqueNearestPath(QuickLinePoint point,
+            IReadOnlyList<IReadOnlyList<QuickLinePoint>> paths,
+            double maximumDistance, double ambiguityTolerance, out IReadOnlyList<int> tied)
         {
+            tied = Array.Empty<int>();
             if (double.IsNaN(maximumDistance) || double.IsInfinity(maximumDistance)
                 || maximumDistance < 0)
                 throw new ArgumentOutOfRangeException(nameof(maximumDistance));
@@ -40,9 +46,16 @@ namespace UNCAD.Core.QuickLine
                 }
             }
 
-            return bestIndex >= 0 && bestDistance <= maximumDistance
-                && secondDistance - bestDistance > ambiguityTolerance
-                    ? bestIndex : -1;
+            if (bestIndex < 0 || bestDistance > maximumDistance) return -1;
+            if (secondDistance - bestDistance > ambiguityTolerance) return bestIndex;
+
+            // Only a genuine tie needs a second pass. A miss can still try ordinary lines.
+            var candidates = new List<int>();
+            for (int i = 0; i < paths.Count; i++)
+                if (DistanceToPath(point, paths[i]) - bestDistance <= ambiguityTolerance)
+                    candidates.Add(i);
+            tied = candidates;
+            return -1;
         }
 
         private static double DistanceToPath(QuickLinePoint point,

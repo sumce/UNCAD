@@ -117,6 +117,116 @@ namespace UNCAD.Tests
             Assert.Equal(3, scene.Nodes.Count);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PreviewOnly_MissingVerticalConnectsReversed9000After300WithoutMeasuringIt(bool reverse)
+        {
+            // CAD order starts mid-route. The 2500 mm riser follows the 9000, not the 300.
+            var measured = QuickLineRouteConnector.Build(new[]
+            {
+                Segment("long", 3150, -54352, 17718, -45942),
+                Segment("short", 15895, -40645, 17718, -41697),
+                Segment("riser", 3150, -48151, 3150, -54352),
+                Segment("hop", 3150, -48151, 18025, -56739)
+            }, 50);
+            var distances = new Dictionary<string, double>
+                { ["short"] = 300, ["long"] = 9000, ["riser"] = 2500, ["hop"] = 10000 };
+            var link = reverse ? Segment("gap", 17718, -45942, 17718, -41697)
+                : Segment("gap", 17718, -41697, 17718, -45942);
+            var path = QuickLineIsometricSceneBuilder.BuildMetricPreview(measured.Graph, distances,
+                new HashSet<string>(), new[] { link });
+            Assert.Equal("gap", Assert.Single(path.UnmeasuredIds));
+            Assert.Equal(1, path.Scene.ComponentCount);
+            Assert.Empty(measured.Graph.GetConnections("short"));
+            Assert.Empty(measured.GapJoins);
+            Assert.False(distances.ContainsKey("gap"));
+            Assert.Single(path.Graph.GetConnections("short", QuickLineEndpoint.End));
+            Assert.Empty(path.Graph.GetConnections("short", QuickLineEndpoint.Start));
+
+            var ordered = path.FromUpstream(path.Scene.Segments.Single(s => s.Id == "short").StartNodeId);
+            Assert.Equal(new[] { "short", "gap", "long", "riser", "hop" },
+                ordered.Segments.Select(segment => segment.Id));
+            var model = QuickLineOrbitPreviewModel.FromScene(ordered, "",
+                labelTexts: distances.ToDictionary(d => d.Key, d => d.Value + "mm"),
+                cabinetKind: PreviewCabinetKind.SocketPanel, unmeasuredIds: path.UnmeasuredIds);
+            var env = QuickLineOrbitPreviewEnvelope.Build(model);
+            var visual = Assert.Single(env.UnmeasuredLinks);
+            var a = model.Segments.Single(s => s.Id == "short").End;
+            var b = model.Segments.Single(s => s.Id == "long").End;
+            Assert.Equal(a, reverse ? visual.End : visual.Start);
+            Assert.Equal(b, reverse ? visual.Start : visual.End);
+            Assert.Equal(a.X, b.X);
+            Assert.Equal(a.Y, b.Y);
+            Assert.True(a.Z > b.Z);
+            Assert.NotEqual(4245, a.Z - b.Z);
+            Assert.Equal(1000, b.Z);
+            Assert.Equal(4, env.SegmentLabels.Count);
+            Assert.Equal(4, env.Segments.Count);
+            Assert.Equal(21800, env.Segments.Sum(s => s.DistanceMillimetres));
+            Assert.Equal(2500, env.Segments.Single(s => s.Id == "riser").DistanceMillimetres);
+        }
+
+        [Fact]
+        public void PreviewOnly_RejectsNonVerticalLooseAmbiguousAndDanglingSketchLines()
+        {
+            var measured = QuickLineRouteConnector.Build(new[]
+            {
+                Segment("a", 0, 0, 300, 0), Segment("b", 300, -4000, 9300, -4000)
+            }, 500);
+            var vertical = Segment("unknown", 300, 0, 300, -4000);
+            var distances = new Dictionary<string, double> { ["a"] = 300, ["b"] = 9000 };
+            foreach (var candidates in new[]
+            {
+                new[] { Segment("loose", 300, -2, 300, -4000) },
+                new[] { Segment("slant", 0, 0, 300, -4000) },
+                new[] { Segment("dangling", 300, 0, 300, -3000) },
+                new[] { vertical, Segment("copy", 300, -4000, 300, 0) },
+                new[] { vertical, Segment("tee", 300, 0, 2000, 0) }
+            })
+            {
+                var path = QuickLineIsometricSceneBuilder.BuildMetricPreview(measured.Graph, distances, new HashSet<string>(), candidates);
+                Assert.Empty(path.UnmeasuredIds);
+                Assert.Same(measured.Graph, path.Graph);
+                Assert.Equal(2, path.Scene.ComponentCount);
+            }
+        }
+
+        [Fact]
+        public void PreviewOnly_PreservesMeasuredGapJoinsAndSkipsUnrelatedLines()
+        {
+            var measured = QuickLineRouteConnector.Build(new[]
+            {
+                Segment("a", 0, 0, 300, 0), Segment("b", 300, -4000, 9300, -4000),
+                Segment("c", 9335, -4000, 12000, -4000), Segment("d", 12000, -6000, 13000, -6000)
+            }, 50);
+            var path = QuickLineIsometricSceneBuilder.BuildMetricPreview(measured.Graph,
+                measured.Graph.Segments.ToDictionary(s => s.Id, s => 1000d), new HashSet<string>(),
+                new[] { Segment("v1", 300, 0, 300, -4000), Segment("v2", 12000, -4000, 12000, -6000),
+                    Segment("floor", 300, -5000, 3900, -5000) });
+            Assert.Equal(1, path.Scene.ComponentCount);
+            Assert.Equal(35, Assert.Single(measured.GapJoins).Gap);
+            Assert.True(path.UnmeasuredIds.SetEquals(new[] { "v1", "v2" }));
+            Assert.False(path.Graph.TryGetSegment("floor", out _));
+        }
+
+        [Fact]
+        public void PreviewOnly_DoesNotDropMixedProjectionBranchesOrCloseLoops()
+        {
+            var ortho = Segment("a", 0, 0, 300, 0);
+            var vertical = Segment("v", 300, 0, 300, -4000);
+            var distances = new Dictionary<string, double> { ["a"] = 300, ["b"] = 9000 };
+            var mixed = QuickLineGraph.Build(new[] { ortho, Segment("b", 300, -4000, 1339, -3400) }, 50);
+            var path = QuickLineIsometricSceneBuilder.BuildMetricPreview(mixed, distances, new HashSet<string>(), new[] { vertical });
+            Assert.Empty(path.UnmeasuredIds);
+            Assert.Equal(2, path.Scene.Segments.Count);
+            var loop = QuickLineGraph.Build(new[] { ortho, Segment("b", 300, -4000, 0, -4000) }, 50);
+            var closed = QuickLineIsometricSceneBuilder.BuildMetricPreview(loop, distances, new HashSet<string>(),
+                new[] { vertical, Segment("v2", 0, 0, 0, -4000) });
+            Assert.Empty(closed.UnmeasuredIds);
+            Assert.Equal(2, closed.Scene.ComponentCount);
+        }
+
         [Fact]
         public void ClampGapTolerance_FallsBackAndCaps()
         {

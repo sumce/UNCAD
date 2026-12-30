@@ -83,8 +83,11 @@ switch ($Area) {
         Add-RelativeFile "src\UNCAD\UI\Wpf\QuickLine3dBatchScene.cs"
         Add-RelativeFile "src\UNCAD\UI\Wpf\QuickLine3dScene.cs"
         Add-RelativeFile "src\UNCAD\UI\Wpf\QuickLine3dViewportControl.cs"
-        Add-RelativeFile "src\UNCAD\UI\Wpf\QuickLineOrbitPreviewControl.cs"
-        Add-RelativeFile "src\UNCAD\UI\Wpf\QuickLineOrbitSceneBuilder.cs"
+        Add-RelativeFile "src\UNCAD\Features\Fill\FillRouteWeb.cs"
+        Add-RelativeFile "src\UNCAD\Infra\RouteWeb\LoopbackWebHost.cs"
+        Add-RelativeFile "src\UNCAD\Infra\RouteWeb\RouteWebFeed.cs"
+        Add-RelativeFile "src\RouteWeb\src\App.vue"
+        Add-RelativeFile "src\RouteWeb\src\route.ts"
         Add-RelativeFile "src\UNCAD\UI\UiTheme.cs"
     }
     "Layout" {

@@ -6,11 +6,8 @@ using System.Linq;
 namespace UNCAD.Core.QuickLine
 {
     /// <summary>
-    /// 3.3.5（D-054 Amendment）：U1U 确认窗 3D 预览的**渲染信封**——把
-    /// <see cref="QuickLineOrbitPreviewModel"/> 连同柱网规划、通道双线偏移、
-    /// 标签/刻度锚点一次性解析成"哑渲染器友好"的纯几何数据（坐标全部算好，
-    /// 消费端不重建场景、不做几何推导）。渲染内核（WebView2+three.js）只负责
-    /// 把这些点线面画出来——分层铁律不变：场景语义在 Core/Features 定死。
+    /// D-078。U1U 向 Web 3D 提供的只读几何快照。Core 决定线路、轴网、
+    /// 楼层、通道与标注锚点，浏览器负责投影、视角与显示样式。
     ///
     /// 几何口径与 3.3.2 Helix 控件逐条对齐（那套公式已被数据级测试锁定过）：
     /// 桥架双线偏移=宽/2 且不低于对角线 0.0012；线管双线=对角线 0.0006；
@@ -52,12 +49,15 @@ namespace UNCAD.Core.QuickLine
             IReadOnlyList<EnvelopeFloor> floors,
             IReadOnlyList<EnvelopeLabel> axisEdgeLabels,
             IReadOnlyList<EnvelopeLabel> runLabels,
-            EnvelopeCabinet cabinet, bool numericAxisIsX)
+            EnvelopeCabinet cabinet, bool numericAxisIsX,
+            DeviceAxisComparison deviceAxis, double? deviceFloorZ)
         {
             Segments = segments;
             ColumnGridLines = columnGridLines;
             NumericTicks = numericTicks;
             NumericAxisIsX = numericAxisIsX;
+            DeviceAxis = deviceAxis;
+            DeviceFloorZ = deviceFloorZ;
             LetterLabels = letterLabels;
             SegmentLabels = segmentLabels;
             EndpointPins = endpointPins;
@@ -115,6 +115,7 @@ namespace UNCAD.Core.QuickLine
 
         /// <summary>一条电缆段：中心线端点 + 轴向 + 通道双线（null=普通电缆段）。</summary>
         public IReadOnlyList<EnvelopeSegment> Segments { get; }
+        public IReadOnlyList<QuickLinePreviewLink> UnmeasuredLinks { get; private set; }
 
         /// <summary>地面柱网线段端点对（扁平；空=无柱网）。</summary>
         public IReadOnlyList<EnvelopePoint> ColumnGridLines { get; }
@@ -122,6 +123,7 @@ namespace UNCAD.Core.QuickLine
         /// <summary>数字轴刻度标签。</summary>
         public IReadOnlyList<EnvelopeLabel> NumericTicks { get; }
         public bool NumericAxisIsX { get; }
+        public RouteBatchPlacement BatchPlacement { get; private set; }
 
         /// <summary>字母轴标签。</summary>
         public IReadOnlyList<EnvelopeLabel> LetterLabels { get; }
@@ -161,6 +163,8 @@ namespace UNCAD.Core.QuickLine
 
         /// <summary>柱网锚点；方向未确认时不代表上游。</summary>
         public EnvelopePoint GridAnchor { get; }
+        public DeviceAxisComparison DeviceAxis { get; }
+        public double? DeviceFloorZ { get; }
 
         public bool DirectionResolved { get; }
         public IReadOnlyList<string> DirectionDiagnostics { get; }
@@ -236,7 +240,7 @@ namespace UNCAD.Core.QuickLine
                 model.Segments, model.UpstreamAxisLabel,
                 model.DownstreamAxisLabel, model.UpstreamEndpoint,
                 model.DownstreamEndpoint, model.DirectionResolved,
-                diagnostics: model.DirectionDiagnostics, layout: model.AxisLayout);
+                diagnostics: model.DirectionDiagnostics, layout: model.AxisLayout, location: model.Location);
             if (grid != null)
             {
                 gridAnchor = EnvelopePoint.Of(grid.GridAnchor);
@@ -422,7 +426,12 @@ namespace UNCAD.Core.QuickLine
                 model.RouteIssues ?? Array.Empty<string>(),
                 floors, axisEdgeLabels, runLabels,
                 PlanCabinet(model, segments, upstreamEndpoint,
-                    CabinetVisualScale(model.CabinetKind, bounds, floors)), grid.NumericAxisIsX);
+                    CabinetVisualScale(model.CabinetKind, bounds, floors)), grid.NumericAxisIsX,
+                grid.DeviceAxis, model.Floors?.DeviceSlab?.SceneZ)
+            {
+                UnmeasuredLinks = model.UnmeasuredLinks,
+                BatchPlacement = RouteBatchPlacement.From(model, grid)
+            };
         }
 
         private static string ElevationText(double sceneZ)
@@ -484,8 +493,8 @@ namespace UNCAD.Core.QuickLine
             PreviewCabinet plan = PreviewCabinet.Plan(model.CabinetKind,
                 upstreamEndpoint.X, upstreamEndpoint.Y, upstreamEndpoint.Z,
                 other.X, other.Y, other.Z, directionX, directionY,
-                upstreamSlab == null ? (double?)null : upstreamSlab.SceneZ,
-                visualScale);
+                model.Location?.CanAnchor == true ? model.Floors?.GroundSceneZ : upstreamSlab?.SceneZ,
+                visualScale, anchored: model.Location?.CanAnchor == true);
             if (plan == null) return null;
             return new EnvelopeCabinet(plan.Kind, plan.Label, plan.BaseX, plan.BaseY,
                 plan.BaseZ, plan.SizeX, plan.SizeY, plan.Height, upstreamEndpoint,

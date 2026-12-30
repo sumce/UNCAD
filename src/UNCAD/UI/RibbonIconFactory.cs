@@ -98,6 +98,7 @@ namespace UNCAD.UI
             [CommandIds.Check] = "check",
             [CommandIds.Work] = "work",
             [CommandIds.Search] = "search",
+            [CommandIds.AiRebuild] = "ai-route",
             [CommandIds.LegacyStatistics] = "sum",
             [CommandIds.Statistics] = "stat",
             [CommandIds.Settings] = "settings",

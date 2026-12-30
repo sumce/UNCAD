@@ -21,7 +21,8 @@ namespace UNCAD.Cad.Frame
         }
 
         public static SubmissionSourceData Read(Transaction transaction, ObjectId[] ids,
-            CadBlockDefinitionReader definitions = null, bool tablesOnly = false)
+            CadBlockDefinitionReader definitions = null, bool tablesOnly = false,
+            XmergeFrameReadings mergeReadings = null)
         {
             if (transaction == null) throw new ArgumentNullException(nameof(transaction));
             definitions = definitions ?? new CadBlockDefinitionReader(transaction);
@@ -32,12 +33,12 @@ namespace UNCAD.Cad.Frame
                 // AutoCAD Table inherits BlockReference, so tables must be classified first.
                 if (entity is Table table)
                 {
-                    if (!CadTableLayoutClassifier.IsDrawingInfoTable(table))
+                    if (mergeReadings == null && !CadTableLayoutClassifier.IsDrawingInfoTable(table))
                         ReadTable(table, source);
                 }
                 else if (entity is BlockReference block)
                 {
-                    if (!tablesOnly) ReadBlock(transaction, block, source, definitions);
+                    if (!tablesOnly) ReadBlock(transaction, block, source, definitions, mergeReadings);
                 }
                 else if (entity is DBText || entity is MText) source.TextEntityCount++;
             }
@@ -45,8 +46,15 @@ namespace UNCAD.Cad.Frame
         }
 
         private static void ReadBlock(Transaction transaction, BlockReference block,
-            SubmissionSourceData source, CadBlockDefinitionReader definitions)
+            SubmissionSourceData source, CadBlockDefinitionReader definitions,
+            XmergeFrameReadings mergeReadings)
         {
+            string handle = mergeReadings == null ? null : block.Handle.ToString();
+            void Add(string tag, string text)
+            {
+                mergeReadings?.Capture(tag, text, handle);
+                source.AddAttribute(tag, text);
+            }
             var presentTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (ObjectId attributeId in block.AttributeCollection)
             {
@@ -60,7 +68,7 @@ namespace UNCAD.Cad.Frame
                     using (MText mtext = attribute.MTextAttribute)
                         if (mtext != null) value = mtext.Contents ?? value;
                 }
-                source.AddAttribute(attribute.Tag, value);
+                Add(attribute.Tag, value);
             }
             if (block.IsDynamicBlock)
             {
@@ -71,7 +79,7 @@ namespace UNCAD.Cad.Frame
                     string value = Convert.ToString(property.Value) ?? "";
                     if (value.Trim().Length == 0) continue;
                     source.DynamicValues.Add(value);
-                    source.AddAttribute(property.PropertyName, value);
+                    Add(property.PropertyName, value);
                 }
             }
 
@@ -86,7 +94,7 @@ namespace UNCAD.Cad.Frame
                     string tag = attribute.Key.Trim();
                     if (presentTags.Contains(tag)) continue;
                     presentTags.Add(tag);
-                    source.AddAttribute(tag, attribute.Value);
+                    Add(tag, attribute.Value);
                 }
             }
         }

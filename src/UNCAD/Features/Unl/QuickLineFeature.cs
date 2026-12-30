@@ -56,6 +56,8 @@ namespace UNCAD.Features.Unl
                 {
                     IncludeUnlabelled = true,
                     RootLineId = selected.ObjectId,
+                    FrameBoundaries = FrameRegionCollector.RouteBoundaries(ctx),
+                    KeepUnframedSegments = true,
                     EndpointTolerance = 1.0
                 });
             if (scanned.Count == 0)
@@ -115,6 +117,12 @@ namespace UNCAD.Features.Unl
                 for (int i = 0; i < segments.Count; ++i)
                 {
                     var segment = segments[i];
+                    if (segment.HasAmbiguousLabel)
+                    {
+                        entry.Skip();
+                        ctx.Write($"\n[U1LX] 第 {i + 1} 段 #{segment.Key} 的毫米标归属不明确，已跳过。请用 XTRACE 核对。");
+                        continue;
+                    }
                     double? entered;
                     bool skip;
                     using (highlight ? new QuickLineHighlight(ctx, segment.LineId) : null)

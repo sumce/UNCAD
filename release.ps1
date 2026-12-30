@@ -317,7 +317,7 @@ Copy-Item $bundle (Join-Path $stage "bundle\UNCAD.bundle") -Recurse -Force
 Copy-Item ($distributionFiles | ForEach-Object { Join-Path $root $_ }) $stage -Force
 # Keep the offline guide outside the loadable bundle. Ship only its illustrations
 # and the README artwork, never the development tree or sample drawings.
-$guideAssets = @("workbench.png", "trace.png", "search-list.png", "uncad-brand.svg", "uncad-brand-dark.svg")
+$guideAssets = @("workbench.png", "trace.png", "search-list.png", "web-route.png", "uncad-brand.svg", "uncad-brand-dark.svg")
 $imageFolder = Join-Path $stage "docs\assets"
 New-Item -ItemType Directory -Path $imageFolder -Force | Out-Null
 foreach ($imageFile in $guideAssets) {

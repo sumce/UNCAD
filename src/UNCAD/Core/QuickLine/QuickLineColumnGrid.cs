@@ -72,7 +72,8 @@ namespace UNCAD.Core.QuickLine
             QuickLineSpatialPoint gridAnchor,
             double minX, double minY, double maxX, double maxY,
             double spacingMillimetres, bool directionResolved,
-            AxisProjection alongX, AxisProjection alongY, IList<string> diagnostics = null)
+            AxisProjection alongX, AxisProjection alongY, DeviceAxisComparison deviceAxis,
+            IList<string> diagnostics = null)
         {
             Lines = lines;
             NumericTicks = numericTicks;
@@ -90,6 +91,7 @@ namespace UNCAD.Core.QuickLine
             SpacingMillimetres = spacingMillimetres;
             AlongX = alongX;
             AlongY = alongY;
+            DeviceAxis = deviceAxis;
             DirectionResolved = directionResolved;
             Diagnostics = diagnostics == null
                 ? Array.Empty<string>() : diagnostics.ToArray();
@@ -131,6 +133,7 @@ namespace UNCAD.Core.QuickLine
         public double SpacingMillimetres { get; }
         internal AxisProjection AlongX { get; }
         internal AxisProjection AlongY { get; }
+        public DeviceAxisComparison DeviceAxis { get; }
         public bool DirectionResolved { get; }
         public IReadOnlyList<string> Diagnostics { get; }
     }
@@ -167,7 +170,8 @@ namespace UNCAD.Core.QuickLine
             QuickLineSpatialPoint? downstreamEndpoint,
             bool directionResolved,
             double spacingMillimetres = DefaultSpacingMillimetres,
-            IEnumerable<string> diagnostics = null, PlantAxisLayout layout = null)
+            IEnumerable<string> diagnostics = null, PlantAxisLayout layout = null,
+            UpstreamLocation location = null)
         {
             layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
             if (segments == null || segments.Count == 0) return null;
@@ -208,6 +212,7 @@ namespace UNCAD.Core.QuickLine
             bool lettersIncrease;
             var numericTicks = new List<QuickLineColumnGridTick>();
             var letterLabels = new List<QuickLineColumnGridLetterLabel>();
+            upstreamAxisLabel = location?.Axis ?? upstreamAxisLabel;
             foreach (string label in new[] { upstreamAxisLabel, downstreamAxisLabel })
             {
                 string warning = QuickLineAxisSpan.SkippedWarning(label, layout);
@@ -221,8 +226,9 @@ namespace UNCAD.Core.QuickLine
                 QuickLineAxisSpan.TryParse(downstreamAxisLabel,
                     out QuickLineAxisReference downstreamAxis, layout);
                 fit = ChooseAxisFit(upstreamEndpoint.Value,
-                    downstreamEndpoint.Value, upstreamAxis, downstreamAxis, layout);
+                    downstreamEndpoint.Value, upstreamAxis, downstreamAxis, layout, location);
             }
+            var deviceAxis = fit?.Compare(downstreamEndpoint.Value);
             if (fit != null)
             {
                 numericAxisIsX = fit.NumbersAlongX;
@@ -231,7 +237,9 @@ namespace UNCAD.Core.QuickLine
                 gridAnchor = new QuickLineSpatialPoint(
                     fit.NumbersAlongX ? fit.NumberAnchor : fit.LetterAnchor,
                     fit.NumbersAlongX ? fit.LetterAnchor : fit.NumberAnchor, 0.0);
-                if (!fit.Fits) planDiagnostics.Add(fit.DescribeMismatch());
+                string mismatch = fit.DescribeMismatch(deviceAxis);
+                if (deviceAxis != null) deviceAxis.Issue = mismatch;
+                if (mismatch != null && !planDiagnostics.Contains(mismatch)) planDiagnostics.Add(mismatch);
             }
             else
             {
@@ -276,7 +284,7 @@ namespace UNCAD.Core.QuickLine
                 resolved ? upstreamEndpoint : null,
                 resolved ? downstreamEndpoint : null, gridAnchor,
                 minX, minY, maxX, maxY, layout.Numbers.Pitch, resolved,
-                xAxis, yAxis, planDiagnostics);
+                xAxis, yAxis, deviceAxis, planDiagnostics);
         }
 
         /// <summary>
@@ -288,16 +296,16 @@ namespace UNCAD.Core.QuickLine
             QuickLineSpatialPoint upstream, QuickLineSpatialPoint downstream,
             string upstreamAxisLabel, string downstreamAxisLabel,
             double spacingMillimetres = DefaultSpacingMillimetres,
-            PlantAxisLayout layout = null)
+            PlantAxisLayout layout = null, UpstreamLocation location = null)
         {
             layout = layout ?? PlantAxisLayout.ForPitch(spacingMillimetres);
-            QuickLineAxisSpan.TryParse(upstreamAxisLabel,
+            QuickLineAxisSpan.TryParse(location?.Axis ?? upstreamAxisLabel,
                 out QuickLineAxisReference upstreamAxis, layout);
             QuickLineAxisSpan.TryParse(downstreamAxisLabel,
                 out QuickLineAxisReference downstreamAxis, layout);
             AxisFit fit = ChooseAxisFit(upstream, downstream, upstreamAxis,
-                downstreamAxis, layout);
-            return fit != null && !fit.Fits ? fit.DescribeMismatch() : null;
+                downstreamAxis, layout, location);
+            return fit?.DescribeMismatch(fit.Compare(downstream));
         }
 
         /// <summary>
@@ -339,13 +347,54 @@ namespace UNCAD.Core.QuickLine
             internal PlantAxisLayout Layout;
             internal QuickLineAxisReference UpstreamAxis;
             internal QuickLineAxisReference DownstreamAxis;
+            internal bool FixedUpstream;
 
             internal bool Fits => NumberFits && LetterFits;
             internal double Score => Math.Max(Math.Abs(NumberError), Math.Abs(LetterError));
 
-            internal string DescribeMismatch()
+            // Fits 继续决定柱网方向和是否允许平移。报警阈值不参与定位或正反向选择。
+            internal DeviceAxisComparison Compare(QuickLineSpatialPoint end)
             {
+                if (!NumberConstrained || !LetterConstrained || DownstreamAxis?.HasNumber != true
+                    || !DownstreamAxis.HasLetter || !UpstreamAxis.HasNumber || !UpstreamAxis.HasLetter)
+                    return null;
+                int ns = NumberIncreasesWithAxis ? 1 : -1;
+                int ls = LetterIncreasesWithAxis ? 1 : -1;
+                double number = NumberAnchor + ns * Layout.Numbers.Distance(
+                    UpstreamAxis.Number.Value, DownstreamAxis.Number.Value);
+                double letter = LetterAnchor + ls * Layout.Letters.Distance(
+                    UpstreamAxis.LetterIndex, DownstreamAxis.LetterIndex);
+                return new DeviceAxisComparison(Layout, DownstreamAxis,
+                    new QuickLineSpatialPoint(NumbersAlongX ? number : letter,
+                        NumbersAlongX ? letter : number, end.Z),
+                    ns * ((NumbersAlongX ? end.X : end.Y) - number),
+                    ls * ((NumbersAlongX ? end.Y : end.X) - letter));
+            }
+
+            internal string DescribeMismatch(DeviceAxisComparison comparison)
+            {
+                if (Fits) return null;
+                if (comparison != null && !comparison.ExceedsLimit) return null;
+                if (comparison == null)
+                {
+                    // 只有一个方向的轴号时仍可按该方向报告，不补造第二个坐标。
+                    bool exceeds = !NumberFits && Exceeds(Layout.Numbers,
+                        UpstreamAxis.Number.Value, DownstreamAxis.Number.Value, NumberError)
+                        || !LetterFits && Exceeds(Layout.Letters, UpstreamAxis.LetterIndex,
+                            DownstreamAxis.LetterIndex, LetterError);
+                    if (!exceeds) return null;
+                }
                 var parts = new List<string>();
+                if (FixedUpstream)
+                {
+                    if (!NumberFits) parts.Add("数字轴 " + DownstreamAxis.Number
+                        + " 偏 " + Metrics(Math.Abs(NumberError)) + " m");
+                    if (!LetterFits) parts.Add("字母轴 " + DownstreamAxis.Letter
+                        + " 偏 " + Metrics(Math.Abs(LetterError)) + " m");
+                    return "轴位与图面距离对不上。已固定上游，设备端偏离 " + DownstreamAxis
+                        + " 超过 1.25 跨（"
+                        + string.Join("，", parts) + "）。请核对设备轴位和线路标注";
+                }
                 if (!NumberFits)
                     parts.Add(DescribeAxis("数字轴", NumbersAlongX ? "X" : "Y",
                         UpstreamAxis.Number.Value.ToString(CultureInfo.InvariantCulture),
@@ -360,6 +409,13 @@ namespace UNCAD.Core.QuickLine
                 return "轴位与图面距离对不上：上游 " + UpstreamAxis
                     + " ↔ 下游 " + DownstreamAxis + "——" + string.Join("；", parts)
                     + "。不匹配的方向已按上游轴位铺网，请核对台账轴位或路线长度";
+            }
+
+            private bool Exceeds(AxisScale scale, long from, long to, double error)
+            {
+                double offset = !FixedUpstream && to < from ? -error : error;
+                return Math.Abs(error) / DeviceAxisComparison.PitchTowards(scale, to, offset)
+                    > DeviceAxisComparison.WarningLimit + 1e-9;
             }
 
             private static string DescribeAxis(string name, string axis, string upstream,
@@ -381,8 +437,51 @@ namespace UNCAD.Core.QuickLine
         private static AxisFit ChooseAxisFit(QuickLineSpatialPoint upstream,
             QuickLineSpatialPoint downstream,
             QuickLineAxisReference upstreamAxis,
-            QuickLineAxisReference downstreamAxis, PlantAxisLayout layout)
+            QuickLineAxisReference downstreamAxis, PlantAxisLayout layout,
+            UpstreamLocation location)
         {
+            if (location?.CanAnchor == true && upstreamAxis != null)
+            {
+                // 厂房图的右/上是数字/字母递增方向。坐标已知时不能再翻转
+                // 正负号或向上游分摊误差。缺设备轴也可仅以上游铺设两轴。
+                AxisFit fixedY = Anchor(false);
+                if (fixedY.Fits) return fixedY;
+                AxisFit fixedX = Anchor(true);
+                // 两种方向都超出设备半跨时，设备轴位不足以证明应旋转已定位的轴网。
+                return fixedX.Fits ? fixedX : fixedY;
+
+                AxisFit Anchor(bool numericX)
+                {
+                    double number = numericX ? upstream.X : upstream.Y;
+                    double letter = numericX ? upstream.Y : upstream.X;
+                    var result = new AxisFit
+                    {
+                        FixedUpstream = true, Layout = layout, UpstreamAxis = upstreamAxis,
+                        DownstreamAxis = downstreamAxis, NumberConstrained = true, LetterConstrained = true,
+                        NumbersAlongX = numericX, NumberIncreasesWithAxis = numericX,
+                        LetterIncreasesWithAxis = !numericX,
+                        NumberAnchor = number - (numericX ? 1 : -1) * location.NumberOffset,
+                        LetterAnchor = letter - (numericX ? -1 : 1) * location.LetterOffset
+                    };
+                    if (downstreamAxis?.HasNumber == true)
+                    {
+                        int to = downstreamAxis.Number.Value;
+                        result.NumberError = (numericX ? downstream.X - result.NumberAnchor
+                            : result.NumberAnchor - downstream.Y)
+                            - layout.Numbers.Distance(upstreamAxis.Number.Value, to);
+                        result.NumberFits = layout.Numbers.ContainsOffset(to, result.NumberError);
+                    }
+                    if (downstreamAxis?.HasLetter == true)
+                    {
+                        long to = downstreamAxis.LetterIndex;
+                        result.LetterError = (numericX ? result.LetterAnchor - downstream.Y
+                            : downstream.X - result.LetterAnchor)
+                            - layout.Letters.Distance(upstreamAxis.LetterIndex, to);
+                        result.LetterFits = layout.Letters.ContainsOffset(to, result.LetterError);
+                    }
+                    return result;
+                }
+            }
             if (upstreamAxis == null || downstreamAxis == null) return null;
             bool numberConstrained = upstreamAxis.HasNumber
                 && downstreamAxis.HasNumber;

@@ -16,38 +16,23 @@
                           Heading="{Binding Heading, RelativeSource={RelativeSource AncestorType=ui:FluentWindow}, Mode=OneWay}"
                           Subtitle="选中一行查看回路、预留与领线详情。可在 CAD 中缩放、平移并核对图纸。"
                           BodyMargin="24,12,24,8">
+        <controls:DialogFrame.HeaderExtra>
+            <ui:Button x:Name="OpenRouteWeb" Content="打开 Web 3D" Padding="14,6"
+                       ToolTip="在浏览器查看当前回路，服务开关位于 U1SET → 界面与启动"
+                       AutomationProperties.Name="打开 Web 3D" />
+        </controls:DialogFrame.HeaderExtra>
         <Grid x:Name="BodyGrid">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <Grid.ColumnDefinitions>
-                <!-- 3.3.1（D-054 Amendment）：预览与清单对半分（两个 Star 列 +
-                     GridSplitter 可拖，最小宽度保护）；无预建场景时预览列宽回
-                     0、分隔条隐藏。 -->
-                <ColumnDefinition x:Name="PreviewColumn" Width="0" MinWidth="0" />
-                <ColumnDefinition x:Name="PreviewSplitterColumn" Width="Auto" />
-                <ColumnDefinition x:Name="ReviewColumn" Width="*" MinWidth="520" />
-            </Grid.ColumnDefinitions>
-
-            <Border x:Name="PreviewHost" Grid.Row="0" Grid.Column="0" Margin="0,0,6,0"
-                    Visibility="Collapsed"
-                    Background="{DynamicResource UncadSurfaceBrush}"
-                    BorderBrush="{DynamicResource UncadBorderSubtleBrush}"
-                    BorderThickness="1" CornerRadius="8">
-                <local:QuickLineOrbitWebHost x:Name="OrbitPreview" />
-            </Border>
-            <GridSplitter x:Name="PreviewSplitter" Grid.Row="0" Grid.Column="1" Width="8"
-                          Visibility="Collapsed" Background="Transparent"
-                          HorizontalAlignment="Center" VerticalAlignment="Stretch"
-                          ResizeBehavior="PreviousAndNext" Cursor="SizeWE" />
-            <DataGrid x:Name="BatchGrid" Grid.Row="0" Grid.Column="2"
+            <DataGrid x:Name="BatchGrid" Grid.Row="0"
                       Style="{DynamicResource UncadDenseDataGrid}"
                       IsReadOnly="True" SelectionChanged="OnGridSelectionChanged"
                       SizeChanged="OnBatchGridSizeChanged">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="图框" Binding="{Binding FrameHandle}" Width="72" MinWidth="56" />
-                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="100" MinWidth="72" />
+                    <DataGridTextColumn x:Name="HandleColumn" Header="图框" Binding="{Binding FrameHandle}" Width="72" MinWidth="56" />
+                    <DataGridTextColumn x:Name="MachineColumn" Header="机台 ID" Binding="{Binding MachineId}" Width="100" MinWidth="72" />
                     <DataGridTextColumn Header="设备 / 回路" Binding="{Binding DeviceName}" Width="*" MinWidth="108">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
@@ -57,7 +42,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="上游编号" Binding="{Binding UpstreamId}" Width="130" MinWidth="82">
+                    <DataGridTextColumn x:Name="UpstreamColumn" Header="上游编号" Binding="{Binding UpstreamId}" Width="130" MinWidth="82">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -66,7 +51,7 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="清单项" Binding="{Binding RowsDisplay}" Width="100" MinWidth="86">
+                    <DataGridTextColumn x:Name="ItemsColumn" Header="清单项" Binding="{Binding RowsDisplay}" Width="100" MinWidth="86">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -103,7 +88,7 @@
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
                     <DataGridTextColumn x:Name="DeviceColumn" Header="设备状态" Binding="{Binding DeviceState}" Width="96" MinWidth="80" />
-                    <DataGridTextColumn Header="连通性" Binding="{Binding ConnectivityText}" Width="140" MinWidth="88">
+                    <DataGridTextColumn x:Name="ConnectionColumn" Header="连通性" Binding="{Binding ConnectivityText}" Width="140" MinWidth="88">
                         <DataGridTextColumn.ElementStyle>
                             <Style TargetType="TextBlock">
                                 <Setter Property="VerticalAlignment" Value="Center" />
@@ -116,22 +101,28 @@
             </DataGrid>
 
             <!-- D-056：选中行详情条（点名同名回路差异字段）。 -->
-            <Border x:Name="DetailStrip" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,8,0,0"
+            <Border x:Name="DetailStrip" Grid.Row="1" Margin="0,8,0,0"
                     Style="{DynamicResource UncadSurfacePanel}" Padding="10,7"
                     Visibility="Visible">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <ToggleButton x:Name="PreviewToggle" Visibility="Collapsed" Margin="0,0,10,0"
-                                  Content="查看线路预览" Padding="8,3"
-                                  Checked="OnPreviewToggle" Unchecked="OnPreviewToggle" />
-                    <ToggleButton x:Name="DetailToggle" Grid.Column="1" Margin="0,0,10,0"
-                                  Content="详情 ▴" FontSize="12" Padding="8,3"
-                                  Click="OnDetailToggle" />
-                    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" MaxHeight="48">
+                    <StackPanel Orientation="Horizontal">
+                        <StackPanel Orientation="Horizontal" x:Name="FrameNavigation" Margin="0,0,12,0">
+                            <ui:Button x:Name="PreviousFrame" Content="上一框" Padding="10,4"
+                                       Click="OnNavigate" ToolTip="按当前清单顺序查看上一框" />
+                            <TextBlock x:Name="FrameIndex" VerticalAlignment="Center" Margin="10,0"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <ui:Button x:Name="NextFrame" Content="下一框" Padding="10,4"
+                                       Click="OnNavigate" ToolTip="按当前清单顺序查看下一框" />
+                        </StackPanel>
+                        <ToggleButton x:Name="DetailToggle" Margin="0,0,10,0"
+                                      Content="详情 ▴" FontSize="12" Padding="8,3"
+                                      Click="OnDetailToggle" />
+                    </StackPanel>
+                    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" MaxHeight="48">
                         <TextBlock x:Name="DetailText" FontSize="12" TextWrapping="Wrap"
                                    VerticalAlignment="Center"
                                    Foreground="{DynamicResource UncadTextSecondaryBrush}" />
@@ -170,6 +161,8 @@
         </controls:DialogFrame.FooterLeft>
         <controls:DialogFrame.FooterActions>
             <StackPanel Orientation="Horizontal">
+                <CheckBox x:Name="AvoidRouteLabels" Content="标注避让" VerticalAlignment="Center" Margin="0,0,12,0"
+                          ToolTip="确认更新后逐框避让碰线或重叠的毫米标、上下游轴号和上游信息。保持接线点和标值，无安全位置则保留原位。" />
                 <ui:Button x:Name="CancelButton" Content="取消" MinWidth="110"
                            Margin="0,0,10,0" IsCancel="True" Click="OnCancel" />
                 <ui:Button x:Name="ConfirmButton" Content="确认更新" MinWidth="110"

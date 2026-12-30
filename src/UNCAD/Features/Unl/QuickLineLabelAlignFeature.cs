@@ -86,7 +86,7 @@ namespace UNCAD.Features.Unl
                     else if (entity is DBText || entity is MText)
                     {
                         string owner = QuickLineMetadataStore.ReadAssociatedLineHandle(entity);
-                        if (!string.IsNullOrWhiteSpace(owner)) selectedLabels[id] = owner;
+                        selectedLabels[id] = owner;
                     }
                 }
                 transaction.Commit();
@@ -97,15 +97,20 @@ namespace UNCAD.Features.Unl
                 new QuickLineScanOptions
                 {
                     IncludeUnlabelled = true,
-                    FrameBoundaries = wholeFrames ? boundaries : null
+                    FrameBoundaries = wholeFrames ? boundaries : FrameRegionCollector.RouteBoundaries(ctx),
+                    KeepUnframedSegments = !wholeFrames
                 });
             List<QuickLineCadSegment> targets = wholeFrames
                 ? scanned.ToList()
-                // 点选文字时同时核对实际文字和线的关联。重复标、无效标不能代选同线的另一标。
+                // 按实际选中的标签 ID 回查；无关联旧标仍须通过归位器的距离与角度复核。
                 : scanned.Where(item => selectedLines.Contains(item.LineId)
                     || (selectedLabels.TryGetValue(item.LabelId, out string owner)
-                        && string.Equals(owner, item.LineId.Handle.ToString(),
-                            StringComparison.OrdinalIgnoreCase))).ToList();
+                        && (item.IsGeometricLabel
+                            || string.Equals(owner, item.LineId.Handle.ToString(),
+                                StringComparison.OrdinalIgnoreCase)))).ToList();
+            int ambiguous = targets.RemoveAll(segment => segment.HasAmbiguousLabel);
+            if (ambiguous > 0)
+                ctx.Write($"\n[U1UL] 已跳过 {ambiguous} 段归属不明确的毫米标。请用 XTRACE 核对。");
             if (targets.Count == 0)
             {
                 ctx.Write("\n[U1UL] 未找到可归位的线段，图纸未修改。旧标请改选相邻线段或所在图框。");

@@ -21,7 +21,7 @@ namespace UNCAD.Features.XLayout
     /// 4. 提示框开关只决定是否重画新提示框。三色提示框沿用原 XData 身份。
     /// 调用方负责事务提交与提交后处理；本类不碰任何 UI/进度窗。
     /// </summary>
-    internal static class XLayoutManagedWriter
+    internal static partial class XLayoutManagedWriter
     {
         private const short DuplicateMarkerColorIndex = 2; // ACI 黄色
         private const short ConflictMarkerColorIndex = 1; // ACI 红色
@@ -43,12 +43,16 @@ namespace UNCAD.Features.XLayout
             public int RowLabelsReused { get; set; }
             public int RowLabelsErased { get; set; }
             public int RowLabelsPreserved { get; set; }
+            public int ColumnLabels { get; set; }
+            public int ColumnLabelsErased { get; set; }
             public List<string> Notes { get; } = new List<string>();
         }
 
         private sealed class PlannedRow
         {
             public FrameRectangle FirstTarget;
+            public (double X, double Y)? MatrixOrigin;
+            public double Left => MatrixOrigin?.X ?? FirstTarget.MinX;
             public double AnchorY => FirstTarget.MinY + FirstTarget.Height / 2d;
             public List<string> Handles = new List<string>();
             public string Signature = "";
@@ -86,8 +90,10 @@ namespace UNCAD.Features.XLayout
             result.MarkersErased = RemoveManagedMarkers(ctx, transaction, targetHandles);
 
             // XL-004：只在有明确归属的行首文字中匹配当前行和旧位置。
+            var labels = FindManagedRowLabels(ctx, transaction);
             SyncRowLabels(ctx, transaction, plan, rowLabelColor ?? (_ => (short)3),
-                layout, targetHandles, result);
+                layout, targetHandles, result, labels);
+            SyncColumnLabels(ctx, transaction, plan, layout, targetHandles, result, labels);
 
             MoveFrames(transaction, plan, entityGroupsByHandle, result, onProgress);
 
@@ -251,6 +257,9 @@ namespace UNCAD.Features.XLayout
                 var row = new PlannedRow
                 {
                     FirstTarget = first.Target,
+                    // 空列仍占据横向空间，所有机台标签都以矩阵左边界为基准。
+                    MatrixOrigin = first.Placement.ColumnIndex >= 0
+                        ? (plan.OriginX, first.Target.MaxY) : ((double, double)?)null,
                     Handles = placements.Select(placement => placement.Item.Handle ?? "")
                         .Where(handle => handle.Length > 0)
                         .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -313,11 +322,12 @@ namespace UNCAD.Features.XLayout
         private static void SyncRowLabels(CadContext ctx, Transaction transaction,
             XLayoutMovePlan plan,
             Func<IReadOnlyList<XLayoutPlacement>, short> rowLabelColor,
-            XLayoutRuntimeOptions layout, ISet<string> targetHandles, WriteResult result)
+            XLayoutRuntimeOptions layout, ISet<string> targetHandles, WriteResult result,
+            List<DBText> labels)
         {
             List<PlannedRow> rows = BuildRows(plan, rowLabelColor, layout, result);
             var stationary = new List<DBText>();
-            var managed = CollectCurrentLabels(FindManagedRowLabels(ctx, transaction),
+            var managed = CollectCurrentLabels(labels,
                 plan, targetHandles, stationary, result);
 
             XLayoutRowLabel.MatchExisting(
@@ -462,12 +472,16 @@ namespace UNCAD.Features.XLayout
                 changed = true;
             }
 
-            bool identityOk = XLayoutRowLabel.TryGetHandles(label, out string[] existing)
+            bool identityOk = XLayoutRowLabel.TryRead(label, out string[] existing,
+                    out var recorded, out bool historical) && !historical
+                && (!row.MatrixOrigin.HasValue || recorded.HasValue
+                    && Math.Abs(recorded.Value.X - row.MatrixOrigin.Value.X) <= PositionTolerance
+                    && Math.Abs(recorded.Value.Y - row.MatrixOrigin.Value.Y) <= PositionTolerance)
                 && string.Equals(XLayoutRowLabel.Signature(existing), row.Signature,
                     StringComparison.OrdinalIgnoreCase);
             if (!identityOk)
             {
-                if (!XLayoutRowLabel.Set(label, row.Handles))
+                if (!XLayoutRowLabel.Set(label, row.Handles, row.MatrixOrigin))
                     throw new InvalidOperationException(
                         "无法更新 XLAYOUT 行首标签托管元数据，未提交排版。");
                 changed = true;
@@ -482,12 +496,12 @@ namespace UNCAD.Features.XLayout
         {
             ObjectId textStyle = StyleManager.GetDrawingStandardStyle(ctx, transaction);
             Point3d provisional = new Point3d(
-                row.FirstTarget.MinX - layout.LabelLeftDistance, row.AnchorY, originZ);
+                row.Left - layout.LabelLeftDistance, row.AnchorY, originZ);
             DBText label = EntityFactory.DBText(ctx, row.Text, provisional,
                 row.TextHeight, 0d, AttachmentPoint.BaseLeft,
                 colorIndex: row.ColorIndex, textStyleId: textStyle);
             ctx.AddToCurrentSpace(transaction, label);
-            if (!XLayoutRowLabel.Set(label, row.Handles))
+            if (!XLayoutRowLabel.Set(label, row.Handles, row.MatrixOrigin))
                 throw new InvalidOperationException(
                     "无法写入 XLAYOUT 行首标签托管元数据，未提交排版。");
             double anchorX = RowLabelX(label, row, layout, occupied);
@@ -501,12 +515,12 @@ namespace UNCAD.Features.XLayout
         {
             double width = MeasureTextWidth(label, row.Text, row.TextHeight);
             double gap = RowLabelGap(row, layout);
-            double anchor = XLayoutLabelGeometry.ResolveAnchorX(row.FirstTarget.MinX,
+            double anchor = XLayoutLabelGeometry.ResolveAnchorX(row.Left,
                 width, layout.LabelLeftDistance, gap);
             var spans = occupied.Select(text => (text.Position.X,
                 text.Position.X + MeasureTextWidth(text, text.TextString, text.Height)));
             return XLayoutLabelGeometry.AvoidOverlap(anchor, width, row.TextHeight,
-                row.FirstTarget.MinX - gap, spans);
+                row.Left - gap, spans);
         }
 
         /// <summary>真实文字外包框宽度；读不到时退回估算（保证不压框的保守值）。</summary>

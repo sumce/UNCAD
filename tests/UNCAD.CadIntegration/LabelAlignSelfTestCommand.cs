@@ -64,9 +64,9 @@ namespace UNCAD.CadIntegration
                 lineE = AddLine(ctx, tr, o + 20000, o + 3000, o + 24000, o + 3000);
                 labelE = AddLabel(ctx, tr, "1500mm", height, o + 22000, o + 3100, 0.0,
                     AttachmentPoint.BaseLeft);
-                // G：只靠位置匹配、但离线太远（>4 倍字高）——拿不准，不动。
+                // G：在扫描距离内、超过归位距离（4 倍字高 < 900 < 6 倍字高）。
                 lineG = AddLine(ctx, tr, o + 20000, o + 6000, o + 24000, o + 6000);
-                labelG = AddLabel(ctx, tr, "900mm", height, o + 22000, o + 6000 + 2000, 0.0,
+                labelG = AddLabel(ctx, tr, "900mm", height, o + 22000, o + 6000 + 900, 0.0,
                     AttachmentPoint.BaseLeft);
                 // F：从右往左画的线，毫米标倒着读（180°）放在线下方。
                 lineF = AddLine(ctx, tr, o + 4000, o + 8000, o, o + 8000);
@@ -137,7 +137,7 @@ namespace UNCAD.CadIntegration
                 // G：离线太远，拿不准，原样不动。
                 DBText g = (DBText)tr.GetObject(labelG, OpenMode.ForRead);
                 Near(g.Position.X, o + 22000, "G untouched (too far)");
-                Near(g.Position.Y, o + 6000 + 2000, "G untouched (too far)");
+                Near(g.Position.Y, o + 6000 + 900, "G untouched (too far)");
                 Require(g.Justify == AttachmentPoint.BaseLeft, "G justification untouched");
 
                 // F：倒读的文字保持倒读，留在下方。倒读文字自身坐标系的「底边」
