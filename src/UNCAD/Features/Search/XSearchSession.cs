@@ -55,11 +55,11 @@ namespace UNCAD.Features.Search
             Dirty = true;
             _review = ReviewSettings.Current();
             var snapshot = DrawingSearchReader.Read(_ctx, selection);
+            if (_original != null && !_original.IsCurrent(_ctx)) _original = null;
+            _window.SetSnapshot(snapshot.Items, selection != null, snapshot.Objects, snapshot.Skipped, snapshot.Limits);
             _snapshot = snapshot;
             _selection = selection;
             Dirty = false;
-            if (_original != null && !_original.IsCurrent(_ctx)) _original = null;
-            _window.SetSnapshot(snapshot.Items, selection != null, snapshot.Objects, snapshot.Skipped, snapshot.Limits);
             UpdateStatus();
         }
 
@@ -112,26 +112,40 @@ namespace UNCAD.Features.Search
             if (request == SearchScopeRequest.Refresh && _snapshot.IsCurrent(_ctx)) selection = _selection;
             if (request == SearchScopeRequest.Pick)
             {
-                selection = XSearchFeature.Preselection(_ctx);
-                if (selection == null)
+                selection = PickScope();
+                if (Closed) return;
+                if (selection == null || selection.Length == 0)
                 {
-                    _ctx.Doc.Window.Focus();
-                    var pick = _ctx.Ed.GetSelection(new PromptSelectionOptions
-                    {
-                        MessageForAdding = "\n[XSEARCH] 选择搜索范围，回车确认，Esc 保留原范围："
-                    });
-                    if (Closed) return;
-                    if (pick.Status != PromptStatus.OK || pick.Value == null || pick.Value.Count == 0)
-                    {
-                        _window.PickCancelled();
-                        return;
-                    }
-                    selection = pick.Value.GetObjectIds();
+                    _window.PickCancelled();
+                    return;
                 }
             }
             Read(selection);
             _window.FocusQuery();
         });
+
+        // 只有拾取阶段的取消可退回原清单。扫描开始后失败必须保留 Dirty。
+        private ObjectId[] PickScope()
+        {
+            try
+            {
+                var selected = XSearchFeature.Preselection(_ctx);
+                if (selected != null) return selected;
+                _ctx.Doc.Window.Focus();
+                var pick = _ctx.Ed.GetSelection(new PromptSelectionOptions
+                {
+                    MessageForAdding = "\n[XSEARCH] 选择搜索范围，回车确认，Esc 保留原范围："
+                });
+                return !Closed && pick.Status == PromptStatus.OK && pick.Value?.Count > 0
+                    ? pick.Value.GetObjectIds() : null;
+            }
+            catch (Exception ex) when (ex is OperationCanceledException
+                || ex is Autodesk.AutoCAD.Runtime.Exception cad
+                    && cad.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak)
+            {
+                return null;
+            }
+        }
 
         private void RequireSnapshot()
         {

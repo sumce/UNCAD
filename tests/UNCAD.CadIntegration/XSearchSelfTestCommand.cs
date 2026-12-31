@@ -73,6 +73,8 @@ namespace UNCAD.CadIntegration
                 var tag = new AttributeDefinition { Tag = "UPSTREAM", TextString = "XS-DEFAULT",
                     Height = 16, Position = At(50, 50) };
                 Append(outer, tag);
+                Append(outer, new AttributeDefinition { Tag = "XS_CONST", TextString = "XS-HIDDEN-CONSTANT",
+                    Constant = true, Invisible = true, Height = 16, Position = At(50, 80) });
                 for (int i = 0; i < 2; i++)
                 {
                     var instance = new BlockReference(At(10000 + 15000 * i, 5000), outer.Id)
@@ -155,6 +157,7 @@ namespace UNCAD.CadIntegration
                 Find("xs-m603", SearchField.Text, 2);
                 Find("100*200 m603", SearchField.Text, 1);
                 Find("XS-HIDDEN", SearchField.Any, 0);
+                Check(snapshot.Limits.Contains("常量块属性不可见"), "Hidden constant omitted from scope");
                 Find("XS-DEFAULT", SearchField.Any, 0);
                 Find("XS-METADATA", SearchField.Any, 0);
                 Find("XS_POWER", SearchField.Layer, 2);

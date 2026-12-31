@@ -149,8 +149,12 @@ namespace UNCAD.Cad.Search
                     ReadInsert(block, context);
                     break;
                 case AttributeDefinition definition:
-                    if (!definition.Constant || definition.Invisible
-                        || FrameInfoJsonBlockReader.IsJsonTag(definition.Tag)) break;
+                    if (!definition.Constant || FrameInfoJsonBlockReader.IsJsonTag(definition.Tag)) break;
+                    if (definition.Invisible)
+                    {
+                        _snapshot.Exclude("常量块属性不可见");
+                        break;
+                    }
                     string text = definition.TextString;
                     if (definition.IsMTextAttributeDefinition)
                         using (MText mt = definition.MTextAttributeDefinition) text = mt?.Text ?? text;
