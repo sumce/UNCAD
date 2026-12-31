@@ -22,10 +22,12 @@
 
 维护记录载明，推送标签前本地完整发布检查通过。Debug、Release 和从 GitHub 下载的插件各通过 2,729 项测试，无跳过。
 两包另在隔离的 AutoCAD 2022 Core Console 各通过 37 项[解压包自检](../tests/UNCAD.CadIntegration/test-package.ps1)，包括实际加载路径和哈希。
-[标签工作流](../.github/workflows/release.yml)只编译、校验和打包发布，使用 Autodesk 引用程序集。[托管测试](HOSTED-TESTS.md)另有范围。
+当时的标签工作流只编译、校验和打包发布，使用 Autodesk 引用程序集。[托管测试](HOSTED-TESTS.md)另有范围。
 以上结果限于该次发布。升级、中断恢复和回滚只试过临时目录，注册表清理使用替身。未做手动桌面验收或现场图纸验证。
 
 ## 待办
+
+- 本候选的[标签工作流](../.github/workflows/release.yml)仅打包，正式渠道按[发布手册](RELEASE-RUNBOOK.md)核对解压包验收记录。待在 Windows 上验证完整门禁和拒绝路径。用合成样例在 Excel/WPS 复查范围、手工内容及 E55、E150 的显示和重算，在 U1SET 核对新旧分享码、日志脱敏和复核失效。
 
 - 核对本地候选的台账来源、空刷新隔离及毫米标未计量提示。用含空行的合成台账复验跨工作表来源和旧库升级，用仅表头刷新验证旧核对窗口阻断及恢复，再用 `1250mm`、`1255mm`、`1250.5mm` 混合样图逐条核对提示、句柄与总量。下方待办和上方历史发布结果均不能代替本候选的 Windows 验收。
 - 在 Windows 的 AutoCAD 2022 桌面，用临时样图核对[结果页导航](RESULT-OUTPUT-NAVIGATION.md)、工作台范围交接、工程量溯源、搜索定位、U1LX 输入与取消。按[开发手册](DEVELOPMENT.md)和[非模态评审清单](FILL-REVIEW-MODELESS.md)记录版本、包来源、操作、结果和未覆盖范围。

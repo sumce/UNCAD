@@ -5,6 +5,8 @@
 # Keep this file PowerShell 5.1 compatible: Windows PowerShell 5.1 is the
 # default shell on the release machine and on the self-hosted runner.
 
+. (Join-Path $PSScriptRoot 'release-acceptance.ps1')
+
 function Get-ReleaseGitUserName {
     param([Parameter(Mandatory = $true)][string]$Root)
     # Actions propagates the last native exit code. An unset user.name is
@@ -184,11 +186,12 @@ function New-ReleaseManifest {
 }
 
 function Read-ReleaseManifest {
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param([Parameter(Mandatory = $true)][string]$Path, [byte[]]$RawBytes)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Release manifest not found: $Path"
     }
-    $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path, [Text.Encoding]::UTF8)
+    if ($null -eq $RawBytes) { $RawBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Path).Path) }
+    $text = [Text.Encoding]::UTF8.GetString($RawBytes).TrimStart([char]0xfeff)
     try {
         $raw = $text | ConvertFrom-Json
     } catch {
@@ -236,7 +239,10 @@ function Get-ReleasePromotionProblems {
         [Parameter(Mandatory = $true)][string]$ZipPath,
         [Parameter(Mandatory = $true)][string]$ArtifactSha256,
         [Parameter(Mandatory = $true)][int64]$ArtifactBytes,
-        [Parameter(Mandatory = $true)][string]$EvidenceRoot
+        [Parameter(Mandatory = $true)][string]$EvidenceRoot,
+        [Parameter(Mandatory = $true)][string]$ManifestSha256,
+        [Parameter(Mandatory = $true)][byte[]]$ZipBytes,
+        [System.Collections.IDictionary]$Record
     )
     $problems = New-Object System.Collections.ArrayList
 
@@ -282,12 +288,21 @@ function Get-ReleasePromotionProblems {
         } elseif ($commit.ToLowerInvariant() -ne $ExpectedCommit.ToLowerInvariant()) {
             [void]$problems.Add("COMMIT_MISMATCH: expected commit '$ExpectedCommit' does not match manifest source.commit '$commit'.")
         }
-        if ($sourceSection.dirty -ne $false) {
+        if ($sourceSection.dirty -isnot [bool] -or $sourceSection.dirty -or $sourceSection.dirtyCount -ne 0 -or $sourceSection.dirtyPaths.Count) {
             [void]$problems.Add("SOURCE_DIRTY: manifest records dirty=$($sourceSection.dirty); a publishable artifact must be built from a clean committed tree.")
         }
         if ([string]::IsNullOrWhiteSpace([string]$sourceSection.tag)) {
             [void]$problems.Add('PROVENANCE_MISSING: manifest source.tag is missing; a stable release manifest must record its release tag.')
         }
+    }
+
+    $feature = $Version -replace '\.[0-9]+$', ''
+    if ($Manifest.version.label -cne $feature -or $sourceSection.tag -cne "v$feature" -or
+        [string]$sourceSection.tagCommit -notmatch '^[0-9a-f]{40}$') {
+        [void]$problems.Add('TAG_MISMATCH: expected exact feature label, D-032 tag and peeled commit.')
+    }
+    if ($Manifest.channel -ne 'stable' -or $Manifest.toolchain.autoCadReferences -ne 'local') {
+        [void]$problems.Add('VERIFICATION_NOT_FULL: stable local references required.')
     }
 
     # ---- channel eligibility ----
@@ -396,12 +411,17 @@ function Get-ReleasePromotionProblems {
                 [void]$problems.Add("EVIDENCE_MISSING: test counts are inconsistent (total=$($counts['total']) executed=$($counts['executed']) passed=$($counts['passed'])).")
             }
         }
+        $actualTotal = 0
+        $seenTrx = @{}
         $trxEntries = @($tests.trx)
         if ($trxEntries.Count -eq 0) {
             [void]$problems.Add('EVIDENCE_MISSING: tests.trx is empty; TRX result evidence is required.')
         }
         foreach ($entry in $trxEntries) {
-            if ($null -eq $entry) { continue }
+            if ($null -eq $entry) {
+                [void]$problems.Add('EVIDENCE_MISSING: empty TRX entry.')
+                continue
+            }
             $relative = [string]$entry.relativePath
             if ([string]::IsNullOrWhiteSpace($relative)) {
                 [void]$problems.Add('EVIDENCE_MISSING: a tests.trx entry has no relativePath.')
@@ -417,6 +437,24 @@ function Get-ReleasePromotionProblems {
                 [void]$problems.Add("EVIDENCE_MISSING: tests.trx file '$relative' was not found under the evidence root.")
                 continue
             }
+            try {
+                if ($fullPath -notlike '*.trx' -or $seenTrx.ContainsKey($fullPath)) { throw 'Invalid or duplicate TRX.' }
+                $seenTrx[$fullPath] = $true
+                [xml]$trx = [IO.File]::ReadAllText($fullPath)
+                $summary = $trx.SelectSingleNode("/*[local-name()='TestRun']/*[local-name()='ResultSummary']")
+                $counter = $summary.SelectSingleNode("*[local-name()='Counters']")
+                $count = [int]$counter.GetAttribute('total')
+                $results = $trx.SelectNodes("/*[local-name()='TestRun']/*[local-name()='Results']/*[local-name()='UnitTestResult']")
+                if ($summary.GetAttribute('outcome') -notin @('Completed','Passed') -or $count -le 0 -or
+                    $counter.GetAttribute('passed') -ne "$count" -or $counter.GetAttribute('executed') -ne "$count" -or
+                    $counter.GetAttribute('failed') -ne '0' -or $counter.GetAttribute('notExecuted') -ne '0' -or
+                    $results.Count -ne $count -or @($results | Where-Object { $_.GetAttribute('outcome') -ne 'Passed' }).Count) {
+                    throw 'TRX results are not a complete pass.'
+                }
+                $actualTotal += $count
+            } catch {
+                [void]$problems.Add("EVIDENCE_MISMATCH: invalid or failed TRX '$relative'.")
+            }
             $expectedSha = [string]$entry.sha256
             $actualSha = Get-ReleaseSha256Hex $fullPath
             if ($expectedSha -notmatch '^[0-9a-f]{64}$' -or $expectedSha -ne $actualSha) {
@@ -427,6 +465,9 @@ function Get-ReleasePromotionProblems {
                 $expectedBytes -ne [int64]((Get-Item -LiteralPath $fullPath).Length)) {
                 [void]$problems.Add("EVIDENCE_MISMATCH: tests.trx file '$relative' byte size does not match manifest.")
             }
+        }
+        if ($actualTotal -ne $counts['total']) {
+            [void]$problems.Add('EVIDENCE_MISMATCH: actual TRX counts differ from manifest.')
         }
     }
 
@@ -463,6 +504,14 @@ function Get-ReleasePromotionProblems {
             [void]$problems.Add("EVIDENCE_MISSING: gate '$gateName' report '$($report.relativePath)' was not found under the evidence root.")
             continue
         }
+        $isPerf = $gateName -eq 'perfSmoke'
+        $command = if ($isPerf) { 'UNCAD_PERF_SMOKE' } else { 'UNCAD_MIGRATION_SELFTEST' }
+        $verdict = if ($isPerf) { 'VERDICT: PASS' } else { '结论: PASS' }
+        $lines = [IO.File]::ReadAllLines($reportPath)
+        if ($lines.Count -lt 2 -or !$lines[0].Contains($command) -or $lines[-1].Trim() -cne $verdict -or
+            [string]$gate.command -notmatch ('-Command\s+' + $command + '(\s|$)')) {
+            [void]$problems.Add("EVIDENCE_MISMATCH: '$gateName' command or final verdict mismatch.")
+        }
         $reportSha = [string]$report.sha256
         $actualReportSha = Get-ReleaseSha256Hex $reportPath
         if ($reportSha -notmatch '^[0-9a-f]{64}$' -or $reportSha -ne $actualReportSha) {
@@ -484,11 +533,21 @@ function Get-ReleasePromotionProblems {
         if ([string]$verifyGate.bundle -ne 'passed' -or [string]$verifyGate.staging -ne 'passed') {
             [void]$problems.Add("EVIDENCE_MISSING: verifyPackage must record bundle=passed and staging=passed (got bundle='$($verifyGate.bundle)', staging='$($verifyGate.staging)').")
         }
-        if ($verifyGate.skipAutoCadCheck -eq $true) {
+        if ($verifyGate.skipAutoCadCheck -isnot [bool] -or $verifyGate.skipAutoCadCheck) {
             [void]$problems.Add('EVIDENCE_MISSING: verifyPackage.skipAutoCadCheck is true (package-only validation is not full verification).')
         }
     }
 
+    try {
+        if ($ZipBytes.Length -ne $ArtifactBytes -or (Get-ReleaseBytesSha256Hex $ZipBytes) -ne $ArtifactSha256) {
+            throw 'Upload bytes changed.'
+        }
+        Assert-ReleaseZip $ZipBytes $Manifest
+    } catch { [void]$problems.Add("BUNDLE_MISMATCH: $($_.Exception.Message)") }
+    try {
+        $accepted = Get-VerifiedPackageAcceptance $ZipPath $Manifest $ManifestSha256
+        if ($null -ne $Record) { $Record['acceptance'] = $accepted }
+    } catch { [void]$problems.Add("ACCEPTANCE_INVALID: $($_.Exception.Message)") }
     return $problems.ToArray()
 }
 
@@ -501,12 +560,12 @@ function Assert-ReleasePromotionValid {
         [Parameter(Mandatory = $true)][string]$ZipPath,
         [Parameter(Mandatory = $true)][string]$ArtifactSha256,
         [Parameter(Mandatory = $true)][int64]$ArtifactBytes,
-        [Parameter(Mandatory = $true)][string]$EvidenceRoot
+        [Parameter(Mandatory = $true)][string]$EvidenceRoot,
+        [Parameter(Mandatory = $true)][string]$ManifestSha256,
+        [Parameter(Mandatory = $true)][byte[]]$ZipBytes,
+        [System.Collections.IDictionary]$Record
     )
-    $problems = @(Get-ReleasePromotionProblems `
-            -Manifest $Manifest -Version $Version -ExpectedCommit $ExpectedCommit `
-            -Channel $Channel -ZipPath $ZipPath -ArtifactSha256 $ArtifactSha256 `
-            -ArtifactBytes $ArtifactBytes -EvidenceRoot $EvidenceRoot)
+    $problems = @(Get-ReleasePromotionProblems @PSBoundParameters)
     if ($problems.Count -gt 0) {
         $lines = ($problems | ForEach-Object { ' - ' + $_ }) -join "`n"
         throw ("Release manifest validation failed ($($problems.Count) problem(s)):`n$lines")

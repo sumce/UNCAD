@@ -8,6 +8,7 @@
 # #36 起本脚本只接受带发布清单（release manifest）的产物：
 #   - release.ps1 在同目录写出 <zip>.manifest.json：源 commit、四段版本、ZIP
 #     SHA-256/字节数、真实测试/门禁证据、工具链、渠道、操作者与时间；
+#   - 需要 test-package.ps1 -ManifestPath 生成同名 .acceptance.json 与 .acceptance.log。
 #   - 上传前校验清单与 ZIP 逐项一致（版本、commit、SHA-256、字节数、证据文件），
 #     拒绝证据缺失/不匹配、拒绝同版本无记录覆盖（相同哈希幂等重发或显式
 #     -AllowReplaceExisting 且必须先把旧产物归档）。
@@ -492,7 +493,7 @@ $phase = 'preflight'
 
 try {
     # ---- preflight: manifest + artifact + evidence + approval (no network) ----
-    $manifest = Read-ReleaseManifest -Path $manifestFull
+    $manifest = Read-ReleaseManifest -Path $manifestFull -RawBytes $manifestRaw
     $record['version'] = [ordered]@{
         full = [string]$manifest['version']['full']
         label = [string]$manifest['version']['label']
@@ -500,11 +501,13 @@ try {
     $record['source'] = [ordered]@{
         commit = [string]$manifest['source']['commit']
         tag = [string]$manifest['source']['tag']
+        tagCommit = [string]$manifest['source']['tagCommit']
     }
     $problems = @(Get-ReleasePromotionProblems `
             -Manifest $manifest -Version $Version -ExpectedCommit $ExpectedCommit `
             -Channel $Channel -ZipPath $zipFull -ArtifactSha256 $artifactSha `
-            -ArtifactBytes $artifactBytes -EvidenceRoot $EvidenceRoot)
+            -ArtifactBytes $artifactBytes -EvidenceRoot $EvidenceRoot `
+            -ZipBytes $artifactRaw -ManifestSha256 $manifestSha -Record $record)
     if ([string]::IsNullOrWhiteSpace($ApprovedBy)) {
         $problems += 'APPROVAL_MISSING: -ApprovedBy（或 UNCAD_RELEASE_APPROVED_BY）必须记录批准发布的维护者。'
     }
@@ -534,7 +537,7 @@ try {
     # ---- github-release channel ----
     if ($Channel -eq 'github-release') {
         if (-not $Simulate) {
-            throw "CHANNEL_NOT_AUTOMATED: 正式环境尚未自动上传 GitHub Release；请用同一个已验证 ZIP + 清单按 docs/RELEASE-RUNBOOK.md 的步骤附加到 Release，或先用 -Simulate 验证渠道资格。"
+            throw "CHANNEL_NOT_AUTOMATED: GitHub Release 仅支持本地模拟。正式上传已阻断。"
         }
         $phase = 'github-release'
         $tag = [string]$manifest['source']['tag']
@@ -542,6 +545,11 @@ try {
         if (-not $githubRoot.Contains($tag)) { $githubRoot[$tag] = [ordered]@{ assets = [ordered]@{} } }
         if (-not $githubRoot[$tag].Contains('assets')) { $githubRoot[$tag]['assets'] = [ordered]@{} }
         $assets = $githubRoot[$tag]['assets']
+        foreach ($key in $assets.Keys) {
+            if ($key -ne $zipLeaf -and $key -like '*.zip' -and $assets[$key].version -eq $Version) {
+                throw "SAME_VERSION_CONFLICT: version $Version already recorded under another asset name."
+            }
+        }
         $existingAsset = if ($assets.Contains($zipLeaf)) { $assets[$zipLeaf] } else { $null }
         $idempotent = $false
         if ($null -ne $existingAsset) {
@@ -589,6 +597,7 @@ try {
             throw 'GITHUB_ASSET_MISMATCH: 写入模拟 GitHub Release 的清单 SHA-256 不一致。'
         }
         $assets[$zipLeaf] = [ordered]@{
+            version = $Version
             sha256 = $artifactSha; bytes = $artifactBytes; storePath = $storeZip
             manifestSha256 = $manifestSha; promotedAtUtc = $approvedAtUtc
         }
@@ -614,6 +623,7 @@ try {
     }
 
     # ---- website channel ----
+    if (!$Simulate) { Assert-ReleaseCheckout $root $manifest }
     $phase = 'auth'
     if ($Simulate) {
         Invoke-Api -Path '/api/auth/login' -Method POST -Json @{ identifier = $Identifier; password = 'sim' } | Out-Null

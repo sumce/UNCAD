@@ -111,7 +111,7 @@
 
 - `release.ps1` 在生成 ZIP 的同时写出 `artifacts\Pro\UNCAD-Pro-v<四段版本>.manifest.json` 与 `artifacts\Pro\evidence\<base>\`：
   - 绑定：源 commit（及 branch、`dirty`、tag、tag commit）、四段版本与 `VersionLabel`、ZIP 文件名/SHA-256/字节数、bundle `checksums.sha256` SHA-256、真实证据（`dotnet test` TRX 计数与 TRX 文件哈希、PERF_SMOKE/migration 报告文件哈希、VerifyPackage 两次结果）、工具链（dotnet SDK、MSBuild、OS、PowerShell、Release、`buildMode`、AutoCAD 引用方式）、渠道资格、构建操作者、时间戳。
-  - 完整本地门禁（未带 `-PackageOnly`，未用 `-SkipPerf`/`-SkipMigration`）才标记 `verification=full` 且 `channels=["website","github-release"]`；`-PackageOnly`/`-Dev`/跳过门禁的清单渠道为空且不可发布。
+  - 干净源码的完整本地构建与门禁才取得候选渠道资格；`-PackageOnly`/`-Dev`/跳过门禁的清单渠道为空且不可发布。
   - 证据文件在门禁全部通过后才移入最终目录；失败运行不覆盖既有 `manifest + evidence` 对。
 - `tools/publish-release.ps1` 上传前逐项校验清单与 ZIP：版本/标签一致（D-032 四段）、期望 commit、源树非 dirty、渠道资格、ZIP 文件名/SHA-256/字节数、bundle 哈希、测试 TRX 证据（文件存在且哈希/字节一致、计数为干净通过）、PERF/MIGRATION 报告证据、VerifyPackage 结果、`verification=full`、`buildMode=local`、操作者/时间戳；并要求发布审批 `-ApprovedBy` + `-ApprovalRef`（审批在发布时记录，不在构建设备上预填）。
 - 发布记录为只追加 JSONL（默认 `artifacts\Pro\publish-history.jsonl`；模拟在 `-SimStateRoot\publish-history.jsonl`），绑定清单 SHA-256、ZIP SHA-256/字节数、commit/tag、渠道、操作者、审批人/依据/时间、`previousLatest`/`latestAfter`/`latestChanged`、失败阶段与错误。
@@ -125,7 +125,7 @@
 
 - 清单的 `channels=["website","github-release"]` 表示该产物有资格晋升到两个渠道；ZIP 的 SHA-256/字节数、commit、版本是渠道无关的同一身份。
 - website 渠道由 `tools/publish-release.ps1 -Channel website` 自动化（真实路径未执行，因无密码/未授权发布）。
-- github-release 渠道：当前 `release.yml` 仍在 tag 推送时 `-PackageOnly` **重新构建**，不等于同一产物；本次未改工作流（不在本任务范围）。`publish-release.ps1 -Channel github-release` 目前只在 `-Simulate` 中记录/校验晋升，正式模式明确拒绝（`CHANNEL_NOT_AUTOMATED`，不联网、不发布）。正式晋升 GitHub Release 应按 `docs/RELEASE-RUNBOOK.md` 用同一 ZIP+清单手动/后续工作流附加，并核对 SHA-256。
+- 本分支的 `release.yml` 仅生成只读候选，正式 GitHub Release 写入保持关闭。两渠道模拟及官网真实发布均要求相同 ZIP 的解压包验收收据和逐项日志。具体流程和信任边界见[发布手册](RELEASE-RUNBOOK.md)。
 - 3.9.0.2 单独发布还是累计到 3.10.0 验收后发布：仍为维护者/运维决定，本任务不选边、不发布。
 
 ### 2.3 待完成 / 未验证

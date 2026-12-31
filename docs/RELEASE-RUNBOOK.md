@@ -17,25 +17,11 @@
 | 发布审批 | `tools/publish-release.ps1` 要求 `-ApprovedBy` + `-ApprovalRef`（或环境变量 `UNCAD_RELEASE_APPROVED_BY`/`UNCAD_RELEASE_APPROVAL_REF`）；记录进发布记录 |
 | 发布清单与证据 | `release.ps1` 与 ZIP 一起产出 `UNCAD-v<四段版本>.manifest.json` 和 `artifacts\Pro\evidence\<base>\`；发布时默认从 ZIP 同目录读取清单、从清单目录解析证据文件 |
 
-## 1.1 GitHub Actions tag 发布
+## 1.1 GitHub Actions 标签打包
 
-- 触发：推送 `v*` tag（或在 Actions 手动指定已有 tag）。
-- `.github/workflows/release.yml` 在 `windows-latest` 上执行
-  `.\release.ps1 -PackageOnly -NoRestore`：用 Autodesk NuGet 引用程序集编译，
-  跳过单测/PERF_SMOKE/MIGRATION_SELFTEST，仍执行 bundle 校验、
-  `installer.ps1 -Mode VerifyPackage`、版本/tag 一致性和打包；随后创建或更新
-  GitHub Release，附 zip 与 `docs/RELEASE-X.Y.Z.md`。
-- **完整门禁必须在推送 tag 前跑完**：`.\release.ps1 -NoRestore`（单测、性能、
-  迁移）通过后才推送 tag。`-PackageOnly` 不是完整发布门禁。
-- **`release.yml` 仍是重新构建，不是 build-once**：`-PackageOnly` 清单的
-  `verification=package-only`、`channels=[]`，`publish-release.ps1` 会拒绝。
-  需要把同一已验证 ZIP 晋升到 GitHub Release 时，按第 6.2 节使用本地完整门禁
-  产出的 ZIP+清单；把工作流改为复用已验证产物需要单独审批。
-- 现有 `v3.8.0` tag 早于本工作流与 `-PackageOnly` 脚本；该 tag 不能直接走
-  release.yml，若需补发须单独评审，不移动历史标签。
-- D-032 的“补丁不新开 tag”只适用于本地补丁；通过 `release.yml` 发布到
-  GitHub Releases 的补丁版需要一个 tag 作为 Release 锚点（例如 `v3.8.0.9`），
-  补丁复用该功能线的[发布说明](releases/RELEASE-3.8.0.md)。第 7 节的纯文档例外不产生发布。
+本分支的 [release.yml](../.github/workflows/release.yml) 仅有读取权限。标签推送或指定已有标签的手动任务核对检出提交和版本后，只上传候选 ZIP 与清单到 Actions。手动请求 `dry_run=false` 会失败。旧标签上的工作流可能仍会写入 Release，禁止用重跑旧工作流代替当前流程。
+
+`-PackageOnly` 使用 Autodesk 引用程序集，跳过单测、性能和迁移，记录 `verification=package-only`、`tests.status=not-run`、`channels=[]`。它没有正式渠道资格。D-032 补丁沿用功能线标签，不新建或移动标签。来源历史见 [3.8.0 说明](releases/RELEASE-3.8.0.md) 和[项目状态](PROJECT_CONTEXT.md)。
 
 ## 2. 常规发布步骤
 
@@ -63,18 +49,21 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 
 - `artifacts\Pro\evidence\<base>\trx\*.trx`：全量单测 TRX。`release.ps1` 解析真实计数并要求 `total=executed=passed>0`、`failed=skipped=0`，否则中止；
 - `artifacts\Pro\evidence\<base>\perf-smoke-report.txt`、`migration-selftest-report.txt`：由 `release.ps1` 设置 `%UNCAD_PERF_SMOKE_REPORT%` / `%UNCAD_MIGRATION_SELFTEST_REPORT%` 指向证据目录写出；门禁通过但报告缺失会中止；
-- `artifacts\Pro\UNCAD-v<版本>[-Suffix].manifest.json`：绑定源 commit/branch/dirty/tag/tagCommit、四段版本与 `VersionLabel`、ZIP 文件名/SHA-256/字节数、bundle `checksums.sha256` 哈希、上述证据文件哈希、测试计数、三项门禁结果、工具链（dotnet SDK/MSBuild/OS/PowerShell）、渠道资格、操作者与时间戳。
-- 证据先写到 `evidence\.pending-*`，全部门禁通过后才替换正式 `evidence\<base>`；失败运行不覆盖既有 manifest/证据。`-PackageOnly`/`-Dev`/`-SkipPerf`/`-SkipMigration` 产物标记非完整验证、`channels=[]`，`publish-release.ps1` 会拒绝。
+- `artifacts\Pro\UNCAD-v<版本>[-Suffix].manifest.json`：绑定源 commit/branch/dirty/tag/tagCommit、四段版本与 `VersionLabel`、ZIP 文件名/SHA-256/字节数、bundle `checksums.sha256` 和 `UNCAD.dll` 哈希、上述证据文件哈希、测试计数、三项门禁结果、工具链（dotnet SDK/MSBuild/OS/PowerShell）、渠道资格、操作者与时间戳。
+- 证据在临时目录收集。新旧构建不得混用，打包前将上一套 ZIP、清单和证据一起存档。`-PackageOnly`、`-Dev`、`-NoBuild`、跳过门禁或源树有改动的构建均无正式渠道资格。
 
 ### 用解压包复测宿主
 
-在发布提交上，传入可信的完整 ZIP。回下载验证时用 GitHub 资产公布的 SHA-256。脚本调用包内 `VerifyPackage`，构建自检程序集。每个测试都复制包内模板和文件到新的临时目录，使用隔离的 AutoCAD 2022 Core Console 配置，首项核对加载中插件的路径和哈希。不会替换本机安装。报告写入 `tmp\package-<随机编号>`。
+在干净的同一源提交上，用独立记录的 SHA-256 核实可信 ZIP。传入相邻的构建清单，运行 [解压包自检](../tests/UNCAD.CadIntegration/test-package.ps1)。它调用包内校验并在隔离的 AutoCAD 2022 Core Console 中检查实际加载路径、DLL 和命令，不替换本机安装。
 
 ```powershell
-.\tests\UNCAD.CadIntegration\test-package.ps1 -Zip $zip -ExpectedSha256 $sha -NoRestore
+$manifest = [IO.Path]::ChangeExtension($zip, '.manifest.json')
+.\tests\UNCAD.CadIntegration\test-package.ps1 -Zip $zip -ExpectedSha256 $sha -ManifestPath $manifest -NoRestore
 ```
 
-该扩展测试包含工作台、工程量、大图、标注、迁移、图框、排版、DWG、PDF 和性能基线。它独立于 `release.ps1` 的必跑门禁。随包提供的 `快速上手.html` 使用本地插图，放在安装目录外。
+所有用例及要求的报告齐备后，保留 `tmp\package-<随机编号>` 原始记录。将同名的 `.acceptance.json` 和 `.acceptance.log` 与 ZIP、清单和构建证据一同保管。日志只带哈希、版本、逐项结果和总数。开始复验时原收据移到此次临时目录。省略 `-ManifestPath` 仅用于单独诊断，不产生新收据。不要同时对同一路径打包、复验或上传。
+
+[验收检查](../scripts/release-acceptance.ps1)要求清单生成、开始、完成、当前时间按 UTC 顺序排列，并逐项匹配清单、ZIP、主 DLL、校验文件摘要及功能线标签的实际提交。重建、替换字节或清单变更均需复验。没有按天数推定的有效期。摘要用于检测错配，不认证签发人。审批人须核对可信来源、原始报告、现场适用性与未覆盖项，记录独立审批依据。Core Console 未验证 Windows 桌面交互或 Excel/WPS 公式重算。
 
 ## 3. release.ps1 参数速查
 
@@ -84,8 +73,8 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 | `-Configuration <string>` | 默认 `Release` | 仅允许 Release，其他值直接抛错 |
 | `-NoBuild` | 跳过构建，复用现有输出 | 任何源文件/脚本/manifest/bundle 内容比 `UNCAD.dll` 新即拒绝（防旧产物出包）；bundle 与输出不一致也会拒绝 |
 | `-NoRestore` | build/test 加 `--no-restore` | 需先还原过包 |
-| `-SkipPerf` | 跳过 PERF_SMOKE 门禁 | 仅紧急发布；**须在发布记录中注明原因** |
-| `-SkipMigration` | 跳过 MIGRATION_SELFTEST 门禁 | 仅紧急发布；**须在发布记录中注明原因** |
+| `-SkipPerf` | 跳过 PERF_SMOKE 门禁 | 仅限问题定位，记录原因，不能晋升 |
+| `-SkipMigration` | 跳过 MIGRATION_SELFTEST 门禁 | 仅限问题定位，记录原因，不能晋升 |
 | `-Dev` | D-039 开发版通道：跳过"发布页 + git tag"门禁，其余门禁照常 | 仅 `VersionLabel` 为 `X.Y.Z-dev` 时可用；正式版携带 `-Dev` 直接抛错 |
 | `-Operator <string>` | 写入 manifest.operator（默认 `UNCAD_OPERATOR` → `git config user.name` → OS 用户名） | 仅记录，不影响门禁 |
 | `-SkipPerfReason <string>` / `-SkipMigrationReason <string>` | 记录到清单对应门禁的 `reason` | 仅记录；跳过门禁的产物仍不可被 `publish-release.ps1` 发布 |
@@ -107,8 +96,7 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 有守门），**不是修复开关，也不是绕过手段**；正常发布与排障都不要设置它。
 
 失败处置顺序：看 `release.ps1` 控制台报错 → 读 `tmp\` 保留日志 / 报告文件 →
-修复 → 原命令重试。紧急发布才允许 `-SkipPerf` / `-SkipMigration`，且必须在
-发布记录中注明跳过原因。
+修复后重跑完整门禁。`-SkipPerf` / `-SkipMigration` 必须记录原因并阻断晋升。
 
 `release.ps1` 运行时会把两个报告变量指到 `artifacts\Pro\evidence\.pending-*`；
 若门禁失败，pending 证据保留在 `artifacts\`（已忽略，不入库），正式 manifest
@@ -145,7 +133,7 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
   pro.key；`release.ps1` 同步校验 `LicenseMode=Online`。
 - 发布必须成对提供：`artifacts\Pro\UNCAD-v<版本>.zip` + 同目录的
   `UNCAD-v<版本>.manifest.json` + `artifacts\Pro\evidence\<base>\`（证据
-  默认相对清单目录解析）。缺清单直接拒绝。
+  默认相对清单目录解析）。另需同一 ZIP 的验收收据和逐项日志。缺清单直接拒绝。
 - 发布审批：`-ApprovedBy` + `-ApprovalRef` 必填（或环境变量
   `UNCAD_RELEASE_APPROVED_BY` / `UNCAD_RELEASE_APPROVAL_REF`）；发布时记录，
   不在构建设备上预填。
@@ -165,12 +153,14 @@ $env:UNCAD_ADMIN_PASSWORD = '<管理员密码>'
 
 1. 预检（不联网）：版本/四段标签、commit（`-ExpectedCommit`，缺省取当前 repo
    HEAD）、源树非 dirty、渠道资格、ZIP 名/SHA-256/字节数、bundle 哈希、TRX 与
-   PERF/MIGRATION 报告证据、VerifyPackage 结果、`verification=full`、审批。
+   PERF/MIGRATION 报告终态、VerifyPackage 结果、`verification=full`、验收收据与审批。
+   真实官网发布还核对干净 HEAD、源码版本、功能线标签实际指向及祖先关系。
+   本地模拟允许合成提交，验证输入间的一致性，不证明这些对象已经存在。
    任何一项失败不会登录/上传，并追加 `result=rejected` 记录。错误前缀：
    `VERSION_MISMATCH`、`COMMIT_MISMATCH`、`SOURCE_DIRTY`、
    `ARTIFACT_SHA_MISMATCH`、`ARTIFACT_SIZE_MISMATCH`、`EVIDENCE_MISSING`、
    `EVIDENCE_MISMATCH`、`VERIFICATION_NOT_FULL`、`APPROVAL_MISSING`、
-   `CHANNEL_NOT_ALLOWED`、`SAME_VERSION_CONFLICT`。
+   `TAG_MISMATCH`、`BUNDLE_MISMATCH`、`ACCEPTANCE_INVALID`、`CHANNEL_NOT_ALLOWED`、`SAME_VERSION_CONFLICT`。
 2. 流程：登录 → 分页读取版本列表与当前 latest → 同版本守卫 → 上传（核对
    服务端回传 SHA-256/字节数）→ 启用版本（不切 latest）→ 匿名下载
    `GET /api/releases/{version}/download` 校验 ZIP → 才 `PUT isLatest=true` →
@@ -185,19 +175,10 @@ $env:UNCAD_ADMIN_PASSWORD = '<管理员密码>'
    `replacedPrevious`、`result`（published/idempotent/replaced/failed/rejected）、
    `phase`、`error`。失败也会记录（best-effort）。
 
-### 6.2 同一已验证产物晋升两个渠道
+### 6.2 各渠道边界
 
-- 清单 `channels=["website","github-release"]` 表示该产物有资格晋升两个渠道；
-  ZIP SHA-256、commit 与版本跨渠道保持不变。
-- website：按 6.1 上传；同一 ZIP+manifest 再次发布是幂等重发。
-- github-release：**当前 `release.yml` 在 tag 上重新 `-PackageOnly` 构建，产物
-  不是本地完整门禁验证的同一 ZIP**。build-once 晋升应把本地完整门禁产出的
-  ZIP+manifest 附加到 GitHub Release（例如 `gh release upload v<X.Y.Z>
-  artifacts\Pro\UNCAD-v<版本>.zip artifacts\Pro\UNCAD-v<版本>.manifest.json`）
-  并核对 `Get-FileHash` 与清单一致；`publish-release.ps1 -Channel
-  github-release` 目前只在 `-Simulate` 下模拟晋升（正式模式报
-  `CHANNEL_NOT_AUTOMATED`，不联网）。把 `release.yml` 改为复用已验证产物需单独
-  修改工作流并审批。
+- 清单 `channels` 只说明构建路径的候选资格。晋升前还要完成同一包的宿主复验和审批。
+- 官网按 6.1 校验，GitHub Release 仅支持本地 `-Simulate` 对照。正式模式返回 `CHANNEL_NOT_AUTOMATED`。标签工作流不发布、不覆盖资产。后续接入正式 GitHub 晋升须单独评审授权。
 - 3.9.0.2 当时的晋升提案和模拟证据见[治理记录](REPOSITORY-GOVERNANCE.md)。各版本实际发布情况按[状态与历史](PROJECT_CONTEXT.md)核对。
 
 ### 6.3 同版本覆盖与历史

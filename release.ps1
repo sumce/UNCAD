@@ -12,8 +12,7 @@ param(
     # 装机包；测试/性能/迁移门禁照常执行。正式发布禁止携带 -Dev。
     [switch]$Dev,
     # GitHub Actions 托管打包：用 Autodesk NuGet 引用程序集编译，跳过需要
-    # AutoCAD 运行时/accoreconsole 的测试、性能与迁移门禁。只允许对已通过
-    # 本地/自带 runner 完整门禁的 tag 使用。
+    # AutoCAD 运行时/accoreconsole 的测试、性能与迁移门禁。只生成候选。
     [switch]$PackageOnly,
     # #36：发布清单里的操作者（默认 UNCAD_OPERATOR 或 git config user.name）。
     [string]$Operator = "",
@@ -30,7 +29,7 @@ if ($PackageOnly -and $NoBuild) {
     throw "-PackageOnly requires a build; do not combine it with -NoBuild."
 }
 if ($PackageOnly) {
-    Write-Warning "PackageOnly: full tests, PERF_SMOKE and MIGRATION_SELFTEST are skipped; build uses Autodesk NuGet reference assemblies. Use only for GitHub Actions packaging from an already-gated tag."
+    Write-Warning "PackageOnly: full tests, PERF_SMOKE and MIGRATION_SELFTEST are skipped; build uses Autodesk NuGet reference assemblies. Candidate only; this does not establish runtime acceptance."
 }
 $productName = "UNCAD"
 # Reject drift or an interrupted stable version update before building.
@@ -73,6 +72,11 @@ function Assert-TreeMatches {
         Assert-FileMatches $sourceFile.FullName (Join-Path $ActualRoot $relative) (Join-Path $Label $relative)
     }
 }
+
+$initialCommit = & git -C $root rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve build source.' }
+$initialStatus = @(& git -C $root status --porcelain)
+if ($LASTEXITCODE -ne 0) { throw 'Cannot verify build source.' }
 
 if (-not $NoBuild) {
     $buildArgs = @{ Configuration = $Configuration }
@@ -360,9 +364,10 @@ try {
     $commitExit = $LASTEXITCODE
     $branchLines = @(& git -C $root rev-parse --abbrev-ref HEAD 2>$null)
     $statusLines = @(& git -C $root status --porcelain 2>$null)
+    $statusExit = $LASTEXITCODE
     $tagLines = @()
     if (-not $Dev -and -not [string]::IsNullOrWhiteSpace($versionTag)) {
-        $tagLines = @(& git -C $root rev-list -n 1 $versionTag 2>$null)
+        $tagLines = @(& git -C $root rev-parse --verify "refs/tags/$versionTag^{commit}" 2>$null)
     }
     $dotnetVersionLines = @(& dotnet --version 2>$null)
     # Force English output so the recorded MSBuild string is not console-codepage mojibake.
@@ -378,7 +383,7 @@ try {
 } finally {
     $ErrorActionPreference = $previousEap
 }
-if ($commitExit -ne 0 -or $commitLines.Count -eq 0 -or [string]::IsNullOrWhiteSpace([string]$commitLines[0])) {
+if ($statusExit -ne 0 -or $commitExit -ne 0 -or $commitLines.Count -eq 0 -or [string]::IsNullOrWhiteSpace([string]$commitLines[0])) {
     throw "Release provenance requires a git checkout: cannot resolve HEAD."
 }
 $sourceCommit = ([string]$commitLines[0]).Trim()
@@ -425,7 +430,10 @@ $manifestChannel = "stable"
 if ($Dev) { $manifestChannel = "dev" }
 elseif ($PackageOnly) { $manifestChannel = "package-only-ci" }
 $manifestChannels = @()
-if ($manifestChannel -eq "stable" -and -not $SkipPerf -and -not $SkipMigration) {
+if ($sourceCommit -ne $initialCommit) { throw 'Source changed during assembly.' }
+# Timestamp heuristics alone cannot bind -NoBuild binaries to a commit.
+if ($manifestChannel -eq "stable" -and -not $SkipPerf -and -not $SkipMigration -and
+    -not $NoBuild -and !$initialStatus.Count -and !$dirtyPaths.Count -and $tagCommit) {
     $manifestChannels = @("website", "github-release")
 }
 if ($PackageOnly) {
@@ -445,7 +453,7 @@ if ($PackageOnly) {
         passed = [int]$testEvidence.passed; failed = [int]$testEvidence.failed
         skipped = [int]$testEvidence.skipped; trx = @($testEvidence.trx)
     }
-    $verification = "full"
+    $verification = if ($SkipPerf -or $SkipMigration) { "partial" } else { "full" }
     $buildMode = "local"
     $autoCadReferences = "local"
 }
@@ -467,7 +475,10 @@ $artifactEvidence = [ordered]@{
     sha256 = $archiveSha
     bytes = $archiveBytes
 }
-$bundleEvidence = [ordered]@{ checksumsSha256 = (Get-ReleaseSha256Hex -Path $checksumsPath) }
+$bundleEvidence = [ordered]@{
+    checksumsSha256 = (Get-ReleaseSha256Hex -Path $checksumsPath)
+    dllSha256 = (Get-ReleaseSha256Hex -Path $bundleModule)
+}
 $toolchainEvidence = [ordered]@{
     dotnetSdk = $dotnetVersion
     msbuildVersion = $msbuildVersion
