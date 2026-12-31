@@ -15,8 +15,8 @@ DECISIONS = "docs/DECISIONS.md"
 INDEX = "docs/archive/README.md"
 RELEASES = "docs/releases/README.md"
 RESERVED = {"D-031", "D-049"}
-NOTE = re.compile(r"docs/RELEASE-\d+(?:\.\d+)+\.md$")
-# Historical sources that must retain public URLs, relative assets or test links.
+NOTE = re.compile(r"docs/(?:releases/)?RELEASE-\d+(?:\.\d+)+\.md$")
+# Also recognize legacy snapshots before their move to docs/archive/.
 SNAPSHOT = re.compile(r"docs/(?:PRODUCT-UX-(?:FIXES|REVIEW)-[\d-]+|SERVER-CLIENT-AUDIT|"
                       r"CODE-HEALTH-AUDIT-[\d-]+|XFRAME-SELFTEST|XWORK-TRIAL)\.md$")
 CLAIM = re.compile(r"(?:当前版本|源码版本|最新版本|现行发布线|current (?:version|build|release)|"
@@ -130,6 +130,31 @@ def publication(content, report):
         report("release-tag", CONTEXT, 1, f"check displayed v{tag}")
 
 
+def source_links(root, files, path, n, line, counts, report):
+    # A report is a build output. Validate the cited assignment, not a placeholder file.
+    for label, href in re.findall(r"\[([^]\[]+\.md)\]\(([^()\s]+)\)", line):
+        url = urlsplit(href)
+        if url.path.endswith(".ps1") and not url.netloc and not url.scheme:
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(path), url.path))
+            position = re.fullmatch(r"L([1-9]\d*)", url.fragment)
+            lines = (root / target).read_text(encoding="utf-8-sig").splitlines() if target in files else []
+            number = int(position[1]) if position else 0
+            statement = lines[number-1].strip() if 0 < number <= len(lines) else ""
+            if statement.startswith("#") or not re.search(
+                    r"""\bJoin-Path\s+\$\w+\s+['"]""" + re.escape(label) + r"""['"]""", statement):
+                report("generator", path, n, f"{label} -> {href}")
+            else:
+                counts["generated"] += 1
+        if url.path.startswith("/sumce/UNCAD-Server/"):
+            # File existence is verified separately by the reviewer, never with a network call here.
+            if (url.scheme != "https" or url.netloc != "github.com" or
+                    not re.fullmatch(r"/sumce/UNCAD-Server/blob/[a-f0-9]{40}/docs/" +
+                                     re.escape(posixpath.basename(label)), url.path)):
+                report("server-source", path, n, href)
+            else:
+                counts["server_refs"] += 1
+
+
 def check(root, history=False):
     issues, links, counts = [], defaultdict(set), Counter()
 
@@ -163,6 +188,7 @@ def check(root, history=False):
     context_inputs((root / "scripts/context.ps1").read_text(encoding="utf-8-sig"),
                    files, directories, counts, report)
     publication("\n".join(row for _, row in prose(docs.get(CONTEXT, ""))), report)
+    indexed_sections = set()
     numbers = Counter()
     for n, line in prose(docs.get(DECISIONS, "")):
         match = re.match(r"^ {0,3}#{1,6}\s+[*_`]*(D-\d{3})(?![0-9A-Za-z])", line)
@@ -212,6 +238,7 @@ def check(root, history=False):
                 if literal not in files and posixpath.join(posixpath.dirname(path), literal) not in files:
                     report("literal", path, n, literal, review=bool(archived) or "/" not in literal)
             plain = re.sub(r"`+[^`]*`+", "", line)
+            source_links(root, files, path, n, plain, counts, report)
             for name, key in re.findall(r"\[([^]]+)\]\[([^]]*)\]", plain):
                 if (key or name).casefold() not in refs:
                     report("undefined-ref", path, n, key or name)
@@ -239,6 +266,8 @@ def check(root, history=False):
                 else:
                     target = posixpath.normpath(posixpath.join(posixpath.dirname(path), target)) if target else path
                 if blob is None:
+                    if path == RELEASES:
+                        indexed_sections.add((target, fragment))
                     links[path].add(target)
                     counts["local"] += 1
                     if target not in files and target not in directories:
@@ -264,6 +293,15 @@ def check(root, history=False):
         index = archive_index(path, note)
         if index and index in docs and path not in links[index]:
             report("unindexed", path, 1, index)
+        if re.fullmatch(r"docs/releases/history-[\d.]+\.md", path):
+            entries = [m[1] for _, line in prose(docs[path])
+                       if (m := re.match(r"^# .+?\bv?(\d+(?:\.\d+){2,3})\b", line))]
+            if not entries or len(entries) != len(set(entries)):
+                report("release-entries", path, 1, "missing or duplicate versions")
+            for version in entries:
+                fragment = "v" + version.replace(".", "-")
+                if fragment not in headings[path] or (path, fragment) not in indexed_sections:
+                    report("release-section", path, 1, version)
     if not label.endswith("-dev"):
         for path in ("README.md", CONTEXT):
             for target in sorted(links[path]):
@@ -300,7 +338,8 @@ def main():
     for issue in issues:
         print(issue)
     print(" ".join(f"{k}={counts[k]}" for k in
-                   "active archive decisions context test_patterns guide local anchors literals external pinned verified floating error review".split()))
+                   "active archive decisions context test_patterns guide local anchors literals external pinned verified "
+                   "floating generated server_refs error review".split()))
     return int(bool(counts["error"] or (args.strict and counts["review"])))
 
 

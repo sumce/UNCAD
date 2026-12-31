@@ -82,6 +82,31 @@ class DocsTest(unittest.TestCase):
             self.assertIn(f"[{kind}]", messages)
         self.assertEqual(messages.count("[decision-id]"), 2)
 
+    def test_report_outputs_and_audit_sources(self):
+        self.write("scripts/write.ps1", "Join-Path $dir 'report.md'\n# Join-Path $dir 'fake.md'")
+        url = "https://github.com/sumce/UNCAD-Server/blob/" + "a" * 40 + "/docs/API.md"
+        self.write("docs/BENCHMARKS.md", "[report.md](../scripts/write.ps1#L1)\n[API.md](" + url + ")")
+        self.assertEqual(check(self.root)[0], [])
+        self.write("docs/BENCHMARKS.md", "[wrong.md](../scripts/write.ps1#L1)\n"
+                   "[fake.md](../scripts/write.ps1#L2)\n[API.md](" + url.replace("a" * 40, "main") +
+                   ")\n[other.md](" + url + ")\n`still-missing.md`")
+        issues, counts = check(self.root)
+        self.assertEqual((counts["error"], counts["review"]), (4, 1), issues)
+
+    def test_each_archived_release_needs_its_own_link(self):
+        self.write("docs/releases/history-0.9.md", '<a id="v0-9-0"></a>\n# UNCAD v0.9.0\n'
+                   '<a id="v0-9-1"></a>\n# UNCAD v0.9.1')
+        self.write(RELEASES, "[first](history-0.9.md#v0-9-0)")
+        self.write("docs/releases/RELEASE-0.8.0.md", "# Old")
+        with (self.root / RELEASES).open("a", encoding="utf-8") as target:
+            target.write("\n[old](RELEASE-0.8.0.md)")
+        with (self.root / CONTEXT).open("a", encoding="utf-8") as target:
+            target.write("\n[old](releases/RELEASE-0.8.0.md)")
+        issues, counts = check(self.root)
+        self.assertEqual(counts["error"], 2, issues)
+        for rule in ("release-section", "stale-guide"):
+            self.assertIn(f"[{rule}]", "\n".join(issues))
+
     def test_orphan_and_deleted_inputs(self):
         self.write("docs/archive/extra.md", "# Plan")
         self.write("scripts/context.ps1", 'Add-RelativeFile "missing.cs"')
