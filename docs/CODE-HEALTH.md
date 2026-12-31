@@ -2,7 +2,7 @@
 
 Related: #13. This is a non-blocking advisory, not an automatic cleanup tool.
 The 2026-12-15 audit record with evidence, removals and non-actions is
-[CODE-HEALTH-AUDIT-2026-12-15.md](CODE-HEALTH-AUDIT-2026-12-15.md).
+[CODE-HEALTH-AUDIT-2026-12-15.md](archive/CODE-HEALTH-AUDIT-2026-12-15.md).
 
 Run from a Windows checkout with PowerShell 7, .NET SDK 10+ and access to NuGet:
 

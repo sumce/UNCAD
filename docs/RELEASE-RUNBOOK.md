@@ -4,7 +4,7 @@
 `installer.ps1`、`tests/UNCAD.CadIntegration/run.ps1`、`scripts/Bump-Version.ps1`、
 `scripts/release-provenance.ps1`、`tools/publish-release.ps1`、
 `scripts/test-release-provenance.ps1`（以脚本为准，本手册只做操作化）。
-发布追溯设计见 `docs/REPOSITORY-GOVERNANCE.md` 第 2 节。
+发布追溯设计见[治理记录](REPOSITORY-GOVERNANCE.md)第 2 节。
 
 ## 1. 前置条件
 
@@ -130,8 +130,7 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 - [ ] 给 runner 打 `Windows`、`X64` 标签（与工作流 `runs-on` 匹配）
 - [ ] 确认 runner 机器装有 AutoCAD 2022 与 dotnet SDK，首跑 `tests.yml` 绿后勾掉
 
-main 分支保护、必需检查（`build` + `semantic-guard`）、squash-only 合并与
-紧急恢复见 `docs/REPOSITORY-GOVERNANCE.md` 第 1 节；`tests.yml` 保持仅手动
+[治理记录](REPOSITORY-GOVERNANCE.md)第 1 节记载 2026-12-15 的 main 保护、必需检查（`build` 和 `semantic-guard`）、squash 合并与紧急恢复步骤。恢复前先核实实际规则集和检查状态。`tests.yml` 保持仅手动
 触发，不得让不可信 fork PR 在自托管机器上执行。
 
 ## 6. 运营连续性清单

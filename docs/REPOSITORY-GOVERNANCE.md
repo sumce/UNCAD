@@ -67,7 +67,7 @@
 
 **绿色检查允许正常流程（启用后首次真实合并）**
 
-- PR #50（仅文档 `docs/SERVER-CLIENT-AUDIT.md`，head `58fe8afda00a46c7e389ee4b6918fafde94a7250`）在启用后通过正常 PR 流程合并。
+- PR #50（仅文档 [docs/SERVER-CLIENT-AUDIT.md](https://github.com/sumce/UNCAD/blob/04da4d8930a0ccaf804f848f1bbd65ad51b9bedd/docs/SERVER-CLIENT-AUDIT.md)，head `58fe8afda00a46c7e389ee4b6918fafde94a7250`）在启用后通过正常 PR 流程合并。
 - 检查：`build` = `SUCCESS`、`semantic-guard` = `SUCCESS`（外部 `CodeRabbit` 为 skipped，非必需）；0 个 review/approval；合并前 `mergeStateStatus=CLEAN`（由维护者 lead 观察并执行合并）；squash 合并成功，合并提交 `04da4d8930a0ccaf804f848f1bbd65ad51b9bedd`（单父提交 `01f68dd`），合并人 `sumce`，合并时间 `2026-12-15T01:17:08Z`；远端 head 分支 `docs/server-client-audit` 已自动删除（404）；main 已更新为 `04da4d8`。
 
 ### 1.6 紧急恢复与回滚

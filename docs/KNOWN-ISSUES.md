@@ -95,7 +95,7 @@ deferred, or important for support diagnosis.
 ## Support Notes
 
 - The old XFRAME self-test assertion about deleting an existing BOQ table
-  was retired in [the XFRAME fixture update](XFRAME-SELFTEST.md). Migration
+  was retired in [the XFRAME fixture update](archive/XFRAME-SELFTEST.md). Migration
   preserves user tables. Use the bundled template for repeatable CAD tests.
 
 - 3.0.0.13–3.0.0.16, U1F on a copied frame with a **different** machine

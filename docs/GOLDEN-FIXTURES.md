@@ -90,7 +90,7 @@ workflow（由 #21 工作包/维护者决定准入；需同步扩展允许列表
 
 - 真实 DWG 端到端（图框识别→统计文字→U1F/U1U 写表→U1S 导出）与 PDF 出图内容：
   由 AutoCAD 真机自检覆盖（`UNCAD_MIGRATION_SELFTEST`、`UNCAD_XFRAME_SELFTEST`、
-  `UNCAD_U1DWG_SELFTEST`、`UNCAD_U1PDF_SELFTEST`；见 `docs/XFRAME-SELFTEST.md`）；
+  `UNCAD_U1DWG_SELFTEST`、`UNCAD_U1PDF_SELFTEST`；见 [图框自检记录](archive/XFRAME-SELFTEST.md)）；
   Golden 库提供的是同一批业务规则的纯 Core 对账与预期清单，不把 xUnit 通过冒充宿主通过。
 - 宿主 GUI 交互（审阅窗口勾选、U1U 强制部分 BOQ 确认窗口、批量结果窗口）不在本项范围。
 - `old-frame-v1` 的 v1 `totalM` 不迁移是当前实现的既成口径；本 Golden 明确锁定该行为，

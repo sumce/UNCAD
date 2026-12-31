@@ -4,7 +4,7 @@
 
 > 本文保留修复前的现象与复现条件。当前行为见[18 项修复和复测结果](PRODUCT-UX-FIXES-2026-12-20.md)。
 
-本次按制图员的实际工作顺序，检查了选机台、绘图标注、检查回路、排版、更新清单、交付文件和出错后恢复。基线是本地发布准备中的源码，版本和安装状态以[项目上下文](PROJECT_CONTEXT.md#status)为准。下列结果只适用于这份基线。
+本次按制图员的实际工作顺序，检查了选机台、绘图标注、检查回路、排版、更新清单、交付文件和出错后恢复。基线是本地发布准备中的源码，版本和安装状态以[项目上下文](../PROJECT_CONTEXT.md#status)为准。下列结果只适用于这份基线。
 
 **优先解决用户确认的对象与实际处理的对象不一致的问题。** 只重标一段，整趟桥架会缩短。旧标写不进去，图上又多出一个长度。改了机台号，窗口仍能交回上一台。三者都可能给出看似合理的结果，复核成本高于一般的界面卡顿。
 
@@ -81,15 +81,15 @@
 
 先让 M001 加载并选中主电源，再改输入。输入 `M999`、清空、只留 `M00` 时，确定按钮均可点击，三个样例都返回 `Confirmed=true` 和 **M001**。改成有唯一匹配的 M002 时返回 M002。后续还有清单评审机会，本次停在选择窗，没有向错误机台写图。
 
-![输入框是 M999，摘要仍为 M001，旧行和确定按钮都可用](assets/review-20261220/picker-staleM999.png)
+![输入框是 M999，摘要仍为 M001，旧行和确定按钮都可用](../assets/review-20261220/picker-staleM999.png)
 
 [文字变更](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/MachinePickerWindow.xaml.cs#L67)更新建议，[确认](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/MachinePickerWindow.xaml.cs#L331)主要检查是否有选中行，[上层](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Features/Fill/FillMachinePickStage.cs#L40)读取该行。建议输入与已加载 ID 按现有归一化规则不等时，立即清空回路及预览、禁用确认。按钮、回车和双击共用最后一次身份检查。恢复有效输入后再载入，底栏显示“进入评审 · M002 / 主电源 / DP-02”。补测从有效值改为无效值，保留原有等价 ID 处理。
 
 <a id="r04"></a>
 ### 04　XLAYOUT 有两套可见范围，快慢操作结果不同
 
-- 初始 5 回路全未选。填入 `M-3F-07` 后在 150 ms 延迟刷新前触发全选，刷新完成后可见 2 条、已选 5 条，其中 3 条隐藏。等筛选生效后再全选，已选 2 条。底部确实提示隐藏项，但多选已经发生。[快速操作截图](assets/review-20261220/layout-delay.png)
-- 先点“仅未选”再全选，5 条已勾选的行仍留在“仅未选”列表。[状态截图](assets/review-20261220/layout-unchecked.png)
+- 初始 5 回路全未选。填入 `M-3F-07` 后在 150 ms 延迟刷新前触发全选，刷新完成后可见 2 条、已选 5 条，其中 3 条隐藏。等筛选生效后再全选，已选 2 条。底部确实提示隐藏项，但多选已经发生。[快速操作截图](../assets/review-20261220/layout-delay.png)
+- 先点“仅未选”再全选，5 条已勾选的行仍留在“仅未选”列表。[状态截图](../assets/review-20261220/layout-unchecked.png)
 - 智能组合下 `AC Rack 2-1` 匹配 1 条，按界面全称提示输入 `"AC Rack 2-1"` 或 `“AC Rack 2-1”` 均为 0。浅色、暗色一致。[分词](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Core/Dwg/XLayoutSelectionFilter.cs#L48)先拆空格，带空格的名称到达[引号处理](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Core/Dwg/XLayoutSelectionFilter.cs#L356)时已被拆散。
 
 **修复与验收**　[批量按钮](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/XLayoutSelectionWindow.xaml.cs#L328)在操作前结清[待执行筛选](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/XLayoutSelectionWindow.xaml.cs#L178)，一次取得可见行，完成后重算状态筛选。改名为“全选当前 2 条”“取消当前 2 条”“反选当前”。保留用户之前有意勾选的隐藏项。按 Enter 后和立即点击应得到同一新增集合。中文和英文成对引号内的空格均保留，覆盖排除词、范围和上游条件。[D-065](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/docs/DECISIONS.md?plain=1#L40)仍是提案，此处依据窗口自己的范围说明及实际状态提出改进。
@@ -97,7 +97,7 @@
 <a id="r05"></a>
 ### 05　U1DWG 有完整机台时仍能只导出缺项机台
 
-M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可用。取消 M001 再选 M002，实际窗口返回的机台集合只有 M002。[混合批截图](assets/review-20261220/dwg-mixed.png)　[执行层](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Features/DwgExport/DwgExportFeature.cs#L97)以此集合筛选，并把未勾选的完整机台也计入“未通过/未校验”。本例验证到返回集合，未执行该批文件导出。
+M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可用。取消 M001 再选 M002，实际窗口返回的机台集合只有 M002。[混合批截图](../assets/review-20261220/dwg-mixed.png)　[执行层](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Features/DwgExport/DwgExportFeature.cs#L97)以此集合筛选，并把未勾选的完整机台也计入“未通过/未校验”。本例验证到返回集合，未执行该批文件导出。
 
 **修复与验收**　依 [D-047](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/docs/DECISIONS.md?plain=1#L1531)，确认导出时完整项固定选中，执行层再取“全部通过项 ∪ 显式强制项”。整窗取消仍为零文件。验收默认仅 A，强制后 A+B，取消无输出，全部不完整时仍可明确选取。同步检查[选择窗测试](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/tests/UNCAD.Tests/DwgExportSelectionWindowTests.cs#L71)。
 
@@ -119,7 +119,7 @@ M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可�
 | XLAYOUT 机台树 | 277 | 143 | 54 |
 | XSTS 机台表 | 205 | 75 | 75 |
 
-![150% 等效工作区下，工具栏与警告仍在，U1F 数据表已不可见](assets/review-20261220/fill-150.png)
+![150% 等效工作区下，工具栏与警告仍在，U1F 数据表已不可见](../assets/review-20261220/fill-150.png)
 
 **两个不同原因。** [清单页](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/FillReviewWindow.xaml#L175)的工具栏、说明和告警优先占位。预览、分隔条和清单栏加起来最少需要 948 DIP，150% 样例扣除边距后只有 789 DIP。[预留窗](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml#L7)按内容决定高度，20 个零值样例在三种尺寸下均为 711 DIP。确定按钮从 y=664 到 696，超出 125% 和 150% 的 582、485 DIP 可用高度。实际桌面能否通过移动窗口补救仍取决于宿主。
 
@@ -136,8 +136,8 @@ M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可�
 | 窗口实测 | 建议与验收 |
 |---|---|
 | 在批量编辑格输入 `NaN`，确认成功，回传值仍为 `NaN`。单框样例会拒绝，却提示“U1F 电缆长度必须是非负数字或留空”，没有指出 U1U 预留格 | 先校验预留再计算总长，单框、批量和统一值共用有限数检查。拒绝非数字、非有限数、负数和超过 100000 的值。空白仍按 0，0 和 80 可确认，100 恰好达标 |
-| 第 42 / 48 行输入错误。程序已选中单元格，画面仍停在第 1–10 行，[截图](assets/review-20261220/badcell-confirm.png) | 确认失败后滚动到行和列，再聚焦编辑器、选中错误文本。错误信息显示机台、回路、上游 |
-| 统一值留空再点“应用到全部”，原先的 0 和 80 都变为 0。界面已写明留空按 0，但没有就地撤销，[示例](assets/review-20261220/reserve-dark-0.png) | 单行留空规则不变。统一值留空时不批量覆盖，明确输入 0 时显示影响数量。增加“只填零值”和一次撤销，避免覆盖手工值或复制源建议 |
+| 第 42 / 48 行输入错误。程序已选中单元格，画面仍停在第 1–10 行，[截图](../assets/review-20261220/badcell-confirm.png) | 确认失败后滚动到行和列，再聚焦编辑器、选中错误文本。错误信息显示机台、回路、上游 |
+| 统一值留空再点“应用到全部”，原先的 0 和 80 都变为 0。界面已写明留空按 0，但没有就地撤销，[示例](../assets/review-20261220/reserve-dark-0.png) | 单行留空规则不变。统一值留空时不批量覆盖，明确输入 0 时显示影响数量。增加“只填零值”和一次撤销，避免覆盖手工值或复制源建议 |
 
 **补测到清单模型。** 样例电缆实测值设为 23 m，盘内预留 3400 mm，业主预留 3000 mm。把批量窗口的返回值按[更新流程](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Features/Fill/BatchFillUpdateCoordinator.cs#L230)格式化并调用[电缆总长计算](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Core/Fill/FillReviewData.cs#L415)，总长和电缆清单行数量均为 `NaN`。单框、批量在空白、0、80、100 mm 时分别得到 29.4、29.4、29.48、29.5 m，均拒绝 −1 和 100001。未把无效样例写入 CAD 或 Excel。
 
@@ -146,7 +146,7 @@ M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可�
 <a id="r08"></a>
 ### 08　“BOQ 已生成”和“预留需核对”可以同时成立
 
-给同一机台 3 个有实测电缆的图框构造 0、0、80 mm 的提醒，使用产品的提醒文字，叠加整机通过及文件已生成状态。结果窗显示“需关注 0 台”“结果全部正常”，勾选“仅看异常 / 跳过”后显示 0 行。两条零值提醒在摘要中合并，无法分辨哪两框为零。[结果窗截图](assets/review-20261220/attention-0.png)
+给同一机台 3 个有实测电缆的图框构造 0、0、80 mm 的提醒，使用产品的提醒文字，叠加整机通过及文件已生成状态。结果窗显示“需关注 0 台”“结果全部正常”，勾选“仅看异常 / 跳过”后显示 0 行。两条零值提醒在摘要中合并，无法分辨哪两框为零。[结果窗截图](../assets/review-20261220/attention-0.png)
 
 [逐框提醒](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Features/Fill/BatchReserveReminderStage.cs#L21)存入备注，[机台汇总](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/BatchUpdateResultWindow.xaml.cs#L39)按文字去重，[异常识别](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/BatchUpdateResultWindow.xaml.cs#L122)再搜索特定中文词，现有提醒没有命中。
 
@@ -216,7 +216,7 @@ M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可�
 <a id="r12"></a>
 ### 12　暗色主题下主信息比辅助信息更难辨识
 
-[暗色窗口原图](assets/review-20261220/layout-dark-0.png)中，机台和回路的实际前景为 `#000000`，树背景为 `#292929`，按相对亮度计算对比度约 **1.44∶1**。旁边图框编号用 `#D6D6D6`，约 10.01∶1。次要文字反而最容易读到。此现象在默认尺寸也存在。
+[暗色窗口原图](../assets/review-20261220/layout-dark-0.png)中，机台和回路的实际前景为 `#000000`，树背景为 `#292929`，按相对亮度计算对比度约 **1.44∶1**。旁边图框编号用 `#D6D6D6`，约 10.01∶1。次要文字反而最容易读到。此现象在默认尺寸也存在。
 
 [树模板](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/XLayoutSelectionWindow.xaml#L175)设置了背景和详情字色，标题沿用默认前景，选中画刷又固定为浅色。建议使用[现有主题资源](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/Themes/PrecisionDark.xaml#L28)，一起检查标题、展开箭头、焦点、已选和窗口失焦状态。建议普通正文对比度至少 4.5∶1，错误同时用文字说明。
 
@@ -227,10 +227,10 @@ M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可�
 <a id="r13"></a>
 ### 13　U1PDF 从筛选到交付，范围和颜色传达了不同含义
 
-1. [筛选截图](assets/review-20261220/pdf-filter-150.png)中有 8 个候选、7 个有效、1 个跳过。搜索 M002 后列表匹配 2 个，计划仍是 7 页、3 份文件。现有副标题说明搜索只影响显示，[全选有效框](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml.cs#L82)作用于所有有效框，悬停提示也有说明。与 XLAYOUT 的“全选当前可见”并用时，用户需要记住两个规则。
+1. [筛选截图](../assets/review-20261220/pdf-filter-150.png)中有 8 个候选、7 个有效、1 个跳过。搜索 M002 后列表匹配 2 个，计划仍是 7 页、3 份文件。现有副标题说明搜索只影响显示，[全选有效框](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml.cs#L82)作用于所有有效框，悬停提示也有说明。与 XLAYOUT 的“全选当前可见”并用时，用户需要记住两个规则。
 2. [D-068](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/docs/DECISIONS.md?plain=1#L20)规定成功重出会用所勾页面替换同名文件。建议直接写“可见 2 框 · 筛选外已选 5 框 · 将出 7 页 / 3 份”，提供“仅选当前 2 框”和“选全部 7 框”。按文件显示本次选择页数和可选页数，部分重出时突出文件名和未选页不保留。不要把本次候选页数说成磁盘旧文件的总页数。
-3. 独立样例有 7 个有效框，仅选 1 个。调用[生产计划器](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Features/PdfExport/PdfOutputPlanner.cs#L68)后模拟该页成功，结果把其余 6 个主动未选显示为红色“跳过”，要求修复再跑。[结果截图](assets/review-20261220/subset-0.png)　[结果页](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/PdfExportResultWindow.xaml.cs#L51)应区分主动未选、资格不足、整批中止和出图失败。该例应为“成功 1 页 · 主动未选 6 页 · 失败 0 页”，异常筛选为空。
-4. [比例填 0 的小屏截图](assets/review-20261220/pdf-dark-error-150.png)能看到报错和仍可点的“开始出图”。[最终确认](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml.cs#L197)会拦截无效比例。改为输入时同步按钮状态并把原因放在字段旁，恢复有效值立即可用。
+3. 独立样例有 7 个有效框，仅选 1 个。调用[生产计划器](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/Features/PdfExport/PdfOutputPlanner.cs#L68)后模拟该页成功，结果把其余 6 个主动未选显示为红色“跳过”，要求修复再跑。[结果截图](../assets/review-20261220/subset-0.png)　[结果页](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/PdfExportResultWindow.xaml.cs#L51)应区分主动未选、资格不足、整批中止和出图失败。该例应为“成功 1 页 · 主动未选 6 页 · 失败 0 页”，异常筛选为空。
+4. [比例填 0 的小屏截图](../assets/review-20261220/pdf-dark-error-150.png)能看到报错和仍可点的“开始出图”。[最终确认](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml.cs#L197)会拦截无效比例。改为输入时同步按钮状态并把原因放在字段旁，恢复有效值立即可用。
 
 **验收**　搜索、排序、隐藏行切换都不改变页序。三种模式分别核对页数和覆盖提示。勾选框被占用时整批不写，主动未选项仍是中性状态。失败保留原文件，结果列表和复制内容保留机台、回路、上游、图框和文件名。
 
@@ -245,7 +245,7 @@ M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可�
 | 仅选中两条中的一条有效回路 | 同样建议补画 | 先扩大选集或补选已有框，核实确实未绘制后再补画 |
 | 一个应有回路已有覆盖，同时多出重复框 | “完整 1 台”与“重复图框 1”同时成立 | 显示“覆盖已齐 · 重复 1 框待核对”，保留原计数 |
 
-[待确认截图](assets/review-20261220/pending-0.png)中“已选、缺少、待确认”三处还重复同一长句。[指引判断](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/XstsWindow.xaml.cs#L31)先判断缺少，再判断待确认。建议同一原因只显示一次，依次检查台账可用性、身份待确认、选集范围、真实缺口。沿用 [D-057](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/docs/DECISIONS.md?plain=1#L598) 现有身份匹配，不猜同名回路、不恢复已移除的全图未绘制扫描。
+[待确认截图](../assets/review-20261220/pending-0.png)中“已选、缺少、待确认”三处还重复同一长句。[指引判断](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/src/UNCAD/UI/Wpf/XstsWindow.xaml.cs#L31)先判断缺少，再判断待确认。建议同一原因只显示一次，依次检查台账可用性、身份待确认、选集范围、真实缺口。沿用 [D-057](https://github.com/sumce/UNCAD/blob/7ebf66507d63e2a61e58c38727f562501ba70f0f/docs/DECISIONS.md?plain=1#L598) 现有身份匹配，不猜同名回路、不恢复已移除的全图未绘制扫描。
 
 <a id="r15"></a>
 ### 15　操作记录要能回答“完成了什么”
@@ -312,7 +312,7 @@ M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可�
 | 并行做可用性与性能 | 06、11、12 | 小屏可看到并编辑数据，暗色能辨认机台，千框查询达成约定目标且命中集合相同 |
 | 收敛跨窗口操作 | 14、16–18 | 下一步与用户可执行动作一致，区分已保存及临时状态，失效计划不提交，快捷键行为可预测 |
 
-**建议保留的设计**　现有非模态评审、按身份处理同名回路、文件占用预检、按机台归档、结果复制及 PDF 文件级发布保护都有直接价值。高风险动作显示范围和后果，普通成功路径不增加额外确认。结果和异常字段由 Core / Features 提供结构化数据，Cad 负责对象与事务，UI 只呈现和编辑传入模型，Infra 负责刷新及日志。沿用[分层约定](ARCHITECTURE.md)和[已知范围](KNOWN-ISSUES.md)。
+**建议保留的设计**　现有非模态评审、按身份处理同名回路、文件占用预检、按机台归档、结果复制及 PDF 文件级发布保护都有直接价值。高风险动作显示范围和后果，普通成功路径不增加额外确认。结果和异常字段由 Core / Features 提供结构化数据，Cad 负责对象与事务，UI 只呈现和编辑传入模型，Infra 负责刷新及日志。沿用[分层约定](../ARCHITECTURE.md)和[已知范围](../KNOWN-ISSUES.md)。
 
 ### 建议的现场走查
 
@@ -334,7 +334,7 @@ M001 完整 3 回路，M002 已选 1 回路且缺 DP-04。两行复选框均可�
 | 全解决方案 | `dotnet test UNCAD.slnx --no-restore`，2449 通过、0 失败、0 跳过，约 5 分 8 秒。定向测试与全量有重叠，不相加 |
 | 仓库性能基准 | `./scripts/benchmark.ps1 -XLayoutFrames 100,1000,5000 -Repeats 3`，7 项性能测试及 10 次 Core Console 执行退出码均为 0。含 DWG、PDF 自检及排版几何检查。36 框冷态收集与统计 252 ms，预算 30000 ms，只覆盖该阶段 |
 | 附加临时图实验 | 隔离运行 AutoCAD 2022，使用项目模板的副本。8 组整趟重做、4 组逐段标注、1 组空清单写表。调用产品选择或扫描、写入和重读路径，未驱动桌面 Ribbon |
-| 窗口及性能实验 | Windows 11、i7-12700H、15.7 GB、.NET Framework 4.8。真实 WPF 离屏渲染，合成数据来自[界面样例](../tests/UNCAD.Tests/UiScreenshotGalleryTests.cs)和额外边界样例。图中机台、路径及交付状态为样例，13 张原始截图均未使用客户资料 |
+| 窗口及性能实验 | Windows 11、i7-12700H、15.7 GB、.NET Framework 4.8。真实 WPF 离屏渲染，合成数据来自[界面样例](../../tests/UNCAD.Tests/UiScreenshotGalleryTests.cs)和额外边界样例。图中机台、路径及交付状态为样例，13 张原始截图均未使用客户资料 |
 | 尚未覆盖 | AutoCAD 交互桌面的真实多屏切换、中文输入法和读屏软件、WebView2 成功覆盖 WPF 的交接、真实网络并发与文件回滚故障。预览布局只走 WPF 兜底。未执行发布、安装或修改客户图纸 |
 
 现有测试通过说明其覆盖范围内的断言成立。建议针对每个确认的问题先加入能复现该场景的测试，再改行为。特别补充“从有效选择变为无效”“快速连续操作”“某条输入错误但已滚出视野”“图纸成功而文件失败”等状态变化。检查表内实际行、返回集合、提交后重读及用户得到的下一步，不能仅以窗口能打开或函数返回成功为准。

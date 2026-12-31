@@ -31,7 +31,7 @@
     below. Upgrade, interruption recovery and rollback were exercised using
     disposable folders with registry cleanup stubbed. No manual desktop
     AutoCAD or live customer drawing session was part of this release.
-- Earlier local development build [XWORK machine workbench](../XWORK-TRIAL.md),
+- Earlier local development build [XWORK machine workbench](XWORK-TRIAL.md),
   `3.10.4-dev` (DLL `3.10.4.2`, UNCAD Beta20261223, D-069).
   Run `scripts/context.ps1 -Area Work -IncludeTests` for its code and tests.
   The acceptance package uses `release.ps1 -NoRestore -Dev`.
@@ -92,7 +92,7 @@
   on 2026-12-20 (tag `v3.10.1`, commit `9959dc8`,
   [PR #67](https://github.com/sumce/UNCAD/pull/67)). See the
   [release notes](../releases/RELEASE-3.10.1.md) and the
-  [18 product and workflow fixes](../PRODUCT-UX-FIXES-2026-12-20.md).
+  [18 product and workflow fixes](PRODUCT-UX-FIXES-2026-12-20.md).
   - [GitHub download](https://github.com/sumce/UNCAD/releases/download/v3.10.1/UNCAD-Pro-v3.10.1.1.zip)
     from the [tag build](https://github.com/sumce/UNCAD/actions/runs/50619078177)
     with Autodesk NuGet reference assemblies. The anonymous download matched
