@@ -293,8 +293,10 @@ namespace UNCAD.Core.Submission
                 // D-057：设备列按回路身份分组（有键用键，无键退回回路名）——同机台
                 // 同名回路（上游编号不同）不再并成一列。列名在机台内有重名时
                 // 带“（上游 X）”后缀，由 BoqDeviceLabels 在写入前补到记录上。
+                var expectedKeys = new HashSet<string>(sourceRecords.Select(frame =>
+                    CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId)));
                 var activeColumns = ReconcileDeviceColumns(workbook, sheet, rows, deviceColumns,
-                    sourceRecords, scope);
+                    sourceRecords, scope, expectedKeys);
                 var usedColumns = new HashSet<int>();
                 foreach (IGrouping<string, SubmissionRecord> deviceGroup in deviceGroups)
                 {
@@ -330,6 +332,9 @@ namespace UNCAD.Core.Submission
                 // DATA 工作表：一行一个回路（电缆/软管/桥架/线管/轴位/更新时间）。
                 // 与 BOQ 设备列相同的更新语义：按「机台ID+回路」定位，有则更新、无则追加。
                 BoqDataSheet.Write(workbook, sourceRecords, DateTime.Now);
+                if (activeColumns.Count != expectedKeys.Count)
+                    throw new InvalidDataException("BOQ 有无法核对的设备列。请刷新台账并核对历史清单。");
+                VerifyDataIdentities(workbook, machineIds[0], expectedKeys);
                 ((XSSFWorkbook)workbook).SetForceFormulaRecalculation(true);
 
                 using (var stream = new FileStream(temporary, FileMode.CreateNew,
@@ -362,7 +367,7 @@ namespace UNCAD.Core.Submission
                 afterReplace?.Invoke();
                 // 写后回读硬对账:逐设备列核对非零工程量与内存聚合一致,
                 // 不一致(写入失败/外部改动)立即报错并回滚整个批次。
-                VerifyWrittenWorkbook(fullPath, templatePath, expected);
+                VerifyWrittenWorkbook(fullPath, templatePath, expected, machineIds[0], expectedKeys);
                 if (!File.Exists(fullPath)
                     || !SameFingerprint(writtenFingerprint, ComputeFingerprint(fullPath)))
                     throw new BoqExternalModificationException(
@@ -446,13 +451,25 @@ namespace UNCAD.Core.Submission
             }
         }
 
+        private static void VerifyDataIdentities(IWorkbook workbook, string machine,
+            HashSet<string> expectedKeys)
+        {
+            var keys = BoqDataSheet.History(workbook.GetSheet(BoqDataSheet.SheetName), machine)
+                .Select(record => record.CircuitKey).ToList();
+            if (keys.Count != expectedKeys.Count || !expectedKeys.SetEquals(keys))
+                throw new InvalidDataException("BOQ 设备列与 DATA 回路身份不一致：" + machine
+                    + "。请核对回路、上游及历史清单。");
+        }
+
         /// <summary>写后回读:重新打开目标文件,逐设备列核对每个项目编码的工程量。</summary>
         private static void VerifyWrittenWorkbook(string fullPath, string templatePath,
-            Dictionary<string, Dictionary<string, decimal>> expected)
+            Dictionary<string, Dictionary<string, decimal>> expected, string machine,
+            HashSet<string> expectedKeys)
         {
             IWorkbook workbook = Load(fullPath, templatePath);
             try
             {
+                VerifyDataIdentities(workbook, machine, expectedKeys);
                 ISheet sheet = workbook.GetSheet(SheetName) ?? workbook.GetSheetAt(0);
                 Dictionary<string, int> rows = FindItemRows(sheet);
                 Dictionary<string, int> deviceColumns = FindDeviceColumns(sheet);
@@ -524,7 +541,7 @@ namespace UNCAD.Core.Submission
         // 一一确认的未选回路。没有归属证据的手工列不改写，也不进入交付合计。
         private static HashSet<int> ReconcileDeviceColumns(IWorkbook workbook, ISheet sheet,
             Dictionary<string, int> items, Dictionary<string, int> columns,
-            IReadOnlyList<SubmissionRecord> frames, BoqWriteScope scope)
+            IReadOnlyList<SubmissionRecord> frames, BoqWriteScope scope, HashSet<string> expectedKeys)
         {
             if (scope == null)
             {
@@ -544,14 +561,15 @@ namespace UNCAD.Core.Submission
                                 + frame.DeviceName + "。请刷新台账后重试。");
                     }
                 }
+                foreach (var old in previous.SelectMany(group => group)) expectedKeys.Add(old.CircuitKey);
                 return new HashSet<int>(columns.Values);
             }
-            var selected = new HashSet<string>(frames.Select(frame =>
-                CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId)));
+            var selected = new HashSet<string>(expectedKeys);
             var selectedLabels = new HashSet<string>(frames.Select(BoqDeviceLabels.LabelOf),
                 IdentityTextNormalizer.Comparer);
             var history = BoqDataSheet.History(workbook.GetSheet(BoqDataSheet.SheetName),
                 scope.MachineId).ToList();
+            scope.ValidateIncrementalHistory(history, selected, columns);
             var owned = new HashSet<string>(IdentityTextNormalizer.Comparer);
             var retained = new HashSet<int>();
             IRow header = sheet.GetRow(DeviceHeaderNamesRow);
@@ -573,6 +591,7 @@ namespace UNCAD.Core.Submission
                         || (columns.TryGetValue(current, out int other) && other != column))
                         throw new InvalidDataException("BOQ 增量列无法唯一对应 DATA：" + current
                             + "。请核对后重新提交整机。");
+                    expectedKeys.Add(old.CircuitKey);
                     columns.Remove(prior);
                     columns.Add(current, column);
                     header.GetCell(column).SetCellValue(current);

@@ -15,6 +15,8 @@ namespace UNCAD.Core.Submission
     {
         private readonly Dictionary<string, string> _labels =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (string Name, string Qualified)> _aliases =
+            new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
         internal BoqWriteMode Mode { get; }
         internal string MachineId { get; }
 
@@ -49,6 +51,7 @@ namespace UNCAD.Core.Submission
                             + machineId + " / " + label + "。请核对上游编号。");
                     byKey.Add(key, row);
                     scope._labels.Add(key, label);
+                    scope._aliases.Add(key, (row.CircuitName.Trim(), Qualified(row.CircuitName, upstream)));
                 }
             }
 
@@ -82,6 +85,32 @@ namespace UNCAD.Core.Submission
             => name.Trim() + (upstream.Length > 0 ? "（上游 " + upstream + "）" : "（上游未记录）");
 
         internal bool TryGetLabel(string key, out string label) => _labels.TryGetValue(key, out label);
+
+        // 旧版可能同时留下裸列、分列或未记录上游的合并行。只有该名称下所有
+        // 回路都在本批重写时才能丢弃歧义旧量；不得按列顺序或电缆米数猜测归属。
+        internal void ValidateIncrementalHistory(IReadOnlyList<SubmissionRecord> history,
+            ISet<string> selected, IDictionary<string, int> columns)
+        {
+            if (Mode != BoqWriteMode.Incremental) return;
+            string NameKey(string name) => CircuitIdentityKey.Of(MachineId, name, "");
+            var previous = history.ToLookup(old => NameKey(old.DeviceName));
+            foreach (var group in _aliases.GroupBy(pair => NameKey(pair.Value.Name)))
+            {
+                if (group.All(pair => selected.Contains(pair.Key))) continue;
+                string name = group.First().Value.Name;
+                var same = previous[group.Key].ToList();
+                bool bare = columns.ContainsKey(name) || same.Any(old => columns.ContainsKey(old.DeviceName));
+                bool qualified = group.Any(pair => columns.ContainsKey(pair.Value.Qualified))
+                    || same.Any(old => columns.ContainsKey(Qualified(old.DeviceName, old.UpstreamId)));
+                if (same.Any(old => old.UpstreamId.Length == 0)
+                    || (bare && (qualified || same.Count != 1))
+                    || group.Any(pair => !selected.Contains(pair.Key)
+                        && columns.ContainsKey(pair.Value.Qualified)
+                        && !same.Any(old => old.CircuitKey == pair.Key)))
+                    throw new InvalidDataException("BOQ 增量无法核实旧设备列与 DATA 的归属："
+                        + MachineId + " / " + name + "。请核对旧清单及上游，重新提交该名称下全部回路。");
+            }
+        }
 
         // 写盘前重新核对实际收到的记录，防止绑定后截断、错组或混用快照。
         internal static BoqWriteScope Check(IReadOnlyList<SubmissionRecord> frames)
