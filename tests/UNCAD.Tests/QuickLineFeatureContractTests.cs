@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using UNCAD.Core.QuickLine;
+using UNCAD.Core.Stat;
 using UNCAD.Features.Unl;
 using Xunit;
 
@@ -8,6 +10,26 @@ namespace UNCAD.Tests
 {
     public class QuickLineFeatureContractTests
     {
+        [Theory]
+        [InlineData(1250, "1250mm", "")]
+        [InlineData(2000, "2000mm", "")]
+        [InlineData(1255, "1255mm", "末位")]
+        [InlineData(1250.5, "1250.5mm", "小数")]
+        [InlineData(1250.001, "1250mm", "")]
+        public void MillimeterWriteWarningFollowsActualFormattedLabel(double value, string expected, string reason)
+        {
+            string text = QuickLineMillimeterText.Format(value);
+            Assert.Equal(expected, text);
+            string warning = CableLabelExclusion.WriteWarning(text);
+            if (reason.Length == 0) Assert.Empty(warning);
+            else
+            {
+                Assert.Contains(text, warning);
+                Assert.Contains("不计入", warning);
+                Assert.Contains(reason, warning);
+            }
+        }
+
         [Fact]
         public void RetainedDimensions_AreNotCountedAsWrites()
         {

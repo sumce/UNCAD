@@ -105,8 +105,14 @@ namespace UNCAD.Features.Fill
                 if (lines != null && hit.Kind == StatKind.Cable) lines.TryGetValue(source, out line);
                 parts.Add(TraceEvidence.From(hit, _targets.Register(source), text, line));
             }
+            void ReportExcluded(ObjectId source, CableLabelExclusion label)
+            {
+                string line = "";
+                lines?.TryGetValue(source, out line);
+                parts.Add(TraceEvidence.Excluded(label, _targets.Register(source), line));
+            }
             var result = FillStatisticsModule.Execute(ctx, tr, selection.TextIds, _fill.MmPerGrid,
-                selection.StatisticsScopeComplete, _stats, excluded, Record);
+                selection.StatisticsScopeComplete, _stats, excluded, Record, ReportExcluded);
 
             foreach (ObjectId block in selection.RuanguanBlockIds.Distinct())
             {

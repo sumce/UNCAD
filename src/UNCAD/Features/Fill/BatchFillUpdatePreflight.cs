@@ -316,7 +316,8 @@ namespace UNCAD.Features.Fill
 
             SummationOutput summation = FillStatisticsModule.Execute(ctx, readTransaction,
                 selection.TextIds, options.MmPerGrid, selection.StatisticsScopeComplete,
-                statisticsSettings, markerExcludedIds);
+                statisticsSettings, markerExcludedIds, reportExcluded: (id, label) =>
+                    notes.Add($"毫米标 {id.Handle} {label.Message}"));
             CableStatResult statistics = summation.Statistics;
             if (statistics.CableState == MeasurementState.Unknown
                 || statistics.BridgeState == MeasurementState.Unknown

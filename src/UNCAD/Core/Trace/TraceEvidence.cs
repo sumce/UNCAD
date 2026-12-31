@@ -36,6 +36,9 @@ namespace UNCAD.Core.Trace
                 text, hit.Millimeters, handle, line);
         }
 
+        internal static TraceEvidence Excluded(CableLabelExclusion label, string handle, string line)
+            => new TraceEvidence(TraceKind.Issue, "毫米标未计量", label.Message, handle: handle, line: line);
+
         public TraceKind Kind { get; }
         public string Title { get; }
         public string Note { get; }
