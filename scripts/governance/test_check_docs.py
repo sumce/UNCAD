@@ -40,7 +40,7 @@ class DocsTest(unittest.TestCase):
                   "docs/KNOWN-ISSUES.md"]
         self.write("scripts/context.ps1", "\n".join(f'"{name}"' for name in common))
         with (self.root / CONTEXT).open("a", encoding="utf-8") as target:
-            target.write("\n[v0.9.0](https://github.com/sumce/UNCAD/releases/tag/v0.9.0)\n"
+            target.write("\n发布包版本 `0.9.0.0` [v0.9.0](https://github.com/sumce/UNCAD/releases/tag/v0.9.0)\n"
                          "[zip](https://github.com/sumce/UNCAD/releases/download/v0.9.0/UNCAD-v0.9.0.0.zip)")
 
     def test_history_is_not_an_active_rule(self):
@@ -106,6 +106,53 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(counts["error"], 2, issues)
         for rule in ("release-section", "stale-guide"):
             self.assertIn(f"[{rule}]", "\n".join(issues))
+
+    def test_hidden_status_and_inconsistent_package(self):
+        original = (self.root / CONTEXT).read_text(encoding="utf-8")
+        hidden = original.replace("- 源码版本", "<!--\n- 源码版本").replace("\n[guide]", "\n-->\n[guide]")
+        self.write(CONTEXT, hidden.replace("UNCAD-v0.9.0.0.zip", "UNCAD-v0.9.0.7.zip") +
+                   "\n| 来源 | 字节 | SHA-256 |\n| 本地 | 1 | `bad` |")
+        issues = "\n".join(check(self.root)[0])
+        for name in ("source-status", "release-asset", "package-hash"):
+            self.assertIn(f"[{name}]", issues)
+
+    def test_rendered_index_references(self):
+        self.write(INDEX, "[past](../releases/README.md)\n\n[unused]: plan.md\n")
+        self.assertIn("[unindexed]", "\n".join(check(self.root)[0]))
+        self.write(INDEX, "[past](../releases/README.md)\n[reader][a]\n\n[a]: plan.md\n")
+        self.assertEqual(check(self.root)[0], [])
+        volume = "docs/releases/history-0.9.md"
+        self.write(volume, '<a id="v0-9-0"></a>\n# UNCAD v0.9.0\n<a id="v0-9-1"></a>\n# UNCAD v0.9.1')
+        self.write(RELEASES, "[0.9.0](history-0.9.md#v0-9-1) [0.9.1](history-0.9.md#v0-9-0)")
+        self.assertEqual("\n".join(check(self.root)[0]).count("[release-label]"), 2)
+        self.write(volume, '<a id="v0-9-0"></a>\nmissing\n<a id="v0-9-1"></a>\n# UNCAD v0.9.1')
+        self.assertIn("[release-entries]", "\n".join(check(self.root)[0]))
+
+    def test_history_typo_and_tree_type(self):
+        self.write("docs/archive/SERVER-CLIENT-AUDIT.md",
+                   "[API.md](https://github.com/sumce/UNCAD-ServerTypo/blob/" + "a"*40 + "/docs/API.md)\n"
+                   "[API.md](https://github.com/sumce/UNCAD-Server/blob/" + "0"*40 + "/docs/API.md)")
+        git = ["git", "-C", str(self.root)]
+        subprocess.check_call(git + ["add", "docs"])
+        tree = subprocess.check_output(git + ["write-tree"], text=True).strip()
+        url = "https://github.com/sumce/UNCAD/"
+        self.write("docs/archive/plan.md", f"[broken]({url}blob/deadbeef/a.md)\n"
+                   f"[file is not a tree]({url}tree/{tree}/{DECISIONS})")
+        issues = "\n".join(check(self.root, history=True)[0])
+        self.assertEqual(issues.count("[server-source]"), 2)
+        self.assertIn("[history-pin]", issues)
+        self.assertIn("[historical-tree]", issues)
+
+    def test_variants(self):
+        self.write("docs/archive/plan.md", '<a href = "missing.md">bad</a>\n[x](\n  bad.md\n)')
+        with (self.root / DECISIONS).open("a", encoding="utf-8") as stream:
+            stream.write("\nD-056 again\n---\n")
+        with (self.root / "scripts/context.ps1").open("a", encoding="utf-8") as stream:
+            stream.write("\nAdd-RelativeFile 'bad.cs'")
+        issues = "\n".join(check(self.root)[0])
+        self.assertEqual(issues.count("[link]"), 2)
+        self.assertIn("[decision-id]", issues)
+        self.assertIn("[context-input]", issues)
 
     def test_orphan_and_deleted_inputs(self):
         self.write("docs/archive/extra.md", "# Plan")
