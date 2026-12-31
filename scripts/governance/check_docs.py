@@ -1,0 +1,260 @@
+"""Offline, repository-specific Markdown checks. Use --strict to fail on reviews too."""
+import argparse
+from collections import Counter, defaultdict
+from pathlib import Path
+import posixpath
+import re
+import subprocess
+import sys
+from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
+
+CONTEXT = "docs/PROJECT_CONTEXT.md"
+DECISIONS = "docs/DECISIONS.md"
+INDEX = "docs/archive/README.md"
+RELEASES = "docs/releases/README.md"
+RESERVED = {"D-031", "D-049"}
+NOTE = re.compile(r"docs/RELEASE-\d+(?:\.\d+)+\.md$")
+# Historical sources that must retain public URLs, relative assets or test links.
+SNAPSHOT = re.compile(r"docs/(?:PRODUCT-UX-(?:FIXES|REVIEW)-[\d-]+|SERVER-CLIENT-AUDIT|"
+                      r"CODE-HEALTH-AUDIT-[\d-]+|XFRAME-SELFTEST|XWORK-TRIAL)\.md$")
+CLAIM = re.compile(r"(?:当前版本|源码版本|最新版本|现行发布线|current (?:version|build|release)|"
+                   r"latest (?:site )?release)\s*(?:is|为|是|[：:])?\s*[(（*` ]*v?(\d+(?:\.\d+){1,3})(-dev)?", re.I)
+
+
+def archive_index(path, current_note):
+    if path in (INDEX, RELEASES, current_note):
+        return None
+    if path.startswith("docs/releases/"):
+        return RELEASES
+    if path.startswith(("docs/archive/", ".zcode/plans/")) or SNAPSHOT.fullmatch(path) or NOTE.fullmatch(path):
+        return INDEX
+    return None
+
+
+def prose(content):
+    """Preserve line numbers. Fenced examples do not define links or rules."""
+    fence = ""
+    for number, line in enumerate(content.splitlines(), 1):
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if marker:
+            if not fence:
+                fence = marker[1]
+            elif marker[1].startswith(fence):
+                fence = ""
+        elif not fence:
+            yield number, line
+
+
+def anchors(lines):
+    result = set()
+    for _, line in lines:
+        result.update(re.findall(r'<a\s+(?:id|name)=["\']([^"\']+)', line, re.I))
+        heading = re.match(r"^#{1,6}\s+(.+)", line)
+        if heading:
+            name = re.sub(r"[^\w -]", "", heading[1].strip().lower()).replace(" ", "-")
+            slug, n = name, 0
+            while slug in result:
+                n += 1
+                slug = f"{name}-{n}"
+            result.add(slug)
+    return result
+
+
+def destinations(line):
+    # The repo uses single-line Markdown, HTML <a>/<img>/<source> and definitions.
+    for match in re.finditer(r'\]\(\s*(<[^>]+>|(?:[^\s()]|\([^)]*\))+)(?=\s|\))|'
+                             r'^\s{0,3}\[[^]]+\]:\s*(<[^>]+>|\S+)', line):
+        yield (match[1] or match[2]).strip("<>")
+    for attr, value in re.findall(r'\b(href|src|srcset)=["\']([^"\']+)["\']', line, re.I):
+        if attr.lower() == "srcset":
+            for part in value.split(","):
+                if part.strip():
+                    yield part.split()[0]
+        else:
+            yield value
+
+
+def versions(root, report):
+    props = ET.parse(root / "src/UNCAD.Version.props").getroot()
+    assembly = props.findtext(".//AssemblyVersion", "")
+    feature = props.findtext(".//Version", "")
+    file_version = props.findtext(".//FileVersion", "")
+    app = ET.parse(root / "bundle/UNCAD.bundle/PackageContents.xml").getroot().get("AppVersion")
+    metadata = (root / "src/UNCAD/Infra/ProductMetadata.cs").read_text(encoding="utf-8-sig")
+    labels = re.findall(r'\bconst string VersionLabel\s*=\s*"([^"]+)"', metadata)
+    if (not re.fullmatch(r"\d+\.\d+\.\d+\.\d+", assembly) or assembly.rpartition(".")[0] != feature
+            or file_version not in (assembly, "$(AssemblyVersion)") or app != assembly
+            or len(labels) != 1 or labels[0] not in (feature, feature + "-dev")):
+        report("versions", "src/UNCAD.Version.props", 1, f"{feature} {labels} {assembly} {file_version} {app}")
+    return labels[0] if labels else feature, assembly
+
+
+def check(root, history=False):
+    issues, links, counts = [], defaultdict(set), Counter()
+
+    def report(kind, path, line, detail, review=False):
+        level = "review" if review else "error"
+        issues.append(f"{level} {path}:{line} [{kind}] {detail}")
+        counts[level] += 1
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args])
+
+    files = {p for p in git("ls-files", "-co", "--exclude-standard", "-z").decode().split("\0")
+             if p and (root / p).is_file() and (root / p).resolve().is_relative_to(root)}
+    directories = {str(p) for f in files for p in Path(f).parents}
+    directories = {d.replace("\\", "/") for d in directories}
+    docs = {p: (root / p).read_text(encoding="utf-8-sig") for p in sorted(files) if p.lower().endswith(".md")}
+    headings = {p: anchors(prose(content)) for p, content in docs.items()}
+    label, assembly = versions(root, report)
+    note = f"docs/RELEASE-{label}.md"
+    required = {"AGENTS.md", CONTEXT, DECISIONS, "docs/DEVELOPMENT.md", "docs/KNOWN-ISSUES.md",
+                "docs/COMMAND-AUDIT.md", "docs/RELEASE-RUNBOOK.md", "README.md", "CHANGELOG.md", INDEX, RELEASES}
+    if not label.endswith("-dev"):
+        required.add(note)
+    elif note in docs:
+        report("dev-note", note, 1, "D-039")
+    for path in sorted(required):
+        if not docs.get(path, "").strip():
+            report("required", path, 1, "missing or empty")
+    # context.ps1 silently skips absent inputs. Check its current literal syntax.
+    context_script = "scripts/context.ps1"
+    source = (root / context_script).read_text(encoding="utf-8-sig")
+    for n, line in enumerate(source.splitlines(), 1):
+        literal = re.match(r'\s*(?:(?:Add-RelativeFile|Add-SourceDirectory) "([^"]+)"|"([^"]+\.md)")', line)
+        if literal:
+            target = (literal[1] or literal[2]).replace("\\", "/")
+            counts["context"] += 1
+            if target not in files and target not in directories:
+                report("context-input", context_script, n, target)
+    numbers = Counter()
+    for n, line in prose(docs.get(DECISIONS, "")):
+        match = re.match(r"^#{1,6}\s+(D-\d{3})\b", line)
+        if match:
+            key = match[1]
+            numbers[key] += 1
+            if numbers[key] > 1 or key in RESERVED:
+                report("decision-id", DECISIONS, n, key)
+    counts["decisions"] = len(numbers)
+    # The initial corpus ends at D-072. A later append must not invalidate reserved numbers.
+    for i in range(1, 73):
+        key = f"D-{i:03d}"
+        if key not in numbers and key not in RESERVED:
+            report("decision-missing", DECISIONS, 1, key)
+
+    for path, content in docs.items():
+        archived = archive_index(path, note)
+        counts["archive" if archived else "active"] += 1
+        refs = {x.casefold() for x in re.findall(r"^ {0,3}\[([^]]+)\]:", content, re.M)}
+        for n, line in prose(content):
+            if not archived:
+                for key in re.findall(r"(?<![A-Za-z])D-\d{3}\b", line):
+                    if key not in numbers and key not in RESERVED:
+                        report("unknown-decision", path, n, key)
+                for claim in CLAIM.finditer(line):
+                    version = claim[1] + (claim[2] or "")
+                    if path != CONTEXT or version not in (label, assembly):
+                        report("current", path, n, claim[0])
+            for literal in re.findall(r"`((?:[\w.-]+[/\\])*[\w.-]+\.md)`", line):
+                literal = literal.replace("\\", "/")
+                if "X.Y.Z" in literal:
+                    continue  # release template; the concrete note is required above
+                counts["literals"] += 1
+                if literal not in files and posixpath.join(posixpath.dirname(path), literal) not in files:
+                    report("literal", path, n, literal, review=bool(archived) or "/" not in literal)
+            plain = re.sub(r"`+[^`]*`+", "", line)
+            for name, key in re.findall(r"\[([^]]+)\]\[([^]]*)\]", plain):
+                if (key or name).casefold() not in refs:
+                    report("undefined-ref", path, n, key or name)
+            for raw in destinations(plain):
+                url = urlsplit(raw)
+                fragment = unquote(url.fragment)
+                target = unquote(url.path).replace("\\", "/")
+                blob = None
+                if url.netloc or url.scheme:
+                    match = re.fullmatch(r"/sumce/UNCAD/blob/(main|[a-f0-9]{40})/(.+)", target)
+                    if url.netloc != "github.com" or not match:
+                        counts["external"] += 1
+                        continue
+                    rev, target = match.groups()
+                    if rev != "main":
+                        counts["pinned"] += 1
+                        if not history:
+                            continue
+                        try:
+                            blob = git("cat-file", "blob", f"{rev}:{target}")
+                        except subprocess.CalledProcessError:
+                            report("historical-blob", path, n, raw)
+                            continue
+                        counts["verified"] += 1
+                else:
+                    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), target)) if target else path
+                if blob is None:
+                    links[path].add(target)
+                    counts["local"] += 1
+                    if target not in files and target not in directories:
+                        report("link", path, n, raw)
+                        continue
+                if not fragment:
+                    continue
+                counts["anchors"] += 1
+                span = re.fullmatch(r"L(\d+)(?:-L?(\d+))?", fragment)
+                if span and (target in files or blob is not None):
+                    length = len((blob if blob is not None else (root / target).read_bytes()).splitlines())
+                    if not 1 <= int(span[1]) <= int(span[2] or span[1]) <= length:
+                        report("line", path, n, raw)
+                    if blob is None and archived:
+                        counts["floating"] += 1
+                elif target.endswith(".md"):
+                    ids = headings.get(target, set()) if blob is None else anchors(prose(blob.decode("utf-8-sig")))
+                    if fragment not in ids:
+                        report("anchor", path, n, raw)
+    if counts["floating"]:
+        report("floating", INDEX, 1, f"{counts['floating']} unpinned historical line links", review=True)
+    for path in docs:
+        index = archive_index(path, note)
+        if index and index in docs and path not in links[index]:
+            report("unindexed", path, 1, index)
+    if not label.endswith("-dev"):
+        for path in ("README.md", CONTEXT):
+            for target in sorted(links[path]):
+                if NOTE.fullmatch(target) and target != note:
+                    report("stale-guide", path, 1, target)
+    if RELEASES not in links[INDEX]:
+        report("archive-index", INDEX, 1, RELEASES)
+    if "status" not in headings.get(CONTEXT, set()):
+        report("status", CONTEXT, 1, "missing #status")
+    fields = re.findall(r"^- 源码版本 `([^`]+)`（DLL `([^`]+)`）", docs.get(CONTEXT, ""), re.M)
+    if fields != [(label, assembly)]:
+        report("source-status", CONTEXT, 1, f"expected one source/DLL pair {label} / {assembly}")
+    for path in ("README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md"):
+        if CONTEXT not in links[path]:
+            report("status-link", path, 1, CONTEXT)
+    if not label.endswith("-dev"):
+        for path in ("README.md", CONTEXT, "CHANGELOG.md"):
+            if note not in links[path]:
+                report("release-link", path, 1, note)
+    return issues, counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--history", action="store_true", help="verify pinned GitHub blob links using local Git objects")
+    parser.add_argument("--strict", action="store_true")
+    args = parser.parse_args()
+    try:
+        issues, counts = check(args.root.resolve(), args.history)
+    except (ValueError, OSError, ET.ParseError, subprocess.CalledProcessError) as error:
+        print(f"cannot check docs: {error}", file=sys.stderr)
+        return 2
+    for issue in issues:
+        print(issue)
+    print(" ".join(f"{k}={counts[k]}" for k in
+                   "active archive decisions context local anchors literals external pinned verified floating error review".split()))
+    return int(bool(counts["error"] or (args.strict and counts["review"])))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
