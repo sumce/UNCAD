@@ -32,6 +32,12 @@ namespace UNCAD.Core.Excel
                 && RefreshedUtc == other.RefreshedUtc && RowCount == other.RowCount
                 && ReviewId == other.ReviewId && EmptyRefreshRejected == other.EmptyRefreshRejected;
 
+        internal void EnsureReviewable()
+        {
+            if (EmptyRefreshRejected)
+                throw new InvalidDataException("旧快照已保留，暂停核对。" + EmptyRefreshHint);
+        }
+
         internal string MissingMachineIdWarning
         {
             get
@@ -329,20 +335,31 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             }
         }
 
+        // 完整性核对传入已读取的快照，在取行的同一事务内校验。历史原始数据仍可读取。
         internal List<MachineRow> ReadRowsForMachines(string source,
-            IEnumerable<string> machineIds)
+            IEnumerable<string> machineIds, MachineWorkbookSnapshotInfo expected = null)
         {
+            expected?.EnsureReviewable();
             string key = SourceKey(source);
             var wanted = new HashSet<string>((machineIds ?? Enumerable.Empty<string>())
                 .Where(id => !string.IsNullOrWhiteSpace(id)), IdentityTextNormalizer.Comparer);
-            if (!File.Exists(_databasePath) || wanted.Count == 0)
+            if (!File.Exists(_databasePath))
+            {
+                EnsureSameSnapshot(expected, null);
                 return new List<MachineRow>();
+            }
+            if (wanted.Count == 0 && expected == null) return new List<MachineRow>();
 
             using (WindowsSqliteConnection connection = Open())
             {
                 EnsureSchema(connection);
-                return ReadTransaction(connection, () => ReadMatchingMachines(
-                    connection, key, wanted, ReadMachineAliases(connection, key)));
+                return ReadTransaction(connection, () =>
+                {
+                    if (expected != null)
+                        EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
+                    if (wanted.Count == 0) return new List<MachineRow>();
+                    return ReadMatchingMachines(connection, key, wanted, ReadMachineAliases(connection, key));
+                });
             }
         }
 

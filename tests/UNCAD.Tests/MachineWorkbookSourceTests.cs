@@ -211,6 +211,11 @@ namespace UNCAD.Tests
                 Assert.True(persisted.HasWarning);
                 Assert.False(persisted.Updated);
                 Assert.True(after.EmptyRefreshRejected);
+                var ids = new[] { "NET01" };
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(
+                    () => other.ReadRowsForMachines(path, ids, before));
+                Assert.Throws<InvalidDataException>(() => other.ReadRowsForMachines(path, ids, after));
+                Assert.Single(other.ReadRowsForMachines(path, ids));
                 Assert.Equal(before.WorkbookHash, after.WorkbookHash);
                 Assert.Equal(before.RefreshedUtc, after.RefreshedUtc);
                 Assert.Equal("设备A", Assert.Single(other.ReadAllRows(path)).CircuitName);
@@ -225,6 +230,9 @@ namespace UNCAD.Tests
                 var recovered = MachineWorkbookSource.Refresh(path, other);
                 Assert.True(recovered.Updated);
                 Assert.False(recovered.Snapshot.EmptyRefreshRejected);
+                Assert.Single(other.ReadRowsForMachines(path, ids, recovered.Snapshot));
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(
+                    () => other.ReadRowsForMachines(path, ids, before));
                 Assert.False(work.IsCurrent(path));
                 _ = refresh.ReadStatus(path, out _, out var superseded);
                 Assert.Null(superseded);

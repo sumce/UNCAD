@@ -69,9 +69,7 @@ namespace UNCAD.Core.Excel
                 out List<string> aliases);
             if (snapshot == null)
                 throw new InvalidDataException("机台数据尚未刷新到 SQLite。请执行 U1DATA，或在 U1SET 中选择数据源并点击“刷新”。");
-            if (snapshot.EmptyRefreshRejected)
-                throw new InvalidDataException("旧快照已保留，暂停核对。"
-                    + MachineWorkbookSnapshotInfo.EmptyRefreshHint);
+            snapshot.EnsureReviewable();
             List<ListItem> listItems = ListItemReader.ReadEmbedded();
             return new FillWorkbookSnapshot(store,
                 MachineWorkbookSnapshotStore.NormalizeSource(machineSource), snapshot,
