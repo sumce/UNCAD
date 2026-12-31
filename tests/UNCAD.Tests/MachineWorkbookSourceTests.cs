@@ -242,6 +242,141 @@ namespace UNCAD.Tests
             finally { DeleteDirectory(root); }
         }
 
+        [Theory]
+        [InlineData("BEGIN IMMEDIATE")]
+        [InlineData("BEGIN")]
+        public void EmptyRefresh_WhenSqliteCannotCommit_RevokesOnlyThisSource(string begin)
+        {
+            string root = TempDirectory("empty_locked");
+            try
+            {
+                string db = Path.Combine(root, "machine.db");
+                string path = Path.Combine(root, "one.xlsx");
+                string other = Path.Combine(root, "two.xlsx");
+                var reader = new MachineWorkbookSnapshotStore(db);
+                var writer = new MachineWorkbookSnapshotStore(db);
+                var rows = new[] { new MachineRow { MachineId = "M1", CircuitName = "C1" } };
+                var seed = reader.RefreshRows(path, rows, "same");
+                var unaffected = writer.RefreshRows(other, rows);
+                var plan = FillWorkbookSnapshot.Load(path, reader);
+                Assert.Single(plan.FindRows("M1"));
+                using (var blocker = new WindowsSqliteConnection(db))
+                {
+                    blocker.Execute(begin);
+                    blocker.Execute("SELECT COUNT(*) FROM machine_rows");
+                    var ex = Assert.Throws<InvalidDataException>(() =>
+                        writer.RefreshRows(path, Array.Empty<MachineRow>()));
+                    Assert.Contains("主库隔离失败", ex.Message);
+                    Assert.NotNull(ex.InnerException);
+                    blocker.Execute("ROLLBACK");
+                }
+
+                var cold = new MachineWorkbookSnapshotStore(db);
+                Assert.True(cold.TryGetSnapshot(path, out var isolated));
+                Assert.True(isolated.EmptyRefreshRejected);
+                Assert.False(plan.MatchesReview(isolated));
+                Assert.Equal(seed.RefreshedUtc, isolated.RefreshedUtc);
+                Assert.Equal(seed.WorkbookHash, isolated.WorkbookHash);
+                Assert.Equal("C1", Assert.Single(cold.ReadAllRows(path)).CircuitName);
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() =>
+                    plan.CaptureRowsForMachines(new[] { "M1" }));
+                Assert.Throws<InvalidDataException>(() => FillWorkbookSnapshot.Load(path, cold));
+                reader.ValidateSnapshot(other, unaffected);
+
+                var recovered = cold.RefreshRows(path, rows, "same");
+                Assert.False(recovered.EmptyRefreshRejected);
+                FillWorkbookSnapshot.Load(path, reader).ValidateCurrent();
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => plan.ValidateCurrent());
+            }
+            finally { DeleteDirectory(root); }
+        }
+
+        [Fact]
+        public void EmptyRefresh_WhenBothWritesFail_ReportsUncertainIsolationAndBlocksLocalReview()
+        {
+            string root = TempDirectory("double_failure");
+            try
+            {
+                string db = Path.Combine(root, "machine.db");
+                string path = Path.Combine(root, "one.xlsx");
+                var reader = new MachineWorkbookSnapshotStore(db);
+                var rows = new[] { new MachineRow { MachineId = "M1", CircuitName = "C1" } };
+                var seed = reader.RefreshRows(path, rows);
+                var writer = new MachineWorkbookSnapshotStore(db);
+                Assert.True(writer.HasSnapshot(path));
+                string file = db + ".review-" + seed.SourceKey;
+                File.SetAttributes(file, FileAttributes.ReadOnly);
+                try
+                {
+                    using (var blocker = new WindowsSqliteConnection(db))
+                    {
+                        blocker.Execute("BEGIN IMMEDIATE");
+                        var ex = Assert.Throws<InvalidDataException>(() =>
+                            writer.RefreshRows(path, Array.Empty<MachineRow>()));
+                        Assert.Contains("其他进程可能仍使用旧快照", ex.Message);
+                        Assert.IsType<AggregateException>(ex.InnerException);
+                        blocker.Execute("ROLLBACK");
+                    }
+                }
+                finally { File.SetAttributes(file, FileAttributes.Normal); }
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => reader.ValidateSnapshot(path, seed));
+                Assert.Throws<InvalidDataException>(() => FillWorkbookSnapshot.Load(path, reader));
+                var next = writer.RefreshRows(path, rows);
+                reader.ValidateSnapshot(path, next);
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => reader.ValidateSnapshot(path, seed));
+            }
+            finally { DeleteDirectory(root); }
+        }
+
+        [Fact]
+        public void RejectionDuringCollection_CannotBeClearedByAlreadyRunningImport()
+        {
+            string root = TempDirectory("epoch_race");
+            try
+            {
+                string db = Path.Combine(root, "machine.db");
+                string path = Path.Combine(root, "one.xlsx");
+                var store = new MachineWorkbookSnapshotStore(db);
+                var rows = new[] { new MachineRow { MachineId = "M1", CircuitName = "C1" } };
+                var seed = store.RefreshRows(path, rows);
+                System.Collections.Generic.IEnumerable<MachineRow> DelayedRows()
+                {
+                    Assert.Throws<InvalidDataException>(() => new MachineWorkbookSnapshotStore(db)
+                        .RefreshRows(path, Array.Empty<MachineRow>()));
+                    yield return rows[0];
+                }
+
+                Assert.True(store.RefreshRows(path, DelayedRows()).EmptyRefreshRejected);
+                Assert.Throws<InvalidDataException>(() => FillWorkbookSnapshot.Load(path, store));
+                Assert.False(store.RefreshRows(path, rows).EmptyRefreshRejected);
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => store.ValidateSnapshot(path, seed));
+            }
+            finally { DeleteDirectory(root); }
+        }
+
+        [Fact]
+        public void MissingEpoch_DoesNotReactivateOldPlanOrPreventNewImport()
+        {
+            string root = TempDirectory("missing_epoch");
+            try
+            {
+                string db = Path.Combine(root, "machine.db");
+                string path = Path.Combine(root, "one.xlsx");
+                var store = new MachineWorkbookSnapshotStore(db);
+                var rows = new[] { new MachineRow { MachineId = "M1", CircuitName = "C1" } };
+                var seed = store.RefreshRows(path, rows);
+                string file = db + ".review-" + seed.SourceKey;
+                Assert.Equal(17, File.ReadAllBytes(file).Length);
+                File.Move(file, file + ".bak");
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => store.ValidateSnapshot(path, seed));
+                Assert.Throws<InvalidDataException>(() => FillWorkbookSnapshot.Load(path, store));
+                var next = store.RefreshRows(path, rows);
+                store.ValidateSnapshot(path, next);
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => store.ValidateSnapshot(path, seed));
+            }
+            finally { DeleteDirectory(root); }
+        }
+
         [Fact]
         public async Task ConcurrentEmptyAndValidImports_NeverDeleteCommittedRowsOrReviveAnOldPlan()
         {

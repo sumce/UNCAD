@@ -94,7 +94,7 @@ namespace UNCAD.Core.Excel
                 return new MachineWorkbookSourceResult
                 {
                     LocalPath = Path.GetFullPath(value),
-                    Updated = true,
+                    Updated = !snapshot.EmptyRefreshRejected,
                     Snapshot = snapshot
                 };
             }
@@ -153,7 +153,7 @@ namespace UNCAD.Core.Excel
                 return new MachineWorkbookSourceResult
                 {
                     LocalPath = File.Exists(cachePath) ? cachePath : null,
-                    Updated = true,
+                    Updated = !snapshot.EmptyRefreshRejected,
                     Snapshot = snapshot,
                     Warning = cacheWarning
                 };
