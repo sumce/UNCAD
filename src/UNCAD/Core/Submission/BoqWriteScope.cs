@@ -102,10 +102,13 @@ namespace UNCAD.Core.Submission
                 bool bare = columns.ContainsKey(name) || same.Any(old => columns.ContainsKey(old.DeviceName));
                 bool qualified = group.Any(pair => columns.ContainsKey(pair.Value.Qualified))
                     || same.Any(old => columns.ContainsKey(Qualified(old.DeviceName, old.UpstreamId)));
-                if (same.Any(old => old.UpstreamId.Length == 0)
-                    || (bare && (qualified || same.Count != 1))
+                // 未选回路若没有同键历史，又同时存在失配的旧上游，不能推断
+                // 是撤回后新增还是改挂。等 U1U 指认并提交该组后再更新。
+                bool stale = same.Any(old => !_labels.ContainsKey(old.CircuitKey));
+                if ((bare && (qualified || same.Count != 1))
+                    || same.Any(old => old.UpstreamId.Length == 0)
                     || group.Any(pair => !selected.Contains(pair.Key)
-                        && columns.ContainsKey(pair.Value.Qualified)
+                        && (stale || columns.ContainsKey(pair.Value.Qualified))
                         && !same.Any(old => old.CircuitKey == pair.Key)))
                     throw new InvalidDataException("BOQ 增量无法核实旧设备列与 DATA 的归属："
                         + MachineId + " / " + name + "。请核对旧清单及上游，重新提交该名称下全部回路。");

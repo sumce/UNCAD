@@ -111,6 +111,33 @@ namespace UNCAD.Tests
             finally { book.Close(); }
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ConfirmedFeeders_AreDistinctInBothOrders(bool reverse)
+        {
+            var rows = new[] { _a, _b };
+            var records = new[] { Frame(_a, "10"), Frame(_b, "12") };
+            if (reverse) Array.Reverse(records);
+            BoqDeviceLabels.Apply(records, rows, true, null);
+            BoqWorkbookWriter.Write(_path, _path, records);
+            Book((sheet, data) =>
+            {
+                Assert.Equal(22d, sheet.GetRow(6).GetCell(4).NumericCellValue);
+                var byFeed = Enumerable.Range(1, data.LastRowNum).Select(data.GetRow)
+                    .ToDictionary(r => r.GetCell(15).StringCellValue, r => r.GetCell(5).NumericCellValue);
+                Assert.Equal(10d, byFeed["P1"]);
+                Assert.Equal(12d, byFeed["P2"]);
+            });
+        }
+
+        [Fact]
+        public void UnselectedChangedFeeder_IsNotEvidenceOfRehoming()
+        {
+            Seed(_a, Pump("P3", "Fan"));
+            Reject(new[] { _a, Pump("P4", "Fan") }, Frame(_a, "11"));
+        }
+
         [Fact]
         public void LegacyUnboundFrame_CannotClaimSurvivorByName()
         {
