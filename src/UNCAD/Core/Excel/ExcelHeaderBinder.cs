@@ -80,7 +80,7 @@ namespace UNCAD.Core.Excel
             return -1;
         }
 
-        private static string Normalize(string value)
+        internal static string Normalize(string value)
             => new string((value ?? "").Where(ch => !char.IsWhiteSpace(ch)).ToArray()).Trim();
     }
 }
