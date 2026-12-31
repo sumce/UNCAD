@@ -8,6 +8,7 @@ using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Core.Stat;
 using UNCAD.Core.Submission;
+using UNCAD.Features.Fill;
 using UNCAD.Features.Submit;
 using Xunit;
 
@@ -56,7 +57,8 @@ namespace UNCAD.Tests
             BoqWorkbookWriter.Write(Target, Template, frames);
         }
 
-        private void AssertDelivery(double meters, int circuits, int item = 0)
+        private void AssertDelivery(double meters, int circuits, int item = 0,
+            double? dataMeters = null)
         {
             XSSFWorkbook workbook;
             using (var stream = File.OpenRead(Target)) workbook = new XSSFWorkbook(stream);
@@ -88,7 +90,7 @@ namespace UNCAD.Tests
                 var rows = Enumerable.Range(1, data.LastRowNum).Select(data.GetRow)
                     .Where(row => row?.GetCell(1)?.ToString() == "M01").ToList();
                 Assert.Equal(circuits, rows.Count);
-                Assert.Equal(meters, rows.Sum(row => row.GetCell(5).NumericCellValue));
+                Assert.Equal(dataMeters ?? meters, rows.Sum(row => row.GetCell(5).NumericCellValue));
             }
             finally { workbook.Close(); }
         }
@@ -353,6 +355,75 @@ namespace UNCAD.Tests
             Assert.Equal("8.5", assigned.Code);
             Assert.Equal("18", assigned.Quantity);
             Assert.Equal(TableFillCategory.Cable, assigned.Category);
+        }
+
+        [Theory]
+        [InlineData(1000, 3000, "14", false, false)]
+        [InlineData(3000, 1000, "16", false, false)]
+        [InlineData(1000, 3000, "14", true, false)]
+        [InlineData(1000, 3000, "15", false, false)]
+        [InlineData(1000, 3000, null, false, true)]
+        [InlineData(0, 3000, null, false, false)]
+        public void ConfirmedGroundingLength_ReachesFrameAndWorkbook(int initial, int next,
+            string manualTotal, bool restoreDesignation, bool extraItem)
+        {
+            var machine = Row("P1");
+            machine.Cable = restoreDesignation ? "3*2.5" : "1*16";
+            var catalog = new BoqCatalogIndex(ListItemReader.ReadEmbedded());
+            var stats = new CableStatResult { CableSum = 10 };
+            stats.CableFormatted.AddRange(new[] { "6", "4" });
+            var reserve = CableReservePolicy.Apply(stats, machine.Next, initial);
+            var table = TableGenerationModule.Plan(new TableGenerationRequest(
+                machine, catalog, stats, FillPlanningOptions.Default));
+            var plan = new FillPlanResult { DefaultCableMeters = table.DefaultCableMeters };
+            var review = table.CreateReview(machine, FillPlanningOptions.Default);
+            if (restoreDesignation)
+            {
+                var prior = review.Snapshot();
+                Assert.True(prior.TryApplyGroundingCable(prior.CableItem(), catalog.FindByCode("8.5")));
+                var saved = FrameInfoJsonRecordUpdater.Update(null, machine, prior, "U1F",
+                    DateTime.UtcNow, "test", reserve);
+                Assert.Single(FillCatalogSubstitution.Restore(review, saved, catalog, new[] { machine }));
+            }
+            CableReserveReview.InitializeReserveReview(review, reserve);
+            if (extraItem) review.AddCatalogItem(catalog.FindByCode("8.5"), "3");
+            if (initial == 0) // 批量 U1U 的零预留确认先同步统计，再联动清单。
+                CableReserveReview.ApplyDeviceReserve(stats, reserve, next);
+            review.DeviceReserveMm = next.ToString();
+            review.SyncCableReserveMeters();
+            Assert.Equal(next == 3000 ? "16" : "14", review.CableMeters);
+            if (manualTotal != null) review.SetCableMeters(manualTotal);
+            if (initial != 0)
+                CableReserveReview.ApplyReviewReserve(stats, reserve, review);
+            var rows = review.SelectedRows();
+            if (initial != 0)
+            {
+                Assert.True(plan.ApplyCableLengthOverride(stats, review.CableMeters));
+                CableReserveReview.SyncCableReserveTotal(reserve, review.CableMeters);
+            }
+            string expected = manualTotal ?? "16";
+            Assert.Equal(manualTotal == null ? 2 : 1, stats.CableFormatted.Count);
+            Assert.Equal(reserve.MeasuredMeters, stats.MeasuredCableSum);
+            var values = FrameBlockFiller.BuildValues(machine, stats);
+            Assert.Contains("=" + expected + "000mm", values[FrameBlockFiller.TagCable]);
+            var source = new SubmissionSourceData();
+            foreach (var attribute in values) source.AddAttribute(attribute.Key, attribute.Value);
+            source.AddAttribute(ConnectionBlockFiller.TagUpstreamInfo, ConnectionBlockFiller.UpstreamInfo(machine));
+            foreach (var row in rows)
+                source.AddTableRow(row.SortOrder.ToString(), row.Name, row.Description,
+                    row.Unit, row.Quantity, row.Code);
+            var frame = FrameInfoJsonRecordUpdater.Update(null, machine, review, "U1U",
+                DateTime.UtcNow, "test", reserve);
+            Assert.Equal(expected, frame.TotalCableM);
+            Assert.Equal(next.ToString(), frame.DeviceReserveMm);
+            if (restoreDesignation) Assert.Equal("8.5", Assert.Single(frame.Substitutions).Code);
+            for (int i = 0; i < 3; i++)
+            {
+                var record = SubmissionRecordExtractor.Extract(source, false, frame);
+                Assert.Equal(expected, record.CableMeters);
+                Write(new[] { machine }, record);
+                AssertDelivery(int.Parse(expected) + (extraItem ? 3 : 0), 1, 1, int.Parse(expected));
+            }
         }
 
         [Theory]

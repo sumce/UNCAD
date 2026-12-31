@@ -367,10 +367,7 @@ namespace UNCAD.Features.Fill
                 if (!FillReviewStage.ConfirmRowsAndCapacity(ctx, tableRows, selection,
                         options, out int tableCapacity)) return false;
                 string reviewedCableMeters = review.CableMeters ?? "";
-                if (!string.Equals(plan.DefaultCableMeters, reviewedCableMeters,
-                    StringComparison.OrdinalIgnoreCase)
-                    && !CableReserveReview.ApplyCableLengthOverride(statistics,
-                        reviewedCableMeters))
+                if (!plan.ApplyCableLengthOverride(statistics, reviewedCableMeters))
                     ctx.Write("\n[U1F/U1U] 电缆米数 \"" + reviewedCableMeters
                         + "\" 无法识别，已保留图上实测值。");
                 if (cableReserve != null)
