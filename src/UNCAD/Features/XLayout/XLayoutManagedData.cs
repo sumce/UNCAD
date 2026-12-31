@@ -48,13 +48,14 @@ namespace UNCAD.Features.XLayout
 
             string[] parsed = handles.Split(XLayoutManagedEntity.HandleSeparator);
             if (marker && (parsed.Length != 1 || fields.Length != 3)) return false;
-            var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // 同一十六进制句柄可能有多种拼写。保留原文，拒绝一份记录中的重复归属。
+            var unique = new HashSet<ulong>();
             for (int i = 0; i < parsed.Length; i++)
             {
                 parsed[i] = parsed[i].Trim();
                 if (!ulong.TryParse(parsed[i], NumberStyles.AllowHexSpecifier,
                     CultureInfo.InvariantCulture, out ulong handle) || handle == 0
-                    || !unique.Add(parsed[i])) return false;
+                    || !unique.Add(handle)) return false;
             }
             // 旧活动标签没有原点。拆行保留的活动标签和历史标签可以携带一个原点。
             if (fields.Length == 4)

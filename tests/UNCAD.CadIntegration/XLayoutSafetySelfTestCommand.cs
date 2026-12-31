@@ -78,6 +78,9 @@ namespace UNCAD.CadIntegration
 
             Require(Accepts(true, app, line, Text("a")), "legacy marker");
             Require(Accepts(false, app, row, Text("a;B")), "legacy row");
+            Require(Accepts(false, app, row, Text("A;0B")), "distinct hex owners");
+            Require(!Accepts(false, app, row, Text("A;0a")), "duplicate numeric owner");
+            Require(!Accepts(false, app, old, Text("A;B;00B"), origin), "duplicate history owner");
             Require(Accepts(false, app, row, Text("B"), origin), "split row");
             Require(Accepts(false, app, old, Text("A"), origin), "history");
             foreach (bool marker in new[] { true, false })
