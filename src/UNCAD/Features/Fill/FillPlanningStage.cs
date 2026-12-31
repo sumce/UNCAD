@@ -120,6 +120,7 @@ namespace UNCAD.Features.Fill
             {
                 FrameInfoJsonRecord saved = frameInfoPrevious
                     ?? FrameInfoJsonBlockWriter.ReadOwn(ctx, selection);
+                if (!FillCatalogSubstitution.CanReuseRecord(saved, picked, machineRows)) saved = null;
                 review.RestoreBusPlugBoxChoice(saved, catalog);
                 // 软管直径先沿用、替代项后沿用：手填直径恢复出来的软管行若未匹配，
                 // 还要在同一次里对上它的替代项。

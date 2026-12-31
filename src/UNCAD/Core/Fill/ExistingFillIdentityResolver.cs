@@ -44,14 +44,15 @@ namespace UNCAD.Core.Fill
             error = "";
             if (!TryUnique(powerValues, "机台ID", out string power, out error)
                 || !TryUnique(compositeValues, "机台/设备信息", out string composite, out error)
-                || !TryUnique(deviceValues, "设备名称", out string device, out error))
+                || !TryUnique(deviceValues, "设备名称", out string device, out error,
+                    CircuitIdentityKey.NameComparer))
                 return false;
 
             // MACHINEID-DEVICE and DEVICENAME describe the same identity.
             // 严格模式（U1S/U1DWG/旧校验）拒绝不一致；U1U 在图框本身已能解析身份时允许放行，
             // 随后严格匹配 Excel 表格并在写入阶段自动把 DEVICENAME 刷新成表格名称。
             bool compositeDeviceMismatch = composite.Length > 0 && device.Length > 0
-                && !IdentityTextNormalizer.EndsWith(composite, "-" + device);
+                && !CircuitIdentityKey.TryMachinePrefix(composite, device, out _);
             if (compositeDeviceMismatch && !allowDeviceMismatch)
             {
                 error = "图框属性“" + composite + "”与设备块 DEVICENAME“"
@@ -150,7 +151,7 @@ namespace UNCAD.Core.Fill
             }
 
             List<MachineRow> byName = machines
-                .Where(row => IdentityTextNormalizer.Equals(row.CircuitName,
+                .Where(row => CircuitIdentityKey.NameComparer.Equals(row.CircuitName,
                     identity.DeviceName))
                 .ToList();
             if (byName.Count == 1)
@@ -165,6 +166,12 @@ namespace UNCAD.Core.Fill
             {
                 // 同名回路（上游不同）是不同回路；按行序静默取第一条会把 U1U
                 // 的量更新到另一条回路上。候选交还调用方，由用户选择。
+                if (byName.GroupBy(row => CircuitIdentityKey.UpstreamKey(row.Fr))
+                    .Any(group => group.Count() > 1))
+                {
+                    error = "机台 “" + identity.MachineId + "” 的Excel中存在同名同上游的重复行，请先修正表格。";
+                    return null;
+                }
                 ambiguousCandidates = byName;
                 error = "机台 “" + identity.MachineId + "” 存在 " + byName.Count
                     + " 条同名回路 “" + identity.DeviceName + "”（上游编号不同），"
@@ -236,11 +243,11 @@ namespace UNCAD.Core.Fill
         }
 
         private static bool TryUnique(IEnumerable<string> source, string label,
-            out string value, out string error)
+            out string value, out string error, IEqualityComparer<string> comparer = null)
         {
             List<string> values = (source ?? Enumerable.Empty<string>())
                 .Select(item => (item ?? "").Trim()).Where(item => item.Length > 0)
-                .GroupBy(IdentityTextNormalizer.Key, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(item => item, comparer ?? IdentityTextNormalizer.Comparer)
                 .Select(group => group.First()).ToList();
             value = values.Count == 1 ? values[0] : "";
             error = values.Count > 1 ? "框选内容包含多个不同的" + label + "，请每次只更新一台设备。" : "";
@@ -257,7 +264,7 @@ namespace UNCAD.Core.Fill
         private static string MachineFromComposite(string composite, string device)
         {
             string text = (composite ?? "").Trim();
-            if (IdentityTextNormalizer.TryGetPrefixBeforeSuffix(text, device,
+            if (CircuitIdentityKey.TryMachinePrefix(text, device,
                 out string prefix)) return prefix;
             int separator = text.IndexOf('-');
             return separator > 0 ? text.Substring(0, separator).Trim() : "";

@@ -629,7 +629,8 @@ namespace UNCAD.Features.Fill
                                 transaction, plan.Selection.FrameBlockIds,
                                 plan.Selection.FrameInfoJsonBlockIds, plan.Machine,
                                 plan.Review, CommandIds.FillUpdate, metadataIndex,
-                                plan.Reserve, plan.PreviousRecord);
+                                plan.Reserve, plan.PreviousRecord,
+                                !plan.GuardDroppedRecord && !plan.CopiedFrame);
                             FillWriteResult upstreamInfo = CadBlockAttributeWriter.FillTagged(ctx,
                                 transaction, plan.Selection.UpstreamInfoBlockIds,
                                 ConnectionBlockFiller.TagUpstreamInfo,

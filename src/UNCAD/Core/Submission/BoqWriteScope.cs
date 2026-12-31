@@ -33,7 +33,7 @@ namespace UNCAD.Core.Submission
             var byKey = new Dictionary<string, MachineRow>(StringComparer.OrdinalIgnoreCase);
             var uniqueNames = new Dictionary<string, MachineRow>(StringComparer.OrdinalIgnoreCase);
             string NameKey(string name) => CircuitIdentityKey.Of(machineId, name, "");
-            var headers = new HashSet<string>(IdentityTextNormalizer.Comparer);
+            var headers = new HashSet<string>(CircuitIdentityKey.NameComparer);
             foreach (var group in snapshot.GroupBy(row => NameKey(row.CircuitName)))
             {
                 bool unique = group.Count() == 1;
@@ -124,6 +124,8 @@ namespace UNCAD.Core.Submission
             {
                 string key = CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId);
                 if (scope == null || frame.WriteScope == null || frame.WriteScope.Mode != scope.Mode
+                    || !IdentityTextNormalizer.Equals(scope.MachineId, frame.MachineId)
+                    || !IdentityTextNormalizer.Equals(frame.WriteScope.MachineId, frame.MachineId)
                     || !scope.TryGetLabel(key, out string label) || label != frame.DeviceLabel
                     || ((string.IsNullOrWhiteSpace(frame.CircuitKey) || !string.IsNullOrWhiteSpace(frame.Fr))
                         && key != CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.Fr))

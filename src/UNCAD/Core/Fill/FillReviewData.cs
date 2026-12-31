@@ -217,7 +217,7 @@ namespace UNCAD.Core.Fill
             if (previous == null || item == null
                 || string.IsNullOrWhiteSpace(previous.BoqBusPlugBoxCode)
                 || !IdentityTextNormalizer.Equals(previous.MachineId, Machine.MachineId)
-                || !IdentityTextNormalizer.Equals(previous.DeviceName, Machine.CircuitName)
+                || !CircuitIdentityKey.NameComparer.Equals(previous.DeviceName, Machine.CircuitName)
                 || !string.Equals(previous.Next, Machine.Next, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(previous.Detail, Machine.Detail, StringComparison.OrdinalIgnoreCase))
                 return;

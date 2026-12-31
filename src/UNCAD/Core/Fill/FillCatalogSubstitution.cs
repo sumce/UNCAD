@@ -81,15 +81,7 @@ namespace UNCAD.Core.Fill
                 || previous.Substitutions == null
                 || previous.Substitutions.Count == 0)
                 return restored;
-            // 与母线插接箱恢复同口径：记录必须属于本机台/本回路。
-            if (!IdentityTextNormalizer.Equals(previous.MachineId,
-                    review.Machine.MachineId)
-                || !IdentityTextNormalizer.Equals(previous.DeviceName,
-                    review.Machine.CircuitName))
-                return restored;
-            // D-056: an upstream change can mean a different same-name circuit.
-            // Only a unique name in this snapshot proves a legitimate re-home.
-            if (!CanReuseUpstream(previous, review.Machine, machineRows))
+            if (!CanReuseRecord(previous, review.Machine, machineRows))
                 return restored;
             // 替换电缆会连带增删软管行，所以要一轮一轮来：每轮先定格当前待恢复的行，
             // 直到某一轮没有新的恢复为止（每恢复一行它的原始身份就变了，必然终止）。
@@ -133,20 +125,28 @@ namespace UNCAD.Core.Fill
             }
         }
 
-        private static bool CanReuseUpstream(FrameInfoJsonRecord previous,
+        // D-056：同名多上游只能沿用唯一命中的同一上游。只有名称唯一时，
+        // 经 U1U 确认的改挂才可跨上游沿用；无快照不得凭名称推断改挂。
+        internal static bool CanReuseRecord(FrameInfoJsonRecord previous,
             MachineRow picked, IReadOnlyList<MachineRow> machineRows)
         {
+            if (previous == null || picked == null
+                || !IdentityTextNormalizer.Equals(previous.MachineId, picked.MachineId)
+                || !CircuitIdentityKey.NameComparer.Equals(previous.DeviceName, picked.CircuitName))
+                return false;
             string oldFeed = CircuitIdentityKey.UpstreamKey(previous.Fr);
             string newFeed = CircuitIdentityKey.UpstreamKey(picked.Fr);
-            if (oldFeed.Length != 0 && oldFeed == newFeed) return true;
-            // Older callers with no workbook can only establish exact equality.
             if (machineRows == null) return oldFeed == newFeed;
-            var candidates = machineRows.Where(row => row != null
-                && IdentityTextNormalizer.Equals(row.MachineId, picked.MachineId)
-                && IdentityTextNormalizer.Equals(row.CircuitName, picked.CircuitName))
-                .Take(2).ToList();
-            return candidates.Count == 1 && CircuitIdentityKey.UpstreamKey(
-                candidates[0].Fr) == newFeed;
+            int names = 0, matches = 0;
+            foreach (MachineRow row in machineRows)
+            {
+                if (row == null || !IdentityTextNormalizer.Equals(row.MachineId, picked.MachineId)
+                    || !CircuitIdentityKey.NameComparer.Equals(row.CircuitName, picked.CircuitName))
+                    continue;
+                names++;
+                if (CircuitIdentityKey.UpstreamKey(row.Fr) == newFeed) matches++;
+            }
+            return matches == 1 && (names == 1 || (oldFeed.Length > 0 && oldFeed == newFeed));
         }
 
         /// <summary>按类别计数的人读摘要（如「线管 1 项、软管 1 项」），供命令行说明用。</summary>

@@ -130,7 +130,7 @@ namespace UNCAD.Features.Shared
                 return false;
             }
             int sameName = rows.Count(row => IdentityTextNormalizer.Equals(row.MachineId, machine.MachineId)
-                && IdentityTextNormalizer.Equals(row.CircuitName, machine.CircuitName));
+                && CircuitIdentityKey.NameComparer.Equals(row.CircuitName, machine.CircuitName));
             displayUpstream = CircuitIdentityKey.UpstreamDisplay(machine.Fr);
             if (sameName > 1) upstreamId = displayUpstream;
             return true;

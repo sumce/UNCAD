@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using UNCAD.Core.Text;
 
 namespace UNCAD.Core.Fill
 {
@@ -129,7 +128,7 @@ namespace UNCAD.Core.Fill
                 || count <= 1;
 
         internal static string NameKey(string circuitName)
-            => IdentityTextNormalizer.Key(circuitName ?? "");
+            => CircuitIdentityKey.NormalizeCircuitName(circuitName);
     }
 
     /// <summary>
@@ -194,6 +193,12 @@ namespace UNCAD.Core.Fill
                     extra, duplicates, unresolved, nameCounts);
             }
 
+            // 台账重键不能靠两张同键图框或行序消耗；同名组保留待确认。
+            var expectedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var collisions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (CircuitSelection row in expectedRows)
+                if (!string.IsNullOrWhiteSpace(row.CircuitKey) && !expectedKeys.Add(row.CircuitKey))
+                    collisions.Add(row.CircuitKey);
             // ① 身份键一一消耗。
             var drawnByKey = new Dictionary<string, Queue<CircuitSelection>>(
                 StringComparer.OrdinalIgnoreCase);
@@ -214,7 +219,8 @@ namespace UNCAD.Core.Fill
             foreach (CircuitSelection row in expectedRows)
             {
                 CircuitSelection hit = null;
-                if (drawnByKey.TryGetValue(row.CircuitKey ?? "",
+                if (!collisions.Contains(row.CircuitKey)
+                    && drawnByKey.TryGetValue(row.CircuitKey ?? "",
                         out Queue<CircuitSelection> queue) && queue.Count > 0)
                     hit = queue.Dequeue();
                 if (hit == null)
@@ -227,9 +233,6 @@ namespace UNCAD.Core.Fill
                 pairs.Add(new CircuitPair(row, hit, true));
             }
 
-            var expectedKeys = new HashSet<string>(
-                expectedRows.Select(row => row.CircuitKey ?? ""),
-                StringComparer.OrdinalIgnoreCase);
             var expectedByName = expectedRows
                 .GroupBy(row => CircuitMatchResult.NameKey(row.CircuitName),
                     StringComparer.OrdinalIgnoreCase)
@@ -240,7 +243,7 @@ namespace UNCAD.Core.Fill
             {
                 if (consumed.Contains(item)) continue;
                 if (!string.IsNullOrWhiteSpace(item.CircuitKey)
-                    && expectedKeys.Contains(item.CircuitKey))
+                    && !collisions.Contains(item.CircuitKey) && expectedKeys.Contains(item.CircuitKey))
                 {
                     // 键与一条已配对的台账行相同：同一回路的第二张图框。
                     CircuitSelection row = expectedRows.First(candidate =>

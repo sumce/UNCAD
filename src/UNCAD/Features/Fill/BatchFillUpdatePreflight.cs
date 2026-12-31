@@ -49,6 +49,7 @@ namespace UNCAD.Features.Fill
         /// <summary>检测到本框携带源框元数据（外来 JSON 被拒）——写事务里
         /// 先显式清空 CABLE_INFO/CONDUIT_INFO/FRAMEINFO 旧信息再写新数据
         /// （2026-11-06，用户要求 U1F/U1U 定义要清干净）。</summary>
+        public bool GuardDroppedRecord { get; set; }
         public bool CopiedFrame { get; set; }
         /// <summary>当前 CAD 设备块上的 DEVICENAME 原值（供比较/确认窗口显示即将自动更新的设备块名称）。</summary>
         public string CurrentDeviceBlockName { get; set; } = "";
@@ -210,7 +211,7 @@ namespace UNCAD.Features.Fill
             string guardNote;
             previousRecord = UNCAD.Core.Fill.FrameRedefineGuard.Apply(
                 identity, previousRecord, machine,
-                ref plan_DeviceReserveHintMm, out guardNote);
+                ref plan_DeviceReserveHintMm, out guardNote, machineRows);
             if (guardNote.Length > 0)
             {
                 notes.Add(guardNote);
@@ -338,7 +339,7 @@ namespace UNCAD.Features.Fill
             {
                 // Batch U1U must use the current CAD table as the cable fallback before planning.
                 FillFeature.ResolveUpdateCableFromExistingTable(ctx, selection, machine,
-                    workbook.Catalog, readTransaction, definitions);
+                    workbook.Catalog, readTransaction, definitions, machineRows);
             }
             catch (Exception ex)
             {
@@ -542,6 +543,7 @@ namespace UNCAD.Features.Fill
                 DeviceOutletStateKnown = deviceOutletStateKnown,
                 Notes = notes,
                 DeviceReserveEraseIds = plan_DeviceReserveEraseIds,
+                GuardDroppedRecord = guardDroppedRecord,
                 CopiedFrame = plan_CopiedFrame,
                 CurrentDeviceBlockName = currentDeviceBlockName,
                 PreviousRecord = previousRecord,

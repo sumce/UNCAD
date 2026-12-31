@@ -44,7 +44,7 @@ namespace UNCAD.Core.Fill
                 string physicalUpstream = CircuitIdentityKey.UpstreamDisplay(
                     physicalIdentity.UpstreamId);
                 bool deviceDiffers = jsonDevice.Length > 0 && physicalDevice.Length > 0
-                    && !IdentityTextNormalizer.Equals(jsonDevice, physicalDevice);
+                    && !CircuitIdentityKey.NameComparer.Equals(jsonDevice, physicalDevice);
                 // 上游按 D-056 口径比较：去掉槽位/轴位标注，只比编号本身。
                 bool upstreamDiffers = jsonUpstream.Length > 0
                     && physicalUpstream.Length > 0

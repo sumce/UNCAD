@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Text;
 
@@ -19,6 +20,11 @@ namespace UNCAD.Core.Fill
         public static FrameInfoJsonRecord Apply(ExistingFillIdentity frameIdentity,
             FrameInfoJsonRecord previous, MachineRow picked,
             ref double? deviceReserveHintMm, out string note)
+            => Apply(frameIdentity, previous, picked, ref deviceReserveHintMm, out note, null);
+
+        internal static FrameInfoJsonRecord Apply(ExistingFillIdentity frameIdentity,
+            FrameInfoJsonRecord previous, MachineRow picked,
+            ref double? deviceReserveHintMm, out string note, IReadOnlyList<MachineRow> machineRows)
         {
             note = "";
             picked = picked ?? new MachineRow();
@@ -40,7 +46,7 @@ namespace UNCAD.Core.Fill
                 frameIdentity.MachineId, picked.MachineId)
                 && (string.IsNullOrWhiteSpace(frameIdentity.DeviceName)
                     || string.IsNullOrWhiteSpace(picked.CircuitName)
-                    || IdentityTextNormalizer.Equals(frameIdentity.DeviceName,
+                    || CircuitIdentityKey.NameComparer.Equals(frameIdentity.DeviceName,
                         picked.CircuitName));
             if (frameOwnsPicked)
             {
@@ -51,6 +57,16 @@ namespace UNCAD.Core.Fill
                     note = "图框 JSON 记录属于机台 " + previous.MachineId
                         + "，与本次选择的 " + picked.MachineId + " 不符，"
                         + "已丢弃其设备内预留/替代型号/更新历史。";
+                    return null;
+                }
+                if (machineRows != null && previous != null
+                    && !string.IsNullOrWhiteSpace(previous.DeviceName)
+                    && !FillCatalogSubstitution.CanReuseRecord(previous, picked, machineRows))
+                {
+                    deviceReserveHintMm = null;
+                    note = "机台 " + picked.MachineId + " 的回路 " + picked.CircuitName
+                        + " 无法确认旧上游 " + previous.Fr + " 与所选上游 " + picked.Fr
+                        + " 属于同一回路，不继承旧预留、替代项与历史。";
                     return null;
                 }
                 return previous;
@@ -75,7 +91,7 @@ namespace UNCAD.Core.Fill
         private static bool RecordMatches(FrameInfoJsonRecord record, MachineRow picked)
             => IdentityTextNormalizer.Equals(record.MachineId, picked.MachineId)
                 && (string.IsNullOrWhiteSpace(record.DeviceName)
-                    || IdentityTextNormalizer.Equals(record.DeviceName,
+                    || CircuitIdentityKey.NameComparer.Equals(record.DeviceName,
                         picked.CircuitName));
     }
 }

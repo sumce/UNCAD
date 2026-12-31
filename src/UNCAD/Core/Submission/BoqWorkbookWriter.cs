@@ -258,7 +258,7 @@ namespace UNCAD.Core.Submission
             // column, even when the workbook snapshot is missing or ambiguous.
             var deviceGroups = sourceRecords.GroupBy(BoqDeviceLabels.ColumnKey,
                 StringComparer.OrdinalIgnoreCase).ToList();
-            var labels = new HashSet<string>(IdentityTextNormalizer.Comparer);
+            var labels = new HashSet<string>(CircuitIdentityKey.NameComparer);
             foreach (var group in deviceGroups)
             {
                 string label = BoqDeviceLabels.LabelOf(group.First());
@@ -301,7 +301,7 @@ namespace UNCAD.Core.Submission
                 Dictionary<string, int> rows = FindItemRows(sheet);
                 Dictionary<string, int> deviceColumns = FindDeviceColumns(sheet);
                 var expected = new Dictionary<string, Dictionary<string, decimal>>(
-                    IdentityTextNormalizer.Comparer);
+                    CircuitIdentityKey.NameComparer);
                 // D-057：设备列按回路身份分组（有键用键，无键退回回路名）——同机台
                 // 同名回路（上游编号不同）不再并成一列。列名在机台内有重名时
                 // 带“（上游 X）”后缀，由 BoqDeviceLabels 在写入前补到记录上。
@@ -582,15 +582,15 @@ namespace UNCAD.Core.Submission
                 return WithoutSnapshot(workbook, sheet, items, columns, frames, expectedKeys);
             var selected = new HashSet<string>(expectedKeys);
             var selectedLabels = new HashSet<string>(frames.Select(BoqDeviceLabels.LabelOf),
-                IdentityTextNormalizer.Comparer);
+                CircuitIdentityKey.NameComparer);
             var history = BoqDataSheet.History(workbook.GetSheet(BoqDataSheet.SheetName),
                 scope.MachineId).ToList();
             scope.ValidateIncrementalHistory(history, selected, columns);
-            var owned = new HashSet<string>(IdentityTextNormalizer.Comparer);
+            var owned = new HashSet<string>(CircuitIdentityKey.NameComparer);
             var retained = new HashSet<int>();
             IRow header = sheet.GetRow(DeviceHeaderNamesRow);
             foreach (var group in history.GroupBy(record => record.DeviceName,
-                IdentityTextNormalizer.Comparer))
+                CircuitIdentityKey.NameComparer))
             {
                 owned.Add(group.Key);
                 foreach (SubmissionRecord old in group)
@@ -710,7 +710,7 @@ namespace UNCAD.Core.Submission
 
         private static Dictionary<string, int> FindDeviceColumns(ISheet sheet)
         {
-            var result = new Dictionary<string, int>(IdentityTextNormalizer.Comparer);
+            var result = new Dictionary<string, int>(CircuitIdentityKey.NameComparer);
             IRow header = GetOrCreateRow(sheet, DeviceHeaderNamesRow);
             int lastCell = Math.Max(FirstDeviceColumn, (int)header.LastCellNum);
             for (int column = FirstDeviceColumn; column < lastCell; column++)

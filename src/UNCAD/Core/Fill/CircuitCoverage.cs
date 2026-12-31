@@ -157,6 +157,11 @@ namespace UNCAD.Core.Fill
             }
             CircuitMatchResult match = CircuitMatcher.Pair(id, expectedRows,
                 selectedRows, hasBaseline: true);
+            if (expectedRows.Where(row => !string.IsNullOrWhiteSpace(row.CircuitKey))
+                .GroupBy(row => row.CircuitKey, StringComparer.OrdinalIgnoreCase)
+                .Any(group => group.Count() > 1))
+                return CircuitCoverageResult.ReadFailure(id, selectedRows,
+                    "机台 " + id + " 的台账有同名同上游的重复行，请修正并刷新台账。");
             List<string> missing = CircuitMatchText.Missing(match).ToList();
             return Result(id,
                 match.Expected.Select(item => item.CircuitName).ToList(),

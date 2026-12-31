@@ -121,6 +121,7 @@ namespace UNCAD.Features.Fill
                     ctx.Write("\n[U1U] " + identityError);
                     return;
                 }
+                frameIdentity = identity;
                 currentDeviceBlockName = identity?.DeviceBlockName ?? "";
                 // D-056：键命中直接采用；旧键失配或同名歧义弹窗指认（CircuitAmbiguityPrompt）。
                 // U1U 同步采用 Excel 表格内的规范回路名称，并在写入阶段自动更新设备块 DEVICENAME。
@@ -143,7 +144,7 @@ namespace UNCAD.Features.Fill
                 }
                 originalCableModel = (picked.Cable ?? "").Trim();
                 FillMachinePickStage.ResolveUpdateCableFromExistingTable(ctx, selection,
-                    picked, catalog);
+                    picked, catalog, machineRows: machineRows);
                 ctx.Write("\n[U1U] 已自动读取: "
                     + picked.MachineId + " " + picked.CircuitName);
             }
@@ -164,11 +165,14 @@ namespace UNCAD.Features.Fill
             // 算进新机台）：旧 JSON 记录与 CABLE_INFO 建议值属于「图框原来的
             // 那台机」。U1F 改选别的机台（复制改号/换机台重定义）时整体丢弃，
             // 不进清单、不进公式、不进新 JSON；同机台（重跑/同机台第二只框/
-            // 跨文件搬场）不受影响。U1U 的机台来自图框自身身份，恒等于原机台，
-            // 守卫天然空转。
+            // 跨文件搬场）不受影响。U1U 还须核实同名回路的上游归属。
+            string absorbedReserve = deviceReserveEraseIds.Count > 0 ? frameInfoPrevious?.DeviceReserveMm : null;
             frameInfoPrevious = UNCAD.Core.Fill.FrameRedefineGuard.Apply(frameIdentity,
                 frameInfoPrevious, picked, ref copiedDeviceReserveHint,
-                out string redefineNote);
+                out string redefineNote, machineRows);
+            // D-043：本次吸收的现场标记独立于旧记录的归属。
+            if (frameInfoPrevious == null && !string.IsNullOrWhiteSpace(absorbedReserve))
+                frameInfoPrevious = new FrameInfoJsonRecord { DeviceReserveMm = absorbedReserve };
             if (redefineNote.Length > 0)
                 ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                     + "] " + redefineNote);
@@ -521,7 +525,7 @@ namespace UNCAD.Features.Fill
                             updateMode ? CommandIds.FillUpdate : CommandIds.Fill, null,
                             cableReserve, frameInfoPrevious,
                             // 3.2.0.5：U1F=重新定义，不继承遗留独立块记录（D-052 附录7）。
-                            updateMode);
+                            updateMode && redefineNote.Length == 0 && !copiedFrameDetected);
                         upstreamInfoResult = CadBlockAttributeWriter.FillTagged(ctx, transaction,
                             selection.UpstreamInfoBlockIds, ConnectionBlockFiller.TagUpstreamInfo,
                             ConnectionBlockFiller.UpstreamInfo(picked), true);
@@ -861,9 +865,10 @@ namespace UNCAD.Features.Fill
 
         internal static void ResolveUpdateCableFromExistingTable(CadContext ctx,
             FillSelection selection, MachineRow picked, BoqCatalogIndex catalog,
-            Transaction transaction = null, CadBlockDefinitionReader definitions = null)
+            Transaction transaction = null, CadBlockDefinitionReader definitions = null,
+            IReadOnlyList<MachineRow> machineRows = null)
             => FillMachinePickStage.ResolveUpdateCableFromExistingTable(ctx, selection,
-                picked, catalog, transaction, definitions);
+                picked, catalog, transaction, definitions, machineRows);
 
         /// <summary>应用审阅窗中修改的电缆米数；无效输入保留图上实测值并返回 false。</summary>
         internal static bool ApplyCableLengthOverride(CableStatResult statistics, string value)

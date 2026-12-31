@@ -50,7 +50,7 @@ namespace UNCAD.Core.Fill
                 || expectedMachine.Length == 0 || expectedDevice.Length == 0)
                 return false;
             if (!IdentityTextNormalizer.Equals(machine, expectedMachine)
-                || !IdentityTextNormalizer.Equals(device, expectedDevice))
+                || !CircuitIdentityKey.NameComparer.Equals(device, expectedDevice))
                 return false;
             // 记录没有句柄绑定就不判搬场（生产侧 IsForeignTo 对空句柄放行，
             // 这里做防御：空句柄无从证明“原框已不在”，保持拒绝语义）。
@@ -84,7 +84,7 @@ namespace UNCAD.Core.Fill
             string recDevice = (record.DeviceName ?? "").Trim();
             string candDevice = (candidateDevice ?? "").Trim();
             if (recDevice.Length > 0 && candDevice.Length > 0
-                && !IdentityTextNormalizer.Equals(recDevice, candDevice))
+                && !CircuitIdentityKey.NameComparer.Equals(recDevice, candDevice))
                 return true;
             string recUpstream = CircuitIdentityKey.UpstreamDisplay(record.Fr);
             string candUpstream = CircuitIdentityKey.UpstreamDisplay(candidateUpstream);

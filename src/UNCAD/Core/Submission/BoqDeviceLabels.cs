@@ -32,6 +32,8 @@ namespace UNCAD.Core.Submission
         internal static void Apply(IEnumerable<SubmissionRecord> records,
             IEnumerable<MachineRow> rows, bool requireComplete, ISet<string> forcedMachines)
         {
+            var forcedIds = new HashSet<string>(forcedMachines ?? Enumerable.Empty<string>(),
+                IdentityTextNormalizer.Comparer);
             var machines = (rows ?? Enumerable.Empty<MachineRow>())
                 .Where(row => row != null && !string.IsNullOrWhiteSpace(row.CircuitName))
                 .ToLookup(row => row.MachineId, IdentityTextNormalizer.Comparer);
@@ -39,7 +41,7 @@ namespace UNCAD.Core.Submission
                 .Where(record => record != null)
                 .GroupBy(frame => frame.MachineId, IdentityTextNormalizer.Comparer))
             {
-                bool forced = forcedMachines?.Contains(group.Key) == true;
+                bool forced = forcedIds.Contains(group.Key);
                 if (!machines.Contains(group.Key))
                 {
                     if (forced || requireComplete || machines.Count > 0)
@@ -95,7 +97,7 @@ namespace UNCAD.Core.Submission
             string circuitKey = (record?.CircuitKey ?? "").Trim();
             return circuitKey.Length > 0
                 ? "k:" + circuitKey
-                : "n:" + IdentityTextNormalizer.Key(record?.DeviceName ?? "");
+                : "n:" + CircuitIdentityKey.NormalizeCircuitName(record?.DeviceName);
         }
 
         /// <summary>设备列列名：补过的用 DeviceLabel，没补的用回路名。</summary>
