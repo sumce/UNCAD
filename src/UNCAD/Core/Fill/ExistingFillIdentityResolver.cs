@@ -61,6 +61,12 @@ namespace UNCAD.Core.Fill
             }
 
             string machine = MachineFromPower(power);
+            if (!ConsistentMachine(machine, composite, device))
+            {
+                error = "图框机台属性“" + power + "”与“" + composite
+                    + "”归属不一致，请核对机台ID。";
+                return false;
+            }
             if (compositeDeviceMismatch)
             {
                 if (machine.Length == 0) machine = MachineFromComposite(composite, "");
@@ -252,6 +258,16 @@ namespace UNCAD.Core.Fill
             value = values.Count == 1 ? values[0] : "";
             error = values.Count > 1 ? "框选内容包含多个不同的" + label + "，请每次只更新一台设备。" : "";
             return values.Count <= 1;
+        }
+
+        // 回路后缀可以按 ck1 匹配，机台前缀只能按 D-021 比较。设备块
+        // 名称待刷新时仍须验证已知机台前缀，不按第一个连字符截断机台。
+        internal static bool ConsistentMachine(string machine, string composite, string device)
+        {
+            if (machine.Length == 0 || composite.Length == 0) return true;
+            return CircuitIdentityKey.TryMachinePrefix(composite, device, out string prefix)
+                ? IdentityTextNormalizer.Equals(prefix, machine)
+                : IdentityTextNormalizer.TryGetSuffixAfterPrefix(composite, machine, out _);
         }
 
         private static string MachineFromPower(string value)

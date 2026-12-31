@@ -75,6 +75,9 @@ namespace UNCAD.Core.Submission
             string deviceName = persistedDeviceName.Length == 0
                 ? NormalizeIdentity(Unique(source, DeviceBlockFiller.TagDeviceName)) : "";
 
+            if (!ExistingFillIdentityResolver.ConsistentMachine(machineId, deviceComposite, deviceName))
+                throw new InvalidDataException("图框机台属性“" + power + "”与“"
+                    + deviceComposite + "”归属不一致，请核对机台ID。");
             if (machineId.Length == 0 && deviceComposite.Length > 0)
                 machineId = NormalizeIdentity(MachineFromComposite(deviceComposite, deviceName));
             if (deviceName.Length == 0 && deviceComposite.Length > 0)

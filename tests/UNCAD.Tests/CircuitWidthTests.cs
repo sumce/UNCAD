@@ -47,6 +47,28 @@ namespace UNCAD.Tests
             Assert.False(FillCatalogSubstitution.CanReuseRecord(old, a, rows));
         }
 
+        [Theory]
+        [InlineData("M02-ＡＢＣ", false)]
+        [InlineData("Ｍ01-ＡＢＣ", false)]
+        [InlineData("M02-ABC", false)]
+        [InlineData("M01-X-ＡＢＣ", false)]
+        [InlineData("M 01-ＡＢＣ", true)]
+        public void LegacyMachineSourcesMustAgree(string composite, bool expected)
+        {
+            foreach (bool allowUpdate in new[] { false, true })
+            {
+                Assert.Equal(expected, ExistingFillIdentityResolver.TryResolve(new[] { "M01-POWER" },
+                    new[] { composite }, new[] { "ABC" }, allowUpdate, out var identity, out _));
+                if (!expected) Assert.Null(identity);
+            }
+            var source = new SubmissionSourceData();
+            source.AddAttribute(FrameBlockFiller.TagPower, "M01-POWER");
+            source.AddAttribute(FrameBlockFiller.TagDevice, composite);
+            source.AddAttribute(DeviceBlockFiller.TagDeviceName, "ABC");
+            if (expected) Assert.Equal("M01", SubmissionRecordExtractor.Extract(source).MachineId);
+            else Assert.Throws<InvalidDataException>(() => SubmissionRecordExtractor.Extract(source));
+        }
+
         [Fact]
         public void DuplicateFeeder_CannotBePairedOrRestored()
         {
