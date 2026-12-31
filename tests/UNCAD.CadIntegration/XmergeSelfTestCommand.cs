@@ -278,6 +278,27 @@ namespace UNCAD.CadIntegration
             Require(CurrentEntityCount(database) == afterPartial,
                 "tolerance: cancel must not change the drawing");
 
+            // 入选后文件消失，无回调和拒绝都不能开始写入目标图纸。
+            string missing = Path.Combine(tempRoot, "tolerance-missing.dwg");
+            foreach (bool supplyCallback in new[] { false, true })
+            {
+                bool asked = false, named = false;
+                bool Decline(IReadOnlyList<UnreadableDrawing> failures)
+                {
+                    asked = failures.Count == 1 && failures[0].Path == missing;
+                    return false;
+                }
+                try
+                {
+                    var files = new[] { goodPath, missing };
+                    if (supplyCallback) XmergeService.Merge(database, files, Decline);
+                    else XmergeService.Merge(database, files);
+                }
+                catch (InvalidDataException ex) { named = ex.Message.Contains(missing); }
+                Require(asked == supplyCallback && named, "missing DWG must require explicit consent");
+                Require(CurrentEntityCount(database) == afterPartial, "missing DWG changed the target");
+            }
+
             // 全部坏文件：点名取消。
             bool allBadRejected = false;
             try

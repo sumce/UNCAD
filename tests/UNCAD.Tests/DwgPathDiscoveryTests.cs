@@ -9,6 +9,25 @@ namespace UNCAD.Tests
     public sealed class DwgPathDiscoveryTests
     {
         [Fact]
+        public void Find_ReportsEveryMissingInputAlongsideReadableFiles()
+        {
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string good = Path.Combine(root, "ok.dwg");
+                File.WriteAllText(good, "");
+                var absent = Enumerable.Range(1, 12).Select(i => Path.Combine(root, i + ".dwg")).ToList();
+                var result = DwgPathDiscovery.Find(absent.Concat(new[] { good }));
+                Assert.Equal(good, Assert.Single(result.Files));
+                Assert.Equal(absent.Count, result.Errors.Count);
+                foreach (string file in absent)
+                    Assert.Contains(result.Errors, error => error.StartsWith(file, StringComparison.Ordinal));
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
+        [Fact]
         public void Find_RecursesDeduplicatesAndIgnoresOtherExtensions()
         {
             string root = Path.Combine(Path.GetTempPath(),
