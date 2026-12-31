@@ -1,6 +1,6 @@
 # UNCAD Pro 操作体验修复与复测
 
-本轮以 [原评审](PRODUCT-UX-REVIEW-2026-12-20.md) 的 `7ebf665` 为基线，沿用原文的 01–18 编号。开发版本、已发布包和安装状态见[项目上下文](../PROJECT_CONTEXT.md#status)。图纸测试使用 AutoCAD 2022 Core Console、随项目提供的模板副本和临时实体。窗口截图使用实际 WPF 控件与合成样本。
+本轮以 [原评审](PRODUCT-UX-REVIEW-2026-12-20.md) 的 `7ebf665` 为基线，沿用原文的 01–18 编号。开发版本、已发布包和安装状态见[3.10.1.1 准备记录](https://github.com/sumce/UNCAD/blob/9959dc849e73c282e04353e61664d1c1ff9b23a7/docs/PROJECT_CONTEXT.md#status)。图纸测试使用 AutoCAD 2022 Core Console、随项目提供的模板副本和临时实体。窗口截图使用实际 WPF 控件与合成样本。
 
 **复测结论**　12 项 P1 和 6 项 P2 均已修复。Debug 和 Release 各通过 2,615 项测试，另有 26 项 AutoCAD 功能自检通过。千框窗口通配筛选同步耗时中位数从 4,088.72 ms 降至 4.02 ms。大批量排版仍需等待图元移动和事务提交，万框单次冷态约 26.4 秒。完整桌面交互的复核范围见文末。
 
@@ -144,6 +144,6 @@
 
 ### 验证边界
 
-- 通过版本一致性检查和 Git 差异检查。TRX 校验脚本自测通过，发布来源校验脚本的 109 个模拟检查通过。以上记录截至修复验收，正式发布状态见[项目上下文](../PROJECT_CONTEXT.md#status)。
+- 通过版本一致性检查和 Git 差异检查。TRX 校验脚本自测通过，发布来源校验脚本的 109 个模拟检查通过。以上记录截至修复验收，正式发布状态见[3.10.1.1 发布与回下载记录](https://github.com/sumce/UNCAD/blob/c3bcfb89bb78cfe76852c87041bdc345ac78d1b8/docs/PROJECT_CONTEXT.md?plain=1#L91-L112)。
 - [架构检查](../../scripts/check-architecture.ps1)仍提示 3 处原有跨模块依赖。Conduit 引用了 Fill，Fill 的单框和批量入口均引用 Submit。另有 4 个文件超过 800 行的提示。测试构建中 22 个 xUnit 提示涉及旧断言的写法，按对应源码行核对均已存在。
 - 测试使用合成样本、仓库脱敏数据和出厂模板副本，未触碰客户图纸或台账。实际双屏切换、中文输入法、读屏软件、实体打印机、外部网络和在线授权未做现场验证。Core Console 与离屏 WPF 各自验证宿主逻辑和窗口操作，完整桌面交互仍需按[非模态评审走查](../FILL-REVIEW-MODELESS.md)核验焦点、切图和撤销。

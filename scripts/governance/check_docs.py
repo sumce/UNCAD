@@ -3,7 +3,9 @@ import argparse
 from collections import Counter, defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
+import os
 import posixpath
+import tempfile
 import re
 import subprocess
 import sys
@@ -155,6 +157,50 @@ def source_links(root, files, path, n, line, counts, report):
                 counts["server_refs"] += 1
 
 
+REVIEW = "docs/archive/PRODUCT-UX-REVIEW-2026-12-20.md"
+SOURCE = "7ebf66507d63e2a61e58c38727f562501ba70f0f"
+BASE = "2729206764936d40bbe8c2ea498cfc42ad17b4d0"
+PROOF = "docs/archive/ux-review-7ebf665.patch"
+MERGED = "9959dc849e73c282e04353e61664d1c1ff9b23a7"
+
+
+def review_snapshot(root, git):
+    """Verify the original commit and tree without writing to the user's Git database."""
+    raw = (root / PROOF).read_bytes().replace(b"\r\n", b"\n")
+    header, body = raw.split(b"\n\n", 1)
+    commit, body = body.split(b"\nOther changed entries (metadata only)\n", 1)
+    index, delta = body.split(b"\n\nReview-only delta (apply to the base in a temporary index)\n", 1)
+    if (header != f"UNCAD review source {SOURCE}\nBase {BASE}".encode()
+            or git("hash-object", "-t", "commit", "--stdin", input=commit).strip() != SOURCE.encode()):
+        raise ValueError("wrong source commit")
+    tree = commit.splitlines()[0].removeprefix(b"tree ").decode()
+    # No checkout, commit, ref, local hooks or shared writable index. The base is on main.
+    objects = git("rev-parse", "--git-path", "objects").decode().strip()
+    with tempfile.TemporaryDirectory() as scratch:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_ALTERNATE_OBJECT_DIRECTORIES=str((root / objects).resolve()),
+                   GIT_NO_LAZY_FETCH="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def temp_git(*args, input=None):
+            return subprocess.check_output(["git", *args], cwd=scratch, env=env, input=input)
+
+        temp_git("init", "-q", "--bare", "--template=")
+        temp_git("read-tree", BASE)
+        temp_git("apply", "--cached", "--unidiff-zero", "-", input=delta)
+        changed = temp_git("diff", "--cached", "--name-only", BASE).decode().splitlines()
+        if len(changed) != 16 or set(changed).intersection(
+                row.rpartition(b"\t")[2].decode() for row in index.splitlines()):
+            raise ValueError("incomplete or overridden review delta")
+        # Outside the delta, only path/mode/ID metadata is needed to authenticate the tree.
+        temp_git("update-index", "--info-only", "--index-info", input=index + b"\n")
+        if temp_git("write-tree", "--missing-ok").decode().strip() != tree:
+            raise ValueError("source tree does not match original commit")
+        ids = {name.decode(): meta.split()[2] for row in temp_git("ls-tree", "-rz", tree).split(b"\0")
+               if row for meta, name in [row.split(b"\t", 1)]}
+        blobs = {p: temp_git("cat-file", "blob", f"{tree}:{p}") for p in changed}
+        return ids, blobs
+
+
 def check(root, history=False):
     issues, links, counts = [], defaultdict(set), Counter()
 
@@ -163,14 +209,24 @@ def check(root, history=False):
         issues.append(f"{level} {path}:{line} [{kind}] {detail}")
         counts[level] += 1
 
-    def git(*args):
-        return subprocess.check_output(["git", "-C", str(root), *args])
+    def git(*args, input=None):
+        return subprocess.check_output(["git", "--no-replace-objects", "-C", str(root), *args],
+                                       input=input, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
 
     files = {p for p in git("ls-files", "-co", "--exclude-standard", "-z").decode().split("\0")
              if p and (root / p).is_file() and (root / p).resolve().is_relative_to(root)}
     directories = {str(p) for f in files for p in Path(f).parents}
     directories = {d.replace("\\", "/") for d in directories}
     docs = {p: (root / p).read_text(encoding="utf-8-sig") for p in sorted(files) if p.lower().endswith(".md")}
+    original_ids, restored, recorded, cited = {}, {}, [], []
+    if history and REVIEW in docs:
+        try:
+            original_ids, restored = review_snapshot(root, git)
+            original = git("cat-file", "blob", f"{MERGED}:docs/{posixpath.basename(REVIEW)}")
+            recorded = [(posixpath.normpath("docs/" + path), line)
+                        for path, line in re.findall(r"\]\(([^()]+)#(L\d+)\)", original.decode())]
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            report("review-evidence", PROOF, 1, str(exc))
     headings = {p: anchors(prose(content)) for p, content in docs.items()}
     label, assembly = versions(root, report)
     note = f"docs/RELEASE-{label}.md"
@@ -258,8 +314,17 @@ def check(root, history=False):
                         if not history:
                             continue
                         try:
-                            blob = git("cat-file", "blob", f"{rev}:{target}")
-                        except subprocess.CalledProcessError:
+                            if path == REVIEW and fragment.startswith("L"):
+                                cited.append((target, fragment))
+                            if rev == SOURCE and path == REVIEW:
+                                blob = restored[target]
+                                counts["restored"] += 1
+                            else:
+                                blob = git("cat-file", "blob", f"{rev}:{target}")
+                            if path == REVIEW and original_ids.get(target) != git("hash-object", "--stdin", input=blob).strip():
+                                report("review-source", path, n, raw)
+                                continue
+                        except (KeyError, subprocess.CalledProcessError):
                             report("historical-blob", path, n, raw)
                             continue
                         counts["verified"] += 1
@@ -287,6 +352,10 @@ def check(root, history=False):
                     ids = headings.get(target, set()) if blob is None else anchors(prose(blob.decode("utf-8-sig")))
                     if fragment not in ids:
                         report("anchor", path, n, raw)
+    if recorded and cited != recorded:
+        report("review-links", REVIEW, 1, "compare original review paths, order and line numbers")
+    if REVIEW in docs and PROOF not in links[INDEX]:
+        report("review-index", INDEX, 1, PROOF)
     if counts["floating"]:
         report("floating", INDEX, 1, f"{counts['floating']} unpinned historical line links", review=True)
     for path in docs:
@@ -339,7 +408,7 @@ def main():
         print(issue)
     print(" ".join(f"{k}={counts[k]}" for k in
                    "active archive decisions context test_patterns guide local anchors literals external pinned verified "
-                   "floating generated server_refs error review".split()))
+                   "floating restored generated server_refs error review".split()))
     return int(bool(counts["error"] or (args.strict and counts["review"])))
 
 

@@ -1,0 +1,1163 @@
+UNCAD review source 7ebf66507d63e2a61e58c38727f562501ba70f0f
+Base 2729206764936d40bbe8c2ea498cfc42ad17b4d0
+
+tree e7194a11793c84d5d9e09e68c5ea07d9ed1f8f41
+parent 34162eb23a632760904134b59bad9b1c6d864be6
+author agent <agent@local> 1797697185 +0800
+committer agent <agent@local> 1797697185 +0800
+
+Prepare UNCAD Pro 3.10.1 with grouped PDF export, narrow margins and blank-page protection
+
+Promote the U1PDF workflow through Beta20261218 (92b0801) while retaining stable product branding and online licensing. Align both restore profiles, installer metadata, regression tests and release notes.
+
+Other changed entries (metadata only)
+100644 blob 1b510d57576c7ea78617cf55458adffd2f573d72	CHANGELOG.md
+100644 blob ccc28e592a499e8d4b560bfff4c985be7df2fd68	README.md
+100644 blob 812fc548c1637d2d7f4b917f0d2986df2494e17e	bundle/UNCAD.bundle/PackageContents.xml
+100644 blob 40dfe332d2bbfd9a50827d929c320c42f34ba892	docs/DECISIONS.md
+100644 blob 28b7316a448c0439c0b776563bb3f82abc476682	docs/DEVELOPMENT.md
+100644 blob f08b6be43b89199438022cf68971e3a7d93281fe	docs/RELEASE-3.10.1.md
+100644 blob 8b051438f4f8e0c28372b26107d66f7e00203697	src/UNCAD.Version.props
+100644 blob 279a441420e89bc06943d2e23cee07305bd32d5c	src/UNCAD/Cad/CadDisplayCoordinates.cs
+100644 blob a92e740b2595a1372ab42872502fc46eb3b9cde0	src/UNCAD/Core/Dwg/XLayoutLabelGeometry.cs
+100644 blob 09aebd8ca82f4bb79501b6c57a641566cf7531a3	src/UNCAD/Core/Dwg/XLayoutManagedEntity.cs
+100644 blob 8effa6c213dcda95b1cd59ce1548cc4774abcda8	src/UNCAD/Core/Dwg/XLayoutMovePlan.cs
+100644 blob a4f51c9388f2995ae2cc84a92a16f7cd554f8d20	src/UNCAD/Core/Fill/CableReserveReview.cs
+100644 blob 4eb795eda7a9810e7dd61d21fb071aa77e07f520	src/UNCAD/Core/Fill/DeviceReserveMinimum.cs
+100644 blob eff85ff4bd768cfc1ef7c17213ab1d43527c4107	src/UNCAD/Core/Submission/OutputLayout.cs
+100644 blob 553a6b90e95615481e31ffb2371e25469b52cf19	src/UNCAD/Core/Submission/PdfExportTarget.cs
+100644 blob 6b268cdafe60ee7a1631ba116d334e49751bb74d	src/UNCAD/Core/Submission/PdfOutputPlan.cs
+100644 blob 941a8b61e711869d4d7676a488114e68d7174a7b	src/UNCAD/Features/PdfExport/AutoCadPlotSession.cs
+100644 blob ccaa5d1e8d53a9ece37724e52b170f8dc1ef30fc	src/UNCAD/Features/PdfExport/PdfBatchPublisher.cs
+100644 blob e34b511a29cd59bbe93ec3025f014fe998bb455f	src/UNCAD/Features/PdfExport/PdfBatchRunner.cs
+100644 blob c9bd05e306eed27a58b50e85e675aaacf910f0de	src/UNCAD/Features/PdfExport/PdfExportService.cs
+100644 blob dc853ff02eebaff2fe70bb525ff0268f9201f0a9	src/UNCAD/Features/PdfExport/PdfOutputPublisher.cs
+100644 blob ffb4dac46c98dde624ef7e312a2ce2122163c53d	src/UNCAD/Features/PdfExport/PdfPageVisibility.cs
+100644 blob f38b8eca77519b3567bdbfda1d79db6b638d50dc	src/UNCAD/Features/PdfExport/PdfPlotPolicy.cs
+100644 blob 0088f9036b2e689b8ad4d2ecc04ca223aaa283a9	src/UNCAD/Features/PdfExport/PdfPlotSession.cs
+100644 blob 3ac432ba13241836bf792f58436e9adfb837038c	src/UNCAD/Features/PdfExport/PdfPlotSettingsSnapshot.cs
+100644 blob f191ea3668df7a2f374730ebf4d42981a94febb4	src/UNCAD/Features/Shared/FrameCircuitResolver.cs
+100644 blob 39775f1fee1906499e52aca24e25d403e73e2a4d	src/UNCAD/Features/XLayout/XLayoutFeature.cs
+100644 blob 981422cb00b7ab08545a7a30a9655f10aef57270	src/UNCAD/Features/XLayout/XLayoutManagedWriter.cs
+100644 blob 1b777984cee98b0dcb01e23eeb5c2baa27f19023	src/UNCAD/Features/XLayout/XLayoutRowLabel.cs
+100644 blob 317ea6bce0b7ccf118a07e2cf01e4e9fd22354be	src/UNCAD/Infra/ProductMetadata.cs
+100644 blob 69ac16158bc47ef1fc32dbad5cb072ee930cd5ab	src/UNCAD/Infra/VersionChangeLog.cs
+100644 blob ade2a40174f97714358f30d96bb3493ea6ef8385	src/UNCAD/UI/Wpf/FluentKit.xaml
+100644 blob 0dc494fef27ea2c2f53c40486abe1347493368cb	src/UNCAD/UNCAD.csproj
+100644 blob 9c3a374a6e28d1d75567349dae012d22c431e6e3	src/UNCAD/packages.hosted.lock.json
+100644 blob 3a52507c247ed478431e051bb4686266e91efd8d	src/UNCAD/packages.lock.json
+100644 blob 93a263dd67ce140871af0a90574e0441db9785f0	tests/UNCAD.CadIntegration/PdfExportSelfTestCommand.cs
+100644 blob 7b6763289a9e490d111b1673e865a3f2d1bc56fa	tests/UNCAD.CadIntegration/XLayoutSafetySelfTestCommand.cs
+100644 blob 3a1fac84a26c8a3f38533fc55aa712dad2526d37	tests/UNCAD.CadIntegration/packages.hosted.lock.json
+100644 blob eee14660910e003a437b24c0d5e8a6eb09879098	tests/UNCAD.CadIntegration/packages.lock.json
+100644 blob bcd054c10340a489378b04b19d55f24ee7fa9033	tests/UNCAD.Tests/AuditRoundContractTests.cs
+100644 blob 60d91de439603596d77a9e2961e98227858de238	tests/UNCAD.Tests/DeviceReserveMinimumTests.cs
+100644 blob 9157e992b8d8f5bf7fc7f996acae80b8fcd41e0c	tests/UNCAD.Tests/DeviceReserveWindowTests.cs
+100644 blob 26fbfa560377dd1afbe17bb42aea93f152578b13	tests/UNCAD.Tests/FillReviewWindowTests.cs
+100644 blob 7465c894d18943dafb9113e28638356fe30e7030	tests/UNCAD.Tests/OutputSafetyContractTests.cs
+100644 blob 74eff0ca7033a5ce83835dbc0c17133d7884982a	tests/UNCAD.Tests/PdfBatchPublisherTests.cs
+100644 blob 53c34f497a73f051531a3c9511196ccbc7ce1913	tests/UNCAD.Tests/PdfExportReviewWindowTests.cs
+100644 blob 6fc26f5a3c5624ad87d89f4cec581d396cf96fb1	tests/UNCAD.Tests/PdfExportTests.cs
+100644 blob 42d55500c5b124176e12c50c1b0ca7a6b220b64c	tests/UNCAD.Tests/PdfOutputPlanTests.cs
+100644 blob 58198c54d09808693216dc143260b56851b065e2	tests/UNCAD.Tests/PdfPlotPipelineTests.cs
+100644 blob 6d5ee1415f674568b5f3d79e3b30408038245113	tests/UNCAD.Tests/PdfPreflightTests.cs
+100644 blob a0d4f8b8ee36e7754b5fec26d91366f6129acf6c	tests/UNCAD.Tests/QuickLineFeatureContractTests.cs
+100644 blob 93901b1512c714eebabf390987e9c5f915f74e84	tests/UNCAD.Tests/UiScreenshotGalleryTests.cs
+100644 blob f5112b0be41dfecdb8bd516b347a4f32d3daf1f0	tests/UNCAD.Tests/XLayoutFeatureContractTests.cs
+100644 blob 56d007cbff7c6e09a21767f8326bc76b4f13aae2	tests/UNCAD.Tests/XLayoutLabelGeometryTests.cs
+100644 blob e9c27170f13b3ceb9bb194f2b872bcd219bf7895	tests/UNCAD.Tests/XLayoutRowLabelTests.cs
+100644 blob 86b44d05301e4b53da5ecf7445ae620d55e386cf	tests/UNCAD.Tests/packages.hosted.lock.json
+100644 blob 8f02fed144bf0f57f77aed5045d76e2ed08dbc9a	tests/UNCAD.Tests/packages.lock.json
+100644 blob ed6bf972992a9237b45770e6022a7500c5851f17	tests/test-tiers.json
+100644 blob a3e79b291431e75f760f4e86ce58cf82a071651d	vendor/la-batchplot/README.md
+100644 blob 8b0526d114c769a10b3b91ef95cac45104c26a58	vendor/la-batchplot/src/Common/Services/Plotting/PdfRasterExport.cs
+
+Review-only delta (apply to the base in a temporary index)
+diff --git a/docs/PROJECT_CONTEXT.md b/docs/PROJECT_CONTEXT.md
+index 3e4fe2572abd31285bc19a4628187020e1069908..71a4c39ee906450bde89dba64dfb81f11e490ae2 100644
+--- a/docs/PROJECT_CONTEXT.md
++++ b/docs/PROJECT_CONTEXT.md
+@@ -8,2 +8,7 @@ shorter than the historical release notes.
+-- Source patch `3.10.0.1` fixes the optional Git operator lookup on hosted
+-  runners. It does not replace the published package.
++- [UNCAD Pro 3.10.1](RELEASE-3.10.1.md) is in local release preparation
++  (`3.10.1.0`, tag `v3.10.1`). It includes the U1PDF changes from the
++  December 17–18 development builds, XLAYOUT row history, U1U zero-reserve
++  reminders and the hosted Git operator lookup fix. The local build uses
++  `release.ps1 -NoRestore`. Its ZIP hash and test evidence belong to
++  `artifacts/Pro/UNCAD-Pro-v3.10.1.0.manifest.json`. The public version and
++  installed copy remain unchanged during preparation.
+@@ -194 +199 @@ copy in `AGENTS.md` still claimed `3.4.1` while the product was `3.8.0.10`.
+-| PDF export | `Features/PdfExport/` | U1PDF: one coloured PDF per frame/circuit via the built-in plot engine, written to the output folder (no upload) |
++| PDF export | `Features/PdfExport/` | U1PDF reviews pages and plots locally by machine, as a single combined file or per frame (D-068) |
+@@ -205 +210 @@ descriptions are in `src/UNCAD/Infra/CommandHelpCatalog.cs`.
+-| Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (colour PDF per circuit), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
++| Fill and output | `U1F`, `U1U`, `U1S`, `U1D`/`U1DWG`, `U1PDF` (grouped colour PDFs), `U1BP` (embedded LA batch plot, D-062), `U1SET`, `U1DATA` |
+@@ -368,2 +373,2 @@ U1U route preview (D-058/D-059; read-only, U1F builds none)
+-- XLAYOUT reuses explicitly managed row labels within the final participant
+-  set (D-066). Preserve labels and markers of nonparticipating frames.
++- XLAYOUT retains former row labels and reuses explicitly managed labels
++  when the row returns (D-066). Preserve nonparticipants' labels and markers.
+diff --git a/src/UNCAD/Cad/QuickLine/QuickLineCadService.cs b/src/UNCAD/Cad/QuickLine/QuickLineCadService.cs
+index 0bc2982024ff4960f8ce9b215aacb762195e9f4a..18e681211d101277a1a0b2c7bff5bb454e9fc423 100644
+--- a/src/UNCAD/Cad/QuickLine/QuickLineCadService.cs
++++ b/src/UNCAD/Cad/QuickLine/QuickLineCadService.cs
+@@ -1307,2 +1307 @@ namespace UNCAD.Cad.QuickLine
+-                    Point3d dcs = ToDisplayCoordinates(center,
+-                        view.ViewDirection, view.Target, view.ViewTwist);
++                    Point3d dcs = center.TransformBy(CadDisplayCoordinates.WorldToDisplay(view));
+@@ -1325,14 +1323,0 @@ namespace UNCAD.Cad.QuickLine
+-        private static Point3d ToDisplayCoordinates(Point3d point,
+-            Vector3d viewDirection, Point3d target, double viewTwist)
+-        {
+-            // Build DCS-to-WCS in the same order used by AutoCAD's view APIs,
+-            // then invert it.  In particular, DCS origin is the WCS Target,
+-            // not the WCS origin.
+-            Matrix3d displayToWorld = Matrix3d.PlaneToWorld(viewDirection);
+-            displayToWorld = Matrix3d.Displacement(target - Point3d.Origin)
+-                * displayToWorld;
+-            displayToWorld = Matrix3d.Rotation(-viewTwist, viewDirection, target)
+-                * displayToWorld;
+-            return point.TransformBy(displayToWorld.Inverse());
+-        }
+-
+diff --git a/src/UNCAD/Core/Fill/FillReviewData.cs b/src/UNCAD/Core/Fill/FillReviewData.cs
+index 4abb01227126513d0c2e844a562cfe16b6074b78..87ffd0eae2fc6422825de56c0a2318ac33d010c5 100644
+--- a/src/UNCAD/Core/Fill/FillReviewData.cs
++++ b/src/UNCAD/Core/Fill/FillReviewData.cs
+@@ -59,0 +60,4 @@ namespace UNCAD.Core.Fill
++        /// <summary>U1U 清空输入按 0 核对，预览与确认写入必须使用同一值。</summary>
++        internal string EffectiveDeviceReserveMm =>
++            RequireDeviceReserveMinimum && string.IsNullOrWhiteSpace(DeviceReserveMm)
++                ? "0" : DeviceReserveMm;
+@@ -416 +420 @@ namespace UNCAD.Core.Fill
+-                || !TryParse(DeviceReserveMm, out double device)
++                || !TryParse(EffectiveDeviceReserveMm, out double device)
+diff --git a/src/UNCAD/Features/Fill/BatchFillUpdateCoordinator.cs b/src/UNCAD/Features/Fill/BatchFillUpdateCoordinator.cs
+index b7abad8c61df7eb81848ad1cd55c159c9da82350..b11e8de069c25cd3ef29b64993c880e700be3372 100644
+--- a/src/UNCAD/Features/Fill/BatchFillUpdateCoordinator.cs
++++ b/src/UNCAD/Features/Fill/BatchFillUpdateCoordinator.cs
+@@ -199,6 +199,4 @@ namespace UNCAD.Features.Fill
+-            // 首次使用的图框：在 GUI 里逐框填写设备内预留（不同设备预留通常
+-            // 不同，不能整批共用一个值）；已有 frameinfo_json 记录的图框保持
+-            // 原值，不再询问。命令行不出现任何输入提示。
+-            List<BatchFillUpdatePlan> reserveMissing = plans.Where(plan => plan.Reserve != null
+-                && (plan.PreviousRecord == null
+-                    || string.IsNullOrWhiteSpace(plan.PreviousRecord.DeviceReserveMm)))
++            // D-061：按恢复、吸收横排标记后的实际值核对，已记录的 0 也要进窗。
++            // 无实测电缆时 Reserve 为空；复制源建议仍只在窗口预填，等用户确认。
++            List<BatchFillUpdatePlan> reserveMissing = plans
++                .Where(plan => DeviceReserveMinimum.NeedsBatchReview(plan.Reserve))
+@@ -217 +215,4 @@ namespace UNCAD.Features.Fill
+-                        plan.DeviceReserveHintMm.HasValue ? "复制源预填，请核对" : ""));
++                        plan.DeviceReserveHintMm.HasValue ? "复制源预填，请核对" : "")
++                    {
++                        Upstream = CircuitIdentityKey.UpstreamDisplay(plan.Machine?.Fr)
++                    });
+diff --git a/src/UNCAD/Features/Fill/BatchFillUpdatePreflight.cs b/src/UNCAD/Features/Fill/BatchFillUpdatePreflight.cs
+index dcbd1650783a15bf8b8776f140fd7ca6d7e9f777..3e5eedeee98fb06ea7e814f6a688944bb9084b09 100644
+--- a/src/UNCAD/Features/Fill/BatchFillUpdatePreflight.cs
++++ b/src/UNCAD/Features/Fill/BatchFillUpdatePreflight.cs
+@@ -172 +172 @@ namespace UNCAD.Features.Fill
+-            // 首次 U1U 时读 frameinfo_json 决定设备内预留；没有记录才询问一次并写入 JSON。
++            // 优先从 frameinfo_json 读取设备内预留，最终为 0 的图框在预检后集中核对。
+diff --git a/src/UNCAD/Features/PdfExport/PdfExportFeature.cs b/src/UNCAD/Features/PdfExport/PdfExportFeature.cs
+index 2d927ca634ec9427c87ff4bc97875cc0b6ab84d5..0998594a03ddcb60c1040414d07ab44d9bd55c71 100644
+--- a/src/UNCAD/Features/PdfExport/PdfExportFeature.cs
++++ b/src/UNCAD/Features/PdfExport/PdfExportFeature.cs
+@@ -18,15 +18 @@ namespace UNCAD.Features.PdfExport
+-    /// <summary>
+-    /// U1PDF：框选图框 → **每个图框（= 一个回路）出一份彩色 PDF**，
+-    /// 按输出布局落到 `<root>\<机台>\<机台>_<回路>.pdf`（同批同名冲突加 -2/-3），
+-    /// 写盘前做占用预检。
+-    ///
+-    /// 与 U1DWG 的粒度差异：**DWG 按机台**（一份 DWG 覆盖多个回路），
+-    /// **PDF 按回路**（一个图框一份）。
+-    ///
+-    /// 回路名的推导与 U1F/U1U 上报清单时**完全同一套**
+-    /// （`FrameIdentityReader` 读图框持久身份 + `ExistingFillIdentityResolver.MatchMachine`），
+-    /// 避免"PDF 挂到错误的回路"。
+-    ///
+-    /// 出图在主线程逐份执行并打印进度（批量较慢，必须让用户看到进度）；
+-    /// 失败的份只跳过该份并在命令行给出中文原因，绝不影响图纸与其余份。
+-    /// </summary>
++    /// <summary>框选图框后核对纸张、比例、页序和文件分组，确认后才开始打印。</summary>
+@@ -34 +20 @@ namespace UNCAD.Features.PdfExport
+-        Description = "框选图框，按回路导出彩色 PDF 到输出目录")]
++        Description = "框选图框，按机台、整批合并或逐框导出彩色 PDF")]
+@@ -72 +57,0 @@ namespace UNCAD.Features.PdfExport
+-            // 图框 →（机台ID, 回路名）：与 U1F/U1U 同一套推导。
+@@ -75,2 +59,0 @@ namespace UNCAD.Features.PdfExport
+-            string root;
+-            string outputDirectory;
+@@ -85,9 +68,15 @@ namespace UNCAD.Features.PdfExport
+-                // 输出目录：统一走 OutputLayout（<root>\<机台>），不再使用 %TEMP%。
+-                if (!TryPrepareOutputDirectory(
+-                    () => Settings.Get(ConfigKeys.SubmitFolder, ""),
+-                    value => Settings.Set(ConfigKeys.SubmitFolder, value),
+-                    out root, out outputDirectory, out string directoryError))
+-                {
+-                    ctx.Write("\n[U1PDF] " + directoryError);
+-                    return;
+-                }
++                PdfOutputPlanner.CheckIdentities(targets);
++            }
++
++            string configured = Settings.Get(ConfigKeys.SubmitFolder, "");
++            string initialRoot;
++            try { initialRoot = OutputLayout.NormalizeRoot(configured); }
++            catch (System.Exception) { initialRoot = configured; } // 允许在窗口中修正无效目录。
++            string drawing = Path.GetFileNameWithoutExtension(ctx.Doc.Name);
++            string combinedName = string.IsNullOrWhiteSpace(drawing) ? "图框汇总.pdf" : drawing + "_汇总.pdf";
++            var review = new PdfExportReviewWindow(targets, initialRoot, combinedName, PdfOutputPlanner.Create);
++            ModalWindowHost.Show(review);
++            if (review.DialogResult != true || review.OutputPlan == null)
++            {
++                ctx.Write("\n[U1PDF] 已取消，未生成 PDF。");
++                return;
+@@ -96,4 +85,2 @@ namespace UNCAD.Features.PdfExport
+-            // 逐框预检保留原目标及顺序；不可打印的目标仍进入最终结果统计。
+-            PrepareTargetPaths(root, targets);
+-            foreach (PdfExportTarget target in targets.Where(target => target.Skipped))
+-                ctx.Write("\n[U1PDF] 已跳过：图框 " + target.FrameHandle + "：" + target.LastError);
++            PdfOutputPlan plan = review.OutputPlan;
++            // 先预检最终交付路径。锁定任一文件时，整批不出图。
+@@ -102,2 +89 @@ namespace UNCAD.Features.PdfExport
+-                OutputLayout.ValidateNotLocked(targets.Where(target => !target.Skipped)
+-                    .Select(target => target.FilePath));
++                OutputLayout.ValidateNotLocked(plan.Files.Select(file => file.FilePath));
+@@ -107,3 +93,2 @@ namespace UNCAD.Features.PdfExport
+-                ctx.Write("\n[U1PDF] PDF 输出文件被占用或被锁定，已中止（未出图）：");
+-                ctx.Write("\n[U1PDF]   " + ex.Message);
+-                foreach (PdfExportTarget target in targets.Where(target => !target.Skipped))
++                ctx.Write("\n[U1PDF] PDF 输出文件被占用或被锁定，已中止（未出图）：" + ex.Message);
++                foreach (var target in targets.Where(t => !t.Skipped))
+@@ -110,0 +96,2 @@ namespace UNCAD.Features.PdfExport
++                ModalWindowHost.Show(new PdfExportResultWindow(targets, 0, 0, review.OutputRoot, plan.Mode));
++                return;
+@@ -113,2 +100,13 @@ namespace UNCAD.Features.PdfExport
+-            // 渲染在主线程同步逐份执行；进度在进度窗（命令行不再逐份刷屏），
+-            // PDF 直接写最终输出目录，不做任何上传。
++            // 本次改目录不会改变 BOQ/DWG 的设置。沿用原来的空目录默认值写回语义。
++            bool useOriginal = string.Equals(review.OutputRoot, initialRoot, StringComparison.OrdinalIgnoreCase);
++            if (!TryPrepareOutputDirectory(() => useOriginal ? configured : review.OutputRoot,
++                value => { if (useOriginal) Settings.Set(ConfigKeys.SubmitFolder, value); },
++                out _, out string outputDirectory, out string directoryError))
++            {
++                ctx.Write("\n[U1PDF] " + directoryError);
++                return;
++            }
++            PdfOutputPlanner.PrepareTargetPaths(plan, targets);
++            foreach (var target in targets.Where(t => t.Skipped))
++                Log.Info("[U1PDF] 跳过图框 " + target.FrameHandle + "：" + target.LastError);
++
+@@ -116 +113,0 @@ namespace UNCAD.Features.PdfExport
+-            var rendered = new List<PdfExportTarget>();
+@@ -119 +115,0 @@ namespace UNCAD.Features.PdfExport
+-            renderProgress.SetStage("逐份渲染 PDF");
+@@ -122 +118 @@ namespace UNCAD.Features.PdfExport
+-                using (ctx.Operation?.BeginStage("逐份渲染 PDF"))
++                using (ctx.Operation?.BeginStage("逐页出图与合并 PDF"))
+@@ -124,10 +120,4 @@ namespace UNCAD.Features.PdfExport
+-                    var coordinator = new PdfExportCoordinator(
+-                        target =>
+-                        {
+-                            PdfRenderResult result = regionsByHandle.TryGetValue(target.FrameHandle,
+-                                out FrameRegionGroup region)
+-                                ? PdfExportService.Render(ctx, region, target.CircuitName, target.FilePath)
+-                                : PdfRenderResult.Fail("找不到图框 " + target.FrameHandle + "。");
+-                            if (result.Ok) rendered.Add(target);
+-                            return result;
+-                        },
++                    var runner = new PdfBatchRunner((target, path) =>
++                        regionsByHandle.TryGetValue(target.FrameHandle, out FrameRegionGroup region)
++                            ? PdfExportService.Render(ctx, region, target.CircuitName, path, review.PageOptions)
++                            : PdfRenderResult.Fail("找不到图框 " + target.FrameHandle + "。"),
+@@ -135,5 +125,10 @@ namespace UNCAD.Features.PdfExport
+-
+-                    run = coordinator.Run(targets, (done, total, label) =>
+-                            renderProgress.Update("出图 " + label, done, total),
+-                        (done, failed, skipped) =>
+-                            renderProgress.ReportIssues(skipped, failed));
++                    run = runner.Run(plan, targets, (done, total, label) =>
++                    {
++                        renderProgress.SetStage("逐页渲染 PDF");
++                        renderProgress.Update("出图 " + label, done, total);
++                    }, (skipped, failed) => renderProgress.ReportIssues(skipped, failed),
++                    name =>
++                    {
++                        renderProgress.SetStage("合并并校验 PDF");
++                        renderProgress.SetIndeterminate("正在合并 " + name);
++                    });
+@@ -141,2 +135,0 @@ namespace UNCAD.Features.PdfExport
+-                renderProgress.SetStage("整理出图结果");
+-                renderProgress.SetIndeterminate("正在汇总成功 / 失败 / 跳过与输出文件…");
+@@ -145 +138 @@ namespace UNCAD.Features.PdfExport
+-            // PDF 出图不是 CAD/数据库事务：明确记录为不适用，避免被误读为“已提交/未提交”。
++
+@@ -147,2 +140,2 @@ namespace UNCAD.Features.PdfExport
+-            // 操作记录：只登记真正出图成功的回路与 PDF 文件。
+-            foreach (PdfExportTarget target in rendered)
++            var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
++            foreach (var target in targets.Where(t => !t.Skipped && string.IsNullOrEmpty(t.LastError)))
+@@ -151 +144,2 @@ namespace UNCAD.Features.PdfExport
+-                ctx.Operation?.Output("PDF", target.FilePath);
++                if (written.Add(target.FilePath))
++                    ctx.Operation?.Output("PDF", target.FilePath);
+@@ -153,3 +147,2 @@ namespace UNCAD.Features.PdfExport
+-            // D-042 UI 信息完整性：每份 PDF 一行的结果窗（状态/原因/文件），
+-            // 命令行只留一行摘要；失败明细在结果窗与日志里。
+-            ctx.Write("\n[U1PDF] " + run.BuildSummary() + "；明细见结果窗。");
++            ctx.Write("\n[U1PDF] 已输出 " + written.Count + " 个 PDF，成功 " + run.Rendered
++                + " 页，失败 " + run.Failed + " 页，跳过 " + run.Skipped + " 个图框。");
+@@ -157,29 +150,4 @@ namespace UNCAD.Features.PdfExport
+-                + (run.Failed > 0
+-                    ? "；首失败 " + run.FirstFailureLabel + "：" + string.Join(" | ",
+-                        run.FirstFailureDetails)
+-                    : ""));
+-            var resultWindow = new UNCAD.UI.PdfExportResultWindow(targets,
+-                run.Rendered, run.Failed, outputDirectory);
+-            UNCAD.UI.ModalWindowHost.Show(resultWindow);
+-        }
+-
+-        // 路径计算、目录创建均在逐框异常边界内；不丢弃失败目标。
+-        internal static void PrepareTargetPaths(string root, IReadOnlyList<PdfExportTarget> targets)
+-        {
+-            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+-            foreach (PdfExportTarget target in targets)
+-            {
+-                if (target.Skipped) continue;
+-                try
+-                {
+-                    OutputLayout.ValidateMachineId(target.MachineId);
+-                    string fileName = PdfExportNaming.AllocateFileName(target.MachineId,
+-                        target.CircuitName, usedNames, target.UpstreamId);
+-                    target.FilePath = OutputLayout.ComposePdfPath(root, target.MachineId, fileName);
+-                    Directory.CreateDirectory(Path.GetDirectoryName(target.FilePath));
+-                }
+-                catch (System.Exception ex)
+-                {
+-                    target.MarkSkipped("无法准备输出路径：" + ex.Message);
+-                }
+-            }
++                + (run.Failed > 0 ? "；首失败 " + run.FirstFailureLabel + "："
++                    + string.Join(" | ", run.FirstFailureDetails) : ""));
++            ModalWindowHost.Show(new PdfExportResultWindow(targets, run.Rendered,
++                run.Failed, outputDirectory, plan.Mode));
+@@ -263 +231 @@ namespace UNCAD.Features.PdfExport
+-                        out string upstreamId, out string frameError))
++                        out string upstreamId, out string displayUpstream, out string frameError))
+@@ -265 +233,6 @@ namespace UNCAD.Features.PdfExport
+-                        var skipped = new PdfExportTarget { FrameHandle = region.Handle };
++                        var skipped = new PdfExportTarget
++                        {
++                            FrameHandle = region.Handle,
++                            FrameWidth = region.Boundary?.Width ?? 0,
++                            FrameHeight = region.Boundary?.Height ?? 0
++                        };
+@@ -276 +249,4 @@ namespace UNCAD.Features.PdfExport
+-                        FrameHandle = region.Handle
++                        DisplayUpstream = displayUpstream,
++                        FrameHandle = region.Handle,
++                        FrameWidth = region.Boundary.Width,
++                        FrameHeight = region.Boundary.Height
+diff --git a/src/UNCAD/Features/PdfExport/PdfOutputPlanner.cs b/src/UNCAD/Features/PdfExport/PdfOutputPlanner.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c41ac60e9493dc06ee30be149331c6195f58d6b1
+--- /dev/null
++++ b/src/UNCAD/Features/PdfExport/PdfOutputPlanner.cs
+@@ -0,0 +1,92 @@
++using System;
++using System.Collections.Generic;
++using System.IO;
++using System.Linq;
++using UNCAD.Core.Submission;
++
++namespace UNCAD.Features.PdfExport
++{
++    /// <summary>预览只计算路径与页序。实际输出沿用用户确认的计划，不再分配文件名。</summary>
++    internal static class PdfOutputPlanner
++    {
++        internal static void CheckIdentities(IEnumerable<PdfExportTarget> targets)
++        {
++            foreach (var target in targets.Where(t => !t.Skipped))
++            {
++                try
++                {
++                    OutputLayout.ValidateMachineId(target.MachineId);
++                    if (string.IsNullOrWhiteSpace(target.CircuitName))
++                        target.MarkSkipped("图框缺少回路名。");
++                }
++                catch (Exception ex) when (ex is ArgumentException || ex is InvalidDataException)
++                {
++                    target.MarkSkipped(ex.Message);
++                }
++            }
++        }
++
++        internal static PdfOutputPlan Create(PdfOutputMode mode, string outputRoot,
++            string combinedName, IReadOnlyList<PdfExportTarget> targets)
++        {
++            try
++            {
++                string root = (outputRoot ?? "").Trim();
++                if (!Path.IsPathRooted(root) || Path.GetPathRoot(root).Length < 3)
++                    throw new ArgumentException("请填写完整的输出目录。");
++                root = OutputLayout.NormalizeRoot(root);
++                var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
++                var files = new List<PdfOutputFile>();
++                foreach (var pages in PdfOutputPlan.Group(mode, targets))
++                {
++                    var first = pages[0];
++                    string path;
++                    if (mode == PdfOutputMode.Combined)
++                    {
++                        path = OutputLayout.ComposeCombinedPdfPath(root, combinedName);
++                    }
++                    else
++                    {
++                        string name = mode == PdfOutputMode.PerMachine
++                            ? first.MachineId.Trim() + ".pdf"
++                            : PdfExportNaming.AllocateFileName(first.MachineId, first.CircuitName,
++                                usedNames, first.UpstreamId);
++                        path = OutputLayout.ComposePdfPath(root, first.MachineId, name);
++                    }
++                    files.Add(new PdfOutputFile(path, pages));
++                }
++                return new PdfOutputPlan(mode, files.AsReadOnly());
++            }
++            catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is InvalidDataException
++                || ex is NotSupportedException || ex is System.Security.SecurityException)
++            {
++                return new PdfOutputPlan(mode, Array.Empty<PdfOutputFile>(), ex.Message);
++            }
++        }
++
++        /// <summary>在确认后应用页号。已损坏的单个机台目录不妨碍其他机台。</summary>
++        internal static void PrepareTargetPaths(PdfOutputPlan plan, IReadOnlyList<PdfExportTarget> targets)
++        {
++            var selected = new HashSet<PdfExportTarget>(plan.Files.SelectMany(file => file.Pages));
++            foreach (var target in targets)
++                if (!target.Skipped && !selected.Contains(target)) target.MarkSkipped("本次未勾选。");
++            foreach (var file in plan.Files)
++            {
++                try
++                {
++                    Directory.CreateDirectory(Path.GetDirectoryName(file.FilePath));
++                    for (int i = 0; i < file.Pages.Count; ++i)
++                    {
++                        file.Pages[i].FilePath = file.FilePath;
++                        file.Pages[i].PageNumber = i + 1;
++                    }
++                }
++                catch (Exception ex)
++                {
++                    foreach (var page in file.Pages)
++                        page.MarkSkipped("无法准备输出路径：" + ex.Message);
++                }
++            }
++        }
++    }
++}
+diff --git a/src/UNCAD/Infra/CommandHelpCatalog.cs b/src/UNCAD/Infra/CommandHelpCatalog.cs
+index c87805eee1fd7fb4b43c0e722bce208d080ec148..f8cf0c1bc98af505e1a45adbef4c2e554a3d9af3 100644
+--- a/src/UNCAD/Infra/CommandHelpCatalog.cs
++++ b/src/UNCAD/Infra/CommandHelpCatalog.cs
+@@ -51 +51 @@ namespace UNCAD.Infra
+-                E(CommandIds.FillUpdate, "清单更新", "U1U", "按当前图框和图纸统计更新已有清单", "多图框统一预检后使用一个 CAD 事务。未匹配固定清单的项目（任意类别）在写入前集中选择替代；复制图框的设备内预留按源框值预填、核对后确认；跨文件复制/移动的图框自动收下原有预留与替代。回路不全的机台默认不生成其 BOQ，可按提示逐台确认强制生成（仅含已画回路）。确认窗左侧带图框 3D 路由预览（按毫米标重建线路：带毫米标的线段断口按 U1SET 容差接上，桥架/线管/软管随段显示，上游端/设备端取离上游块/设备块最近的路线末端；拖动旋转/滚轮缩放/双击复位，批量窗选中行切换图框），预览底部点名识别出的问题（没有毫米标的线段、被容差接上的断口、找不到宿主的桥架标注）；列表含「连通性」列（✔ 一条链 / ⚠ 孤立段，报告级不拦截）；图层矫正（U_CABLE/U_TRAY/U_CONDUIT）随写事务执行。"),
++                E(CommandIds.FillUpdate, "清单更新", "U1U", "按当前图框和图纸统计更新已有清单", "设备内预留为 0 或留空时，单框可点「去核对」直接修改，批量在写入前集中核对。可保留 0，下次更新会再次提醒。多图框统一预检后使用一个 CAD 事务。未匹配固定清单的项目（任意类别）在写入前集中选择替代；复制图框的设备内预留按源框值预填、核对后确认；跨文件复制/移动的图框自动收下原有预留与替代。回路不全的机台默认不生成其 BOQ，可按提示逐台确认强制生成（仅含已画回路）。确认窗左侧带图框 3D 路由预览（按毫米标重建线路：带毫米标的线段断口按 U1SET 容差接上，桥架/线管/软管随段显示，上游端/设备端取离上游块/设备块最近的路线末端；拖动旋转/滚轮缩放/双击复位，批量窗选中行切换图框），预览底部点名识别出的问题（没有毫米标的线段、被容差接上的断口、找不到宿主的桥架标注）；列表含「连通性」列（✔ 一条链 / ⚠ 孤立段，报告级不拦截）；图层矫正（U_CABLE/U_TRAY/U_CONDUIT）随写事务执行。"),
+@@ -63 +63 @@ namespace UNCAD.Infra
+-                E(CommandIds.XLayout, "图框自动排版", "XLAYOUT", "选择图框后点击排版基准点，按机台 ID 分行排版并统计回路", "选择窗里可选排列方案：按机台完整性（完整在前，默认）/按机台ID顺序/按上游编号（同上游一行），行内回路按机台 Excel 行序；直接回车使用原点；每行首框左侧生成行标签文字（机台 ID 或上游编号）；行首标签和黄色提示框是带身份标记（XData）的托管对象：重复执行按最终参与集更新/清理，不再叠加；历史手工文字/黄线不会被当作托管对象删除。目标位置与未参与图框重叠时先报冲突并允许重新选点/取消，不写入图形；跨框图元不随框移动并报告句柄/类型。筛选框支持区间词（如 M603-M612，按编号精确锚定）、前缀词（MS*）、排除词（!MS*，可与正向词组合），普通词仍为子串包含、任一命中即保留。选择窗打开时默认不勾选任何回路：搜索只过滤列表显示，勾选状态跨搜索保留，点「开始排版」以全部已勾选回路为准（不因当前搜索词丢弃已勾选回路）；「全选/全不选/反选」只作用于当前列表可见项。「导入清单…」可从 Excel/CSV 导入机台ID/回路名称/上游编号（表头自动认列），按清单预勾选并提示找不到的条目（导入是显式动作，再次导入按新清单重设勾选）；排版完成后统计窗可「导出 Excel」，以清单为纲逐条给出执行结果（已参与排版/未参与排版/不在本次范围/图纸中不存在——仅全图核查确证时才记“图纸中不存在”）与业务完整性（完整/不全/待确认/未核实；整台 Done=该机台应有回路全部参与并核实无缺/无多/无重复/无待确认/无上游冲突）；同名回路指定上游的条目只核对被指定那一条，重复/错误/过期身份键不凑数。同机台同名回路（上游编号不同）按回路身份区分：不再当成重复图框，按上游排版时各归各的上游行；图框没记录上游编号的同名回路归「同名回路待确认」行，对其执行 U1F 或 U1U 指认后消除。图框记录的上游与台账要求不一致时按图框记录分组并显式提示“上游冲突”（台账要求值同时列出），不静默覆盖；台账不可用或未登记时保留图框记录的上游并标明来源。统计窗点机台行可看全量回路名单，图框明细双击可定位到图框。"),
++                E(CommandIds.XLayout, "图框自动排版", "XLAYOUT", "选择图框后点击排版基准点，按机台 ID 分行排版并统计回路", "选择窗里可选排列方案：按机台完整性（完整在前，默认）/按机台ID顺序/按上游编号（同上游一行），行内回路按机台 Excel 行序；直接回车使用原点；每行首框左侧生成行标签文字（机台 ID 或上游编号）；整行移走后，原位保留原色行首文字，便于查找图框的原位置。原地重排或排回原位会复用同一行的标签。黄色提示框随参与图框更新。手工文字和黄线按原样保留。目标位置与未参与图框重叠时先报冲突并允许重新选点/取消，不写入图形；跨框图元不随框移动并报告句柄/类型。筛选框支持区间词（如 M603-M612，按编号精确锚定）、前缀词（MS*）、排除词（!MS*，可与正向词组合），普通词仍为子串包含、任一命中即保留。选择窗打开时默认不勾选任何回路：搜索只过滤列表显示，勾选状态跨搜索保留，点「开始排版」以全部已勾选回路为准（不因当前搜索词丢弃已勾选回路）；「全选/全不选/反选」只作用于当前列表可见项。「导入清单…」可从 Excel/CSV 导入机台ID/回路名称/上游编号（表头自动认列），按清单预勾选并提示找不到的条目（导入是显式动作，再次导入按新清单重设勾选）；排版完成后统计窗可「导出 Excel」，以清单为纲逐条给出执行结果（已参与排版/未参与排版/不在本次范围/图纸中不存在——仅全图核查确证时才记“图纸中不存在”）与业务完整性（完整/不全/待确认/未核实；整台 Done=该机台应有回路全部参与并核实无缺/无多/无重复/无待确认/无上游冲突）；同名回路指定上游的条目只核对被指定那一条，重复/错误/过期身份键不凑数。同机台同名回路（上游编号不同）按回路身份区分：不再当成重复图框，按上游排版时各归各的上游行；图框没记录上游编号的同名回路归「同名回路待确认」行，对其执行 U1F 或 U1U 指认后消除。图框记录的上游与台账要求不一致时按图框记录分组并显式提示“上游冲突”（台账要求值同时列出），不静默覆盖；台账不可用或未登记时保留图框记录的上游并标明来源。统计窗点机台行可看全量回路名单，图框明细双击可定位到图框。"),
+@@ -69 +69 @@ namespace UNCAD.Infra
+-                E(CommandIds.PdfExport, "PDF 出图", "U1PDF", "框选图框，每个图框（一个回路）导出一份彩色 PDF 到本地输出目录", "一台机台有多个回路时会有多份 PDF；文件写到输出目录的机台文件夹（与 BOQ/DWG 同夹）；机台内有同名回路时文件名带上上游编号（<机台>_<回路>_<上游>.pdf），其余情况为 <机台>_<回路>.pdf，同名自动去重；不上传、不联网；回路名取自图框已填充身份，与 U1F/U1U 生成口径一致。需要 AutoCAD 自带的“DWG To PDF.pc3”打印设备；出图较慢时命令行会逐份显示进度。"),
++                E(CommandIds.PdfExport, "PDF 出图", "U1PDF", "框选图框，确认纸张、比例和页码后，按机台、整批合并或逐框导出彩色 PDF", "可先选框再执行。每个图框一页，默认按机台 ID 输出到机台文件夹。整批合并时可指定文件名，保存到本次输出目录。逐框模式保留同名回路的上游编号。纸张可选 A0 至 A4，支持自动适配和固定比例。出图成功后会整份替换同名文件，补打时请勾选需要保留的全部页。使用 DWG To PDF.pc3 和本机台账快照，不上传。"),
+diff --git a/src/UNCAD/UI/RibbonDefinition.cs b/src/UNCAD/UI/RibbonDefinition.cs
+index 64162027edff7343399d55ff659939d3e792f28f..cd1467a9314b880fcde3778f2dcc415a0844dd9f 100644
+--- a/src/UNCAD/UI/RibbonDefinition.cs
++++ b/src/UNCAD/UI/RibbonDefinition.cs
+@@ -66 +66 @@ namespace UNCAD.UI
+-                        "按回路（一个图框一份）导出彩色 PDF（不再上传），保存到本地 PDF 目录"),
++                        "核对图框、纸张和比例，按机台、整批合并或逐框输出彩色 PDF"),
+diff --git a/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml b/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml
+index 48f49846125043113be2e59feaba237121991caa..74e06ef00ef706fe8b074c59153bf48933049b91 100644
+--- a/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml
++++ b/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml
+@@ -51,3 +51,4 @@
+-                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="140" IsReadOnly="True" />
+-                    <DataGridTextColumn Header="设备 / 回路" Binding="{Binding DeviceName}" Width="*" IsReadOnly="True" />
+-                    <DataGridTextColumn Header="设备内预留 (mm)" Width="165"
++                    <DataGridTextColumn Header="机台 ID" Binding="{Binding MachineId}" Width="*" IsReadOnly="True" />
++                    <DataGridTextColumn Header="设备 / 回路" Binding="{Binding DeviceName}" Width="1.3*" IsReadOnly="True" />
++                    <DataGridTextColumn Header="上游编号" Binding="{Binding Upstream}" Width="*" IsReadOnly="True" />
++                    <DataGridTextColumn Header="设备内预留 (mm)" Width="150"
+@@ -58,0 +60,6 @@
++                                <Style.Triggers>
++                                    <DataTrigger Binding="{Binding IsZero}" Value="True">
++                                        <Setter Property="Foreground" Value="{DynamicResource UncadWarningFgBrush}" />
++                                        <Setter Property="FontWeight" Value="Bold" />
++                                    </DataTrigger>
++                                </Style.Triggers>
+@@ -69 +76 @@
+-                    <DataGridTextColumn Header="备注" Binding="{Binding Note}" Width="165" IsReadOnly="True" />
++                    <DataGridTextColumn Header="备注" Binding="{Binding Note}" Width="150" IsReadOnly="True" />
+@@ -76 +83 @@
+-                       Text="现场要求：设备内预留最少 100mm；留空按 0，低于 100mm 的行确认后会在结果窗提示。" />
++                       Text="确认后仍低于现场要求的回路会列在更新结果中。" />
+@@ -89 +96 @@
+-                       Text="确认后写入 frameinfo_json，后续 U1U 自动预填；已有记录的图框不在此列。" />
++                       Text="可保留 0，下次 U1U 会再次提醒。" />
+@@ -100 +107 @@
+-</ui:FluentWindow>
+\ No newline at end of file
++</ui:FluentWindow>
+diff --git a/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml.cs b/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml.cs
+index edca46daf7856223d36c9df48cfe2635cbaaaba4..86fbcc62cf7d2c10bf6faca51afbba27622618a2 100644
+--- a/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml.cs
++++ b/src/UNCAD/UI/Wpf/DeviceReserveWindow.xaml.cs
+@@ -15 +15 @@ namespace UNCAD.UI
+-    /// <summary>批量 U1U 待填行：一个还没有设备内预留记录的图框。</summary>
++    /// <summary>批量 U1U 的一个待核对图框，包括已有零预留记录的图框。</summary>
+@@ -41,0 +42,3 @@ namespace UNCAD.UI
++        /// <summary>同一机台的同名回路用上游编号区分。</summary>
++        public string Upstream { get; set; } = "";
++
+@@ -52 +55,6 @@ namespace UNCAD.UI
+-            set { _reserveMm = value ?? ""; OnPropertyChanged(); }
++            set
++            {
++                _reserveMm = value ?? "";
++                OnPropertyChanged();
++                OnPropertyChanged(nameof(IsZero));
++            }
+@@ -54,0 +63,2 @@ namespace UNCAD.UI
++        public bool IsZero => DeviceReserveMinimum.TryParseReserve(ReserveMm) == 0d;
++
+@@ -64 +74 @@ namespace UNCAD.UI
+-    /// 批量 U1U 首次使用：逐图框输入设备内预留（毫米）。不同设备的预留通常
++    /// 批量 U1U：逐图框核对设备内预留（毫米）。不同设备的预留通常
+@@ -66 +76 @@ namespace UNCAD.UI
+-    /// 只应用于本次还没有设备内预留记录的图框；已有记录保持原值、不进列表。
++    /// 列出未填、预留为 0 或待核对复制源建议值的图框。
+@@ -77,3 +87,2 @@ namespace UNCAD.UI
+-        public string Heading => "有 " + _rows.Count + " 个图框还没有设备内预留记录。"
+-            + "逐行填写，或先统一填入再单独调整；确认后写入 frameinfo_json，后续 U1U 不再询问。"
+-            + "现场要求设备内预留最少 "
++        public string Heading => "请核对 " + _rows.Count + " 个图框的设备内预留。"
++            + "现场要求最少 "
+@@ -82,0 +92 @@ namespace UNCAD.UI
++        private bool _applyingUniformValue;
+@@ -101 +111 @@ namespace UNCAD.UI
+-            if (e.PropertyName == nameof(DeviceReserveRow.ReserveMm))
++            if (!_applyingUniformValue && e.PropertyName == nameof(DeviceReserveRow.ReserveMm))
+@@ -112,9 +122,3 @@ namespace UNCAD.UI
+-            int below = _rows.Count(row =>
+-                DeviceReserveMinimum.TryParseReserve(row.ReserveMm) is double value
+-                && DeviceReserveMinimum.IsBelowMinimum(value));
+-            MinReserveBar.Message = below > 0
+-                ? "有 " + below + " 行设备内预留低于最少要求的 "
+-                    + TextFormatter.FormatNum(DeviceReserveMinimum.Millimeters)
+-                    + "mm（留空按 0）；确认前请核对。"
+-                : "";
+-            MinReserveBar.IsOpen = below > 0;
++            string reminder = DeviceReserveMinimum.BuildBatchReminder(_rows.Select(row => row.ReserveMm));
++            MinReserveBar.Message = reminder;
++            MinReserveBar.IsOpen = reminder.Length > 0;
+@@ -177 +181,11 @@ namespace UNCAD.UI
+-            foreach (DeviceReserveRow row in _rows) row.ReserveMm = formatted;
++            // 大批量零预留图框统一填写时只需在最后汇总一次。
++            _applyingUniformValue = true;
++            try
++            {
++                foreach (DeviceReserveRow row in _rows) row.ReserveMm = formatted;
++            }
++            finally
++            {
++                _applyingUniformValue = false;
++                UpdateMinReserveWarning();
++            }
+diff --git a/src/UNCAD/UI/Wpf/FillReviewWindow.xaml b/src/UNCAD/UI/Wpf/FillReviewWindow.xaml
+index c12aed89d06f8385bbbf8a8ba56a2db2d299e7e6..729701a59a7d5310dbffa7b3a610886007eb3108 100644
+--- a/src/UNCAD/UI/Wpf/FillReviewWindow.xaml
++++ b/src/UNCAD/UI/Wpf/FillReviewWindow.xaml
+@@ -312,0 +313,6 @@
++                <ui:Button x:Name="CheckDeviceReserveButton" Content="设备内预留为 0 mm，去核对"
++                           Visibility="Collapsed" Margin="0,0,16,0"
++                           Background="{DynamicResource UncadWarningBgBrush}"
++                           BorderBrush="{DynamicResource UncadWarningBorderBrush}"
++                           Foreground="{DynamicResource UncadWarningFgBrush}"
++                           Click="OnCheckDeviceReserve" />
+@@ -321 +327 @@
+-</ui:FluentWindow>
+\ No newline at end of file
++</ui:FluentWindow>
+diff --git a/src/UNCAD/UI/Wpf/FillReviewWindow.xaml.cs b/src/UNCAD/UI/Wpf/FillReviewWindow.xaml.cs
+index f80b140eb6ed509a1a33024a821c0906aaad119b..1736817395b7a023d29fde5774656fd0e2403bd2 100644
+--- a/src/UNCAD/UI/Wpf/FillReviewWindow.xaml.cs
++++ b/src/UNCAD/UI/Wpf/FillReviewWindow.xaml.cs
+@@ -264,0 +265,17 @@ namespace UNCAD.UI
++            // 预览默认打开清单选择页，基础信息内的提示此时不可见。
++            CheckDeviceReserveButton.Visibility = hint.Length > 0
++                && DeviceReserveMinimum.TryParseReserve(DeviceReserveBox.Text) == 0d
++                ? Visibility.Visible : Visibility.Collapsed;
++        }
++
++        private void OnCheckDeviceReserve(object sender, RoutedEventArgs e)
++            => FocusDeviceReserve();
++
++        private void FocusDeviceReserve()
++        {
++            ReviewTabs.SelectedIndex = 0;
++            // 从清单页切换时需先让输入框参与布局，才能滚到可见区域。
++            ReviewTabs.UpdateLayout();
++            DeviceReserveBox.BringIntoView();
++            DeviceReserveBox.Focus();
++            DeviceReserveBox.SelectAll();
+@@ -525,3 +542 @@ namespace UNCAD.UI
+-                ReviewTabs.SelectedIndex = 0;
+-                DeviceReserveBox.Focus();
+-                DeviceReserveBox.SelectAll();
++                FocusDeviceReserve();
+diff --git a/src/UNCAD/UI/Wpf/PdfExportResultWindow.xaml.cs b/src/UNCAD/UI/Wpf/PdfExportResultWindow.xaml.cs
+index 118291c61fbbb24022b5d11e0e15db12cc27db53..b3700bf774b2a729935a7aa3d8afd6d45b06fd60 100644
+--- a/src/UNCAD/UI/Wpf/PdfExportResultWindow.xaml.cs
++++ b/src/UNCAD/UI/Wpf/PdfExportResultWindow.xaml.cs
+@@ -11 +11 @@ namespace UNCAD.UI
+-    /// <summary>U1PDF 结果窗一行：一份 PDF（一个图框 = 一个回路）。</summary>
++    /// <summary>U1PDF 结果窗一行：一个图框对应的页面。</summary>
+@@ -19,0 +20,2 @@ namespace UNCAD.UI
++            Page = target.PageNumber > 0 && !target.Skipped && string.IsNullOrEmpty(target.LastError)
++                ? target.PageNumber.ToString() : "—";
+@@ -29,0 +32 @@ namespace UNCAD.UI
++        public string Page { get; }
+@@ -37 +40 @@ namespace UNCAD.UI
+-    /// U1PDF 出图结果窗（D-042 UI 信息完整性）：每份 PDF 一行（状态/原因/文件），
++    /// U1PDF 出图结果窗（D-042 UI 信息完整性）：每个图框一行（状态/原因/文件），
+@@ -45,0 +49,3 @@ namespace UNCAD.UI
++        private readonly PdfOutputMode _mode;
++        private readonly int _files;
++        private string Unit => _mode == PdfOutputMode.PerFrame ? " 份" : " 页";
+@@ -47 +53,2 @@ namespace UNCAD.UI
+-            + _failed + (_skipped > 0 ? " / 跳过 " + _skipped : "") + "（共 " + _total + " 份）";
++            + _failed + (_skipped > 0 ? " / 跳过 " + _skipped : "") + "（共 " + _total + Unit + "）"
++            + (_mode == PdfOutputMode.PerFrame ? "" : " · 已保存 " + _files + " 个 PDF");
+@@ -49 +55,0 @@ namespace UNCAD.UI
+-        /// <summary>下一步指引：失败的说先看原因，成功的说交付方式。</summary>
+@@ -51,2 +57,3 @@ namespace UNCAD.UI
+-            ? "下一步：先看失败或跳过行的原因，修复后重跑 U1PDF 即可补出。"
+-            : "下一步：PDF 已在各机台文件夹里，与 BOQ / DWG 同夹，可直接交付。";
++            ? "请查看失败或跳过原因，修复后重跑 U1PDF。重出多页文件时请勾选所需的全部图框。"
++            : _mode == PdfOutputMode.Combined ? "合并的 PDF 已保存在输出目录。"
++            : "PDF 已保存在各机台文件夹，与 BOQ、DWG 同目录。";
+@@ -54 +61,3 @@ namespace UNCAD.UI
+-        public string Footer => "一个图框 = 一个回路 = 一份 PDF；同名回路文件名自动去重。";
++        public string Footer => _mode == PdfOutputMode.Combined ? "整批合并 · 每个图框一页"
++            : _mode == PdfOutputMode.PerMachine ? "按机台 ID 输出 · 每台机台一份 PDF"
++            : "逐框输出 · 同名回路文件名自动去重。";
+@@ -65 +74 @@ namespace UNCAD.UI
+-            int rendered, int failed, string outputRoot)
++            int rendered, int failed, string outputRoot, PdfOutputMode mode = PdfOutputMode.PerFrame)
+@@ -66,0 +76,4 @@ namespace UNCAD.UI
++            _mode = mode;
++            _files = targets?.Where(t => !t.Skipped && string.IsNullOrEmpty(t.LastError)
++                    && !string.IsNullOrEmpty(t.FilePath))
++                .Select(t => t.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).Count() ?? 0;
+@@ -72,0 +86,7 @@ namespace UNCAD.UI
++            if (_mode != PdfOutputMode.PerFrame)
++                RowsGrid.Columns.Insert(0, new System.Windows.Controls.DataGridTextColumn
++                {
++                    Header = "页码",
++                    Binding = new System.Windows.Data.Binding(nameof(PdfExportResultRow.Page)),
++                    Width = 56
++                });
+@@ -85 +105 @@ namespace UNCAD.UI
+-                new StatusBadge("成功 " + _rendered + " 份",
++                new StatusBadge("成功 " + _rendered + Unit,
+@@ -87 +107 @@ namespace UNCAD.UI
+-                new StatusBadge("失败 " + _failed + " 份",
++                new StatusBadge("失败 " + _failed + Unit,
+@@ -89,2 +109,2 @@ namespace UNCAD.UI
+-                new StatusBadge("跳过 " + _skipped + " 份", "neutral"),
+-                new StatusBadge("合计 " + _total + " 份", "neutral")
++                new StatusBadge("跳过 " + _skipped + Unit, "neutral"),
++                new StatusBadge("合计 " + _total + Unit, "neutral")
+@@ -104 +124 @@ namespace UNCAD.UI
+-            FilterCountText.Text = "显示 " + visible.Count + " / " + _allRows.Count + " 份"
++            FilterCountText.Text = "显示 " + visible.Count + " / " + _allRows.Count + Unit
+diff --git a/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml b/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf7219bbafc0ece23a2053b7d82d6b3d63983312
+--- /dev/null
++++ b/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml
+@@ -0,0 +1,186 @@
++<ui:FluentWindow x:Class="UNCAD.UI.PdfExportReviewWindow"
++                 x:ClassModifier="internal"
++                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
++                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
++                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
++                 xmlns:controls="clr-namespace:UNCAD.UI.Controls"
++                 xmlns:pdf="clr-namespace:UNCAD.Core.Submission"
++                 Title="U1PDF · 出图确认"
++                 Width="1160" Height="710" MinWidth="760" MinHeight="460"
++                 FontFamily="Microsoft YaHei UI, Segoe UI"
++                 WindowStartupLocation="CenterOwner" WindowBackdropType="None"
++                 ExtendsContentIntoTitleBar="True" ResizeMode="CanResize"
++                 Background="{DynamicResource UncadCanvasBrush}"
++                 PreviewKeyDown="OnWindowKeyDown">
++    <ui:FluentWindow.Resources>
++        <Style x:Key="FrameText" TargetType="TextBlock">
++            <Setter Property="VerticalAlignment" Value="Center" />
++            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
++            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
++        </Style>
++        <Style x:Key="FrameNumber" TargetType="TextBlock" BasedOn="{StaticResource FrameText}">
++            <Setter Property="TextAlignment" Value="Right" />
++        </Style>
++        <Style x:Key="FrameDestination" TargetType="TextBlock" BasedOn="{StaticResource FrameText}">
++            <Setter Property="ToolTip" Value="{Binding Detail}" />
++            <Style.Triggers>
++                <DataTrigger Binding="{Binding Included}" Value="False">
++                    <Setter Property="Foreground" Value="{DynamicResource UncadTextSecondaryBrush}" />
++                </DataTrigger>
++                <DataTrigger Binding="{Binding Skipped}" Value="True">
++                    <Setter Property="Foreground" Value="{DynamicResource UncadDangerFgBrush}" />
++                </DataTrigger>
++            </Style.Triggers>
++        </Style>
++    </ui:FluentWindow.Resources>
++
++    <controls:DialogFrame TitleBarTitle="U1PDF · 出图确认" CommandTag="U1PDF"
++                          Heading="确认 PDF 出图"
++                          Subtitle="每框一页。页序按图框从上到下，同高度从左到右。搜索和表格排序只影响显示。"
++                          BodyMargin="24,12,24,8">
++        <Grid>
++            <Grid.RowDefinitions>
++                <RowDefinition Height="Auto" />
++                <RowDefinition Height="Auto" />
++                <RowDefinition Height="Auto" />
++                <RowDefinition Height="*" />
++                <RowDefinition Height="Auto" />
++            </Grid.RowDefinitions>
++
++            <Grid>
++                <Grid.ColumnDefinitions>
++                    <ColumnDefinition Width="1.12*" MinWidth="158" />
++                    <ColumnDefinition Width="1.23*" MinWidth="176" />
++                    <ColumnDefinition Width="0.95*" MinWidth="130" />
++                    <ColumnDefinition Width="1.2*" MinWidth="128" />
++                </Grid.ColumnDefinitions>
++                <StackPanel Margin="0,0,12,0">
++                    <TextBlock Text="输出方式" Style="{DynamicResource UncadFieldLabel}" />
++                    <ComboBox x:Name="ModeBox" SelectedValuePath="Tag" SelectedIndex="0"
++                              AutomationProperties.Name="输出方式" SelectionChanged="OnModeChanged">
++                        <ComboBoxItem Tag="{x:Static pdf:PdfOutputMode.PerMachine}" Content="每台机台一份 PDF" />
++                        <ComboBoxItem Tag="{x:Static pdf:PdfOutputMode.Combined}" Content="全部合为一份 PDF" />
++                        <ComboBoxItem Tag="{x:Static pdf:PdfOutputMode.PerFrame}" Content="每个图框一份 PDF" />
++                    </ComboBox>
++                </StackPanel>
++                <StackPanel Grid.Column="1" Margin="0,0,12,0">
++                    <TextBlock Text="纸张" Style="{DynamicResource UncadFieldLabel}" />
++                    <ComboBox x:Name="PaperBox" SelectedValuePath="Tag" SelectedIndex="0"
++                              AutomationProperties.Name="纸张尺寸">
++                        <ComboBoxItem Tag="Auto" Content="自动选择（优先 A3）" />
++                        <ComboBoxItem Tag="A0" Content="A0 · 841 × 1189 mm" />
++                        <ComboBoxItem Tag="A1" Content="A1 · 594 × 841 mm" />
++                        <ComboBoxItem Tag="A2" Content="A2 · 420 × 594 mm" />
++                        <ComboBoxItem Tag="A3" Content="A3 · 297 × 420 mm" />
++                        <ComboBoxItem Tag="A4" Content="A4 · 210 × 297 mm" />
++                    </ComboBox>
++                </StackPanel>
++                <StackPanel Grid.Column="2" Margin="0,0,12,0">
++                    <TextBlock Text="比例（可输入 1:N）" Style="{DynamicResource UncadFieldLabel}" />
++                    <ComboBox x:Name="ScaleBox" IsEditable="True" IsTextSearchEnabled="True"
++                              AutomationProperties.Name="出图比例"
++                              ToolTip="自动适配优先使用满版纸，等比居中，最窄边约 2 mm。输入 1:125 等固定比例时，留白随图框大小变化。" />
++                </StackPanel>
++                <StackPanel Grid.Column="3" x:Name="NamePanel">
++                    <TextBlock Text="合并文件名" Style="{DynamicResource UncadFieldLabel}" />
++                    <ui:TextBox x:Name="CombinedNameBox" PlaceholderText="全部合并时使用"
++                                AutomationProperties.Name="合并文件名" TextChanged="OnPathChanged" />
++                </StackPanel>
++            </Grid>
++
++            <Grid Grid.Row="1" Margin="0,10,0,12">
++                <Grid.ColumnDefinitions>
++                    <ColumnDefinition Width="Auto" />
++                    <ColumnDefinition Width="*" />
++                    <ColumnDefinition Width="Auto" />
++                </Grid.ColumnDefinitions>
++                <TextBlock Text="输出目录" Style="{DynamicResource UncadFormLabel}"
++                           VerticalAlignment="Center" Margin="0,0,12,0" />
++                <ui:TextBox Grid.Column="1" x:Name="RootBox" AutomationProperties.Name="输出目录"
++                            TextChanged="OnPathChanged" PlaceholderText="输入或选择本次出图目录" />
++                <ui:Button Grid.Column="2" Content="浏览" Icon="{ui:SymbolIcon FolderOpen24}"
++                           Margin="8,0,0,0" Click="OnBrowse" AutomationProperties.Name="选择输出目录" />
++            </Grid>
++
++            <Grid Grid.Row="2" Margin="0,0,0,8">
++                <Grid.ColumnDefinitions>
++                    <ColumnDefinition Width="Auto" />
++                    <ColumnDefinition Width="*" />
++                    <ColumnDefinition Width="1.2*" />
++                </Grid.ColumnDefinitions>
++                <CheckBox x:Name="AllCheck" Content="全选有效框" Click="OnToggleAll"
++                          Margin="0,0,16,0" VerticalAlignment="Center"
++                          ToolTip="包含搜索结果以外的有效图框" />
++                <ui:TextBox x:Name="SearchBox" Grid.Column="1" MaxWidth="300" MinWidth="135"
++                            HorizontalAlignment="Stretch" Icon="{ui:SymbolIcon Search24}"
++                            PlaceholderText="搜索机台 / 回路 / 图框" ClearButtonEnabled="True"
++                            AutomationProperties.Name="搜索图框（Ctrl+F）" TextChanged="OnSearchChanged" />
++                <TextBlock Grid.Column="2" x:Name="SummaryText" Margin="12,0,0,0"
++                           Style="{DynamicResource UncadBodyStrong}" TextAlignment="Right"
++                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
++            </Grid>
++
++            <DataGrid Grid.Row="3" x:Name="FrameGrid" Style="{DynamicResource UncadDataGrid}"
++                      IsReadOnly="True" FrozenColumnCount="2" CanUserReorderColumns="False"
++                      EnableRowVirtualization="True" EnableColumnVirtualization="True"
++                      AutomationProperties.Name="图框和出图页码，空格切换勾选"
++                      PreviewKeyDown="OnGridKeyDown">
++                <DataGrid.Columns>
++                    <DataGridTemplateColumn Header="出图" Width="58" SortMemberPath="Included">
++                        <DataGridTemplateColumn.CellTemplate>
++                            <DataTemplate>
++                                <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center"
++                                          AutomationProperties.Name="{Binding CheckLabel}"
++                                          IsEnabled="{Binding Eligible}"
++                                          IsChecked="{Binding Included, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
++                            </DataTemplate>
++                        </DataGridTemplateColumn.CellTemplate>
++                    </DataGridTemplateColumn>
++                    <DataGridTextColumn Header="图框" Width="84" Binding="{Binding Handle}"
++                                        ElementStyle="{StaticResource FrameText}" />
++                    <DataGridTextColumn Header="机台 ID" Width="1.05*" MinWidth="90"
++                                        Binding="{Binding MachineId}" ElementStyle="{StaticResource FrameText}" />
++                    <DataGridTextColumn Header="回路" Width="1.3*" MinWidth="96"
++                                        Binding="{Binding Circuit}" ElementStyle="{StaticResource FrameText}" />
++                    <DataGridTextColumn Header="上游编号" Width="1.25*" MinWidth="106"
++                                        Binding="{Binding Upstream}" ElementStyle="{StaticResource FrameText}" />
++                    <DataGridTextColumn Header="PDF 文件 / 跳过原因" Width="2.2*" MinWidth="168"
++                                        Binding="{Binding Destination}" ElementStyle="{StaticResource FrameDestination}" />
++                    <DataGridTextColumn Header="页码" Width="67" Binding="{Binding Page}"
++                                        ElementStyle="{StaticResource FrameNumber}" />
++                    <DataGridTextColumn Header="图框尺寸 (mm)" Width="165" Binding="{Binding Size}"
++                                        ElementStyle="{StaticResource FrameNumber}" />
++                    <DataGridTextColumn Header="方向" Width="65" Binding="{Binding Orientation}"
++                                        ElementStyle="{StaticResource FrameText}" />
++                </DataGrid.Columns>
++            </DataGrid>
++
++            <TextBlock Grid.Row="4" x:Name="DetailText" Margin="0,7,0,0"
++                       Style="{DynamicResource UncadCaption}" TextWrapping="NoWrap"
++                       TextTrimming="CharacterEllipsis" MinHeight="18"
++                       Text="{Binding SelectedItem.Detail, ElementName=FrameGrid}"
++                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
++        </Grid>
++
++        <controls:DialogFrame.FooterBanner>
++            <TextBlock x:Name="ErrorText" Visibility="Collapsed" Margin="0,0,0,6"
++                       Foreground="{DynamicResource UncadDangerFgBrush}"
++                       TextWrapping="Wrap" MaxHeight="42" TextTrimming="CharacterEllipsis"
++                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
++                       AutomationProperties.Name="出图检查" AutomationProperties.LiveSetting="Assertive" />
++        </controls:DialogFrame.FooterBanner>
++        <controls:DialogFrame.FooterLeft>
++            <TextBlock Style="{DynamicResource UncadCaption}" VerticalAlignment="Center"
++                       Text="出图成功后会替换同名 PDF。仅重出部分回路时，新文件将不含未勾选的页面。" />
++        </controls:DialogFrame.FooterLeft>
++        <controls:DialogFrame.FooterActions>
++            <StackPanel Orientation="Horizontal">
++                <ui:Button x:Name="CancelButton" Content="取消" IsCancel="True" Click="OnCancel"
++                           Margin="0,0,10,0" MinWidth="96" />
++                <ui:Button x:Name="ExportButton" Content="开始出图" Appearance="Primary"
++                           IsDefault="True" MinWidth="112" Icon="{ui:SymbolIcon Checkmark24}"
++                           Click="OnExport" />
++            </StackPanel>
++        </controls:DialogFrame.FooterActions>
++    </controls:DialogFrame>
++</ui:FluentWindow>
+diff --git a/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml.cs b/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d3af27c07be019011813cefb9a03f718bea8be1c
+--- /dev/null
++++ b/src/UNCAD/UI/Wpf/PdfExportReviewWindow.xaml.cs
+@@ -0,0 +1,279 @@
++using System;
++using System.Collections.Generic;
++using System.ComponentModel;
++using System.Globalization;
++using System.IO;
++using System.Linq;
++using System.Windows;
++using System.Windows.Controls;
++using System.Windows.Controls.Primitives;
++using System.Windows.Data;
++using System.Windows.Input;
++using System.Windows.Interop;
++using UNCAD.Core.Submission;
++using Forms = System.Windows.Forms;
++
++namespace UNCAD.UI
++{
++    /// <summary>
++    /// U1PDF 出图前只读预览。勾选、页码和路径只写到窗口行。
++    /// 通过确认校验后，命令层取得原图框对象组成的计划并负责实际出图。
++    /// </summary>
++    internal sealed partial class PdfExportReviewWindow : Wpf.Ui.Controls.FluentWindow
++    {
++        private const string Fit = "自动适配";
++        private const string ScaleError = "请输入正数比例，例如 1:125，或选择“自动适配”。";
++        private readonly Func<PdfOutputMode, string, string, IReadOnlyList<PdfExportTarget>,
++            PdfOutputPlan> _plan;
++        private readonly List<FrameRow> _rows;
++        private readonly ListCollectionView _view;
++        private bool _refreshEnabled;
++        private string _planError;
++
++        internal PdfOutputPlan OutputPlan { get; private set; }
++        internal PdfPageOptions PageOptions { get; private set; }
++        internal string OutputRoot { get; private set; }
++
++        internal PdfExportReviewWindow(IReadOnlyList<PdfExportTarget> targets, string outputRoot,
++            string combinedName, Func<PdfOutputMode, string, string, IReadOnlyList<PdfExportTarget>,
++                PdfOutputPlan> plan)
++        {
++            _plan = plan ?? throw new ArgumentNullException(nameof(plan));
++            _rows = targets.Select(target => new FrameRow(target, RefreshPreview)).ToList();
++            _view = new ListCollectionView(_rows);
++            InitializeComponent();
++            UiShell.ApplyFluentTheme(this);
++            FrameGrid.ItemsSource = _view;
++            RootBox.Text = outputRoot ?? "";
++            CombinedNameBox.Text = combinedName ?? "";
++            ScaleBox.ItemsSource = new[]
++            {
++                Fit, "1:1", "1:2", "1:5", "1:10", "1:20", "1:25", "1:50",
++                "1:75", "1:100", "1:150", "1:200", "1:250", "1:300", "1:500", "1:1000"
++            };
++            ScaleBox.SelectedIndex = 0;
++            ScaleBox.AddHandler(TextBoxBase.TextChangedEvent,
++                new TextChangedEventHandler(OnScaleEdited), true);
++            _refreshEnabled = true;
++            RefreshPreview();
++            FrameGrid.SelectedItem = _rows.FirstOrDefault(row => row.Eligible) ?? _rows.FirstOrDefault();
++        }
++
++        private PdfOutputMode Mode => (PdfOutputMode)ModeBox.SelectedValue;
++
++        private void OnPathChanged(object sender, TextChangedEventArgs e) => RefreshPreview();
++        private void OnModeChanged(object sender, SelectionChangedEventArgs e) => RefreshPreview();
++
++        private void OnBrowse(object sender, RoutedEventArgs e)
++        {
++            using (var dialog = new Forms.FolderBrowserDialog
++            {
++                Description = "选择本次 PDF 输出目录",
++                SelectedPath = RootBox.Text.Trim(),
++                ShowNewFolderButton = false
++            })
++            {
++                var owner = new WindowWrapper(new WindowInteropHelper(this).Handle);
++                if (dialog.ShowDialog(owner) == Forms.DialogResult.OK)
++                    RootBox.Text = dialog.SelectedPath;
++            }
++        }
++
++        private void OnToggleAll(object sender, RoutedEventArgs e)
++        {
++            // 全选包含被搜索隐藏的行，批量勾选只计算一次计划。
++            bool include = _rows.Any(row => row.Eligible && !row.Included);
++            _refreshEnabled = false;
++            try
++            {
++                foreach (FrameRow row in _rows) row.Included = include;
++            }
++            finally { _refreshEnabled = true; }
++            RefreshPreview();
++        }
++
++        private void OnSearchChanged(object sender, TextChangedEventArgs e)
++        {
++            if (!_refreshEnabled) return;
++            string text = SearchBox.Text.Trim();
++            _view.Filter = text.Length == 0 ? (Predicate<object>)null
++                : row => TableInteraction.RowMatches(FrameGrid, row, text);
++            if (FrameGrid.SelectedItem == null && _view.Count > 0)
++                FrameGrid.SelectedIndex = 0;
++        }
++
++        private void OnWindowKeyDown(object sender, KeyEventArgs e)
++        {
++            if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
++            {
++                SearchBox.Focus();
++                SearchBox.SelectAll();
++                e.Handled = true;
++            }
++        }
++
++        private void OnGridKeyDown(object sender, KeyEventArgs e)
++        {
++            if (e.Key != Key.Space || Keyboard.Modifiers != ModifierKeys.None) return;
++            var row = (e.OriginalSource as FrameworkElement)?.DataContext as FrameRow
++                ?? FrameGrid.SelectedItem as FrameRow;
++            if (row == null) return;
++            e.Handled = true;
++            if (!e.IsRepeat) row.Included = !row.Included;
++        }
++
++        private void RefreshPreview()
++        {
++            if (_refreshEnabled) ReviewSelection();
++        }
++
++        private PdfOutputPlan ReviewSelection()
++        {
++            NamePanel.IsEnabled = Mode == PdfOutputMode.Combined;
++            // 始终沿用收集器提供的图面顺序。DataGrid 的 Items 可能已排序或筛选。
++            var selected = _rows.Where(row => row.Included).Select(row => row.Target).ToArray();
++            int eligible = _rows.Count(row => row.Eligible);
++            AllCheck.IsEnabled = eligible > 0;
++            AllCheck.IsChecked = selected.Length == 0 ? false
++                : selected.Length == eligible ? true : (bool?)null;
++            ExportButton.IsEnabled = selected.Length > 0;
++
++            PdfOutputPlan current = _plan(Mode, RootBox.Text.Trim(), CombinedNameBox.Text.Trim(), selected);
++            _planError = current.Error;
++            var pages = new Dictionary<PdfExportTarget, (string Path, int Number)>();
++            if (string.IsNullOrEmpty(_planError))
++            {
++                foreach (PdfOutputFile file in current.Files)
++                    for (int i = 0; i < file.Pages.Count; i++)
++                        pages.Add(file.Pages[i], (file.FilePath, i + 1));
++            }
++            foreach (FrameRow row in _rows)
++            {
++                pages.TryGetValue(row.Target, out var page);
++                row.SetDestination(page.Path, page.Number);
++            }
++            if (_view.Filter != null) _view.Refresh();
++            SummaryText.Text = $"已选 {selected.Length} / {_rows.Count} 框    跳过 {_rows.Count - eligible} 框    "
++                + $"共 {current.Files.Count} 份 PDF";
++            ShowError(TryReadScale(ScaleBox.Text, out _) ? _planError : ScaleError);
++            return current;
++        }
++
++        private void OnScaleEdited(object sender, TextChangedEventArgs e)
++        {
++            if (e.OriginalSource is TextBox editor)
++                ShowError(TryReadScale(editor.Text, out _) ? _planError : ScaleError);
++        }
++
++        // 比例下拉框支持常用值和手工 1:N。零只用于显式选择自动适配。
++        internal static bool TryReadScale(string text, out double denominator)
++        {
++            denominator = 0;
++            string value = (text ?? "").Trim().Replace('：', ':');
++            if (value == Fit) return true;
++            int separator = value.IndexOf(':');
++            if (separator >= 0)
++            {
++                if (value.Substring(0, separator).Trim() != "1") return false;
++                value = value.Substring(separator + 1).Trim();
++            }
++            const NumberStyles style = NumberStyles.AllowDecimalPoint;
++            return (double.TryParse(value, style, CultureInfo.CurrentCulture, out denominator)
++                || double.TryParse(value, style, CultureInfo.InvariantCulture, out denominator))
++                && denominator > 0 && !double.IsInfinity(denominator);
++        }
++
++        private void ShowError(string message)
++        {
++            ErrorText.Text = message ?? "";
++            ErrorText.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
++        }
++
++        private void OnCancel(object sender, RoutedEventArgs e) => Close();
++
++        private void OnExport(object sender, RoutedEventArgs e)
++        {
++            PdfOutputPlan current = ReviewSelection();
++            if (!TryReadScale(ScaleBox.Text, out double ratio))
++            {
++                ScaleBox.Focus();
++                return;
++            }
++            if (!string.IsNullOrEmpty(current.Error) || current.Files.Count == 0)
++            {
++                if (!ExportButton.IsEnabled) FrameGrid.Focus();
++                else if (NamePanel.IsEnabled && current.Error?.Contains("文件名") == true)
++                    CombinedNameBox.Focus();
++                else RootBox.Focus();
++                return;
++            }
++            OutputRoot = RootBox.Text.Trim();
++            PageOptions = new PdfPageOptions
++            {
++                Paper = (string)PaperBox.SelectedValue,
++                ScaleDenominator = ratio
++            };
++            OutputPlan = current;
++            DialogResult = true;
++        }
++
++        // WPF 绑定只读取 public 属性。行对象只在本窗口内存活。
++        internal sealed class FrameRow : INotifyPropertyChanged
++        {
++            private readonly Action _changed;
++            private bool _included;
++            private string _path;
++            internal PdfExportTarget Target { get; }
++
++            internal FrameRow(PdfExportTarget target, Action changed)
++            {
++                Target = target;
++                _changed = changed;
++                _included = Eligible;
++            }
++
++            public string Handle => Target.FrameHandle;
++            public string CheckLabel => "导出图框 " + Handle;
++            public string MachineId => Target.MachineId;
++            public string Circuit => Target.Label;
++            public string Upstream => string.IsNullOrEmpty(Target.DisplayUpstream)
++                ? Target.UpstreamId : Target.DisplayUpstream;
++            public bool Skipped => Target.Skipped;
++            public bool Eligible => !Skipped;
++            public bool Included
++            {
++                get => _included;
++                set
++                {
++                    if (!Eligible || _included == value) return;
++                    _included = value;
++                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Included)));
++                    _changed();
++                }
++            }
++
++            private bool HasSize => Target.FrameWidth > 0 && Target.FrameHeight > 0;
++            public string Size => HasSize ? $"{Target.FrameWidth:0.##} × {Target.FrameHeight:0.##}" : "—";
++            public string Orientation => !HasSize ? "—" : Target.FrameWidth == Target.FrameHeight
++                ? "方形" : Target.FrameWidth > Target.FrameHeight ? "横向" : "纵向";
++            public int? Page { get; private set; }
++            public string Destination => Skipped ? "跳过 · " + Target.LastError
++                : !Included ? "未勾选" : _path == null ? "待检查" : Path.GetFileName(_path);
++            public string Detail => $"图框 {Handle} · {MachineId} · {Circuit} · "
++                + (string.IsNullOrEmpty(Upstream) ? "" : Upstream + " · ")
++                + (HasSize ? $"{Size} mm {Orientation} · " : "")
++                + (Page.HasValue ? $"第 {Page} 页 · {_path}" : Destination);
++
++            internal void SetDestination(string path, int number)
++            {
++                _path = path;
++                Page = number > 0 ? number : (int?)null;
++                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Page)));
++                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Destination)));
++                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Detail)));
++            }
++
++            public event PropertyChangedEventHandler PropertyChanged;
++        }
++    }
++}
