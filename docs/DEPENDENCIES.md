@@ -68,7 +68,7 @@ or transitive versions.
   lock-file hashes, vulnerability-scan status and limitations;
 - `sbom.cdx.json`: CycloneDX 1.5 SBOM (NuGet components with purl/hashes/licence,
   vendored three.js and LA BatchPlot components, native file components);
-- `dependency-inventory.md`: human summary;
+- [dependency-inventory.md](../scripts/Get-DependencyInventory.ps1#L862) is the human summary generated in `-OutputDirectory`.
 - `vulnerable-packages.json` (only with `-VulnerabilityScan`): raw NuGet output.
 
 ```powershell

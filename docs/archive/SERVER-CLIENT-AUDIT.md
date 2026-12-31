@@ -15,8 +15,8 @@
 方法：
 
 1. 逐段阅读客户端授权/登录/发布脚本与 UNCAD-Server 的授权、登录、发布、管理端实现。
-2. 对照服务端仓库自带契约文档 `docs/CLIENT-CONTRACT.md`、`docs/API.md`、
-   `docs/DECISIONS-V2.md`、`deploy/nginx.conf.example`。
+2. 对照服务端仓库自带契约文档 [docs/CLIENT-CONTRACT.md](https://github.com/sumce/UNCAD-Server/blob/d46e79bad8fdf7722fca87f0c19aa4c1c13ad903/docs/CLIENT-CONTRACT.md)、[docs/API.md](https://github.com/sumce/UNCAD-Server/blob/d46e79bad8fdf7722fca87f0c19aa4c1c13ad903/docs/API.md)、
+   [docs/DECISIONS-V2.md](https://github.com/sumce/UNCAD-Server/blob/d46e79bad8fdf7722fca87f0c19aa4c1c13ad903/docs/DECISIONS-V2.md)、`deploy/nginx.conf.example`。
 3. 在本机运行测试（Windows x64）：
    - 服务端：`dotnet test UNCAD.Server.slnx` → **228/228 通过**（net10.0，0 失败/0 跳过，约 56s）。
    - 客户端相关：`OnlineLicenseMonitorTests`、`ClientLoginContractTests`、
@@ -80,7 +80,7 @@
 
 | ID | 级别 | 发现 | 证据 | 建议 |
 | --- | --- | --- | --- | --- |
-| S-1 | **P1（文档/契约漂移）** | 服务端契约文档仍写“网络不可用 `unavailable`/`pending` 走 **30 分钟宽限**、**5 分钟**轮询”；当前客户端（3.9.0）**已取消离线宽限**：`RefreshInterval = 3 分钟`，`pending`/`unavailable` **立即停用**。`OnlineLicenseMonitorTests` 明确断言“不支持离线使用、无宽限”；服务端 `ClientContractValidator` 仍按旧客户端模型实现。 | 客户端 `OnlineLicenseMonitor.cs:75-80`、`ProductMetadata.cs:123-190`、`VersionChangeLog`（“取消离线宽限”）；服务端 `docs/CLIENT-CONTRACT.md` §1/§3/§8.7；测试 `RefreshInterval_IsThreeMinutes`、`PendingAndUnavailable_AreStoppedImmediately` | 更新 UNCAD-Server `CLIENT-CONTRACT.md` 与独立校验器，说明当前客户端无宽限；若维护者希望恢复宽限须新决策（客户端行为变更）。**不改变协议/字段**，旧客户端行为不受影响。 |
+| S-1 | **P1（文档/契约漂移）** | 服务端契约文档仍写“网络不可用 `unavailable`/`pending` 走 **30 分钟宽限**、**5 分钟**轮询”；当前客户端（3.9.0）**已取消离线宽限**：`RefreshInterval = 3 分钟`，`pending`/`unavailable` **立即停用**。`OnlineLicenseMonitorTests` 明确断言“不支持离线使用、无宽限”；服务端 `ClientContractValidator` 仍按旧客户端模型实现。 | 客户端 `OnlineLicenseMonitor.cs:75-80`、`ProductMetadata.cs:123-190`、`VersionChangeLog`（“取消离线宽限”）；服务端 [docs/CLIENT-CONTRACT.md](https://github.com/sumce/UNCAD-Server/blob/d46e79bad8fdf7722fca87f0c19aa4c1c13ad903/docs/CLIENT-CONTRACT.md) §1/§3/§8.7；测试 `RefreshInterval_IsThreeMinutes`、`PendingAndUnavailable_AreStoppedImmediately` | 更新 UNCAD-Server [CLIENT-CONTRACT.md](https://github.com/sumce/UNCAD-Server/blob/d46e79bad8fdf7722fca87f0c19aa4c1c13ad903/docs/CLIENT-CONTRACT.md) 与独立校验器，说明当前客户端无宽限；若维护者希望恢复宽限须新决策（客户端行为变更）。**不改变协议/字段**，旧客户端行为不受影响。 |
 | S-2 | P2（加固缺口） | 登录/改密接口无速率限制、无锁定/退避；`/api/auth/login` 失败只记日志；服务端未注册 `AddRateLimiter/UseRateLimiter`。PBKDF2 与恒定时间假哈希已实现，**未发现**口令明文入库/入日志（审计字段 `PasswordHash` 记为 `***`）。 | `AccountEndpoints.cs:44-68`、`AccountService.cs:70-106`、`Program.cs`（无 RateLimiter）；`AccountEndpoints.cs:149-160` | 在 nginx 或服务端对 `/api/auth/*` 增加限速/退避（**不要**对 `/d/key/` 限速：429 会被客户端当作网络故障；nginx 注释已说明）；对管理员登录增加告警。 |
 | S-3 | P2（加固/设计风险） | 已注册 `AddAntiforgery()` 但全仓无 `ValidateAntiforgery`/CSRF 头校验；Cookie `SameSite=Lax`。`GET /client/authorize` 是**有副作用的 GET**（绑定设备、轮换令牌、踢掉当前设备），顶层导航可携带 Cookie 触发；回调 URL 携带一次性 `token`（会进入浏览器历史/可能被日志/ Referer 记录）。 | `Program.cs:76`；`ClientLoginEndpoints.cs:38-71`；`AccountService.cs:30-37` | 将设备绑定/换令牌改为 POST + 一次性服务端 nonce（或校验 `state` 由服务端签发）；令牌改放 fragment 或短时一次性 code；至少降低顶层 GET 的 CSRF 与 token 暴露面。`/client/authorize` 需要登录 + state 与插件匹配，目前未发现可直接窃取令牌的路径，故列为加固项而非已证实漏洞。 |
 | S-4 | P2（发布追溯） | 服务端允许**同版本覆盖**安装包：`SaveAsync` 临时文件 `File.Move(overwrite: true)`；`PUT /api/admin/releases/{version}/package` 不校验旧包/哈希；上传文件先落盘、后写 DB（无事务），审计写入失败会返回 500 但包已存在；`/api/account/releases` 的 `sha256` 取数据库值，可能与磁盘实际不一致（`/api/releases/latest` 与 admin `packages` 取磁盘值）。 | `ReleasePackageStorage.cs:93-142`；`ReleaseEndpoints.cs:119-175`；`ReleaseAdminService.cs:103-165` | 服务端拒绝“同版本不同 SHA”的无记录覆盖（要求显式 force + 变更记录，或禁止覆盖）；把上传/记录/审计纳入可重试且幂等的流程；`account/releases` 与 `latest` 统一以磁盘实际哈希为准或校验一致性。本仓库 #36 的 manifest/校验可先挡住“版本/commit/哈希不匹配”的误发布，但不能替代服务端保护。 |
@@ -117,7 +117,7 @@
 
 ## 6. 建议对 UNCAD-Server 提交的后续项（独立仓库）
 
-1. **S-1**：同步 `docs/CLIENT-CONTRACT.md`（轮询 3 分钟、无离线宽限）与独立契约校验器；
+1. **S-1**：同步 [docs/CLIENT-CONTRACT.md](https://github.com/sumce/UNCAD-Server/blob/d46e79bad8fdf7722fca87f0c19aa4c1c13ad903/docs/CLIENT-CONTRACT.md)（轮询 3 分钟、无离线宽限）与独立契约校验器；
    补一条“无宽限”的契约断言。
 2. **S-2**：`/api/auth/*` 限速/退避（nginx 或应用层）。
 3. **S-3**：设备绑定/换令牌改 POST + 服务端一次性 state；令牌避免置于可留存的回调 URL。

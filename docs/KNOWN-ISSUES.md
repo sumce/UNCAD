@@ -95,7 +95,7 @@ deferred, or important for support diagnosis.
 ## Support Notes
 
 - The old XFRAME self-test assertion about deleting an existing BOQ table
-  was retired in [the XFRAME fixture update](XFRAME-SELFTEST.md). Migration
+  was retired in [the XFRAME fixture update](archive/XFRAME-SELFTEST.md). Migration
   preserves user tables. Use the bundled template for repeatable CAD tests.
 
 - 3.0.0.13–3.0.0.16, U1F on a copied frame with a **different** machine
@@ -124,9 +124,15 @@ deferred, or important for support diagnosis.
   non-colour plot style table; the built-in exporter asserts colour in
   `UNCAD_U1PDF_SELFTEST`.
 - Outputs from the pre-2.10.0 flat layout stay in their old folder; moving them
-  into the new layout is manual (see `docs/RELEASE-2.10.0.md`).
+  into the new layout is manual (see [2.10.0 release notes](releases/RELEASE-2.10.0.md)).
 
 ## Xauto Scope Limits (3.2.0)
+
+The next bullets describe the **3.2.0** limits. For later work apply D-053
+(including the 2026-12-04 frameless selection amendment) and D-054. Open
+holed polylines now enter the scan as single chords. Components containing
+them are excluded from proportion relay. Do not use the old LINE-only
+description below as a cleanup instruction.
 
 - Hopped Polylines (lines a manual U1R already converted) take part in
   neither the proportion relay nor the crossing detection: the scanner
@@ -186,9 +192,8 @@ deferred, or important for support diagnosis.
   after the page reports its first frame, so the wait is invisible. If the
   runtime is missing or the controller times out, the pane stays on WPF and
   shows the reason — preview data and BOQ work are unaffected. The page fits
-  the camera to the route and lays labels out with same-frame collision
-  avoidance (axis labels hide first); the far edge axis band is deliberately
-  not drawn (a large slab would cover the view in numbers/letters).
+  the camera to the route. For the 3.8.0.8 grid-intersection coordinates and
+  density filtering, see D-059. Line labels follow the segment rules below.
 - U1U axis grid (3.8.0.4) is pitch-true: one axis number/letter per 4800 mm
   grid line, no interpolation between the endpoint labels. Both route ends are
   placed within half a bay of their own axis lines by splitting the drift. When
@@ -242,7 +247,7 @@ keep deferring (with the current reason) or open the decision again.
 - `FrameRedefineGuard` runs on the shared fill path but is a no-op for the
   batch U1U chain: the premise is that a U1U machine always comes from the
   frame's own identity, so it can never differ from the recorded machine
-  (see the comment at `src/UNCAD/Features/Fill/FillFeature.cs:152-158`).
+  (see `FrameRedefineGuard.Apply` in [FillFeature](../src/UNCAD/Features/Fill/FillFeature.cs)).
 - Any future feature that lets batch U1U re-pick machines or renumber them
   breaks that premise and must amend D-052 first; otherwise the
   "source machine's reserve leaks into the new machine" defect fixed in

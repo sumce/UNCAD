@@ -1,5 +1,7 @@
 # 仓库治理实施清单
 
+> 以下设置、执行结果和未决项以 2026-12-15 的核对为限，不能据此推断实时配置。3.9.0.2 是否单发在当时仍待定，后续[历史记录](archive/project-context-c3bcfb8.md#status)记为未单独发布。发布状态查[项目状态](PROJECT_CONTEXT.md)，操作查[发布手册](RELEASE-RUNBOOK.md)。
+
 本文件记录仓库治理的**已实施设置**与仍待完成的事项。2026-12-15 起，“main 分支保护与必需 CI”已由维护者在 `sumce/UNCAD` 实际启用并验证；其余未勾选条目仍是待办或提案，不代表已经生效。发布侧的一次验证、同一产物多渠道追溯见第 2 节与 `docs/RELEASE-RUNBOOK.md`。
 
 ## 1. main 分支保护与必需 CI（#35，已实施 2026-12-15）
@@ -65,7 +67,7 @@
 
 **绿色检查允许正常流程（启用后首次真实合并）**
 
-- PR #50（仅文档 `docs/SERVER-CLIENT-AUDIT.md`，head `58fe8afda00a46c7e389ee4b6918fafde94a7250`）在启用后通过正常 PR 流程合并。
+- PR #50（仅文档 [docs/SERVER-CLIENT-AUDIT.md](https://github.com/sumce/UNCAD/blob/04da4d8930a0ccaf804f848f1bbd65ad51b9bedd/docs/SERVER-CLIENT-AUDIT.md)，head `58fe8afda00a46c7e389ee4b6918fafde94a7250`）在启用后通过正常 PR 流程合并。
 - 检查：`build` = `SUCCESS`、`semantic-guard` = `SUCCESS`（外部 `CodeRabbit` 为 skipped，非必需）；0 个 review/approval；合并前 `mergeStateStatus=CLEAN`（由维护者 lead 观察并执行合并）；squash 合并成功，合并提交 `04da4d8930a0ccaf804f848f1bbd65ad51b9bedd`（单父提交 `01f68dd`），合并人 `sumce`，合并时间 `2026-12-15T01:17:08Z`；远端 head 分支 `docs/server-client-audit` 已自动删除（404）；main 已更新为 `04da4d8`。
 
 ### 1.6 紧急恢复与回滚

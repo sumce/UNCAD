@@ -15,7 +15,7 @@
 | `tests/UNCAD.Tests/GoldenFixtureTests.cs` | 对账引擎与测试（见 §4） |
 | `tests/Fixtures/BOQ_Template.xlsx`（由 `BOQ_Template.xlsx` 随测试输出复制） | 真实 BOQ 模板，供端到端写盘/回读；`UNCAD.Tests.csproj` 把 Golden 目录与模板复制到测试输出 `Fixtures/` 下 |
 
-预期值来源：按 `AGENTS.md` / `docs/PROJECT_CONTEXT.md` 的已接受规则手算（电缆总长 =
+预期值来源：原基线按 `AGENTS.md` / `docs/PROJECT_CONTEXT.md` 的已接受规则手算（电缆总长 =
 实测 + 盘内/箱内 + 设备内 + 业主 3000；I-Line 3400/盘内、插座盘 1000/盘内、母线插接箱
 500/箱内；设备内预留 <100mm 只提醒不阻断；固定清单映射；同名回路按身份键分列/分文件；
 `U_` 台账解析与删除线排除；整机覆盖由 `CircuitMatcher` 判定）。预期不是从实现输出
@@ -79,6 +79,8 @@ dotnet test tests\UNCAD.Tests\UNCAD.Tests.csproj --filter "FullyQualifiedName~Go
 `docs/HOSTED-TESTS.md` 的 PureBehavior tier；本轮**未改** `scripts/ci-local.ps1` 或
 workflow（由 #21 工作包/维护者决定准入；需同步扩展允许列表并复跑 hosted 证据）。
 
+后续分类见 [测试清单](../tests/test-tiers.json)。`GoldenFixtureTests` 已列入 `PureBehavior`。上面的候选说明和 7 项结果仅属原基线，不能作为新提交的托管运行记录。
+
 ## 5. 实际执行与未验证项（如实）
 
 已执行：上述 7 项 xUnit；真实 `BOQ_Template.xlsx` 写盘/回读（标准、多楼层、同名、重绑、
@@ -88,7 +90,7 @@ workflow（由 #21 工作包/维护者决定准入；需同步扩展允许列表
 
 - 真实 DWG 端到端（图框识别→统计文字→U1F/U1U 写表→U1S 导出）与 PDF 出图内容：
   由 AutoCAD 真机自检覆盖（`UNCAD_MIGRATION_SELFTEST`、`UNCAD_XFRAME_SELFTEST`、
-  `UNCAD_U1DWG_SELFTEST`、`UNCAD_U1PDF_SELFTEST`；见 `docs/XFRAME-SELFTEST.md`）；
+  `UNCAD_U1DWG_SELFTEST`、`UNCAD_U1PDF_SELFTEST`；见 [图框自检记录](archive/XFRAME-SELFTEST.md)）；
   Golden 库提供的是同一批业务规则的纯 Core 对账与预期清单，不把 xUnit 通过冒充宿主通过。
 - 宿主 GUI 交互（审阅窗口勾选、U1U 强制部分 BOQ 确认窗口、批量结果窗口）不在本项范围。
 - `old-frame-v1` 的 v1 `totalM` 不迁移是当前实现的既成口径；本 Golden 明确锁定该行为，

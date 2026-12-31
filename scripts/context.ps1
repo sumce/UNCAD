@@ -13,6 +13,7 @@ $commonFiles = @(
     "docs\PROJECT_CONTEXT.md",
     "docs\DECISIONS.md",
     "docs\KNOWN-ISSUES.md",
+    "docs\ENGINEERING-RULES.md",
     "docs\DEVELOPMENT.md"
 )
 $files = New-Object System.Collections.Generic.List[string]
@@ -70,9 +71,12 @@ switch ($Area) {
         Add-RelativeFile "src\UNCAD\Infra\ConfigKeys.cs"
         Add-RelativeFile "src\UNCAD\Infra\FillSettings.cs"
         Add-RelativeFile "src\UNCAD\Infra\FillColorSettings.cs"
-        Add-RelativeFile "src\UNCAD\UI\FillReviewForm.cs"
-        Add-RelativeFile "src\UNCAD\UI\FillUpdateCompareForm.cs"
-        Add-RelativeFile "src\UNCAD\UI\BatchFillConfirmationForm.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\FillReviewWindow.xaml"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\FillReviewWindow.xaml.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\FillUpdateCompareWindow.xaml"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\FillUpdateCompareWindow.xaml.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\BatchFillConfirmationWindow.xaml"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\BatchFillConfirmationWindow.xaml.cs"
     }
     "QuickLine" {
         Add-SourceDirectory "src\UNCAD\Features\Unl"
@@ -92,15 +96,18 @@ switch ($Area) {
         Add-SourceDirectory "src\UNCAD\Core\Dwg"
         Add-SourceDirectory "src\UNCAD\Core\Geometry"
         Add-RelativeFile "src\UNCAD\Cad\FrameRegionCollector.cs"
-        Add-RelativeFile "src\UNCAD\UI\XLayoutSummaryForm.cs"
-        Add-RelativeFile "src\UNCAD\UI\XmergeForm.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XLayoutSummaryWindow.xaml"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XLayoutSummaryWindow.xaml.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XmergeWindow.xaml"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XmergeWindow.xaml.cs"
     }
     "Stats" {
         Add-SourceDirectory "src\UNCAD\Features\Stat"
         Add-SourceDirectory "src\UNCAD\Features\Unadd"
         Add-SourceDirectory "src\UNCAD\Core\Stat"
         Add-SourceDirectory "src\UNCAD\Core\Text"
-        Add-RelativeFile "src\UNCAD\UI\XstsForm.cs"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XstsWindow.xaml"
+        Add-RelativeFile "src\UNCAD\UI\Wpf\XstsWindow.xaml.cs"
     }
     "Search" {
         Add-SourceDirectory "src\UNCAD\Core\Search"

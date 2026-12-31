@@ -4,7 +4,7 @@
 `installer.ps1`、`tests/UNCAD.CadIntegration/run.ps1`、`scripts/Bump-Version.ps1`、
 `scripts/release-provenance.ps1`、`tools/publish-release.ps1`、
 `scripts/test-release-provenance.ps1`（以脚本为准，本手册只做操作化）。
-发布追溯设计见 `docs/REPOSITORY-GOVERNANCE.md` 第 2 节。
+发布追溯设计见[治理记录](REPOSITORY-GOVERNANCE.md)第 2 节。
 
 ## 1. 前置条件
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | AutoCAD 2022 本机安装 | 真机门禁走 `accoreconsole.exe`。默认路径 `D:\Program Files\Autodesk\AutoCAD 2022`，不同机器用 `run.ps1 -AutoCADDir` 覆盖（`release.ps1` 不透传，必要时先单独跑 `run.ps1` 验证） |
 | dotnet SDK | 能构建 `UNCAD.slnx`（net48 / x64），并运行 `dotnet test` |
-| 干净工作树 | `git status --short` 无未预期改动；正在发布的提交已打 tag（正式版门禁要求） |
+| 干净工作树 | `git status --short` 无未预期改动；本地已有指向 HEAD 或祖先的同线功能版本 tag（正式版门禁要求） |
 | 服务端管理员密码 | 仅上传发布用（`tools/publish-release.ps1`），打包本身不需要 |
 | 发布审批 | `tools/publish-release.ps1` 要求 `-ApprovedBy` + `-ApprovalRef`（或环境变量 `UNCAD_RELEASE_APPROVED_BY`/`UNCAD_RELEASE_APPROVAL_REF`）；记录进发布记录 |
 | 发布清单与证据 | `release.ps1` 与 ZIP 一起产出 `UNCAD-v<四段版本>.manifest.json` 和 `artifacts\Pro\evidence\<base>\`；发布时默认从 ZIP 同目录读取清单、从清单目录解析证据文件 |
@@ -25,23 +25,24 @@
   跳过单测/PERF_SMOKE/MIGRATION_SELFTEST，仍执行 bundle 校验、
   `installer.ps1 -Mode VerifyPackage`、版本/tag 一致性和打包；随后创建或更新
   GitHub Release，附 zip 与 `docs/RELEASE-X.Y.Z.md`。
-- **完整门禁必须在打 tag 前跑完**：`.\release.ps1 -NoRestore`（单测、性能、
+- **完整门禁必须在推送 tag 前跑完**：`.\release.ps1 -NoRestore`（单测、性能、
   迁移）通过后才推送 tag。`-PackageOnly` 不是完整发布门禁。
 - **`release.yml` 仍是重新构建，不是 build-once**：`-PackageOnly` 清单的
   `verification=package-only`、`channels=[]`，`publish-release.ps1` 会拒绝。
   需要把同一已验证 ZIP 晋升到 GitHub Release 时，按第 6.2 节使用本地完整门禁
   产出的 ZIP+清单；把工作流改为复用已验证产物需要单独审批。
 - 现有 `v3.8.0` tag 早于本工作流与 `-PackageOnly` 脚本；该 tag 不能直接走
-  release.yml，需手动补 Release 或从包含新脚本的提交重新打 tag。
+  release.yml，若需补发须单独评审，不移动历史标签。
 - D-032 的“补丁不新开 tag”只适用于本地补丁；通过 `release.yml` 发布到
   GitHub Releases 的补丁版需要一个 tag 作为 Release 锚点（例如 `v3.8.0.9`），
-  但仍不新建 `RELEASE-3.8.0.9.md`。
+  补丁复用该功能线的[发布说明](releases/RELEASE-3.8.0.md)。第 7 节的纯文档例外不产生发布。
 
 ## 2. 常规发布步骤
 
 ```powershell
 git status --short          # 确认干净（发布清单记录 source.dirty；脏树产物不可发布）
-.\scripts\Bump-Version.ps1 -Kind Patch     # 或 -Kind Feature -Label X.Y.Z（见第 7 节）
+# 版本推进、提交与本地标签准备见第 7 节和第 1 节，在干净的待发布提交上验证
+.\scripts\Bump-Version.ps1 -Kind Verify
 dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 .\release.ps1 -NoRestore                   # 门禁全跑，出包 + 清单 + 证据
 ```
@@ -56,7 +57,7 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 | 4 | MIGRATION_SELFTEST | `run.ps1 -Command UNCAD_MIGRATION_SELFTEST`（四代图框迁移链断言：身份不丢、表格行列不改、旧属性移除等） |
 | 5 | 包校验 | `installer.ps1 -Mode VerifyPackage`，对 bundle 与 staging 包各跑一次（payload 清单、checksums、命令清单、版本一致、LicenseExpiresUtc 必须为空） |
 | 6 | 版本一致性 | `PackageContents.xml AppVersion` 与 `ProductMetadata.VersionLabel` 前三段一致（D-032）；Name=`UNCAD`、LicenseMode=Online；正式版另需 `docs\RELEASE-<X.Y.Z>.md` 非空 + tag `v<X.Y.Z>` 存在且为 HEAD 祖先 |
-| 7 | 打包 | 压缩为 `artifacts\Pro\UNCAD-v<版本>[-Suffix].zip`，打印 SHA-256；包内含 bundle 与 8 个分发文件（setup.bat、installer.ps1、install-/uninstall-/verify-install 脚本、README.md） |
+| 7 | 打包 | 压缩为 `artifacts\Pro\UNCAD-v<版本>[-Suffix].zip`，打印 SHA-256；除 bundle 外，根目录分发文件含安装、卸载与校验脚本、README 和 `快速上手.html`。另含五张插图与正式版说明，按 `$distributionFiles`、`$guideAssets` 和 `$releaseNote` 核对 |
 
 #36 起，第 2/3/4/5 道门禁的**真实证据**随包保存，并写入同目录的发布清单：
 
@@ -119,17 +120,17 @@ dotnet test UNCAD.slnx --no-restore        # 先跑一遍全量，尽早暴露
 | 层 | 载体 | 说明 |
 | --- | --- | --- |
 | 本地全量 | `scripts/ci-local.ps1` | 本地全量单测 + 执行数核对，日志落 `tmp/ci/` |
-| 远端兜底 | `.github/workflows/tests.yml` | GitHub Actions，`runs-on: [self-hosted, Windows, X64]`。必须 self-hosted：AutoCAD 程序集靠本机 HintPath 引用，托管 runner 无 AutoCAD 2022，编译都不通过 |
+| 远端兜底 | `.github/workflows/tests.yml` | 手动触发。完整测试需要受信任的 Windows x64 与本机 AutoCAD 2022 程序集 |
+| GitHub 托管 | [build-hosted](../.github/workflows/build-hosted.yml) | 用 Autodesk 引用程序集编译并执行 [SourceContract 和 PureBehavior](HOSTED-TESTS.md)，不含完整 CAD 运行时或桌面交互验收 |
 
-Self-hosted runner 尚未配置。注册待办：
+先核实受信任的自托管 runner 注册状态。缺失时按以下清单准备。
 
 - [ ] GitHub 仓库 → Settings → Actions → Runners → New self-hosted runner（选 Windows/x64）
 - [ ] 在开发机按引导下载并 `config.cmd` 注册，`svc.cmd` 装成服务（保开机在线）
 - [ ] 给 runner 打 `Windows`、`X64` 标签（与工作流 `runs-on` 匹配）
 - [ ] 确认 runner 机器装有 AutoCAD 2022 与 dotnet SDK，首跑 `tests.yml` 绿后勾掉
 
-main 分支保护、必需检查（`build` + `semantic-guard`）、squash-only 合并与
-紧急恢复见 `docs/REPOSITORY-GOVERNANCE.md` 第 1 节；`tests.yml` 保持仅手动
+[治理记录](REPOSITORY-GOVERNANCE.md)第 1 节记载 2026-12-15 的 main 保护、必需检查（`build` 和 `semantic-guard`）、squash 合并与紧急恢复步骤。恢复前先核实实际规则集和检查状态。`tests.yml` 保持仅手动
 触发，不得让不可信 fork PR 在自托管机器上执行。
 
 ## 6. 运营连续性清单
@@ -151,11 +152,13 @@ main 分支保护、必需检查（`build` + `semantic-guard`）、squash-only �
 
 ### 6.1 正式发布步骤（website 渠道）
 
+下列命令和 6.4 的 3.9.0.2 路径为历史示例。按本次已获批的版本、实际包名和清单填写，不能照抄旧包或把模拟结果记为发布。
+
 ```powershell
 $env:UNCAD_ADMIN_PASSWORD = '<管理员密码>'
 .\tools\publish-release.ps1 -Version 3.9.0.2 `
     -ZipPath artifacts\Pro\UNCAD-Pro-v3.9.0.2.zip `
-    -NotesPath docs\RELEASE-3.9.0.md `
+    -NotesPath docs\releases\RELEASE-3.9.0.md `
     -ExpectedCommit <完整 40 位源 commit> `
     -ApprovedBy <维护者> -ApprovalRef <issue/decision 链接或编号>
 ```
@@ -195,8 +198,7 @@ $env:UNCAD_ADMIN_PASSWORD = '<管理员密码>'
   github-release` 目前只在 `-Simulate` 下模拟晋升（正式模式报
   `CHANNEL_NOT_AUTOMATED`，不联网）。把 `release.yml` 改为复用已验证产物需单独
   修改工作流并审批。
-- 3.9.0.2 单独发布还是与 3.10.0 累计发布，由维护者/运维决定；在决定前不发布、
-  不建/移动 tag。
+- 3.9.0.2 当时的晋升提案和模拟证据见[治理记录](REPOSITORY-GOVERNANCE.md)。各版本实际发布情况按[状态与历史](PROJECT_CONTEXT.md)核对。
 
 ### 6.3 同版本覆盖与历史
 
@@ -236,8 +238,7 @@ pwsh -NoProfile -File scripts\test-release-provenance.ps1
 缺失/package-only、dirty、缺审批、渠道不允许、同版本不同产物拒绝与显式覆盖
 归档、幂等重发、`-NoLatest`、Upload/Download/Latest 失败 latest 不变、
 LatestVerify 回滚、同一产物晋升 website+github-release。staging（真实服务端
-staging URL + 管理员密码）复用 6.1 命令并 `-BaseUrl <staging>`；当前无 staging
-凭据，未实际运行。
+staging URL + 管理员密码）复用 6.1 命令并 `-BaseUrl <staging>`；该历史演练未在真实 staging 运行。
 
 ### 6.5 失败/回滚处置
 
@@ -252,12 +253,15 @@ staging URL + 管理员密码）复用 6.1 命令并 `-BaseUrl <staging>`；当�
 
 ## 7. 版本规则速记（D-032，四段式）
 
+结合 [D-064](DECISIONS.md) 判断是否需要推进产品版本。
+
 | 场景 | 动什么 | 命令 |
 | --- | --- | --- |
 | 加功能 | 前三段 `X.Y.Z` +1、第四段归 0；新 tag `v<X.Y.Z>`、新 `docs/RELEASE-X.Y.Z.md`、VersionChangeLog 条目 | `.\scripts\Bump-Version.ps1 -Kind Feature -Label X.Y.Z` |
-| 非功能（修 bug/测试/文档） | 只动第四段 +1；不新开 tag、不新建 RELEASE 文档 | `.\scripts\Bump-Version.ps1 -Kind Patch` |
+| 修复、构建脚本、发布门禁测试等（含混合变更） | 第四段 +1，复用功能版本页及标签。GitHub 发布锚点见 1.1 | `.\scripts\Bump-Version.ps1 -Kind Patch` |
+| 纯文档（D-064） | 不改产品版本，不建包、不打标签，随下次发行交付 | 无需推进版本 |
 
-两种 Kind 都会同步 `src/UNCAD.Version.props`（主程序集与 BatchPlot 共用）与
+两种推进操作都会同步 `src/UNCAD.Version.props`（主程序集与 BatchPlot 共用）与
 `PackageContents.xml`（AppVersion）；Feature 同步 ProductMetadata，发布模板默认为未验证。`installer.ps1` 要求 DLL FileVersion 与
 AppVersion 完全相等（`-dev` 版按前三段比对），所以版本号永远用脚本改，不手改。
 
@@ -268,5 +272,5 @@ AppVersion 完全相等（`-dev` 版按前三段比对），所以版本号永�
 - 普通写入失败回滚原字节；跨文件操作不是文件系统原子事务，进程强制退出或恢复失败可能留下根目录 `.uncad-version-transaction`。先停止构建/发布，按每个 `N.path` 对应路径检查 `N.original` 与当前文件；保留外部修改，人工恢复确认后才移走该目录并执行 Verify。无 original 的新文件仅在确认属于本次事务时删除。不要提交该目录。
 - 仅真实运行测试/发布门禁后填写验证结果；本脚本不会运行测试或创建 tag。
 
-#36 的发布清单不改变 D-032：补丁仍不新开 tag；同一四段版本的产物由
+同一四段版本的产物由
 manifest/发布记录精确区分，同版本不同构建不得静默覆盖。

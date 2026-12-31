@@ -98,5 +98,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\UNCAD.CadIntegration\r
 > `UNCAD_XFRAME_SELFTEST` is not a release gate; it now verifies the current migration
 > contract (existing user tables retained, tables cloned only when missing, frame identity
 > and attribute migration, drawing-info write) and its negative paths were re-run on
-> AutoCAD 2022. See `docs/XFRAME-SELFTEST.md`. Release gates remain `PERF_SMOKE` and
+> AutoCAD 2022. See [docs/XFRAME-SELFTEST.md](https://github.com/sumce/UNCAD/blob/c3bcfb89bb78cfe76852c87041bdc345ac78d1b8/docs/XFRAME-SELFTEST.md). Release gates remain `PERF_SMOKE` and
 > `MIGRATION_SELFTEST`.
