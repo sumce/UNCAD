@@ -97,7 +97,7 @@ function Resolve-ReleaseEvidenceFile {
 }
 
 function Get-VerifiedReleaseTrxCounters {
-    param([byte[]]$Bytes)
+    param([byte[]]$Bytes, [hashtable]$SeenRuns)
     # Validate the same bytes that are hashed. A digest binds content but does not
     # authenticate the issuer. Only one complete summary may describe the results.
     $trx = [xml]::new()
@@ -106,6 +106,17 @@ function Get-VerifiedReleaseTrxCounters {
     $reader = [Xml.XmlReader]::Create($stream)
     try { $trx.Load($reader) } finally { $reader.Dispose(); $stream.Dispose() }
     $run = $trx.SelectSingleNode("/*[local-name()='TestRun']")
+    # Raw hashes bind the files. Count each run only once even if a copy
+    # has been re-encoded. Older reports can lack IDs, so compare parsed XML
+    # as well. Test names and test IDs may legitimately repeat across runs.
+    $xmlKey = Get-ReleaseBytesSha256Hex ([Text.Encoding]::UTF8.GetBytes($run.OuterXml))
+    if ($SeenRuns.ContainsKey($xmlKey)) { throw 'Repeated TRX document.' }
+    $SeenRuns[$xmlKey] = $true
+    $runId = [guid]::Empty
+    if ([guid]::TryParse($run.GetAttribute('id'), [ref]$runId)) {
+        if ($SeenRuns.ContainsKey($runId)) { throw 'Repeated TRX run ID.' }
+        $SeenRuns[$runId] = $true
+    }
     $summary = $run.SelectNodes("*[local-name()='ResultSummary']")
     $results = $run.SelectNodes("*[local-name()='Results']")
     if ($summary.Count -ne 1 -or $results.Count -ne 1 -or
@@ -132,7 +143,13 @@ function Get-VerifiedReleaseTrxCounters {
             throw 'TRX contains a failed or unrecognized run message.'
         }
     }
+    $executions = @{}
     foreach ($row in $rows) {
+        $executionId = [guid]::Empty
+        if ([guid]::TryParse($row.GetAttribute('executionId'), [ref]$executionId)) {
+            if ($executions.ContainsKey($executionId)) { throw 'Repeated TRX execution ID.' }
+            $executions[$executionId] = $true
+        }
         if ($row.LocalName -ne 'UnitTestResult' -or $row.GetAttribute('outcome') -ne 'Passed') {
             throw 'TRX contains a non-passing result.'
         }
@@ -162,13 +179,14 @@ function Get-ReleaseTrxEvidence {
     $entries = New-Object System.Collections.ArrayList
     $totals = [ordered]@{ total = 0; executed = 0; passed = 0; failed = 0; skipped = 0 }
     $seen = @{}
+    $seenRuns = @{}
     foreach ($file in $files) {
         $path = Resolve-ReleaseEvidenceFile $TrxDirectory $file.Name
         $bytes = [IO.File]::ReadAllBytes($path)
         $sha = Get-ReleaseBytesSha256Hex $bytes
         if ($seen.ContainsKey($file.Name) -or $seen.ContainsKey($sha)) { throw "Duplicate TRX '$($file.Name)'." }
         $seen[$file.Name] = $seen[$sha] = $true
-        $values = Get-VerifiedReleaseTrxCounters $bytes
+        $values = Get-VerifiedReleaseTrxCounters $bytes $seenRuns
         foreach ($key in $values.Keys) { $totals[$key] += $values[$key] }
         [void]$entries.Add([ordered]@{
                 fileName = $file.Name
@@ -462,6 +480,7 @@ function Get-ReleasePromotionProblems {
         }
         $actualTotal = 0
         $seenTrx = @{}
+        $seenRuns = @{}
         $trxEntries = @($tests.trx)
         if ($trxEntries.Count -eq 0) {
             [void]$problems.Add('EVIDENCE_MISSING: tests.trx is empty; TRX result evidence is required.')
@@ -492,7 +511,7 @@ function Get-ReleasePromotionProblems {
                     throw 'TRX digest or size mismatch.'
                 }
                 $seenTrx[$fullPath] = $seenTrx[$actualSha] = $true
-                $actualTotal += (Get-VerifiedReleaseTrxCounters $bytes).total
+                $actualTotal += (Get-VerifiedReleaseTrxCounters $bytes $seenRuns).total
             } catch {
                 [void]$problems.Add("EVIDENCE_MISMATCH: invalid or failed TRX '$relative'. $($_.Exception.Message)")
             }

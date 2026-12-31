@@ -662,6 +662,29 @@ try {
         $expected = if ($mode -in $controls) { '^$' } elseif ($mode -match 'window|too-short') { '^ACCEPTANCE_INVALID:' } else { '^EVIDENCE_' }
         Assert-True (($problems -join ' / ') -match $expected) "$mode expects $expected, got [$($problems -join ' / ')]"
     }
+    # Run identity survives re-encoding. Test names are not execution IDs.
+    $runId = [guid]::NewGuid()
+    $execution = [guid]::NewGuid()
+    $sample = "<UnitTestResult testName='sample' executionId='$execution' outcome='Passed'/>"
+    $one = "<TestRun id='$runId'><Results>$sample</Results><ResultSummary outcome='Completed'><Counters total='1' executed='1' passed='1' failed='0' notExecuted='0'/></ResultSummary></TestRun>"
+    foreach ($mode in @('bom-copy','same-run','new-run','same-execution','new-execution')) {
+        $seenRuns = @{}
+        $rows = $one
+        if ($mode -like '*-execution') {
+            $extra = if ($mode -eq 'new-execution') { $sample.Replace("$execution", "$([guid]::NewGuid())") } else { $sample }
+            $rows = $one.Replace($sample, $sample + $extra).Replace("='1'", "='2'")
+        } else {
+            $null = Get-VerifiedReleaseTrxCounters ([Text.Encoding]::UTF8.GetBytes($one)) $seenRuns
+            if ($mode -ne 'bom-copy') { $rows = $one.Replace("$execution", "$([guid]::NewGuid())") }
+            if ($mode -eq 'new-run') { $rows = $rows.Replace("$runId", "$([guid]::NewGuid())") }
+        }
+        $bytes = [Text.Encoding]::UTF8.GetBytes($rows)
+        if ($mode -eq 'bom-copy') { $bytes = [byte[]](@(239,187,191) + $bytes) }
+        $accepted = $true
+        try { $null = Get-VerifiedReleaseTrxCounters $bytes $seenRuns }
+        catch { $accepted = $false }
+        Assert-True ($accepted -eq ($mode -like 'new-*')) "TRX identity: $mode"
+    }
     $succeeded = $true
     Write-Host ''
     Write-Host ("Release provenance regression checks passed ({0} checks)." -f $script:CheckCount)
