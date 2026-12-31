@@ -131,6 +131,7 @@ namespace UNCAD.Core.Fill
             return new TableFillRow
             {
                 Category = row.Category,
+                IsAutomaticGrounding = row.IsAutomaticGrounding,
                 SortOrder = row.SortOrder,
                 Name = row.Name,
                 Description = row.Description,
@@ -154,7 +155,7 @@ namespace UNCAD.Core.Fill
                 request.Catalog, request.Statistics, request.Options,
                 request.AutoFill);
             string cableMeters = rows.FirstOrDefault(row =>
-                row.Category == TableFillCategory.Cable)?.Quantity ?? "";
+                row.Category == TableFillCategory.Cable || row.IsAutomaticGrounding)?.Quantity ?? "";
             if (cableMeters.Length == 0 && request.Statistics.CableSum > 0)
                 cableMeters = TextFormatter.FormatNum(request.Statistics.CableSum);
             return new TableGenerationOutput(rows, cableMeters, request.AutoFill);

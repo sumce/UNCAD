@@ -285,6 +285,31 @@ namespace UNCAD.Tests
             Assert.Equal(before, File.ReadAllBytes(Target));
         }
 
+        [Fact]
+        public void ReplacingAutomaticGrounding_DetachesItsLengthButDesignationStillFollowsCable()
+        {
+            var machine = Row("P1");
+            machine.Cable = "1*16";
+            var catalog = new BoqCatalogIndex(ListItemReader.ReadEmbedded());
+            var stats = new CableStatResult { CableSum = 10 };
+            var review = TableGenerationModule.Plan(new TableGenerationRequest(machine, catalog,
+                stats, FillPlanningOptions.Default)).CreateReview(machine, FillPlanningOptions.Default);
+            var automatic = Assert.Single(review.Items);
+            review.ReplaceWithCatalogItem(automatic, catalog.FindByCode("1.1"));
+            review.SetCableMeters("17");
+            Assert.Equal("10", automatic.Quantity);
+
+            machine.Cable = "";
+            review = TableGenerationModule.Plan(new TableGenerationRequest(machine, catalog,
+                stats, FillPlanningOptions.Default)).CreateReview(machine, FillPlanningOptions.Default);
+            Assert.True(review.TryApplyGroundingCable(review.CableItem(), catalog.FindByCode("8.5")));
+            review.SetCableMeters("18");
+            var assigned = Assert.Single(review.SelectedRows());
+            Assert.Equal("8.5", assigned.Code);
+            Assert.Equal("18", assigned.Quantity);
+            Assert.Equal(TableFillCategory.Cable, assigned.Category);
+        }
+
         [Theory]
         [InlineData(0, "2000", "16")]
         [InlineData(2000, "0", "14")]
@@ -311,10 +336,12 @@ namespace UNCAD.Tests
                 Assert.Equal(expected, review.CableMeters);
                 Assert.Equal(expected, row.Quantity);
                 var source = new SubmissionSourceData();
-                source.AddAttribute(FrameBlockFiller.TagCable, "1*6: 10+预留=" + review.CableMeters + "M");
+                foreach (var attribute in FrameBlockFiller.BuildValues(machine, stats))
+                    source.AddAttribute(attribute.Key, attribute.Value);
                 source.AddTableRow("1", row.Name, row.Description, row.Unit, row.Quantity, row.Code);
-                var record = SubmissionRecordExtractor.Extract(source, false, new FrameInfoJsonRecord
-                    { MachineId = machine.MachineId, DeviceName = machine.CircuitName, Fr = machine.Fr });
+                var persisted = FrameInfoJsonRecordUpdater.Update(null, machine, review,
+                    "U1U", DateTime.UtcNow, "test", reserve);
+                var record = SubmissionRecordExtractor.Extract(source, false, persisted);
                 Assert.Equal(expected, record.CableMeters);
                 Write(new[] { machine }, record);
                 AssertDelivery(stats.CableSum, 1, 1);

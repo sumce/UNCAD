@@ -308,7 +308,7 @@ namespace UNCAD.UI
         {
             if (_synchronizing) return;
             Data.SetCableMeters(CableMetersBox.Text);
-            RefreshItem(Data.CableItem());
+            RefreshItem(Data.CableLengthItem());
             UpdateLiveSummary();
         }
 
@@ -328,7 +328,7 @@ namespace UNCAD.UI
             _synchronizing = true;
             CableMetersBox.Text = Data.CableMeters ?? "";
             _synchronizing = false;
-            RefreshItem(Data.CableItem());
+            RefreshItem(Data.CableLengthItem());
             UpdateDeviceReserveMinHint();
             UpdateLiveSummary();
         }
@@ -408,7 +408,7 @@ namespace UNCAD.UI
             if (_synchronizing) return;
             UpdateCount();
             if (column != "Quantity"
-                || row.Item.Category != TableFillCategory.Cable) return;
+                || row.Item != Data.CableLengthItem()) return;
             _synchronizing = true;
             CableMetersBox.Text = row.Item.Quantity ?? "";
             Data.CableMeters = row.Item.Quantity ?? "";
