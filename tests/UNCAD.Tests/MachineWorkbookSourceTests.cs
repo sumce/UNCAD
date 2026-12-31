@@ -301,11 +301,13 @@ namespace UNCAD.Tests
                 string path = Path.Combine(root, "one.xlsx");
                 var reader = new MachineWorkbookSnapshotStore(db);
                 var rows = new[] { new MachineRow { MachineId = "M1", CircuitName = "C1" } };
-                var seed = reader.RefreshRows(path, rows);
                 var writer = new MachineWorkbookSnapshotStore(db);
+                var seed = ProvisionFallback(reader, path, rows);
                 Assert.True(writer.HasSnapshot(path));
                 string file = db + ".review-" + seed.SourceKey;
+                string backup = db + ".stop-" + seed.SourceKey;
                 File.SetAttributes(file, FileAttributes.ReadOnly);
+                File.SetAttributes(backup, FileAttributes.ReadOnly);
                 try
                 {
                     using (var blocker = new WindowsSqliteConnection(db))
@@ -318,12 +320,71 @@ namespace UNCAD.Tests
                         blocker.Execute("ROLLBACK");
                     }
                 }
-                finally { File.SetAttributes(file, FileAttributes.Normal); }
+                finally
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                    File.SetAttributes(backup, FileAttributes.Normal);
+                }
                 Assert.Throws<MachineWorkbookSnapshotChangedException>(() => reader.ValidateSnapshot(path, seed));
                 Assert.Throws<InvalidDataException>(() => FillWorkbookSnapshot.Load(path, reader));
                 var next = writer.RefreshRows(path, rows);
                 reader.ValidateSnapshot(path, next);
                 Assert.Throws<MachineWorkbookSnapshotChangedException>(() => reader.ValidateSnapshot(path, seed));
+            }
+            finally { DeleteDirectory(root); }
+        }
+
+        private static MachineWorkbookSnapshotInfo ProvisionFallback(
+            MachineWorkbookSnapshotStore store, string path, MachineRow[] rows)
+        {
+            var seed = store.RefreshRows(path, rows);
+            string file = store.DatabasePath + ".review-" + seed.SourceKey;
+            File.SetAttributes(file, FileAttributes.ReadOnly);
+            try
+            {
+                var ex = Assert.Throws<InvalidDataException>(() =>
+                    store.RefreshRows(path, Array.Empty<MachineRow>()));
+                Assert.Contains("已写备用记录", ex.Message);
+            }
+            finally { File.SetAttributes(file, FileAttributes.Normal); }
+            return store.RefreshRows(path, rows);
+        }
+
+        [Fact]
+        public void RejectionInSqliteAloneSurvivesOlderCollector()
+        {
+            string root = TempDirectory("db_only");
+            try
+            {
+                string path = Path.Combine(root, "one.xlsx");
+                string db = Path.Combine(root, "machine.db");
+                var store = new MachineWorkbookSnapshotStore(db);
+                var rows = new[] { new MachineRow { MachineId = "M1", CircuitName = "C1" } };
+                var seed = ProvisionFallback(store, path, rows);
+                System.Collections.Generic.IEnumerable<MachineRow> DelayedRows()
+                {
+                    string file = db + ".review-" + seed.SourceKey;
+                    string backup = db + ".stop-" + seed.SourceKey;
+                    File.SetAttributes(file, FileAttributes.ReadOnly);
+                    File.SetAttributes(backup, FileAttributes.ReadOnly);
+                    try
+                    {
+                        var ex = Assert.Throws<InvalidDataException>(() =>
+                            new MachineWorkbookSnapshotStore(db).RefreshRows(path, Array.Empty<MachineRow>()));
+                        Assert.Contains("主库已隔离", ex.Message);
+                    }
+                    finally
+                    {
+                        File.SetAttributes(file, FileAttributes.Normal);
+                        File.SetAttributes(backup, FileAttributes.Normal);
+                    }
+                    yield return rows[0];
+                }
+                Assert.True(store.RefreshRows(path, DelayedRows()).EmptyRefreshRejected);
+                Assert.Throws<InvalidDataException>(() => FillWorkbookSnapshot.Load(path,
+                    new MachineWorkbookSnapshotStore(db)));
+                Assert.False(store.RefreshRows(path, rows).EmptyRefreshRejected);
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => store.ValidateSnapshot(path, seed));
             }
             finally { DeleteDirectory(root); }
         }
