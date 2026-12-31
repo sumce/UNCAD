@@ -35,7 +35,7 @@ The report contains:
   event/binding attributes, reflection/activation, serialization). These counts
   are never deletion instructions.
 
-## Current status (2026-12-15, baseline `01f68dd`)
+## Historical measurement (2026-12-15, baseline `01f68dd`)
 
 - Initial advisory run: 116 unique selected diagnostics — 70 IDE0005, 7 IDE0051,
   4 IDE0052, 11 IDE0059, 24 IDE0060. After removing proven-dead private members

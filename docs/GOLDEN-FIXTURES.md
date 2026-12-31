@@ -15,7 +15,7 @@
 | `tests/UNCAD.Tests/GoldenFixtureTests.cs` | 对账引擎与测试（见 §4） |
 | `tests/Fixtures/BOQ_Template.xlsx`（由 `BOQ_Template.xlsx` 随测试输出复制） | 真实 BOQ 模板，供端到端写盘/回读；`UNCAD.Tests.csproj` 把 Golden 目录与模板复制到测试输出 `Fixtures/` 下 |
 
-预期值来源：按 `AGENTS.md` / `docs/PROJECT_CONTEXT.md` 的已接受规则手算（电缆总长 =
+预期值来源：原基线按 `AGENTS.md` / `docs/PROJECT_CONTEXT.md` 的已接受规则手算（电缆总长 =
 实测 + 盘内/箱内 + 设备内 + 业主 3000；I-Line 3400/盘内、插座盘 1000/盘内、母线插接箱
 500/箱内；设备内预留 <100mm 只提醒不阻断；固定清单映射；同名回路按身份键分列/分文件；
 `U_` 台账解析与删除线排除；整机覆盖由 `CircuitMatcher` 判定）。预期不是从实现输出
@@ -78,6 +78,8 @@ dotnet test tests\UNCAD.Tests\UNCAD.Tests.csproj --filter "FullyQualifiedName~Go
 同名待确认。该测试类只依赖 Core + 文件 I/O（不加载 AutoCAD 运行时），候选加入
 `docs/HOSTED-TESTS.md` 的 PureBehavior tier；本轮**未改** `scripts/ci-local.ps1` 或
 workflow（由 #21 工作包/维护者决定准入；需同步扩展允许列表并复跑 hosted 证据）。
+
+后续分类见 [测试清单](../tests/test-tiers.json)。`GoldenFixtureTests` 已列入 `PureBehavior`。上面的候选说明和 7 项结果仅属原基线，不能作为新提交的托管运行记录。
 
 ## 5. 实际执行与未验证项（如实）
 

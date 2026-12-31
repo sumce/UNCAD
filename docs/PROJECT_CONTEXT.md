@@ -9,7 +9,7 @@
 
 - 源码版本 `4.0.0`（DLL `4.0.0.0`）。[版本定义](../src/UNCAD.Version.props)、[产品标识](../src/UNCAD/Infra/ProductMetadata.cs)和[安装清单](../bundle/UNCAD.bundle/PackageContents.xml)对应 Windows x64、AutoCAD 2022、.NET Framework 4.8。按 D-070 保留单一在线授权发行版。
 - 最近一次有发布记录的版本为 [v4.0.0](https://github.com/sumce/UNCAD/releases/tag/v4.0.0)，源码 `bc9b886`（[PR #74](https://github.com/sumce/UNCAD/pull/74)）。[发布记录](archive/project-context-c3bcfb8.md#status)由 `c3bcfb8` 补记，日期为 2026-12-26（UTC+8）。功能和安装见[用户指南](RELEASE-4.0.0.md)。
-- 维护者最后记录的 Windows 当前用户安装为 2026-12-23 的 `3.10.4.2` 评估版，已核验文件。尚无 4.0 在该机完成安装和桌面交互验收的记录。官网当前提供的版本也需另行确认。
+- 维护者最后记录的 Windows 当前用户安装为 2026-12-23 的 `3.10.4.2` 评估版。`VerifyUser` 通过，49 个已安装文件与受测包一致。该评估版未做桌面交互检查。尚无 4.0 在该机完成安装和桌面交互验收的记录。官网当前提供的版本也需另行确认。
 
 ### 发布包与验证范围
 
@@ -20,7 +20,7 @@
 | [GitHub 公开包](https://github.com/sumce/UNCAD/releases/download/v4.0.0/UNCAD-v4.0.0.0.zip)，[标签工作流](https://github.com/sumce/UNCAD/actions/runs/51842205338)重建 | 10,834,499 | `92DBD7051F9DF49F43AC2C5E49D14400A1B100B2ED44E6BB9F23615D65C7E6D5` |
 | 本地完整发布检查生成的包 | 11,035,940 | `D9C3FBF2C14694F51442E35388EE85C6D8BE00D3DC4D3F3616607184AF1D8D6B` |
 
-维护记录载明，推送标签前本地完整发布检查通过。Debug、Release 和回下载插件各通过 2,729 项测试，无跳过。
+维护记录载明，推送标签前本地完整发布检查通过。Debug、Release 和从 GitHub 下载的插件各通过 2,729 项测试，无跳过。
 两包另在隔离的 AutoCAD 2022 Core Console 各通过 37 项[解压包自检](../tests/UNCAD.CadIntegration/test-package.ps1)，包括实际加载路径和哈希。
 [标签工作流](../.github/workflows/release.yml)只编译、校验和打包发布，使用 Autodesk 引用程序集。[托管测试](HOSTED-TESTS.md)另有范围。
 以上结果限于该次发布。升级、中断恢复和回滚只试过临时目录，注册表清理使用替身。未做手动桌面验收或现场图纸验证。
