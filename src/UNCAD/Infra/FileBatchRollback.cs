@@ -100,6 +100,15 @@ namespace UNCAD.Infra
             finally { FileCleanup.TryDelete(temporary); }
         }
 
+        // BOQ 已在用户确认前统一解析机台路径，不得因别名变化认领另一文件。
+        internal void BeginPlannedWrite(string path)
+        {
+            Entry entry = TryFind(path);
+            if (entry == null || !string.Equals(entry.Target, Path.GetFullPath(path), StringComparison.Ordinal))
+                throw new IOException("BOQ 批次的清单路径已变化，请重新复核：" + path);
+            BeginWrite(path);
+        }
+
         public void BeginWrite(string path)
         {
             // 待写路径可能来自与建批次时不同的来源：U1U 批量用计划侧机台号建集合，

@@ -101,7 +101,7 @@ namespace UNCAD.Core.Submission
 
         public static string BuildFileName(string machineId)
         {
-            string value = OutputLayout.ValidateMachineId(machineId);
+            string value = MachineOutputPath.Key(machineId);
             return OutputPrefix + value + ".xlsx";
         }
 
@@ -113,29 +113,29 @@ namespace UNCAD.Core.Submission
         }
 
         /// <summary>
-        /// 只拼路径、不建目录。给"预期文件集"用（批次备份与指纹快照）：
+        /// 解析唯一现有路径、不建目录。给"预期文件集"用（批次备份与指纹快照）：
         /// 预期路径未必真的会被写入，提前建目录会在客户输出目录里留下空的机台文件夹。
         /// </summary>
         public static string ComposeTargetPath(string outputRoot, string machineId)
         {
             if (string.IsNullOrWhiteSpace(outputRoot))
                 throw new ArgumentException("BOQ 输出文件夹不能为空。", nameof(outputRoot));
-            string fileName = BuildFileName(machineId);
-            string machineFolder = OutputLayout.ResolveMachineDirectory(outputRoot, machineId);
-            return Path.Combine(machineFolder, fileName);
+            string folder = OutputLayout.ResolveMachineDirectory(outputRoot, machineId);
+            return OutputLayout.CombineChild(folder, MachineOutputPath.WorkbookName(folder, machineId));
         }
 
         /// <summary>
-        /// 只拼路径、不建目录的批量版本（#34 失败点名/批次保护共用的预期文件集）：
+        /// 解析路径、不建目录的批量版本（#34 失败点名/批次保护共用的预期文件集）：
         /// 机台 ID 去空白、按规范化键去重后逐个生成目标路径。
         /// </summary>
         public static IReadOnlyList<string> ComposeTargetPaths(string outputRoot,
             IEnumerable<string> machineIds)
-            => (machineIds ?? Enumerable.Empty<string>())
-                .GroupBy(machineId => (machineId ?? "").Trim(),
-                    IdentityTextNormalizer.Comparer)
-                .Select(group => ComposeTargetPath(outputRoot, group.First()))
-                .ToList();
+        {
+            var ids = (machineIds ?? Enumerable.Empty<string>()).ToList();
+            MachineOutputPath.CheckBatch(ids);
+            return ids.Distinct(IdentityTextNormalizer.Comparer)
+                .Select(id => ComposeTargetPath(outputRoot, id)).ToList();
+        }
 
         public static void ValidateTargetForUpdate(string targetPath, string templatePath)
         {
@@ -158,7 +158,13 @@ namespace UNCAD.Core.Submission
                 try { if (File.Exists(probe)) File.Delete(probe); } catch { }
             }
             IWorkbook workbook = Load(targetPath, templatePath);
-            workbook.Close();
+            try
+            {
+                if (File.Exists(targetPath))
+                    BoqDataSheet.ValidateOwner(workbook.GetSheet(BoqDataSheet.SheetName),
+                        Path.GetFileName(folder), targetPath);
+            }
+            finally { workbook.Close(); }
         }
 
         internal static BoqWorkbookRevision CaptureRevision(string targetPath)
@@ -173,6 +179,7 @@ namespace UNCAD.Core.Submission
             string phase = "确认期间")
         {
             if (revision == null) throw new ArgumentNullException(nameof(revision));
+            MachineOutputPath.ValidateDestination(revision.FullPath);
             bool exists = File.Exists(revision.FullPath);
             if (revision.Exists && !exists)
                 throw new BoqExternalModificationException(
@@ -237,7 +244,7 @@ namespace UNCAD.Core.Submission
                 .Distinct(IdentityTextNormalizer.Comparer).ToArray();
             if (machineIds.Length > 1)
                 throw new InvalidDataException("一个 BOQ 工作簿不能混入多个机台ID，本次未写入。");
-            if (sourceRecords.Any(record => string.IsNullOrWhiteSpace(record.MachineId)))
+            if (sourceRecords.Count == 0 || sourceRecords.Any(record => string.IsNullOrWhiteSpace(record.MachineId)))
                 throw new InvalidDataException("BOQ 材料行缺少机台ID，无法归属工程量。");
             if (sourceRecords.Any(record => string.IsNullOrWhiteSpace(record.DeviceName)))
                 throw new InvalidDataException("BOQ 材料行缺少设备名称，无法创建设备列。");
@@ -284,6 +291,9 @@ namespace UNCAD.Core.Submission
                     ? fullPath + ".uncad-verify-" + Guid.NewGuid().ToString("N") + ".bak"
                     : null;
                 workbook = Load(fullPath, templatePath);
+                if (existedBeforeWrite)
+                    BoqDataSheet.ValidateOwner(workbook.GetSheet(BoqDataSheet.SheetName),
+                        machineIds[0], fullPath);
                 // D-057：清单标题三行按 U1SET 模板重写（留空的行用模板 xlsx/文件里现有的文字）。
                 ApplyTitles(workbook, titles, machineIds[0], DateTime.Now,
                     Environment.UserName);
@@ -349,6 +359,7 @@ namespace UNCAD.Core.Submission
                 workbook.Close();
                 workbook = null;
                 beforeReplace?.Invoke();
+                MachineOutputPath.ValidateDestination(fullPath, machineIds[0]);
                 if (existedBeforeWrite)
                 {
                     if (!File.Exists(fullPath))
@@ -477,7 +488,9 @@ namespace UNCAD.Core.Submission
             IWorkbook workbook = Load(fullPath, templatePath);
             try
             {
+                BoqDataSheet.ValidateOwner(workbook.GetSheet(BoqDataSheet.SheetName), machine, fullPath);
                 VerifyDataIdentities(workbook, machine, expectedKeys);
+                MachineOutputPath.ValidateDestination(fullPath, machine);
                 ISheet sheet = workbook.GetSheet(SheetName) ?? workbook.GetSheetAt(0);
                 Dictionary<string, int> rows = FindItemRows(sheet);
                 if (rows.Count != expectedRows.Count || expectedRows.Any(item =>

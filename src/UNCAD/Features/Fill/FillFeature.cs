@@ -417,8 +417,12 @@ namespace UNCAD.Features.Fill
                     return false;
                 }
 
+                // 即便只写 CAD，也必须核对代次。
                 List<MachineRow> pinnedWorkbookRows = workbook.CaptureRowsForMachines(
-                    new[] { picked.MachineId });
+                    boqBlockedByCoverage ? Array.Empty<string>() : new[] { picked.MachineId });
+                // 失败与恢复报告只引用已复核的路径，不能因目录再次变动而丢失提交边界。
+                var reviewedPaths = boqBlockedByCoverage ? Array.Empty<string>()
+                    : automaticExcelRevisions.Select(item => item.FullPath).ToArray();
                 int filled;
                 int layerGovernorMoved = 0;
                 var drawingStyleCorrection = new FillDrawingSettingsCorrectionResult();
@@ -433,11 +437,7 @@ namespace UNCAD.Features.Fill
                 // 阶段6：CAD 提交点——先清除模板数据区，再按连续顺序写入清单和块属性。
                 // BOQ xlsx 不在这里写：按 docs/DEVELOPMENT.md，Excel 输出在 CAD 提交之后、
                 // 读取真实 CAD 结果再写（见下面阶段7）。
-                using (var outputBatch = new FileBatchRollback(
-                    boqBlockedByCoverage
-                        ? new string[0]
-                        : AutomaticSubmissionService.TargetPaths(automaticExcelPath,
-                            new[] { picked.MachineId })))
+                using (var outputBatch = new FileBatchRollback(reviewedPaths))
                 {
                 // Recheck while the batch snapshot is held. BeginWrite then guards the
                 // remaining CAD-processing window against another external save.
@@ -567,7 +567,7 @@ namespace UNCAD.Features.Fill
                     // #34：CAD 回滚 + BOQ 未写不是成功——先落 FAILED，防止 CommandBase 补记 SUCCESS。
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                         CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
-                        BoqTargets(automaticExcelPath, picked.MachineId), rollbackDetail),
+                        reviewedPaths, rollbackDetail),
                         writeError);
                     return false;
                 }
@@ -622,7 +622,7 @@ namespace UNCAD.Features.Fill
                             "图纸已提交，但 BOQ 文件回滚不完整。", boqError, rollbackError));
                     }
                     Log.Error(command + " BOQ 输出失败（CAD 已提交）", boqError);
-                    var targets = BoqTargets(automaticExcelPath, picked.MachineId);
+                    var targets = reviewedPaths;
                     string recovery = FillBoqOutputStage.RecoveryAdvice(outcome,
                         !boqForcedByUser && tableRows.Count > 0, boqForcedByUser,
                         !boqForcedByUser && tableRows.Count == 0);
@@ -687,7 +687,7 @@ namespace UNCAD.Features.Fill
                     ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                         + "] BOQ 已自动输出：处理记录 " + automaticExcel.AddedCount
                         + " 条，BOQ 新建 " + FillBoqOutputStage.CreatedFileCount(
-                            BoqTargets(automaticExcelPath, picked.MachineId), automaticExcel.ReplacedCount)
+                            reviewedPaths, automaticExcel.ReplacedCount)
                         + " 份 / 覆盖 " + automaticExcel.ReplacedCount
                         + " 份，材料明细 " + automaticExcel.MaterialCount + " 项；文件 "
                         + automaticExcel.FilePath);
@@ -716,7 +716,7 @@ namespace UNCAD.Features.Fill
                     coverage.LogDetail,
                     boqBlockedByCoverage
                         ? null
-                        : BoqTargets(automaticExcelPath, picked.MachineId),
+                        : reviewedPaths,
                     forceNote);
                 if (finalOutcome == CadBoqOutcome.CadCommittedBoqUnverified)
                     ctx.Operation?.Fail(finalDetail);
@@ -725,12 +725,6 @@ namespace UNCAD.Features.Fill
                 return finalOutcome != CadBoqOutcome.CadCommittedBoqUnverified;
             }
         }
-
-        /// <summary>BOQ 目标文件（仅拼路径、不建目录）：失败/成功操作记录点名受影响文件用。</summary>
-        private static IReadOnlyList<string> BoqTargets(string outputRoot, string machineId)
-            => string.IsNullOrWhiteSpace(outputRoot)
-                ? (IReadOnlyList<string>)Array.Empty<string>()
-                : BoqWorkbookWriter.ComposeTargetPaths(outputRoot, new[] { machineId });
 
         /// <summary>读 frameinfo_json 里已记录的设备内预留（无记录返回 null）。</summary>
         internal static double? ParseJsonReserve(FrameInfoJsonRecord previous)

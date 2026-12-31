@@ -57,11 +57,9 @@ namespace UNCAD.Features.Submit
                 Settings.Set(ConfigKeys.SubmitFolder, root);
 
             string template = null;
-            var targets = new List<string>();
-            foreach (string machineId in machineIds ?? Enumerable.Empty<string>())
+            var targets = TargetPaths(root, machineIds);
+            foreach (string target in targets)
             {
-                string target = BoqWorkbookWriter.ComposeTargetPath(root, machineId);
-                targets.Add(target);
                 if (!File.Exists(target) && template == null)
                     template = BoqWorkbookWriter.ResolveTemplatePath();
                 BoqWorkbookWriter.ValidateTargetForUpdate(target, template);
@@ -121,7 +119,7 @@ namespace UNCAD.Features.Submit
 
         public static IReadOnlyList<string> TargetPaths(string outputRoot,
             IEnumerable<string> machineIds)
-            // 只拼路径：这是"预期文件集"（供批次备份与指纹快照），真正写盘时才建目录，
+            // 解析唯一交付路径：这是"预期文件集"（供批次备份与指纹快照），真正写盘时才建目录，
             // 否则机台号写法变化会在客户输出目录里留下一个空的机台文件夹。
             // 路径规则统一在 Core（BoqWorkbookWriter.ComposeTargetPaths），Features 失败
             // 点名/批次保护也复用同一实现，避免跨 Feature 依赖。
@@ -242,12 +240,7 @@ namespace UNCAD.Features.Submit
             // PrepareTargetPath returns the selected root directory, not a file path.
             string outputRoot = Path.GetFullPath(filePath);
             string template = null;
-            var outputPaths = records
-                .GroupBy(record => record.MachineId.Trim(),
-                    IdentityTextNormalizer.Comparer)
-                .Select(group => BoqWorkbookWriter.BuildTargetPath(outputRoot,
-                    group.First().MachineId))
-                .ToList();
+            var outputPaths = TargetPaths(outputRoot, records.Select(record => record.MachineId));
             if (outputPaths.Any(path => !File.Exists(path)))
                 template = BoqWorkbookWriter.ResolveTemplatePath();
             var result = new AutomaticSubmissionWriteResult
@@ -324,7 +317,15 @@ namespace UNCAD.Features.Submit
                     ?? Enumerable.Empty<IGrouping<string, SubmissionRecord>>())
                 .Where(group => group != null).ToList();
             BoqDeviceLabels.ValidateUnique(groups.SelectMany(group => group));
-            foreach (var group in groups) BoqWriteScope.Check(group.ToList());
+            MachineOutputPath.CheckBatch(groups.Select(group => group.Key));
+            var owners = new HashSet<string>(IdentityTextNormalizer.Comparer);
+            foreach (var group in groups)
+            {
+                if (!owners.Add(group.Key)
+                    || group.Any(frame => !IdentityTextNormalizer.Equals(frame.MachineId, group.Key)))
+                    throw new InvalidDataException("BOQ 机台分组重复或与图框不符：" + group.Key);
+                BoqWriteScope.Check(group.ToList());
+            }
             var counts = new BoqBatchWriteCounts();
             int machineDone = 0;
             foreach (IGrouping<string, SubmissionRecord> machineGroup in groups)
@@ -339,7 +340,7 @@ namespace UNCAD.Features.Submit
                 OutputLayout.ValidateNotLocked(new[] { target });
                 bool existed = File.Exists(target);
                 var progress = new BoqWorkbookWriteProgress();
-                batch?.BeginWrite(target);
+                batch?.BeginPlannedWrite(target);
                 try
                 {
                     BoqWorkbookWriter.WriteTracked(target, template, machineGroup,

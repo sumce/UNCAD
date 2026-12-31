@@ -50,8 +50,9 @@ namespace UNCAD.Core.Submission
         /// <summary>机台输出目录 &lt;root&gt;\&lt;机台&gt;（BOQ/DWG/PDF 共用同一个机台文件夹）。</summary>
         internal static string ResolveMachineDirectory(string root, string machineId)
         {
-            string machine = ValidateMachineId(machineId);
-            return CombineChild(NormalizeRoot(root), machine);
+            string key = MachineOutputPath.Key(machineId);
+            string parent = NormalizeRoot(root);
+            return CombineChild(parent, MachineOutputPath.DirectoryName(parent, key));
         }
 
         internal static string ValidateMachineId(string machineId)
@@ -82,7 +83,7 @@ namespace UNCAD.Core.Submission
         }
 
         // 词法边界校验；不将已存在的 junction / symlink 当作普通路径穿越输入处理。
-        private static string CombineChild(string directory, string name)
+        internal static string CombineChild(string directory, string name)
         {
             string parent = Path.GetFullPath(directory);
             string prefix = parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)

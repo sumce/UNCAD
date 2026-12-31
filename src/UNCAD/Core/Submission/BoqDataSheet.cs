@@ -68,6 +68,29 @@ namespace UNCAD.Core.Submission
                 new Dictionary<string, int>(IdentityTextNormalizer.Comparer);
         }
 
+        // 先验证归属，再按本机过滤历史。右侧手工注释不能单独构成一条 DATA 记录。
+        internal static void ValidateOwner(ISheet sheet, string machine, string path)
+        {
+            bool identified = false;
+            if (sheet != null)
+            {
+                foreach (IRow row in sheet)
+                {
+                    if (row.RowNum <= HeaderRowIndex || !row.Cells.Any(c =>
+                        c.ColumnIndex < ColumnCount && CellText(c).Length != 0)) continue;
+                    ICell id = row.GetCell(MachineIdIndex);
+                    if (id == null || id.CellType == CellType.Formula
+                        || !IdentityTextNormalizer.Equals(CellText(id), machine))
+                        throw new InvalidDataException("BOQ 的 DATA 第 " + (row.RowNum + 1)
+                            + " 行机台归属不符或缺失，预期 " + machine + "。请核对原清单。");
+                    identified = true;
+                }
+            }
+            // 历史无 DATA 的原位清单继续遵循旧版迁移规则，不能借别名认领它。
+            if (!identified && MachineOutputPath.IsLegacyAlias(path, machine))
+                throw new InvalidDataException("旧清单没有可核实机台的 DATA，不能按别名接管：" + path);
+        }
+
         // 旧表的上游只从 DATA 明文读取。绝不从带括号的列标题反推身份。
         internal static IEnumerable<SubmissionRecord> History(ISheet sheet, string machine)
         {

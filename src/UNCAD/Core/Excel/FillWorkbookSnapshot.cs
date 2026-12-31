@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UNCAD.Core.Text;
+using UNCAD.Core.Fill;
 
 namespace UNCAD.Core.Excel
 {
@@ -19,6 +20,8 @@ namespace UNCAD.Core.Excel
         private readonly List<string> _aliases;
         private readonly MachineWorkbookSnapshotInfo _snapshot;
         private readonly HashSet<string> _machineIdSet;
+        private readonly Dictionary<string, string> _conflicts =
+            new Dictionary<string, string>(IdentityTextNormalizer.Comparer);
         private readonly Dictionary<string, List<MachineRow>> _machineRows =
             new Dictionary<string, List<MachineRow>>(StringComparer.OrdinalIgnoreCase);
         private readonly object _queryGate = new object();
@@ -37,6 +40,14 @@ namespace UNCAD.Core.Excel
             _snapshot = snapshot;
             _aliases = aliases;
             _machineIds = MachineWorkbookSnapshotStore.DisplayMachineIds(aliases);
+            // SQLite 已按 D-021 展开同机别名。在精确查询过滤掉其它拼写之前，
+            // 标记 D-056 键会碰撞的不同机台，只阻断相关机台。
+            foreach (var group in _machineIds.GroupBy(CircuitIdentityKey.NormalizeIdentityText)
+                .Where(group => group.Count() > 1))
+            {
+                string owners = string.Join(" / ", group);
+                foreach (string id in group) _conflicts[id] = owners;
+            }
             _machineIdSet = new HashSet<string>(_machineIds
                 .Select(IdentityTextNormalizer.Key),
                 StringComparer.OrdinalIgnoreCase);
@@ -80,6 +91,9 @@ namespace UNCAD.Core.Excel
         {
             string key = IdentityTextNormalizer.Key(keyword);
             if (key.Length == 0) return new List<MachineRow>();
+            if (_conflicts.TryGetValue(keyword, out string owners))
+                throw new InvalidDataException("不同机台的回路身份键存在归属冲突：" + owners
+                    + "。请核对机台 ID 后重新刷新。");
             if (!_machineIdSet.Contains(key))
                 return _store.FindRows(_source, keyword, _snapshot, _aliases);
 
@@ -107,8 +121,13 @@ namespace UNCAD.Core.Excel
             foreach (string id in (machineIds ?? Enumerable.Empty<string>())
                 .Where(value => !string.IsNullOrWhiteSpace(value))
                 .Distinct(IdentityTextNormalizer.Comparer))
+            {
+                // 不把“有快照但没有该机台”降级成无快照提交。
+                if (!_machineIdSet.Contains(IdentityTextNormalizer.Key(id)))
+                    throw new InvalidDataException("当前台账中没有机台：" + id + "。请核对机台 ID。");
                 result.AddRange(FindRows(id).Where(row =>
                     IdentityTextNormalizer.Equals(row.MachineId, id)));
+            }
             ValidateCurrent();
             return result;
         }

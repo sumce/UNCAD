@@ -407,6 +407,12 @@ namespace UNCAD.Features.Fill
                 return;
             }
 
+            // 报告、回滚与写入绑定同一组已复核的路径。错误处理不再扫描变动中的目录。
+            var reviewedPaths = automaticExcelRevisions.Select(revision => revision.FullPath).ToList();
+            var byMachine = reviewedPaths.ToDictionary(
+                path => System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(path)),
+                UNCAD.Core.Text.IdentityTextNormalizer.Comparer);
+
             // U1U 强化:批量确认前展示每框的上次更新时间/用户与清单并排对比。
             // 2026-11-04:门控改 HasChanges——内容没有变化的图框不进对比窗
             // (不再按 HasHistory 打扰);电缆长度卡片数据取 plan.Reserve。
@@ -487,7 +493,7 @@ namespace UNCAD.Features.Fill
                         + ex.Message);
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                         CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
-                        BatchBoqTargets(automaticExcelPath, boqPlans),
+                        reviewedPaths,
                         "原因=BOQ 文件在确认期间发生变化：" + ex.Message), ex);
                     return false;
                 }
@@ -510,8 +516,7 @@ namespace UNCAD.Features.Fill
                 int upstreamColorBlocks = 0;
                 short deviceColorIndex = FillColorSettings.DeviceColorIndex();
                 short upstreamColorIndex = FillColorSettings.UpstreamColorIndex();
-                using (var outputBatch = new FileBatchRollback(
-                    automaticExcelRevisions.Select(revision => revision.FullPath)))
+                using (var outputBatch = new FileBatchRollback(reviewedPaths))
                 {
                 // Close the gap between the post-confirmation check and batch snapshot.
                 // BeginWrite performs the final check after the CAD work is prepared.
@@ -708,7 +713,7 @@ namespace UNCAD.Features.Fill
                     // #34：CAD 回滚 + BOQ 未写不是成功，先落 FAILED。
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                         CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
-                        BatchBoqTargets(automaticExcelPath, boqPlans), rollbackDetail), ex);
+                        reviewedPaths, rollbackDetail), ex);
                     return false;
                 }
                 perfWrite = perfPhase.ElapsedMilliseconds;
@@ -769,13 +774,13 @@ namespace UNCAD.Features.Fill
                     string recovery = FillBoqOutputStage.MarkFailedBatch(outcome, automaticExcelPath,
                         failedRows, boqPlans.Select(plan => plan.Machine.MachineId), forcedSet,
                         boqPlans.Where(plan => plan.Rows.Count == 0).Select(plan => plan.Machine.MachineId),
-                        unverifiedSet);
+                        unverifiedSet, byMachine);
                     string message = "图纸已更新，但 BOQ 输出失败。" + rollbackStatus + " "
                         + ex.Message + (rollbackDetail == null ? "" : "。" + rollbackDetail);
                     ctx.Write("\n[U1U] " + message + " " + recovery + " 受影响文件见结果窗。");
                     // #34：CAD 已提交但 BOQ 失败绝不记成功；受影响文件/保留备份/人工路径入操作记录。
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(outcome,
-                        coverage.LogDetail, BatchBoqTargets(automaticExcelPath, boqPlans),
+                        coverage.LogDetail, reviewedPaths,
                         rollbackDetail, recovery), ex);
                     ModalWindowHost.Show(new BatchUpdateResultWindow(failedRows, plans.Count,
                         tableRows, frameBlocks, attributeValues, 0, 0, automaticExcelPath,
@@ -830,8 +835,7 @@ namespace UNCAD.Features.Fill
                         row.BoqStatus = "已强制生成（缺回路）";
                         row.AddNote("BOQ 已强制生成（回路不全，仅含已画回路）；"
                             + "补画后可执行 " + CommandIds.Submit + " 重出完整清单。");
-                        row.BoqPath = UNCAD.Core.Submission.BoqWorkbookWriter.ComposeTargetPath(
-                            automaticExcelPath, row.MachineId);
+                        row.BoqPath = byMachine[row.MachineId];
                         continue;
                     }
                     if (coverageSet.Contains(row.MachineId))
@@ -853,8 +857,7 @@ namespace UNCAD.Features.Fill
                     row.AddNote(coverage.State == CircuitCoverageState.DisabledBySetting
                         ? "整机回路校验：未校验（已关闭整机回路校验）。"
                         : "整机回路校验：已通过。");
-                    row.BoqPath = UNCAD.Core.Submission.BoqWorkbookWriter.ComposeTargetPath(
-                        automaticExcelPath, row.MachineId);
+                    row.BoqPath = byMachine[row.MachineId];
                 }
                 ctx.Write("\n[U1U] 批量完成：图框 " + plans.Count + " 个 / 机台 "
                     + resultRows.Count + " 台，表格 " + tableRows + " 行、块 " + frameBlocks
@@ -876,7 +879,7 @@ namespace UNCAD.Features.Fill
                     finalOutcome = CadBoqOutcome.CadCommittedBoqWritten;
                 int skippedBoq = coverageFailed.Count - forcedSet.Count + unverifiedCount;
                 // 同机台多张图框共用一份 BOQ，记录按目标机台数统计。
-                var writtenTargets = BatchBoqTargets(automaticExcelPath, boqPlans);
+                var writtenTargets = reviewedPaths;
                 string skipNote = skippedBoq > 0
                     ? "BOQ结果=已写入 " + writtenTargets.Count + " 台，跳过 " + skippedBoq
                         + " 台（缺回路/未校验，见结果窗）" : null;
@@ -911,15 +914,6 @@ namespace UNCAD.Features.Fill
             else
                 operation?.Fail("U1U 批量" + stage + "失败，图纸与清单均未修改：" + details);
         }
-
-        /// <summary>本批 BOQ 目标文件（仅拼路径）：失败/成功操作记录点名受影响文件用。</summary>
-        private static IReadOnlyList<string> BatchBoqTargets(string outputRoot,
-            IEnumerable<BatchFillUpdatePlan> plans)
-            => string.IsNullOrWhiteSpace(outputRoot)
-                ? (IReadOnlyList<string>)Array.Empty<string>()
-                : UNCAD.Core.Submission.BoqWorkbookWriter.ComposeTargetPaths(outputRoot,
-                    (plans ?? Enumerable.Empty<BatchFillUpdatePlan>())
-                        .Select(plan => plan.Machine.MachineId));
 
         /// <summary>批量写入时的界面刷新：事务内的改动必须先进图形队列再刷屏，
         /// 否则 UpdateScreen 看不到未提交的修改——大批量时表现为“屏幕死了、

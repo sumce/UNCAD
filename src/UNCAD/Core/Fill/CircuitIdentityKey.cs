@@ -94,7 +94,7 @@ namespace UNCAD.Core.Fill
         /// <see cref="UNCAD.Core.Text.IdentityTextNormalizer"/> semantics are
         /// load-bearing elsewhere and must not change.
         /// </summary>
-        private static string NormalizeIdentityText(string value)
+        internal static string NormalizeIdentityText(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return "";
             string folded = value.Normalize(NormalizationForm.FormKC);
