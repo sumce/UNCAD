@@ -212,6 +212,37 @@ namespace UNCAD.Tests
             });
         }
 
+        [Fact]
+        public void NoSnapshot_OnlyAnExactInPlaceUpdateIsUnambiguous()
+        {
+            Seed(_a);
+            var records = new[] { Frame(_a, "11") };
+            BoqDeviceLabels.Apply(records, Array.Empty<MachineRow>(), false, null);
+            BoqWorkbookWriter.Write(_path, _path, records);
+            Book((sheet, data) =>
+            {
+                Assert.Equal(11d, sheet.GetRow(6).GetCell(4).NumericCellValue);
+                Assert.Equal(11d, data.GetRow(1).GetCell(5).NumericCellValue);
+                Assert.Equal("P1", data.GetRow(1).GetCell(15).StringCellValue);
+            });
+            Seed(_a, Pump("P3", "Fan"));
+            Reject(Array.Empty<MachineRow>(), Frame(_a, "12"));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void NoSnapshot_UnlabelledValuesAndOrphanColumnsAreNotOverwritten(bool orphan)
+        {
+            Seed(_a);
+            Book((sheet, data) =>
+            {
+                if (orphan) data.RemoveRow(data.GetRow(1));
+                else sheet.GetRow(6).CreateCell(12).SetCellValue(73d);
+            }, true);
+            Reject(Array.Empty<MachineRow>(), Frame(_a, "11"));
+        }
+
         [Theory]
         [InlineData(false, false)]
         [InlineData(false, true)]

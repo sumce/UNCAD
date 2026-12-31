@@ -544,26 +544,7 @@ namespace UNCAD.Core.Submission
             IReadOnlyList<SubmissionRecord> frames, BoqWriteScope scope, HashSet<string> expectedKeys)
         {
             if (scope == null)
-            {
-                // 未校验路径可以更新无歧义的旧表，却没有足够信息合并曾经分列的回路。
-                var previous = BoqDataSheet.History(workbook.GetSheet(BoqDataSheet.SheetName),
-                    frames.First().MachineId).ToLookup(old => old.DeviceName, IdentityTextNormalizer.Comparer);
-                foreach (SubmissionRecord frame in frames)
-                {
-                    string feed = CircuitIdentityKey.UpstreamKey(frame.UpstreamId);
-                    foreach (SubmissionRecord old in previous[frame.DeviceName])
-                    {
-                        string prior = BoqWriteScope.Qualified(old.DeviceName, old.UpstreamId);
-                        if ((old.UpstreamId.Length > 0 && CircuitIdentityKey.UpstreamKey(old.UpstreamId) != feed)
-                            || (columns.ContainsKey(prior)
-                                && !IdentityTextNormalizer.Equals(prior, BoqDeviceLabels.LabelOf(frame))))
-                            throw new InvalidDataException("BOQ 缺少台账快照，无法核对已有上游："
-                                + frame.DeviceName + "。请刷新台账后重试。");
-                    }
-                }
-                foreach (var old in previous.SelectMany(group => group)) expectedKeys.Add(old.CircuitKey);
-                return new HashSet<int>(columns.Values);
-            }
+                return WithoutSnapshot(workbook, sheet, items, columns, frames, expectedKeys);
             var selected = new HashSet<string>(expectedKeys);
             var selectedLabels = new HashSet<string>(frames.Select(BoqDeviceLabels.LabelOf),
                 IdentityTextNormalizer.Comparer);
@@ -610,6 +591,50 @@ namespace UNCAD.Core.Submission
                     if (cell != null) row.RemoveCell(cell);
                 }
             }
+            return retained;
+        }
+
+        // 无快照不能证明未选上游仍在台账内。只允许核对到同一身份的原位重写，
+        // 或没有历史数据的新表。旧版直接写入 API 仍支持无键、纯名称的单列更新。
+        private static HashSet<int> WithoutSnapshot(IWorkbook workbook, ISheet sheet,
+            Dictionary<string, int> items, Dictionary<string, int> columns,
+            IReadOnlyList<SubmissionRecord> frames, HashSet<string> expectedKeys)
+        {
+            InvalidDataException Unverified(string name) => new InvalidDataException(
+                "BOQ 缺少台账快照，无法确认是否为同一设备列：" + name
+                + "。请刷新台账，核对上游及扩展列后重试。");
+            var legacy = frames.All(frame => string.IsNullOrWhiteSpace(frame.CircuitKey)
+                && string.IsNullOrWhiteSpace(frame.UpstreamId) && string.IsNullOrWhiteSpace(frame.Fr));
+            if (!legacy)
+                foreach (var frame in frames)
+                    if (string.IsNullOrWhiteSpace(frame.UpstreamId)
+                        || frame.CircuitKey != CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId)
+                        || frame.CircuitKey != CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.Fr))
+                        throw Unverified(frame.DeviceName);
+
+            var known = new HashSet<int>();
+            var retained = new HashSet<int>();
+            foreach (var old in BoqDataSheet.History(workbook.GetSheet(BoqDataSheet.SheetName),
+                frames[0].MachineId))
+            {
+                if (!columns.TryGetValue(old.DeviceName, out int column) || !known.Add(column))
+                    throw Unverified(old.DeviceName);
+                if (expectedKeys.Contains(old.CircuitKey)) continue;
+                if (!legacy || old.UpstreamId.Length != 0) throw Unverified(old.DeviceName);
+                expectedKeys.Add(old.CircuitKey);
+                retained.Add(column);
+            }
+            if (legacy)
+                foreach (var frame in frames)
+                    if (columns.TryGetValue(BoqDeviceLabels.LabelOf(frame), out int column))
+                        known.Add(column);
+            foreach (var pair in columns)
+                if (!known.Contains(pair.Value)) throw Unverified(pair.Key);
+            foreach (int item in items.Values)
+                foreach (var cell in sheet.GetRow(item).Cells)
+                    if (cell.ColumnIndex >= FirstDeviceColumn && !known.Contains(cell.ColumnIndex)
+                        && CellText(cell).Length != 0)
+                        throw Unverified(cell.Address.ToString());
             return retained;
         }
 
