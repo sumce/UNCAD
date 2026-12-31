@@ -158,7 +158,7 @@ namespace UNCAD.Core.Fill
                 MachineRow candidate = Adopt(byName[0], identity, preferWorkbookCircuitName);
                 if (!confirmChangedUpstream || !UpstreamChanged(identity, candidate)) return candidate;
                 ambiguousCandidates = new[] { candidate };
-                error = "原图框身份已不在台账中，请核对是否确实改挂上游。";
+                error = "原图框上游缺失或已变化，请核对实际取电点后指认。";
                 return null;
             }
             if (byName.Count > 1)
@@ -196,7 +196,7 @@ namespace UNCAD.Core.Fill
             string key = (identity.CircuitKey ?? "").Trim();
             if (key.Length == 0 && !string.IsNullOrWhiteSpace(identity.UpstreamId))
                 key = CircuitIdentityKey.Of(identity.MachineId, identity.DeviceName, identity.UpstreamId);
-            return key.Length != 0 && !string.Equals(key, CircuitIdentityKey.Of(candidate),
+            return !string.Equals(key, CircuitIdentityKey.Of(candidate),
                 StringComparison.OrdinalIgnoreCase);
         }
 

@@ -57,13 +57,13 @@ namespace UNCAD.UI
         public MachineRow SelectedRow { get; private set; }
 
         public string Heading => _count == 1
-            ? "核对上游改挂 · " + _machineId + " / " + _deviceName
+            ? "核对图框上游 · " + _machineId + " / " + _deviceName
             : "机台 " + _machineId + " · 同名回路 “"
             + _deviceName + "” 有 " + _count + " 条";
 
         public string Caption => _count == 1
             ? "原图框上游 " + _previousUpstream + "。若原回路已撤回，请取消。"
-                + "仅在确认改挂到下表上游时继续，图框身份和工程量将按新上游更新。"
+                + "请核实实际取电点，仅在确认归属下表回路后继续。图框身份和工程量将按所选上游更新。"
             : "这些回路同名但上游编号（取电点）不同，属于不同回路。"
             + "请按图框实际取电的上级编号选择对应行；确认后 frameinfo_json 会写入"
             + "回路身份键，下次 U1U 不再询问。";

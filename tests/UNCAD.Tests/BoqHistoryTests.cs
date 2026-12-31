@@ -100,6 +100,15 @@ namespace UNCAD.Tests
             var records = new[] { Frame(rows[0], "10"), Frame(_b, "12") };
             if (reverse) Array.Reverse(records);
             Reject(rows, records);
+            foreach (var record in records) record.UpstreamId = record.Fr;
+            var book = new XSSFWorkbook();
+            try
+            {
+                Assert.Throws<InvalidDataException>(() =>
+                    BoqDataSheet.Write(book, records, DateTime.UtcNow));
+                Assert.Null(book.GetSheet("DATA"));
+            }
+            finally { book.Close(); }
         }
 
         [Fact]

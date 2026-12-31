@@ -40,6 +40,9 @@ namespace UNCAD.Core.Submission
                 {
                     string key = CircuitIdentityKey.Of(row);
                     string upstream = CircuitIdentityKey.UpstreamDisplay(row.Fr);
+                    if (upstream.Length == 0)
+                        throw new InvalidDataException("BOQ 台账回路缺少上游编号：" + machineId
+                            + " / " + row.CircuitName + "。请补齐上游并刷新台账后重试。");
                     string label = unique ? row.CircuitName.Trim() : Qualified(row.CircuitName, upstream);
                     if (byKey.ContainsKey(key) || !headers.Add(label))
                         throw new InvalidDataException("BOQ 台账中存在重复回路身份或设备列："
@@ -54,17 +57,14 @@ namespace UNCAD.Core.Submission
             {
                 string key = (frame.CircuitKey ?? "").Trim();
                 // U1S 只提交已确认的图框。已有键失配不能借唯一名称认领另一条回路。
-                // 无身份键的旧框仍可按唯一名称迁移，但不能与已知物理上游冲突。
+                // 老框按唯一名称匹配也必须有一致的物理上游，完全无证据先到 U1U 指认。
                 MachineRow row;
-                if (key.Length == 0)
-                {
-                    uniqueNames.TryGetValue(NameKey(frame.DeviceName), out row);
-                    string physical = CircuitIdentityKey.UpstreamKey(frame.Fr);
-                    if (physical.Length != 0 && physical != CircuitIdentityKey.UpstreamKey(row?.Fr))
-                        row = null;
-                }
+                if (key.Length == 0) uniqueNames.TryGetValue(NameKey(frame.DeviceName), out row);
                 else byKey.TryGetValue(key, out row);
-                if (row == null || NameKey(row.CircuitName) != NameKey(frame.DeviceName))
+                string physical = CircuitIdentityKey.UpstreamKey(frame.Fr);
+                if (row == null || NameKey(row.CircuitName) != NameKey(frame.DeviceName)
+                    || ((key.Length == 0 || physical.Length != 0)
+                        && physical != CircuitIdentityKey.UpstreamKey(row.Fr)))
                     throw new InvalidDataException("BOQ 图框身份与当前台账不符：" + machineId
                         + " / " + frame.DeviceName + "。请核对撤回或改挂的上游，先用 U1U 确认。");
                 key = CircuitIdentityKey.Of(row);
@@ -93,6 +93,8 @@ namespace UNCAD.Core.Submission
                 string key = CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId);
                 if (scope == null || frame.WriteScope == null || frame.WriteScope.Mode != scope.Mode
                     || !scope.TryGetLabel(key, out string label) || label != frame.DeviceLabel
+                    || ((string.IsNullOrWhiteSpace(frame.CircuitKey) || !string.IsNullOrWhiteSpace(frame.Fr))
+                        && key != CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.Fr))
                     || (!string.IsNullOrWhiteSpace(frame.CircuitKey)
                         && !string.Equals(frame.CircuitKey.Trim(), key, StringComparison.OrdinalIgnoreCase))
                     || (frame.WriteScope != scope && !scope.SameSnapshot(frame.WriteScope)))

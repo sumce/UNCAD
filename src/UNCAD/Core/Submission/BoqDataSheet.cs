@@ -140,6 +140,12 @@ namespace UNCAD.Core.Submission
                 .Where(record => record != null).ToList();
             if (source.Count == 0) return;
 
+            // 本批的空上游不是可被同名回路认领的旧占位行。先检查整批，避免顺序依赖。
+            foreach (var group in source.GroupBy(r => NameKey(r.MachineId, r.DeviceName)))
+                if (group.Count() > 1 && group.Any(r => CircuitIdentityKey.UpstreamKey(r.UpstreamId).Length == 0))
+                    throw new InvalidDataException("DATA 同名回路缺少上游：" + group.First().DeviceName
+                        + "。请核实上游后再提交。");
+
             ISheet sheet = workbook.GetSheet(SheetName);
             bool created = sheet == null;
             if (created) sheet = workbook.CreateSheet(SheetName);
@@ -177,8 +183,8 @@ namespace UNCAD.Core.Submission
                     }
                     else
                     {
+                        // NameCounts 只统计写入前存在的行。
                         rowIndex = NextRowIndex(sheet);
-                        index.NameCounts[nameKey] = named + 1;
                     }
                     index.Rows[key] = rowIndex;
                 }

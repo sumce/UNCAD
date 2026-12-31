@@ -47,6 +47,9 @@ namespace UNCAD.Core.Submission
                     // 无快照时沿用未校验的增量路径，不能把空快照当成整机撤回。
                     foreach (SubmissionRecord frame in group)
                     {
+                        if (string.IsNullOrWhiteSpace(frame.CircuitKey))
+                            throw new InvalidDataException("BOQ 缺少台账快照和图框身份：" + frame.DeviceName
+                                + "。请刷新台账并用 U1U 指认上游。");
                         frame.WriteScope = null;
                         frame.UpstreamId = CircuitIdentityKey.UpstreamDisplay(frame.Fr);
                         frame.DeviceLabel = (frame.DeviceName ?? "").Trim();
