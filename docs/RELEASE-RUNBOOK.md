@@ -35,7 +35,7 @@
   release.yml，若需补发须单独评审，不移动历史标签。
 - D-032 的“补丁不新开 tag”只适用于本地补丁；通过 `release.yml` 发布到
   GitHub Releases 的补丁版需要一个 tag 作为 Release 锚点（例如 `v3.8.0.9`），
-  补丁复用该功能线的[发布说明](RELEASE-3.8.0.md)。第 7 节的纯文档例外不产生发布。
+  补丁复用该功能线的[发布说明](releases/RELEASE-3.8.0.md)。第 7 节的纯文档例外不产生发布。
 
 ## 2. 常规发布步骤
 
@@ -159,7 +159,7 @@ main 分支保护、必需检查（`build` + `semantic-guard`）、squash-only �
 $env:UNCAD_ADMIN_PASSWORD = '<管理员密码>'
 .\tools\publish-release.ps1 -Version 3.9.0.2 `
     -ZipPath artifacts\Pro\UNCAD-Pro-v3.9.0.2.zip `
-    -NotesPath docs\RELEASE-3.9.0.md `
+    -NotesPath docs\releases\RELEASE-3.9.0.md `
     -ExpectedCommit <完整 40 位源 commit> `
     -ApprovedBy <维护者> -ApprovalRef <issue/decision 链接或编号>
 ```

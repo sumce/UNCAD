@@ -46,7 +46,7 @@
 - Published [UNCAD Pro 3.10.3.0](https://github.com/sumce/UNCAD/releases/tag/v3.10.3)
   on 2026-12-21 (tag `v3.10.3`, commit `f0ec53e`,
   [PR #72](https://github.com/sumce/UNCAD/pull/72)).
-  [XLAYOUT](../RELEASE-3.10.3.md) marks all confirmed duplicate group members.
+  [XLAYOUT](../releases/RELEASE-3.10.3.md) marks all confirmed duplicate group members.
   Each frame gets one outline, with upstream conflicts (red) taking precedence
   over pending assignments (orange), then duplicates (yellow).
   - The [GitHub ZIP](https://github.com/sumce/UNCAD/releases/download/v3.10.3/UNCAD-Pro-v3.10.3.0.zip)
@@ -70,7 +70,7 @@
   on 2026-12-20 (tag `v3.10.2`, commit `1fbf109`,
   [PR #69](https://github.com/sumce/UNCAD/pull/69) and
   [PR #70](https://github.com/sumce/UNCAD/pull/70)).
-  [XSEARCH](../RELEASE-3.10.2.md) searches the current space or selection and
+  [XSEARCH](../releases/RELEASE-3.10.2.md) searches the current space or selection and
   locates text, attributes, cells, annotations, block names and layers.
   - The [GitHub ZIP](https://github.com/sumce/UNCAD/releases/download/v3.10.2/UNCAD-Pro-v3.10.2.1.zip)
     came from the [tag build](https://github.com/sumce/UNCAD/actions/runs/50659652197)
@@ -91,7 +91,7 @@
 - Published [UNCAD Pro 3.10.1.1](https://github.com/sumce/UNCAD/releases/tag/v3.10.1)
   on 2026-12-20 (tag `v3.10.1`, commit `9959dc8`,
   [PR #67](https://github.com/sumce/UNCAD/pull/67)). See the
-  [release notes](../RELEASE-3.10.1.md) and the
+  [release notes](../releases/RELEASE-3.10.1.md) and the
   [18 product and workflow fixes](../PRODUCT-UX-FIXES-2026-12-20.md).
   - [GitHub download](https://github.com/sumce/UNCAD/releases/download/v3.10.1/UNCAD-Pro-v3.10.1.1.zip)
     from the [tag build](https://github.com/sumce/UNCAD/actions/runs/50619078177)

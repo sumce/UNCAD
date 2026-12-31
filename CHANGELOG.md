@@ -5,11 +5,11 @@
 ## 版本系列
 
 - [4.0 使用指南与安装](docs/RELEASE-4.0.0.md)
-- [3.10.3 系列](docs/RELEASE-3.10.3.md)
-- [3.10.2 系列](docs/RELEASE-3.10.2.md)
-- [3.10.1 系列](docs/RELEASE-3.10.1.md)
-- [3.10.0 系列](docs/RELEASE-3.10.0.md)
-- [3.9.0 系列](docs/RELEASE-3.9.0.md)
-- [3.8.0 系列](docs/RELEASE-3.8.0.md)
+- [3.10.3 系列](docs/releases/RELEASE-3.10.3.md)
+- [3.10.2 系列](docs/releases/RELEASE-3.10.2.md)
+- [3.10.1 系列](docs/releases/RELEASE-3.10.1.md)
+- [3.10.0 系列](docs/releases/RELEASE-3.10.0.md)
+- [3.9.0 系列](docs/releases/RELEASE-3.9.0.md)
+- [3.8.0 系列](docs/releases/RELEASE-3.8.0.md)
 
-更早版本参见 [3.x 档案](docs/archive/README.md#发布说明)、[1.x 和 2.x 索引](docs/releases/README.md) 与 [GitHub Releases](https://github.com/sumce/UNCAD/releases)。维护新功能版本时增加索引；同系列修订继续记录在已有发布说明中。不要将未发布变更标为已部署。
+更早版本参见 [1.x 至 3.x 逐版索引](docs/releases/README.md) 与 [GitHub Releases](https://github.com/sumce/UNCAD/releases)。维护新功能版本时增加索引；同系列修订继续记录在已有发布说明中。不要将未发布变更标为已部署。

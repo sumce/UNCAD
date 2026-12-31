@@ -18,7 +18,7 @@
 #   $env:UNCAD_ADMIN_PASSWORD = '<管理员密码>'
 #   .\tools\publish-release.ps1 -Version 3.9.0.2 `
 #       -ZipPath artifacts\Pro\UNCAD-Pro-v3.9.0.2.zip `
-#       -NotesPath docs\RELEASE-3.9.0.md `
+#       -NotesPath docs\releases\RELEASE-3.9.0.md `
 #       -ExpectedCommit <发布 commit> `
 #       -ApprovedBy <维护者> -ApprovalRef <issue/decision 链接或编号>
 #

@@ -27,16 +27,6 @@
 
 ## 发布说明
 
-[1.x 与 2.x 逐版索引](../releases/README.md) · [用户入口](../../CHANGELOG.md)
+[1.x 至 3.x 逐版索引](../releases/README.md) · [用户入口](../../CHANGELOG.md)
 
-3.x 说明原位归档，保留早期链接和发布示例。现行正式说明由发布脚本、CI、测试及安装包共同按 `docs/RELEASE-X.Y.Z.md` 查找。
-
-[3.0.0](../RELEASE-3.0.0.md) · [3.1.0](../RELEASE-3.1.0.md) · [3.2.0](../RELEASE-3.2.0.md) · [3.3.0](../RELEASE-3.3.0.md) · [3.3.1](../RELEASE-3.3.1.md)
-
-[3.3.2](../RELEASE-3.3.2.md) · [3.3.3](../RELEASE-3.3.3.md) · [3.3.4](../RELEASE-3.3.4.md) · [3.3.5](../RELEASE-3.3.5.md) · [3.3.6](../RELEASE-3.3.6.md)
-
-[3.3.7](../RELEASE-3.3.7.md) · [3.3.8](../RELEASE-3.3.8.md) · [3.4.0](../RELEASE-3.4.0.md) · [3.4.1](../RELEASE-3.4.1.md) · [3.5.0](../RELEASE-3.5.0.md)
-
-[3.6.0](../RELEASE-3.6.0.md) · [3.7.0](../RELEASE-3.7.0.md) · [3.8.0](../RELEASE-3.8.0.md) · [3.9.0](../RELEASE-3.9.0.md) · [3.10.0](../RELEASE-3.10.0.md)
-
-[3.10.1](../RELEASE-3.10.1.md) · [3.10.2](../RELEASE-3.10.2.md) · [3.10.3](../RELEASE-3.10.3.md)
+3.x 说明从 `docs/` 同名移入 `docs/releases/`。现行正式说明由发布脚本、CI、测试及安装包共同按 `docs/RELEASE-X.Y.Z.md` 查找。查旧链接时可从[原目录](https://github.com/sumce/UNCAD/tree/c3bcfb89bb78cfe76852c87041bdc345ac78d1b8/docs)或本地基准取回。
