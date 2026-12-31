@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using UNCAD.Core.Excel;
 using UNCAD.Core.IO;
 using UNCAD.Core.Text;
 using NPOI.SS.UserModel;
@@ -194,6 +195,7 @@ namespace UNCAD.Core.Submission
                 GroupRowsByMachineId(detailSheet, detailColumns);
                 ApplyWidths(sheet, columns);
                 ApplyWidths(detailSheet, detailColumns);
+                XlsxSheetDimensions.Update(workbook);
                 using (var stream = new FileStream(temporary, FileMode.CreateNew,
                     FileAccess.Write, FileShare.None)) workbook.Write(stream);
                 workbook.Close();

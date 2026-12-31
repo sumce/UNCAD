@@ -233,6 +233,9 @@ namespace UNCAD.Tests
                 {
                     var resultWorkbook = new XSSFWorkbook(stream);
                     ISheet result = resultWorkbook.GetSheet("Sheet1");
+                    Assert.Equal("A1:M5", ((XSSFSheet)result).GetCTWorksheet().dimension.@ref);
+                    var data = (XSSFSheet)resultWorkbook.GetSheet("DATA");
+                    Assert.Equal("A1:Q3", data.GetCTWorksheet().dimension.@ref);
                     Assert.Equal("设备A", result.GetRow(4).GetCell(11).StringCellValue);
                     Assert.Equal("设备B", result.GetRow(4).GetCell(12).StringCellValue);
                     Assert.Equal(12d, result.GetRow(0).GetCell(11).NumericCellValue);

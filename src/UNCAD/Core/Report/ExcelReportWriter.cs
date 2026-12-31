@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using NPOI.SS.UserModel;
 using NPOI.SS.Util;
+using UNCAD.Core.Excel;
 using UNCAD.Core.IO;
 
 namespace UNCAD.Core.Report
@@ -71,6 +72,7 @@ namespace UNCAD.Core.Report
             string temporary = filePath + ".tmp-" + Guid.NewGuid().ToString("N");
             try
             {
+                XlsxSheetDimensions.Update(workbook);
                 using (var stream = new FileStream(temporary, FileMode.Create,
                     FileAccess.Write, FileShare.Read)) workbook.Write(stream);
                 if (requireNew) AtomicFileWriter.PublishNew(filePath, temporary);

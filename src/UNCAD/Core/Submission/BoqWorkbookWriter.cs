@@ -341,6 +341,7 @@ namespace UNCAD.Core.Submission
                     throw new InvalidDataException("BOQ 有无法核对的设备列。请刷新台账并核对历史清单。");
                 VerifyDataIdentities(workbook, machineIds[0], expectedKeys);
                 ((XSSFWorkbook)workbook).SetForceFormulaRecalculation(true);
+                XlsxSheetDimensions.Update(workbook);
 
                 using (var stream = new FileStream(temporary, FileMode.CreateNew,
                     FileAccess.Write, FileShare.None))
