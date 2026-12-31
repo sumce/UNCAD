@@ -50,7 +50,7 @@ namespace UNCAD.Core.Trace
                 (nameof(record.DeviceFloor), row.DeviceFloor), (nameof(record.PanelFloor), row.PanelFloor),
                 (nameof(record.FacilitySwitch), row.FacilitySwitch)
             };
-            string source = row.SourceRow > 0 ? $"台账第 {row.SourceRow} 行" : "本地台账";
+            string source = row.LedgerLocation;
             foreach (var pair in values)
             {
                 string stored = SearchItem.SingleLine(FrameInfoJsonRecordUpdater.GetFieldValue(record, pair.Field));

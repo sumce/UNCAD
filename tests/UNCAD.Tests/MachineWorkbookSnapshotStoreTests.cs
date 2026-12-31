@@ -227,9 +227,19 @@ CREATE TABLE machine_rows (
     facility_switch TEXT NOT NULL,
     PRIMARY KEY (source_key, source_row)
 )" );
+                    string key = MachineWorkbookSnapshotStore.SourceKey(source);
+                    connection.Execute($"INSERT INTO machine_sources VALUES ('{key}','old','hash','old',1)");
+                    connection.Execute($"INSERT INTO machine_rows VALUES ('{key}',17,'M1','C1',"
+                        + "'','','','','','','','','','','','')");
                 }
 
                 var store = new MachineWorkbookSnapshotStore(database);
+                MachineRow old = Assert.Single(store.ReadAllRows(source));
+                Assert.Equal(17, old.SourceRow);
+                Assert.Equal(0, old.ExcelRow);
+                Assert.Empty(old.SheetName);
+                Assert.Contains("未知", old.LedgerLocation);
+                Assert.DoesNotContain("17", old.LedgerLocation);
                 store.RefreshRows(source, new[]
                 {
                     new MachineRow { MachineId = "M1", CircuitName = "C1",

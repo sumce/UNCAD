@@ -28,7 +28,7 @@ namespace UNCAD.Tests
             WorkFrame Frame(string h, string c, string p, bool keyed = true) =>
                 WorkMachineTests.Frame(h, c, p, id, keyed, record: record);
             MachineRow Row(int n, string c, string p, string m = id) =>
-                new MachineRow { MachineId = m, SourceRow = n, CircuitName = c, Fr = p };
+                new MachineRow { MachineId = m, SheetName = "电气表", ExcelRow = n, CircuitName = c, Fr = p };
             var frames = new[]
             {
                 Frame("21AF", "主电源", "PP-01"), Frame("21D1", "SP8", "PP-08"),

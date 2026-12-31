@@ -168,7 +168,7 @@ namespace UNCAD.Core.Work
             }
             // 同名待确认的台账行不能逐一指认为缺图。缺几张由 MissingCount 按组汇总。
             foreach (CircuitSelection missing in _drawing.CertainMissing)
-                rows.Add(new WorkRow(missing, _sources[missing].SourceRow, _scanComplete));
+                rows.Add(new WorkRow(missing, _sources[missing], _scanComplete));
             Rows = rows;
             CandidateCount = rows.Count(r => r.State == WorkState.Candidate);
             ReviewCount = rows.Count(r => r.NeedsReview);

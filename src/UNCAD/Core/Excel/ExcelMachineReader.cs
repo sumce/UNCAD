@@ -15,6 +15,14 @@ namespace UNCAD.Core.Excel
         // after a large machine-ID query is split into parameter-safe batches.
         // It is not an input field and is intentionally not shown in ToString().
         internal int SourceRow { get; set; }
+
+        // Excel provenance is independent of the filtered, zero-based SQLite ordinal.
+        // Before this metadata was stored there was no way to reconstruct it.
+        internal string SheetName { get; set; }
+        internal int ExcelRow { get; set; }
+        internal string LedgerLocation => ExcelRow > 0 && !string.IsNullOrWhiteSpace(SheetName)
+            ? $"工作表“{SheetName}”台账第 {ExcelRow} 行" : "本地台账（工作表或物理行未知）";
+
         public string Region { get; set; }
         public string MachineId { get; set; }
         public string CircuitName { get; set; }
@@ -183,7 +191,7 @@ namespace UNCAD.Core.Excel
                     continue;
                 }
                 result.Add(machine);
-                numbered.Add(System.ValueTuple.Create(rowIndex + 1, machine));
+                numbered.Add(System.ValueTuple.Create(machine.ExcelRow, machine));
             }
             // D-056：同名且同上游的重复行是数据错误，刷新时即报出（修表责任
             // 在用户，不能拖到 U1U 匹配才失败）。计算在 Core.Fill 的
@@ -327,6 +335,8 @@ namespace UNCAD.Core.Excel
         {
             return new MachineRow
             {
+                SheetName = row.Sheet.SheetName,
+                ExcelRow = row.RowNum + 1,
                 Region = Text(GetCell(row, columns.Region)),
                 MachineId = Text(GetCell(row, columns.MachineId)),
                 CircuitName = Text(GetCell(row, columns.CircuitName)),
