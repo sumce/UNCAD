@@ -24,7 +24,7 @@ class DocsTest(unittest.TestCase):
         self.write(CONTEXT, "## Status\n- 源码版本 `1.0.0`（DLL `1.0.0.1`）\n[guide](RELEASE-1.0.0.md)")
         self.write(DECISIONS, "\n".join(f"## D-{i:03d}: title" for i in range(1, 73)
                                         if f"D-{i:03d}" not in RESERVED))
-        for name in ("DEVELOPMENT", "KNOWN-ISSUES", "COMMAND-AUDIT", "RELEASE-RUNBOOK", "RELEASE-1.0.0"):
+        for name in ("DEVELOPMENT", "KNOWN-ISSUES", "COMMAND-AUDIT", "RELEASE-RUNBOOK", "ENGINEERING-RULES", "RELEASE-1.0.0"):
             self.write(f"docs/{name}.md", "# Intro")
         self.write(RELEASES, "# Past")
         self.write(INDEX, "[past](../releases/README.md) [plan](plan.md)")
@@ -33,7 +33,15 @@ class DocsTest(unittest.TestCase):
                    "<AssemblyVersion>1.0.0.1</AssemblyVersion><FileVersion>$(AssemblyVersion)</FileVersion></Project>")
         self.write("src/UNCAD/Infra/ProductMetadata.cs", 'public const string VersionLabel = "1.0.0";')
         self.write("bundle/UNCAD.bundle/PackageContents.xml", '<ApplicationPackage AppVersion="1.0.0.1"/>')
-        self.write("scripts/context.ps1", 'Add-RelativeFile "AGENTS.md"')
+        for file in ("bundle/UNCAD.bundle/Plotters/README.md", "vendor/la-batchplot/README.md",
+                     "vendor/la-batchplot/resources/acad/Plotters/README.md", "快速上手.html"):
+            self.write(file, "fixture")
+        common = ["AGENTS.md", CONTEXT, DECISIONS, "docs/DEVELOPMENT.md", "docs/ENGINEERING-RULES.md",
+                  "docs/KNOWN-ISSUES.md"]
+        self.write("scripts/context.ps1", "\n".join(f'"{name}"' for name in common))
+        with (self.root / CONTEXT).open("a", encoding="utf-8") as target:
+            target.write("\n[v0.9.0](https://github.com/sumce/UNCAD/releases/tag/v0.9.0)\n"
+                         "[zip](https://github.com/sumce/UNCAD/releases/download/v0.9.0/UNCAD-v0.9.0.0.zip)")
 
     def test_history_is_not_an_active_rule(self):
         self.assertEqual(check(self.root)[0], [])
@@ -58,6 +66,21 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(messages.count("[decision-id]"), 2)
         for kind in ("current", "source-status", "versions", "release-link", "unknown-decision"):
             self.assertIn(f"[{kind}]", messages)
+
+    def test_comments_formatting_and_publication(self):
+        self.write(INDEX, "<!-- [plan](plan.md) -->\n[past](../releases/README.md)")
+        self.write("docs/archive/plan.md", "<!-- empty -->")
+        self.write("extra.md", "**当前版本**：`2.0.0`")
+        with (self.root / DECISIONS).open("a", encoding="utf-8") as target:
+            target.write("\n### **D-056**\n## D-057冲突")
+        self.write(CONTEXT, (self.root / CONTEXT).read_text(encoding="utf-8").replace("v0.9.0.0.zip", "v0.8.0.0.zip"))
+        self.write("scripts/context.ps1", 'Add-SourceDirectory "AGENTS.md"\nAdd-TestMatches @("*MissingTests.cs")')
+        self.write("快速上手.html", '<img src="docs/missing.png">')
+        messages = "\n".join(check(self.root)[0])
+        for kind in ("current", "empty-archive", "unindexed", "release-asset", "context-common",
+                     "context-input", "test-pattern", "guide-image"):
+            self.assertIn(f"[{kind}]", messages)
+        self.assertEqual(messages.count("[decision-id]"), 2)
 
     def test_orphan_and_deleted_inputs(self):
         self.write("docs/archive/extra.md", "# Plan")

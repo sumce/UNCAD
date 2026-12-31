@@ -1,6 +1,7 @@
 """Offline, repository-specific Markdown checks. Use --strict to fail on reviews too."""
 import argparse
 from collections import Counter, defaultdict
+from fnmatch import fnmatchcase
 from pathlib import Path
 import posixpath
 import re
@@ -35,6 +36,7 @@ def archive_index(path, current_note):
 def prose(content):
     """Preserve line numbers. Fenced examples do not define links or rules."""
     fence = ""
+    content = re.sub(r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m[0].count("\n"), content, flags=re.S)
     for number, line in enumerate(content.splitlines(), 1):
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if marker:
@@ -90,6 +92,44 @@ def versions(root, report):
     return labels[0] if labels else feature, assembly
 
 
+def context_inputs(source, files, directories, counts, report):
+    # context.ps1 silently skips absent inputs. Check its current literal syntax.
+    path = "scripts/context.ps1"
+    common = set()
+    tests = [f.split("/")[-1] for f in files if posixpath.dirname(f) == "tests/UNCAD.Tests"]
+    for n, line in enumerate(source.splitlines(), 1):
+        literal = re.match(r'\s*(?:(Add-RelativeFile|Add-SourceDirectory) "([^"]+)"|"([^"]+\.md)")', line)
+        if literal:
+            target = (literal[2] or literal[3]).replace("\\", "/")
+            if literal[3]:
+                common.add(target)
+            counts["context"] += 1
+            destinations = directories if literal[1] == "Add-SourceDirectory" else files
+            if target not in destinations:
+                report("context-input", path, n, target)
+        for pattern in re.findall(r'"([^"\\/]+Tests\.cs)"', line):
+            counts["test_patterns"] += 1
+            if not any(fnmatchcase(name, pattern) for name in tests):
+                report("test-pattern", path, n, pattern)
+    for target in sorted({"AGENTS.md", CONTEXT, DECISIONS, "docs/DEVELOPMENT.md",
+                          "docs/KNOWN-ISSUES.md", "docs/ENGINEERING-RULES.md"} - common):
+        report("context-common", path, 1, target)
+
+
+def publication(content, report):
+    # Published version can legitimately trail the source version.
+    tags = re.findall(r"/sumce/UNCAD/releases/tag/v([\d.]+)", content)
+    assets = re.findall(r"/sumce/UNCAD/releases/download/v([^/]+)/([^\s)]+)", content)
+    if len(tags) != 1 or len(assets) != 1:
+        report("publication", CONTEXT, 1, "expected a single release record and ZIP link")
+        return
+    tag, name = assets[0]
+    if tag != tags[0] or not re.fullmatch(r"UNCAD(?:-Pro)?-v" + re.escape(tag) + r"(?:\.\d+)?\.zip", name):
+        report("release-asset", CONTEXT, 1, f"tag v{tags[0]} / download v{tag} / {name}")
+    if f"[v{tag}](https://github.com/sumce/UNCAD/releases/tag/v{tag})" not in content:
+        report("release-tag", CONTEXT, 1, f"check displayed v{tag}")
+
+
 def check(root, history=False):
     issues, links, counts = [], defaultdict(set), Counter()
 
@@ -110,7 +150,9 @@ def check(root, history=False):
     label, assembly = versions(root, report)
     note = f"docs/RELEASE-{label}.md"
     required = {"AGENTS.md", CONTEXT, DECISIONS, "docs/DEVELOPMENT.md", "docs/KNOWN-ISSUES.md",
-                "docs/COMMAND-AUDIT.md", "docs/RELEASE-RUNBOOK.md", "README.md", "CHANGELOG.md", INDEX, RELEASES}
+                "docs/COMMAND-AUDIT.md", "docs/RELEASE-RUNBOOK.md", "docs/ENGINEERING-RULES.md",
+                "bundle/UNCAD.bundle/Plotters/README.md", "vendor/la-batchplot/resources/acad/Plotters/README.md",
+                "vendor/la-batchplot/README.md", "README.md", "CHANGELOG.md", INDEX, RELEASES}
     if not label.endswith("-dev"):
         required.add(note)
     elif note in docs:
@@ -118,19 +160,12 @@ def check(root, history=False):
     for path in sorted(required):
         if not docs.get(path, "").strip():
             report("required", path, 1, "missing or empty")
-    # context.ps1 silently skips absent inputs. Check its current literal syntax.
-    context_script = "scripts/context.ps1"
-    source = (root / context_script).read_text(encoding="utf-8-sig")
-    for n, line in enumerate(source.splitlines(), 1):
-        literal = re.match(r'\s*(?:(?:Add-RelativeFile|Add-SourceDirectory) "([^"]+)"|"([^"]+\.md)")', line)
-        if literal:
-            target = (literal[1] or literal[2]).replace("\\", "/")
-            counts["context"] += 1
-            if target not in files and target not in directories:
-                report("context-input", context_script, n, target)
+    context_inputs((root / "scripts/context.ps1").read_text(encoding="utf-8-sig"),
+                   files, directories, counts, report)
+    publication("\n".join(row for _, row in prose(docs.get(CONTEXT, ""))), report)
     numbers = Counter()
     for n, line in prose(docs.get(DECISIONS, "")):
-        match = re.match(r"^#{1,6}\s+(D-\d{3})\b", line)
+        match = re.match(r"^ {0,3}#{1,6}\s+[*_`]*(D-\d{3})(?![0-9A-Za-z])", line)
         if match:
             key = match[1]
             numbers[key] += 1
@@ -143,16 +178,29 @@ def check(root, history=False):
         if key not in numbers and key not in RESERVED:
             report("decision-missing", DECISIONS, 1, key)
 
+    guide = "快速上手.html"
+    if guide not in files:
+        report("required", guide, 1, "offline guide")
+    else:
+        for n, row in enumerate((root / guide).read_text(encoding="utf-8-sig").splitlines(), 1):
+            for item in destinations(row):
+                if item.startswith("docs/"):
+                    counts["guide"] += 1
+                    if item not in files:
+                        report("guide-image", guide, n, item)
     for path, content in docs.items():
         archived = archive_index(path, note)
         counts["archive" if archived else "active"] += 1
-        refs = {x.casefold() for x in re.findall(r"^ {0,3}\[([^]]+)\]:", content, re.M)}
+        if archived and not any(line.strip() for _, line in prose(content)):
+            report("empty-archive", path, 1, "missing text")
+        refs = {m[1].casefold() for _, row in prose(content)
+                if (m := re.match(r"^ {0,3}\[([^]]+)\]:", row))}
         for n, line in prose(content):
             if not archived:
-                for key in re.findall(r"(?<![A-Za-z])D-\d{3}\b", line):
+                for key in re.findall(r"(?<![A-Za-z])D-\d{3}(?![0-9A-Za-z])", line):
                     if key not in numbers and key not in RESERVED:
                         report("unknown-decision", path, n, key)
-                for claim in CLAIM.finditer(line):
+                for claim in CLAIM.finditer(re.sub(r"[*_`]", "", line)):
                     version = claim[1] + (claim[2] or "")
                     if path != CONTEXT or version not in (label, assembly):
                         report("current", path, n, claim[0])
@@ -252,7 +300,7 @@ def main():
     for issue in issues:
         print(issue)
     print(" ".join(f"{k}={counts[k]}" for k in
-                   "active archive decisions context local anchors literals external pinned verified floating error review".split()))
+                   "active archive decisions context test_patterns guide local anchors literals external pinned verified floating error review".split()))
     return int(bool(counts["error"] or (args.strict and counts["review"])))
 
 
