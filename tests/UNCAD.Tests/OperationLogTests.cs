@@ -542,6 +542,29 @@ namespace UNCAD.Tests
             Assert.Contains(business, report);
         }
 
+        [Theory]
+        [InlineData("https://example.invalid/Team A/Hidden.xlsx?arg=value")]
+        [InlineData("https://example.invalid/台账.xlsx?项目=甲；乙&code=Hidden")]
+        [InlineData("https://example.invalid/台账.xlsx?项目=甲，乙&code=Hidden")]
+        [InlineData("https://example.invalid/台账.xlsx?项目=甲；回路 22&code=Hidden")]
+        [InlineData(@"C:\图纸，合并\Hidden\台账.xlsx")]
+        [InlineData(@"\\local\台账。旧\Hidden\台账.xlsx")]
+        [InlineData(@"C:\文件.xlsx 备份\Hidden\台账.xlsx")]
+        [InlineData(@"C:\文件.xlsx，备份\Hidden\台账.xlsx")]
+        public void Diagnostics_KeepTheNextBusinessFieldButNotSourceSuffix(string source)
+        {
+            const string context = "；机台 M-03，图框 C11；共 12 个有效回路";
+            string detail = "快照不存在。源: " + source + context;
+            using (var op = OperationLog.Begin("U1DATA", "检查")) op.Fail(detail);
+            string archived = OperationDiagnosticExport.Sanitize(detail);
+            string recorded = Assert.Single(OperationLog.ReadRecent()).Detail;
+            foreach (string copy in new[] { archived, recorded })
+            {
+                Assert.DoesNotContain("Hidden", copy);
+                Assert.EndsWith(context, copy);
+            }
+        }
+
         [Fact]
         public void DiagnosticExport_RechecksOldRecordsAndFilterWithoutChangingThem()
         {

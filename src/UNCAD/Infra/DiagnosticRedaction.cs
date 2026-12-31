@@ -9,9 +9,14 @@ namespace UNCAD.Infra
         private static Regex Pattern(string pattern) => new Regex(pattern,
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(150));
 
-        // 先替换整个 URL，避免只去掉 userinfo、已知参数或邮箱后仍留下路径、任意查询和片段。
+        // 中文标点和空格都可能在目录或查询值内。只有明确的下一个字段才提前结束，
+        // 后面仍有查询、片段或路径分隔符时按来源的一部分处理。
+        private const string NextField =
+            @"[，；。] *(?:机台|回路|图框|有效回路|账号|剩余|共|异常|长度|标高|相别)(?=[ :：\d])"
+            + @"(?![^\r\n""<>|]*[\\?&#]|[^\r\n""<>|]*\S/\S)";
         private static readonly Regex Address = Pattern(
-            @"(?:(?:https?|ftp|file)://|\?[a-z0-9_%~.-]+=)[^\s""<>|，；。]*");
+            @"(?:(?:https?|ftp|file)://|\?[\p{L}\d_%~.-]+=)[^\r\n""<>|]*?"
+            + @"(?=[\r\n""<>|]|$|" + NextField + @")");
 
         private static readonly Regex Credential = Pattern(
             @"(?<![a-z0-9_])(?:(?:authorization[""']?\s*[:=]\s*[""']?(?:(?:basic|bearer)\s+)?)"
@@ -21,8 +26,10 @@ namespace UNCAD.Infra
 
         // 允许目录中有空格。常见文件扩展名后有空格时，保留后面的业务说明。
         private static readonly Regex LocalPath = Pattern(
-            @"(?:[a-z]:[\\/]|\\\\|(?<![:/])//)[^\r\n""|<>，；。]*?"
-            + @"(?:\.(?:xlsx?|xlsm|dwg|pdf|txt|dxf|dll|cs)(?=\s)|(?=[\r\n""|<>，；。]|$))");
+            @"(?:[a-z]:[\\/]|\\\\|(?<![:/])//)[^\r\n""|<>]*?"
+            + @"(?:\.(?:xlsx?|xlsm|dwg|pdf|txt|dxf|dll|cs)(?=\s|[，；。][^\\/\s，；。]*@)"
+            + @"(?![^\r\n""|<>:]*[^:\s][\\/])"
+            + @"|(?=[\r\n""|<>]|$|" + NextField + @"))");
         private static readonly Regex Email = Pattern(
             @"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}");
 
