@@ -372,7 +372,8 @@ namespace UNCAD.Core.Submission
                 afterReplace?.Invoke();
                 // 写后回读硬对账:逐设备列核对非零工程量与内存聚合一致,
                 // 不一致(写入失败/外部改动)立即报错并回滚整个批次。
-                VerifyWrittenWorkbook(fullPath, templatePath, expected, machineIds[0], expectedKeys);
+                VerifyWrittenWorkbook(fullPath, templatePath, expected, machineIds[0], expectedKeys,
+                    rows, activeColumns);
                 if (!File.Exists(fullPath)
                     || !SameFingerprint(writtenFingerprint, ComputeFingerprint(fullPath)))
                     throw new BoqExternalModificationException(
@@ -469,7 +470,8 @@ namespace UNCAD.Core.Submission
         /// <summary>写后回读:重新打开目标文件,逐设备列核对每个项目编码的工程量。</summary>
         private static void VerifyWrittenWorkbook(string fullPath, string templatePath,
             Dictionary<string, Dictionary<string, decimal>> expected, string machine,
-            HashSet<string> expectedKeys)
+            HashSet<string> expectedKeys, Dictionary<string, int> expectedRows,
+            HashSet<int> activeColumns)
         {
             IWorkbook workbook = Load(fullPath, templatePath);
             try
@@ -477,6 +479,20 @@ namespace UNCAD.Core.Submission
                 VerifyDataIdentities(workbook, machine, expectedKeys);
                 ISheet sheet = workbook.GetSheet(SheetName) ?? workbook.GetSheetAt(0);
                 Dictionary<string, int> rows = FindItemRows(sheet);
+                if (rows.Count != expectedRows.Count || expectedRows.Any(item =>
+                    !rows.TryGetValue(item.Key, out int index) || index != item.Value))
+                    throw new InvalidDataException("BOQ 写后校验失败：项目编码或明细行位置已变化。");
+                foreach (int index in rows.Values)
+                {
+                    IRow row = sheet.GetRow(index);
+                    ICell total = row.GetCell(4);
+                    if (total?.CellType != CellType.Formula
+                        || total.CellFormula != SumFormula(activeColumns, index + 1)
+                        || total.CachedFormulaResultType != CellType.Numeric
+                        || Math.Abs((decimal)total.NumericCellValue - ReadDeviceTotal(row, activeColumns)) > 0.000001m)
+                        throw new InvalidDataException("BOQ 写后校验失败：E" + (index + 1)
+                            + " 工程量合计公式或缓存与设备列不一致。");
+                }
                 Dictionary<string, int> deviceColumns = FindDeviceColumns(sheet);
                 foreach (KeyValuePair<string, Dictionary<string, decimal>> device in expected)
                 {
@@ -823,8 +839,18 @@ namespace UNCAD.Core.Submission
             for (int rowIndex = 0; rowIndex <= sheet.LastRowNum; rowIndex++)
             {
                 IRow row = sheet.GetRow(rowIndex);
-                string code = CellText(row?.GetCell(0));
-                if (!ItemCodePattern.IsMatch(code)) continue;
+                if (row == null) continue;
+                ICell field = row.GetCell(0);
+                string code = CellText(field);
+                if (field?.CellType == CellType.Formula || !ItemCodePattern.IsMatch(code)
+                    || ListItemReader.EmbeddedCatalogIndex.FindByCode(code) == null)
+                {
+                    // 不依赖本批材料或已建索引。撤回的项目也可能留有设备量或合计缓存。
+                    if (!IsNonItemRow(row, code))
+                        throw new InvalidDataException("BOQ " + sheet.SheetName + "!A" + (rowIndex + 1)
+                            + " 项目编码缺失或无效，无法核对工程量。请按固定清单核实并修复原表后重试。");
+                    continue;
+                }
                 if (result.ContainsKey(code))
                     throw new InvalidDataException("BOQ 模板存在重复项目编码：" + code);
                 result[code] = rowIndex;
@@ -832,6 +858,46 @@ namespace UNCAD.Core.Submission
             if (result.Count == 0)
                 throw new InvalidDataException("BOQ 模板没有找到项目编码明细行。");
             return result;
+        }
+
+        private static bool IsNonItemRow(IRow row, string code)
+        {
+            bool HasValue(ICell cell) => cell != null && cell.CellType != CellType.Blank
+                && (cell.CellType != CellType.String || !string.IsNullOrWhiteSpace(cell.StringCellValue));
+
+            // 仅表头允许设备列标题。无编码时连无标题的设备列也要检查，不能把零、
+            // 数字文本、无缓存的公式或失去明细依据的模板注记当作空白。
+            bool header = row.RowNum == DeviceHeaderGroupRow || row.RowNum == DeviceHeaderNamesRow;
+            if (row.Cells.Any(cell => cell.ColumnIndex >= FirstDeviceColumn && HasValue(cell)
+                && !(header && cell.CellType == CellType.String))) return false;
+            ICell total = row.GetCell(4);
+            if (header) return !HasValue(total)
+                || (total.CellType == CellType.String && CellText(total) == "工程量");
+            string name = CellText(row.GetCell(1));
+            if (HasValue(row.GetCell(3)) || (name.Length > 0 && HasValue(row.GetCell(2))))
+                return false;
+            if (!HasValue(total)) return true;
+
+            // 分类标题可以带零占位，或落在上一条已核验小计的 E 列数组区域内。
+            if (name.Length > 0 && int.TryParse(code, NumberStyles.None,
+                CultureInfo.InvariantCulture, out int group) && group > 0)
+            {
+                if (total.CellType == CellType.Numeric) return total.NumericCellValue == 0;
+                if (!total.IsPartOfArrayFormulaGroup) return false;
+                var area = total.ArrayFormulaRange;
+                IRow anchor = row.Sheet.GetRow(area.FirstRow);
+                return area.FirstColumn == 4 && area.LastColumn == 4 && area.FirstRow < row.RowNum
+                    && CellText(anchor?.GetCell(0)).Length == 0 && CellText(anchor?.GetCell(1)) == "小计";
+            }
+            // 小计只汇总上方 E 列，绝不能把指向设备列的公式当成小计。
+            if (code.Length != 0 || name != "小计" || total.CellType != CellType.Formula) return false;
+            string range = total.CellFormula;
+            if (range.StartsWith("SUM(", StringComparison.OrdinalIgnoreCase) && range.EndsWith(")"))
+                range = range.Substring(4, range.Length - 5);
+            Match match = Regex.Match(range, @"^E([0-9]+):E([0-9]+)$", RegexOptions.IgnoreCase);
+            return match.Success && int.TryParse(match.Groups[1].Value, out int first)
+                && int.TryParse(match.Groups[2].Value, out int last)
+                && first > 0 && first <= last && last <= row.RowNum;
         }
 
         private static bool TryParseQuantity(string value, out decimal quantity)

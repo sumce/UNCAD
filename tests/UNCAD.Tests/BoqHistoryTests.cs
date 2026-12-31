@@ -193,6 +193,7 @@ namespace UNCAD.Tests
         [InlineData(89, "4.11", "2", "4.x")]
         [InlineData(90, "4.12", "3", "  ")]
         [InlineData(141, "8.5", "4", "8")]
+        [InlineData(141, "8.5", "4", "99.999")]
         [InlineData(8, "1.2", "5", null)]
         public void InvalidItem_RepeatedUpdateCannotStrandQuantity(int number, string code,
             string quantity, string damaged)
@@ -281,6 +282,33 @@ namespace UNCAD.Tests
             Reject(Array.Empty<MachineRow>(), Frame(_a, "11"));
             Reject(new[] { _a }, Frame(_a, "11"));
             Reject(new[] { _a, _b }, Frame(_a, "11"));
+        }
+
+        [Theory]
+        [InlineData("removed", "明细行位置")]
+        [InlineData("formula", "E89")]
+        [InlineData("cache", "E89")]
+        public void ItemReadback_DetectsExternalChangeAndPreservesIt(string edit, string detail)
+        {
+            File.Delete(_path);
+            var records = new[] { Frame(_a, "11") };
+            BoqDeviceLabels.Apply(records, Array.Empty<MachineRow>(), false, null);
+            byte[] external = null;
+            var conflict = Assert.Throws<BoqExternalModificationException>(() =>
+                BoqWorkbookWriter.WriteTracked(_path, OfficialTemplate, records, false,
+                    new BoqWorkbookWriteProgress(), afterReplace: () =>
+                    {
+                        Book((sheet, data) =>
+                        {
+                            IRow row = sheet.GetRow(88);
+                            if (edit == "removed") sheet.RemoveRow(row);
+                            else if (edit == "formula") row.GetCell(4).SetCellFormula("SUM(L89:M89)");
+                            else row.GetCell(4).SetCellValue(2d);
+                        }, true);
+                        external = File.ReadAllBytes(_path);
+                    }));
+            Assert.Contains(detail, conflict.ToString());
+            Assert.Equal(external, File.ReadAllBytes(_path));
         }
 
         [Fact]
