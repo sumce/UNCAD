@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using NPOI.SS.UserModel;
+using NPOI.XSSF.UserModel;
+using UNCAD.Core.Excel;
+using UNCAD.Core.Fill;
+using UNCAD.Core.Submission;
+using Xunit;
+
+namespace UNCAD.Tests
+{
+    public sealed class BoqHistoryTests : IDisposable
+    {
+        private readonly string _path = Path.Combine(Path.GetTempPath(),
+            "boq-history-" + Guid.NewGuid().ToString("N") + ".xlsx");
+        private static MachineRow Pump(string feed, string name = "Pump")
+            => new MachineRow { MachineId = "M01", CircuitName = name, Fr = feed };
+        private readonly MachineRow _a = Pump("P1"), _b = Pump("P2");
+
+        public BoqHistoryTests()
+        {
+            var book = new XSSFWorkbook();
+            try
+            {
+                IRow item = book.CreateSheet("Sheet1").CreateRow(6);
+                item.CreateCell(0).SetCellValue("1.1");
+                item.CreateCell(5).SetCellFormula("70+3");
+                item.GetCell(5).SetCellValue(73d);
+                item.CreateCell(7).SetCellValue(45d);
+                item.CreateCell(9).SetCellValue("品牌");
+                item.CreateCell(10).SetCellValue("备注");
+                using (var stream = File.Create(_path)) book.Write(stream);
+            }
+            finally { book.Close(); }
+        }
+
+        public void Dispose() => File.Delete(_path);
+
+        private static SubmissionRecord Frame(MachineRow m, string value) =>
+            new SubmissionRecord
+            {
+                MachineId = m.MachineId, DeviceName = m.CircuitName,
+                CircuitKey = CircuitIdentityKey.Of(m), Fr = m.Fr, CableMeters = value,
+                Materials = { new SubmissionMaterial { Code = "1.1", Quantity = value } }
+            };
+
+        private void Book(Action<ISheet, ISheet> check, bool edit = false)
+        {
+            XSSFWorkbook book;
+            using (var stream = File.OpenRead(_path)) book = new XSSFWorkbook(stream);
+            try
+            {
+                check(book.GetSheet("Sheet1"), book.GetSheet("DATA"));
+                if (edit)
+                    using (var stream = File.Create(_path)) book.Write(stream);
+            }
+            finally { book.Close(); }
+        }
+
+        private void Seed(params MachineRow[] rows)
+        {
+            var records = rows.Select((m, i) => Frame(m, i == 0 ? "10" : "20")).ToArray();
+            BoqDeviceLabels.Apply(records, rows, true, null);
+            BoqWorkbookWriter.Write(_path, _path, records);
+        }
+
+        private void Reject(MachineRow[] rows, params SubmissionRecord[] records)
+        {
+            byte[] before = File.ReadAllBytes(_path);
+            for (int i = 0; i < 2; i++)
+            {
+                var progress = new BoqWorkbookWriteProgress();
+                var error = Assert.Throws<InvalidDataException>(() =>
+                {
+                    BoqDeviceLabels.Apply(records, rows, false, null);
+                    BoqWorkbookWriter.WriteTracked(_path, _path, records, false, progress,
+                        () => Assert.Fail("不得到达替换阶段"), null, null);
+                });
+                Assert.Contains("请", error.Message);
+                Assert.Equal(BoqWorkbookWriteState.Untouched, progress.State);
+                Assert.Equal(before, File.ReadAllBytes(_path));
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void EmptyFeeder_IsNotAConfirmedIdentityInEitherOrder(bool reverse)
+        {
+            Seed(_a, _b);
+            var rows = new[] { Pump(""), _b };
+            var selected = rows.Select(m => new CircuitSelection
+            {
+                MachineId = "M01", CircuitName = m.CircuitName,
+                UpstreamId = m.Fr, CircuitKey = CircuitIdentityKey.Of(m)
+            }).ToArray();
+            Assert.True(CircuitCoverage.Evaluate("M01", selected, selected).Complete);
+            var records = new[] { Frame(rows[0], "10"), Frame(_b, "12") };
+            if (reverse) Array.Reverse(records);
+            Reject(rows, records);
+        }
+
+        [Fact]
+        public void LegacyUnboundFrame_CannotClaimSurvivorByName()
+        {
+            Seed(_a, _b);
+            var old = Frame(_b, "50");
+            old.CircuitKey = old.Fr = "";
+            Reject(new[] { _a }, old);
+            Reject(Array.Empty<MachineRow>(), old);
+            var identity = new ExistingFillIdentity { MachineId = "M01", DeviceName = "Pump" };
+            Assert.Null(ExistingFillIdentityResolver.MatchMachine(identity, new[] { _a },
+                true, out var choices, out _, confirmChangedUpstream: true));
+            Assert.Equal("P1", Assert.Single(choices).Fr);
+        }
+
+        [Fact]
+        public void PhysicalFeederConflict_RequiresRebinding()
+        {
+            Seed(_a);
+            var frame = Frame(_a, "50");
+            frame.Fr = "P2";
+            Reject(new[] { _a }, frame);
+            Reject(Array.Empty<MachineRow>(), frame);
+        }
+
+        [Fact]
+        public void BareAndQualifiedHistory_NeverSelectsOneOfTwoQuantities()
+        {
+            Seed(_a, _b);
+            Book((sheet, data) =>
+            {
+                sheet.GetRow(4).CreateCell(13).SetCellValue("Pump");
+                var item = sheet.GetRow(6);
+                item.CreateCell(13).SetCellValue(11d);
+                item.GetCell(4).SetCellFormula("SUM(L7:N7)");
+                item.GetCell(4).SetCellValue(41d);
+                data.GetRow(1).GetCell(5).SetCellValue(11d);
+            }, true);
+            Reject(new[] { _a, _b }, Frame(_b, "22"));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LegacyMergedQuantity_CannotBeSplitByPartialSelection(bool missingData)
+        {
+            Seed(_a);
+            Book((sheet, data) =>
+            {
+                sheet.GetRow(6).GetCell(11).SetCellValue(30d);
+                data.GetRow(1).GetCell(5).SetCellValue(30d);
+                data.GetRow(1).GetCell(15).SetCellValue("");
+                if (missingData) data.RemoveRow(data.GetRow(1));
+            }, true);
+            Reject(new[] { _a, _b }, Frame(_a, "11"));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void UnselectedLegacyFan_IsNotDeletedOrRelabelled(bool missingData)
+        {
+            var fan = Pump("P3", "Fan");
+            Seed(_a, fan);
+            Book((sheet, data) =>
+            {
+                sheet.GetRow(6).GetCell(12).SetCellValue(7d);
+                data.GetRow(2).GetCell(5).SetCellValue(7d);
+                data.GetRow(2).GetCell(15).SetCellValue("");
+                if (missingData) data.RemoveRow(data.GetRow(2));
+            }, true);
+            Reject(new[] { _a, fan }, Frame(_a, "11"));
+        }
+
+        [Fact]
+        public void NoSnapshot_UnknownExtensionIsNotQuantity_RefreshPreservesManualCells()
+        {
+            Seed(_a);
+            Book((sheet, data) =>
+            {
+                sheet.GetRow(4).CreateCell(12).SetCellValue("人工单价");
+                sheet.GetRow(6).CreateCell(12).SetCellValue(73d);
+            }, true);
+            Reject(Array.Empty<MachineRow>(), Frame(_a, "11"));
+            var records = new[] { Frame(_a, "11") };
+            BoqDeviceLabels.Apply(records, new[] { _a }, true, null);
+            BoqWorkbookWriter.Write(_path, _path, records);
+            Book((sheet, data) =>
+            {
+                var item = sheet.GetRow(6);
+                Assert.Equal("SUM(L7:L7)", item.GetCell(4).CellFormula);
+                Assert.Equal(11d, item.GetCell(4).NumericCellValue);
+                Assert.Equal(11d, data.GetRow(1).GetCell(5).NumericCellValue);
+                Assert.Equal(73d, item.GetCell(12).NumericCellValue);
+                Assert.Equal("70+3", item.GetCell(5).CellFormula);
+                Assert.Equal(73d, item.GetCell(5).NumericCellValue);
+                Assert.Equal(45d, item.GetCell(7).NumericCellValue);
+                Assert.Equal("品牌", item.GetCell(9).StringCellValue);
+                Assert.Equal("备注", item.GetCell(10).StringCellValue);
+            });
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        public void ProductionScope_BindsExplicitIntent(bool complete, bool force)
+        {
+            Seed(_a, _b);
+            var rows = new[] { _a, _b };
+            var before = File.ReadAllBytes(_path);
+            for (int i = 0; i < 2; i++)
+            {
+                var records = new[] { Frame(_a, "11") };
+                if (complete && !force)
+                {
+                    Assert.Throws<InvalidDataException>(() =>
+                        BoqDeviceLabels.Apply(records, rows, true, null));
+                    Assert.Equal(before, File.ReadAllBytes(_path));
+                    continue;
+                }
+                BoqDeviceLabels.Apply(records, rows, complete,
+                    force ? new HashSet<string> { "M01" } : null);
+                BoqWorkbookWriter.WriteTracked(_path, _path, records, false,
+                    new BoqWorkbookWriteProgress(), null, null, null);
+                Book((sheet, data) =>
+                {
+                    double expected = force ? 11 : 31;
+                    Assert.Equal(expected, sheet.GetRow(6).GetCell(4).NumericCellValue);
+                    Assert.Equal(expected, Enumerable.Range(1, data.LastRowNum)
+                        .Sum(r => data.GetRow(r)?.GetCell(5)?.NumericCellValue ?? 0));
+                    Assert.Equal(force, data.GetRow(0).GetCell(17)?.ToString()
+                        .Contains("部分清单") == true);
+                });
+            }
+        }
+    }
+}
