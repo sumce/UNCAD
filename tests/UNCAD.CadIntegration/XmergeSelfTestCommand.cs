@@ -54,6 +54,7 @@ namespace UNCAD.CadIntegration
                 foreach (string path in sources)
                     Require(hashes[path] == FileHash(path), "source file was modified");
 
+                ObjectId lineId = ObjectId.Null;
                 var frameIds = new List<ObjectId>();
                 var frameDefinitions = new HashSet<ObjectId>();
                 var machineValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -72,7 +73,7 @@ namespace UNCAD.CadIntegration
                     {
                         Entity entity = transaction.GetObject(id,
                             OpenMode.ForRead, true) as Entity;
-                        if (entity is Line) lines++;
+                        if (entity is Line) { lines++; lineId = id; }
                         if (entity is DBText text) textValues.Add(text.TextString ?? "");
                         if (entity is Table table)
                         {
@@ -130,6 +131,11 @@ namespace UNCAD.CadIntegration
                     frameIds.ToArray());
                 Require(regions.Errors.Count == 0 && regions.Groups.Count == 4,
                     "written frames are not XLAYOUT-readable");
+                // 模拟二次采集时一个已确认的图框不再是块参照。不能继续用剩下的框排版。
+                var incomplete = FrameRegionCollector.CollectForLayout(document.Database,
+                    document.Database.CurrentSpaceId, new[] { frameIds[0], lineId });
+                Require(incomplete.Errors.Any(e => e.Contains("#" + lineId.Handle)),
+                    "missing frame did not block partial collection");
 
                 string incompatible = Path.Combine(tempRoot, "incompatible-xframe.dwg");
                 CreateSource(incompatible, "xframe", "M05", "DEV05", 120d);

@@ -415,16 +415,21 @@ namespace UNCAD.Cad
                         block = transaction.GetObject(id, OpenMode.ForRead, true)
                             as BlockReference;
                     }
-                    catch
+                    catch (System.Exception ex) when (!selectedIdsAreFrames || !IsCancellation(ex))
                     {
-                        // A selection can contain an erased/proxy object. It is not a frame;
-                        // ignore it so one stale pick does not abort a batch operation.
+                        // 交互选集可能混入过期对象。Xmerge 传入的是已确认的图框，少一个就不能继续排。
+                        if (selectedIdsAreFrames)
+                            result.RejectFrame(id.Handle.ToString(), "复读图框 #" + id.Handle + " 失败：" + ex.Message);
                         continue;
                     }
-                    if (block == null || block is Table
-                        || block.OwnerId != spaceId
-                        || (!selectedIdsAreFrames
-                            && !IsSupportedFrame(transaction, block))) continue;
+                    if (block == null || block is Table || block.OwnerId != spaceId
+                        || (selectedIdsAreFrames && (block.IsErased || block.ObjectId != id)))
+                    {
+                        if (selectedIdsAreFrames)
+                            result.RejectFrame(id.Handle.ToString(), "图框 #" + id.Handle + " 已缺失或不属于源模型空间。");
+                        continue;
+                    }
+                    if (!selectedIdsAreFrames && !IsSupportedFrame(transaction, block)) continue;
                     selectedFrames.Add(id);
                     result.SelectedFrameCount++;
                     AddFrame(result, transaction, block, boundaryCache);
@@ -486,11 +491,14 @@ namespace UNCAD.Cad
                     {
                         entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
                     }
-                    catch
+                    catch (System.Exception ex) when (!selectedIdsAreFrames || !IsCancellation(ex))
                     {
-                        // Proxy/erased entities have no reliable spatial anchor.
+                        if (selectedIdsAreFrames)
+                            result.Errors.Add("图框分区复读对象 #" + id.Handle + " 失败：" + ex.Message);
                         continue;
                     }
+                    if (selectedIdsAreFrames && entity == null && !id.IsErased)
+                        result.Errors.Add("图框分区未读到对象 #" + id.Handle + "。");
                     if (entity == null || entity.IsErased) continue;
                     if (useAnchorOwnership)
                     {
@@ -880,11 +888,20 @@ namespace UNCAD.Cad
                 group.EntityIds.Add(block.ObjectId);
                 result.Groups.Add(group);
             }
-            catch (System.Exception ex)
+            catch (System.Exception ex) when (!IsCancellation(ex))
             {
                 result.RejectFrame(block.Handle.ToString(),
                     "无法读取图框 " + block.Handle + " 的当前边界：" + ex.Message);
             }
+        }
+
+        // 取消不是坏块或无效边界。不能转为几何回退或“仍可跳过”的源文件错误。
+        private static bool IsCancellation(System.Exception ex)
+        {
+            for (; ex != null; ex = ex.InnerException)
+                if (ex is OperationCanceledException || ex is Autodesk.AutoCAD.Runtime.Exception cad
+                    && cad.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak) return true;
+            return false;
         }
 
         private static FrameRectangle ReadBorderBoundary(Transaction transaction,
@@ -909,7 +926,7 @@ namespace UNCAD.Cad
                     definition = transaction.GetObject(definitionId,
                         OpenMode.ForRead, true) as BlockTableRecord;
                 }
-                catch
+                catch (System.Exception ex) when (!IsCancellation(ex))
                 {
                     continue;
                 }
@@ -943,7 +960,7 @@ namespace UNCAD.Cad
                 {
                     entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
                 }
-                catch
+                catch (System.Exception ex) when (!IsCancellation(ex))
                 {
                     // A damaged/proxy child must not hide a usable border in the same block.
                     continue;
@@ -1005,7 +1022,7 @@ namespace UNCAD.Cad
                 count = polyline.NumberOfVertices;
                 closed = polyline.Closed;
             }
-            catch { return; }
+            catch (System.Exception ex) when (!IsCancellation(ex)) { return; }
             if (count < 2) return;
 
             for (int index = 0; index < count; index++)
@@ -1027,7 +1044,7 @@ namespace UNCAD.Cad
                     if (IsFinite(start3d) && IsFinite(end3d))
                         lines.Add(new BorderLineGeometry(start3d, end3d));
                 }
-                catch
+                catch (System.Exception ex) when (!IsCancellation(ex))
                 {
                     // Continue with the remaining segments when one vertex is invalid.
                 }
@@ -1283,7 +1300,7 @@ namespace UNCAD.Cad
                 vertexCount = polyline.NumberOfVertices;
                 closed = polyline.Closed;
             }
-            catch
+            catch (System.Exception ex) when (!IsCancellation(ex))
             {
                 return false;
             }
@@ -1303,7 +1320,7 @@ namespace UNCAD.Cad
                     points.Add(point);
                 }
             }
-            catch
+            catch (System.Exception ex) when (!IsCancellation(ex))
             {
                 return false;
             }
@@ -1480,17 +1497,17 @@ namespace UNCAD.Cad
             if (block == null) yield break;
             ObjectId instance = ObjectId.Null;
             try { instance = block.BlockTableRecord; }
-            catch { }
+            catch (System.Exception ex) when (!IsCancellation(ex)) { }
             if (!instance.IsNull && instance.IsValid) yield return instance;
 
             bool dynamic = false;
             try { dynamic = block.IsDynamicBlock; }
-            catch { }
+            catch (System.Exception ex) when (!IsCancellation(ex)) { }
             if (dynamic)
             {
                 ObjectId original = ObjectId.Null;
                 try { original = block.DynamicBlockTableRecord; }
-                catch { }
+                catch (System.Exception ex) when (!IsCancellation(ex)) { }
                 if (!original.IsNull && original.IsValid && original != instance)
                     yield return original;
             }
@@ -1645,7 +1662,7 @@ namespace UNCAD.Cad
                     (extents.MinPoint.Z + extents.MaxPoint.Z) / 2d);
                 return IsFinite(center);
             }
-            catch
+            catch (System.Exception ex) when (!IsCancellation(ex))
             {
                 // An entity without valid extents cannot be assigned safely to a frame.
                 return false;
@@ -1671,7 +1688,7 @@ namespace UNCAD.Cad
                     && IsFinite(maxX) && IsFinite(maxY)
                     && minX <= maxX && minY <= maxY;
             }
-            catch
+            catch (System.Exception ex) when (!IsCancellation(ex))
             {
                 // An entity without valid extents cannot be assigned safely to a frame.
                 return false;

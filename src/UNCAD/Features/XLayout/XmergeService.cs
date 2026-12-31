@@ -395,8 +395,9 @@ namespace UNCAD.Features.XLayout
                 if (regions.Errors.Count > 0)
                     throw new InvalidDataException("DWG 图框识别失败: " + path + "；"
                         + string.Join("；", regions.Errors));
-                if (regions.Groups.Count == 0)
-                    throw new InvalidDataException("DWG 没有有效图框: " + path);
+                if (regions.Groups.Count != frameIds.Count)
+                    throw new InvalidDataException("DWG 图框分区不完整: " + path
+                        + "（识别 " + frameIds.Count + "，分区 " + regions.Groups.Count + "）");
 
                 var frames = new List<ImportedFrame>();
                 List<EntitySnapshot> snapshots;
@@ -658,17 +659,28 @@ namespace UNCAD.Features.XLayout
 
         private static bool IsSourceFrame(Transaction transaction, BlockReference block)
         {
-            if (FrameRegionCollector.IsSupportedFrame(transaction, block)) return true;
+            // 一次读取同时支持原名和克隆后的逻辑名，避免宽松预检吞掉首次读取的取消。
+            bool readable = false;
+            Exception failure = null;
             foreach (ObjectId definitionId in FrameRegionCollector.DefinitionIds(block))
             {
                 try
                 {
                     BlockTableRecord definition = transaction.GetObject(definitionId,
                         OpenMode.ForRead, true) as BlockTableRecord;
-                    if (definition != null && IsSourceFrameName(definition.Name)) return true;
+                    if (definition == null) throw new InvalidDataException("缺少块定义 #" + definitionId.Handle);
+                    if (IsSourceFrameName(definition.Name)) return true;
+                    readable = true;
                 }
-                catch (Exception ex) when (!Cancelled(ex)) { }
+                catch (Exception ex) when (!Cancelled(ex))
+                {
+                    // 动态块的另一份定义仍能明确证明它是图框时可继续。
+                    failure = ex;
+                }
             }
+            if (!readable || failure != null)
+                throw new InvalidDataException("无法判断块 #" + block.Handle + " 是否为图框："
+                    + (failure?.Message ?? "没有可用的块定义"), failure);
             return false;
         }
 
