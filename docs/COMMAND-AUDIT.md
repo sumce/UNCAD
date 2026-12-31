@@ -79,7 +79,7 @@ Ribbon 覆盖全部 29 条 `CommandIds.Canonical`、命令族 `U1C20/25/38/51`�
 
 | 命令 | CAD 写入与事务边界 | 取消 / 失败路径 | 读取配置（`ConfigKeys`） | 回归测试 |
 | --- | --- | --- | --- | --- |
-| `XSEARCH` | 只读事务生成快照。显式定位和选中仅改变视图和选择集 | 取消选区保留原范围。修改图纸后需刷新，切图后禁用旧结果 | 无 | `DrawingSearchTests`、`XSearchWindowTests`、`UNCAD_XSEARCH_SELFTEST` |
+| `XSEARCH` | 只读事务生成快照。显式定位和选中仅改变视图和选择集 | 取消选区保留原范围。受限清单复制时附范围、匹配条件和已知遗漏原因。切图、切空间、图纸修改或扫描中止后阻断过期清单 | 无 | `DrawingSearchTests`、`XSearchWindowTests`、`UNCAD_XSEARCH_SELFTEST` |
 | `XWORK` | 只读核对，勾选仅在内存生效。显式操作才调用原命令 | 切图、改图、台账切换后重新核对，预选不一致时不调用原命令 | `FillExcelPath` 的本地快照 | `WorkMachineTests`、`WorkBatchTests`、`WorkLedgerTests`、`XWorkWindowTests`、`UNCAD_XWORK_SELFTEST` |
 | `XTRACE` / `XDIFF` / `XCHECK` | 共用只读扫描与 U1U 的统计规则，仅按用户要求定位、预选或另存新 Excel 文件 | 拒绝重叠反查，身份存疑时不沿用源框记录，画面或台账变化须重读 | 本地台账、统计来源、U1SET 核对与定位 | `TraceQuantityTests`、`TraceReportTests`、`XTraceWindowTests`、`UNCAD_TRACE_SELFTEST` |
 | `U1F` | 写入阶段**一个**事务提交表格、块属性与 `frameinfo_json`；BOQ xlsx 在 CAD 提交后单独写，失败不回滚图纸并提示重跑 `U1S` | 未匹配清单行在写事务前中止（D-016）；模块失败由 `ModuleRunner` 带模块 ID/阶段编号；BOQ 写失败只提示；缺回路机台照常填图、仅跳过该机 BOQ（D-044） | `FillSettings` 整组（Excel 路径、表行/清空行、文字高度、预留、类别开关、Downstream 开关等） | `BatchFillUpdateContractTests`、`FillFeatureWorkbookSourceContractTests`、`TableGenerationModuleTests`、`CableReserveNewFillTests` |
@@ -87,9 +87,9 @@ Ribbon 覆盖全部 29 条 `CommandIds.Canonical`、命令族 `U1C20/25/38/51`�
 | `U1S` | 无 CAD 写入；只读图框清单后写 BOQ xlsx（输出目录占用预检在写盘前）；输出一机台一文件夹（D-042） | 图框识别失败/无清单项 → 中文提示且不写文件；写盘异常中止并提示图纸未修改；缺任一回路整单中止并列缺失清单（D-034 硬门禁，纯本地写盘） | `SubmitFolder`（按图纸/分类型两键已随 D-042 删除） | `SubmitFeatureContractTests`、`SubmissionRecordExtractorTests`、`BoqWorkbookWriterTests` |
 | `U1DWG` / `U1D` | 身份读取只读事务；导出为磁盘 IO（Wblock + SaveAs + 原子替换），不修改当前图纸；输出一机台一文件夹（D-042） | 占用预检失败/无图框 → 中止且不生成文件；逐机台失败原因写日志+命令行；逐机台评估回路完整性（D-047）：缺回路机台默认跳过、完整机台必导出、选择窗可强制导出 | `SubmitFolder`（D-042 一机台一文件夹） | `DwgExportLayoutTests`、`DwgPathDiscoveryTests` |
 | `U1PDF` | 无 CAD 写入；打印设置逐字段恢复，失败按 `PdfPlotCommitPolicy` 回滚本次布局改动；占用预检在出图前；输出一机台一文件夹（D-042） | 缺 “DWG To PDF.pc3”、图框身份无法解析、文件被占用 → 中止；单份出图失败聚合为首个诊断，不影响其它份 | `SubmitFolder`（D-042 一机台一文件夹） | `PdfExportTests`、`PdfPlotPipelineTests`、`PdfPlotCommitPolicyTests` |
-| `XLAYOUT` | 身份读取只读事务 + 排版写事务；排版只移动图框/写机台 ID 文字；行序三模式（机台完整性/机台 ID/上游编号），行内按 Excel 行序（D-045） | 身份错误聚合后提示；重复执行追加机台 ID 文字是 **D-009 设计行为**，性能优化不得消除 | `FillExcelPath`（只用于快照路径） | `XLayoutFeatureContractTests`、`XLayoutLayoutTests`、`XLayoutDiagnosticTests`、`XLayoutSelectionFilterTests` |
+| `XLAYOUT` | 身份读取用只读事务。排版写事务移动参与框及归属明确的内容，维护行标签和提示框。行序三模式及行内顺序见 D-045 | 身份错误聚合后提示。D-066 只允许按明确归属管理当前空间的标签和提示线。原位复用，异地保留原标签，拆行保留其余归属。格式有歧义时不据此改字或删线 | `FillExcelPath`（只用于快照路径） | `XLayoutFeatureContractTests`、`XLayoutLayoutTests`、`XLayoutDiagnosticTests`、`XLayoutSelectionFilterTests` |
 | `XSTS` | 只读事务读取图框身份；随后写 xlsx 到 `<输出根>\UNCAD_XSTS_时间.xlsx`（D-035，直接放输出根），不写 CAD | 无图框/身份失败逐条列出；期望数据来自 SQLite 快照，未刷新时显式提示执行 `U1DATA`；目录准备失败/报告被占用在写盘前中文中止 | `FillExcelPath`、`SubmitFolder` | `XstsReportTests`、`XstsExcelReporterTests`、`XstsFormTests`、`XstsOutputLayoutTests` |
-| `Xmerge` | `XmergeService` 内事务合并，失败整体回滚；源 DWG 只读不修改 | 未选文件 → 提示；同定义不兼容按 D-022 分离重试；未定位实体有数量提示；坏文件点名跳过、不中断整批（D-051） | 无 | `XmergeFeatureContractTests`、`FrameRegionCollectorTests` |
+| `Xmerge` | `XmergeService` 内事务合并，失败整体回滚；源 DWG 只读不修改 | 同名定义不兼容按 D-022 隔离重试。未定位实体按源坐标导入并报数。扫描不全、源文件无法完整读取须列明原因，经确认才跳过并报告部分合并（D-051）。取消、全不可读或克隆校验失败均不得提交 | 无 | `XmergeFeatureContractTests`、`FrameRegionCollectorTests` |
 | `U1C` | **一个**事务同时写 Ruanguan 块属性与线管标注并提交；连续段按端点连通合并为一趟、解析式偏移防交叉（D-050） | 固定清单无对应型号 → 写图前中止（D-016）；预选图框但无 Ruanguan → 仍可只做曲线标注 | `ConduitDiameter`、`ConduitHeight/LineOff/TextOff/Side`（D-050 起独立成键，不再与桥架共用） | `ConduitLabelFormatterTests`、`ConduitDiameterTests`、`FlexibleConduitCableMapTests`、`RuanguanLabelFormatterTests` |
 | `U1C20/25/38/51` | 同 `U1C`，管径固定不读默认值 | 清单缺该管径 → 中止；标注长度固定 2000mm 占位（`DEVELOPMENT.md` 约定） | 同 `U1C`（不读 `ConduitDiameter`） | 同 `U1C` + `CommandRegistrationTests` |
 | `U1Q1/Q2/Q4` + `UNQ1/2/4` | `ParallelCurveAnnotator` 内部**一个**事务生成红线+两行标注；旧单行标签就地替换（D-018）；连续段合并为一趟、解析式偏移防交叉，标注初值取成员 U1L 毫米标合计（D-050） | 规格无法解析/固定清单缺型号 → 写图前中止（D-016）；未选到可偏移曲线 → 提示并取消 | `UnaddMmPerGrid`、`UnqHeight/LineOff/TextOff/Side`（`UnqText` 键已按 C-10 删除） | `BridgeLabelFormatterTests`、`AnnotationLabelPairTests`、`BridgeLabelMigrationContractTests`、`BoqCatalogIndexTests` |
@@ -116,7 +116,7 @@ Ribbon 覆盖全部 29 条 `CommandIds.Canonical`、命令族 `U1C20/25/38/51`�
 | C-02 | P2 | `Features/Unadd`、`Unl`、`Unq`、`Conduit`、`Unr`、`About` | 9 个无 `[CommandMethod]`、全仓无调用的旧 SET/OP 入口（`UncadLineSet`、`UncadTraySet`、`UncadConduitSet`、`UncadArchSet`、`OpUnl`、`OpUnr`、`OpUnq`、`UncadTray`、`UncadRibbon`），是旧 LISP 命令迁移残留 | 已删除；删除前全仓 grep 确认无调用（见第 5 节） |
 | C-03 | P2 | `Features/ConfigCenter/SettingsFeature.cs` | `Show(0/1/2)` 页签映射只被已删除的旧 SET 入口调用；保留 1/2 两个死映射 | 收敛为无参 `Show()`，U1SET 是唯一入口 |
 | C-04 | P2 | `Infra/CommandHelpCatalog.cs`（U1R） | 帮助未说明连续开洞的交互语义（逐次提交、Esc 退出保留已完成洞口、不合法线段跳过） | 已补充 Notes |
-| C-05 | P2 | `Infra/CommandHelpCatalog.cs`（XLAYOUT） | 帮助未注明“重复执行追加机台 ID 文字”是 D-009 设计行为 | 已补充 Notes，避免后续性能清理误删 |
+| C-05 | P2 | `Infra/CommandHelpCatalog.cs`（XLAYOUT） | 帮助未注明“重复执行追加机台 ID 文字”是 D-009 设计行为 | 当时按 D-009 补充。现行受管标签见 D-066 及修订 |
 | C-06 | P2 | `Infra/CommandHelpCatalog.cs`（U1SET） | 2.10.0 新增日志/操作记录/配置分享页签后帮助未同步 | 已补充 Notes |
 | C-07 | P2 | `tests/UNCAD.Tests` | 命令审计结论没有自动校验，文档会与注册表漂移 | 新增 `CommandAuditTests`：审计文档必须覆盖全部 `CommandIds.Registered`，且已删除的废弃入口不得回流 |
 | C-08 | P1 | `Infra/CommandHelpCatalog.cs`（U1PDF/U1S/U1DWG/U1DATA） | 2.10.0 移除全部云端上传与远程数据源后，帮助仍写“上传到服务端供在线预览”“本地或远程机台工作簿”，与新硬约束冲突 | 已改为“本地输出目录，不上传、不联网”“只支持本地/UNC”；全帮助文本复查再无上传承诺（Ribbon 提示由 UI scope 同步） |
@@ -132,7 +132,7 @@ Ribbon 覆盖全部 29 条 `CommandIds.Canonical`、命令族 `U1C20/25/38/51`�
 
 | 行为 | 依据 | 说明 |
 | --- | --- | --- |
-| XLAYOUT 重复执行追加机台 ID 文字 | D-009 | 审计/性能优化不得消除 |
+| XLAYOUT 人工文字和无标识旧标签 | D-009、D-066 | 保留原文，不按文字、颜色或位置推断归属 |
 | U1LX 输入距离不计入 U1U/U1F 统计 | D-006 | 仅显示/标注数据 |
 | U1F/U1U 不创建上游自动连线几何 | D-007 | 几何归用户 |
 | 已存在插座数量不覆盖、缺失才补 1 | D-008 | 见 `OutletPolicy85Tests` |
