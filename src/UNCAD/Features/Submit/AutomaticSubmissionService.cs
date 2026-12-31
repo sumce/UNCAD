@@ -100,11 +100,11 @@ namespace UNCAD.Features.Submit
         }
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, string filePath,
-            IEnumerable<ObjectId[]> sourceGroups, List<MachineRow> pinnedWorkbookRows = null)
+            IEnumerable<ObjectId[]> sourceGroups, bool requireComplete, List<MachineRow> pinnedWorkbookRows)
             // U1S is the explicit migration path for drawings whose table predates
             // socket-panel rows, so it may infer the missing 4.x panel material.
             => WriteCore(ctx, null, filePath, sourceGroups, null, true, false,
-                pinnedWorkbookRows);
+                pinnedWorkbookRows, requireComplete);
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, Transaction transaction,
             string filePath, IEnumerable<ObjectId[]> sourceGroups)
@@ -113,10 +113,11 @@ namespace UNCAD.Features.Submit
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, Transaction transaction,
             string filePath, IEnumerable<ObjectId[]> sourceGroups, FileBatchRollback batch,
-            List<MachineRow> pinnedWorkbookRows = null)
+            List<MachineRow> pinnedWorkbookRows = null, bool requireComplete = false,
+            ISet<string> forcedMachines = null)
             // Batch U1U follows the same post-edit contract as single-frame U1U.
             => WriteCore(ctx, transaction, filePath, sourceGroups, batch, false, true,
-                pinnedWorkbookRows);
+                pinnedWorkbookRows, requireComplete, forcedMachines);
 
         public static IReadOnlyList<string> TargetPaths(string outputRoot,
             IEnumerable<string> machineIds)
@@ -201,7 +202,8 @@ namespace UNCAD.Features.Submit
         private static AutomaticSubmissionWriteResult WriteCore(CadContext ctx,
             Transaction transaction, string filePath, IEnumerable<ObjectId[]> sourceGroups,
             FileBatchRollback externalBatch, bool inferLegacySocketPanels,
-            bool allowEmptyMaterials = false, List<MachineRow> pinnedWorkbookRows = null)
+            bool allowEmptyMaterials = false, List<MachineRow> pinnedWorkbookRows = null,
+            bool requireComplete = false, ISet<string> forcedMachines = null)
         {
             if (ctx == null) throw new ArgumentNullException(nameof(ctx));
             if (string.IsNullOrWhiteSpace(filePath))
@@ -218,7 +220,7 @@ namespace UNCAD.Features.Submit
             List<UNCAD.Core.Excel.MachineRow> workbookRows = pinnedWorkbookRows ?? LoadRowsForDeviceLabels(
                 records.Select(record => record.MachineId));
             BoqDeviceLabels.ValidateUnique(records);
-            BoqDeviceLabels.Apply(records, workbookRows);
+            BoqDeviceLabels.Apply(records, workbookRows, requireComplete, forcedMachines);
             ApplyReferenceCableLengths(records, workbookRows);
 
             // 硬对账:图框内存在无法匹配固定清单的材料行时,生成的 xlsx 必然
@@ -322,6 +324,7 @@ namespace UNCAD.Features.Submit
                     ?? Enumerable.Empty<IGrouping<string, SubmissionRecord>>())
                 .Where(group => group != null).ToList();
             BoqDeviceLabels.ValidateUnique(groups.SelectMany(group => group));
+            foreach (var group in groups) BoqWriteScope.Check(group.ToList());
             var counts = new BoqBatchWriteCounts();
             int machineDone = 0;
             foreach (IGrouping<string, SubmissionRecord> machineGroup in groups)

@@ -95,7 +95,7 @@ namespace UNCAD.Features.Submit
                     records.Select(record => record.MachineId));
                 result = AutomaticSubmissionService.Write(ctx, outputRoot,
                     regions.Groups.Select(region => region.EntityIds.ToArray()),
-                    pinnedWorkbookRows);
+                    coverage.IsVerifiedPass, pinnedWorkbookRows);
             }
             catch (System.Exception ex)
             {

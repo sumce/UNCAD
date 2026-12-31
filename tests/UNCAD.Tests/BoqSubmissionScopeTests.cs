@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using NPOI.SS.UserModel;
@@ -139,6 +140,90 @@ namespace UNCAD.Tests
             byte[] before = File.ReadAllBytes(Target);
             Assert.Throws<InvalidDataException>(() => Write(new[] { a }, Frame(b, "20")));
             Assert.Equal(before, File.ReadAllBytes(Target));
+        }
+
+        [Fact]
+        public void ForcedPartial_DoesNotCarryEvenLiveHistory_AndClearsNoticeOnlyOnComplete()
+        {
+            MachineRow a = Row("P1"), b = Row("P2");
+            var snapshot = new[] { a, b };
+            Write(snapshot, Frame(a, "10"), Frame(b, "20"));
+            var selected = new[] { Frame(a, "11") };
+            Assert.Throws<InvalidDataException>(() =>
+                BoqDeviceLabels.Apply(selected, snapshot, true, null));
+            BoqDeviceLabels.Apply(selected, snapshot, true, new HashSet<string> { "M01" });
+            BoqWorkbookWriter.Write(Target, Template, selected);
+            AssertDelivery(11, 1);
+            Assert.True(HasNotice());
+            Write(snapshot, Frame(b, "8"));
+            AssertDelivery(19, 2);
+            Assert.True(HasNotice());
+            Write(snapshot, Frame(a, "9"), Frame(b, "8"));
+            AssertDelivery(17, 2);
+            Assert.False(HasNotice());
+        }
+
+        private bool HasNotice()
+        {
+            XSSFWorkbook workbook;
+            using (var stream = File.OpenRead(Target)) workbook = new XSSFWorkbook(stream);
+            try
+            {
+                return workbook.GetSheet("DATA").GetRow(0).Cells.Any(cell =>
+                    cell.ToString().Contains("部分清单"));
+            }
+            finally { workbook.Close(); }
+        }
+
+        [Fact]
+        public void IncrementalSplitAndCollapse_TracksUnselectedIdentityAcrossHeaderChanges()
+        {
+            MachineRow a = Row("P1"), b = Row("P2"), c = Row("P3", "Fan");
+            Write(new[] { a, c }, Frame(a, "10"), Frame(c, "7"));
+            Write(new[] { a, b, c }, Frame(b, "8"));
+            AssertDelivery(25, 3);
+            Write(new[] { a, c }, Frame(c, "9"));
+            AssertDelivery(19, 2);
+        }
+
+        [Fact]
+        public void CompleteRewrite_ExcludesManualColumnAndPreservesManualDataCells()
+        {
+            MachineRow a = Row("P1"), b = Row("P2");
+            Write(new[] { a, b }, Frame(a, "10"), Frame(b, "20"));
+            XSSFWorkbook workbook;
+            using (var stream = File.OpenRead(Target)) workbook = new XSSFWorkbook(stream);
+            try
+            {
+                ISheet sheet = workbook.GetSheet("Sheet1");
+                sheet.GetRow(4).CreateCell(13).SetCellValue("人工单价");
+                sheet.GetRow(0).CreateCell(13).SetCellValue(66d);
+                workbook.GetSheet("DATA").GetRow(2).CreateCell(18).SetCellValue("备注");
+                using (var stream = File.Create(Target)) workbook.Write(stream);
+            }
+            finally { workbook.Close(); }
+            Write(new[] { a }, Frame(a, "11"));
+            AssertDelivery(11, 1);
+            using (var stream = File.OpenRead(Target)) workbook = new XSSFWorkbook(stream);
+            try
+            {
+                Assert.Equal(66d, workbook.GetSheet("Sheet1").GetRow(0).GetCell(13).NumericCellValue);
+                Assert.Equal("备注", workbook.GetSheet("DATA").GetRow(2).GetCell(18).StringCellValue);
+            }
+            finally { workbook.Close(); }
+        }
+
+        [Fact]
+        public void SnapshotBinding_RejectsTruncationAndIdentityMutationBeforePublication()
+        {
+            MachineRow a = Row("P1"), b = Row("P2");
+            var frames = new[] { Frame(a, "10"), Frame(b, "20") };
+            BoqDeviceLabels.Apply(frames, new[] { a, b }, true, null);
+            Assert.Throws<InvalidDataException>(() =>
+                BoqWorkbookWriter.Write(Target, Template, frames.Take(1)));
+            frames[1].UpstreamId = "P3";
+            Assert.Throws<InvalidDataException>(() => BoqWorkbookWriter.Write(Target, Template, frames));
+            Assert.False(File.Exists(Target));
         }
 
         [Theory]

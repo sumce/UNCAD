@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using UNCAD.Core.Fill;
 using UNCAD.Core.IO;
 using UNCAD.Core.Text;
 using NPOI.SS.UserModel;
@@ -243,6 +244,7 @@ namespace UNCAD.Core.Submission
                     && record.Materials.Count > 0))
                 throw new InvalidDataException("没有可写入 BOQ 的清单材料。");
             BoqDeviceLabels.ValidateUnique(sourceRecords);
+            BoqWriteScope scope = BoqWriteScope.Check(sourceRecords);
             // D-057: distinct identities must never resolve to the same visible
             // column, even when the workbook snapshot is missing or ambiguous.
             var deviceGroups = sourceRecords.GroupBy(BoqDeviceLabels.ColumnKey,
@@ -291,6 +293,8 @@ namespace UNCAD.Core.Submission
                 // D-057：设备列按回路身份分组（有键用键，无键退回回路名）——同机台
                 // 同名回路（上游编号不同）不再并成一列。列名在机台内有重名时
                 // 带“（上游 X）”后缀，由 BoqDeviceLabels 在写入前补到记录上。
+                var activeColumns = ReconcileDeviceColumns(workbook, sheet, rows, deviceColumns,
+                    sourceRecords, scope);
                 var usedColumns = new HashSet<int>();
                 foreach (IGrouping<string, SubmissionRecord> deviceGroup in deviceGroups)
                 {
@@ -307,26 +311,21 @@ namespace UNCAD.Core.Submission
                     Dictionary<string, decimal> deviceQuantities = ReadQuantities(
                         deviceGroup, rows, allowEmptyMaterials);
                     expected.Add(deviceLabel, deviceQuantities);
-                    // 只清空当前设备列；同一机台其他设备列必须完整保留。
+                    activeColumns.Add(deviceColumn);
                     foreach (KeyValuePair<string, int> item in rows)
                         SetNumber(GetOrCreateCell(sheet.GetRow(item.Value), deviceColumn), 0m);
                     foreach (KeyValuePair<string, decimal> item in deviceQuantities)
                         SetNumber(GetOrCreateCell(sheet.GetRow(rows[item.Key]), deviceColumn), item.Value);
                 }
-                int lastDeviceColumn = deviceColumns.Values.Max();
-                string firstColumn = ColumnName(FirstDeviceColumn);
-                string lastColumn = ColumnName(lastDeviceColumn);
                 foreach (KeyValuePair<string, int> item in rows)
                 {
                     IRow row = GetOrCreateRow(sheet, item.Value);
                     ICell totalCell = GetOrCreateCell(row, 4);
-                    totalCell.SetCellFormula(
-                        "SUM(" + firstColumn + (item.Value + 1) + ":" + lastColumn
-                        + (item.Value + 1) + ")");
+                    totalCell.SetCellFormula(SumFormula(activeColumns, item.Value + 1));
                     // NPOI only writes the formula text.  SetCellValue on a formula cell
                     // stores its pre-calculated result, so viewers that do not recalculate
                     // (including WPS preview/data_only readers) still see the real total.
-                    totalCell.SetCellValue((double)ReadDeviceTotal(row, deviceColumns.Values));
+                    totalCell.SetCellValue((double)ReadDeviceTotal(row, activeColumns));
                 }
                 // DATA 工作表：一行一个回路（电缆/软管/桥架/线管/轴位/更新时间）。
                 // 与 BOQ 设备列相同的更新语义：按「机台ID+回路」定位，有则更新、无则追加。
@@ -519,6 +518,72 @@ namespace UNCAD.Core.Submission
                 throw new FileNotFoundException("BOQ 模板不存在。", source);
             using (var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
                 return new XSSFWorkbook(stream);
+        }
+
+        // 完整、强制部分提交只计算本批。增量还允许同一快照内、可由 DATA
+        // 一一确认的未选回路。没有归属证据的手工列不改写，也不进入交付合计。
+        private static HashSet<int> ReconcileDeviceColumns(IWorkbook workbook, ISheet sheet,
+            Dictionary<string, int> items, Dictionary<string, int> columns,
+            IReadOnlyList<SubmissionRecord> frames, BoqWriteScope scope)
+        {
+            if (scope == null) return new HashSet<int>(columns.Values);
+            var selected = new HashSet<string>(frames.Select(frame =>
+                CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId)));
+            var selectedLabels = new HashSet<string>(frames.Select(BoqDeviceLabels.LabelOf),
+                IdentityTextNormalizer.Comparer);
+            var history = BoqDataSheet.History(workbook.GetSheet(BoqDataSheet.SheetName),
+                scope.MachineId).ToList();
+            var owned = new HashSet<string>(IdentityTextNormalizer.Comparer);
+            var retained = new HashSet<int>();
+            IRow header = sheet.GetRow(DeviceHeaderNamesRow);
+            foreach (var group in history.GroupBy(record => record.DeviceName,
+                IdentityTextNormalizer.Comparer))
+            {
+                owned.Add(group.Key);
+                foreach (SubmissionRecord old in group)
+                {
+                    string qualified = BoqWriteScope.Qualified(old.DeviceName, old.UpstreamId);
+                    owned.Add(qualified);
+                    if (scope.Mode != BoqWriteMode.Incremental || selected.Contains(old.CircuitKey)
+                        || !scope.TryGetLabel(old.CircuitKey, out string current)) continue;
+                    // 名称由唯一变成同名（或反向）时，随同一实体改列名，不能转交给另一上游。
+                    string prior = columns.ContainsKey(qualified) ? qualified : old.DeviceName;
+                    if (!columns.TryGetValue(prior, out int column)
+                        || (prior == old.DeviceName && group.Count() > 1)
+                        || !retained.Add(column)
+                        || (columns.TryGetValue(current, out int other) && other != column))
+                        throw new InvalidDataException("BOQ 增量列无法唯一对应 DATA：" + current
+                            + "。请核对后重新提交整机。");
+                    columns.Remove(prior);
+                    columns.Add(current, column);
+                    header.GetCell(column).SetCellValue(current);
+                }
+            }
+            foreach (string name in owned)
+            {
+                if (selectedLabels.Contains(name) || !columns.TryGetValue(name, out int column)
+                    || retained.Contains(column)) continue;
+                columns.Remove(name);
+                header.RemoveCell(header.GetCell(column));
+                foreach (int item in items.Values)
+                {
+                    IRow row = sheet.GetRow(item);
+                    ICell cell = row.GetCell(column);
+                    if (cell != null) row.RemoveCell(cell);
+                }
+            }
+            return retained;
+        }
+
+        private static string SumFormula(IEnumerable<int> active, int row)
+        {
+            // 公式和预计算缓存使用完全相同的列集合，不跨过人工列或表头空洞。
+            var ranges = active.OrderBy(column => column)
+                .Select((column, index) => new { column, run = column - index })
+                .GroupBy(item => item.run)
+                .Select(run => ColumnName(run.First().column) + row + ":"
+                    + ColumnName(run.Last().column) + row);
+            return "SUM(" + string.Join(",", ranges) + ")";
         }
 
         private static Dictionary<string, int> FindDeviceColumns(ISheet sheet)

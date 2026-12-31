@@ -593,7 +593,10 @@ namespace UNCAD.Features.Fill
                     using (Transaction readTransaction = ctx.Db.TransactionManager.StartTransaction())
                     {
                         automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
-                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, pinnedWorkbookRows);
+                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, pinnedWorkbookRows,
+                            coverage.IsVerifiedPass, boqForcedByUser
+                                ? new HashSet<string>(new[] { picked.MachineId },
+                                    UNCAD.Core.Text.IdentityTextNormalizer.Comparer) : null);
                         readTransaction.Commit();
                     }
                     // 读清单表会让 AutoCAD 懒重算表几何，提交后必须再按固定行高回写一次，
