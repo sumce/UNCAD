@@ -263,12 +263,7 @@ namespace UNCAD.Features.Fill
             if (_settings.Any(p => !string.Equals(p.Value, Settings.Get(p.Key, null),
                     StringComparison.Ordinal))) return FillReviewBlock.SettingsChanged;
             return MachineWorkbookSource.TryGetSnapshot(_path, out MachineWorkbookSnapshotInfo current)
-                && current != null
-                && string.Equals(current.RefreshedUtc, _workbook.LastRefreshUtc,
-                    StringComparison.Ordinal)
-                && current.RowCount == _workbook.SnapshotRowCount
-                && string.Equals(current.WorkbookHash, _workbook.WorkbookHash,
-                    StringComparison.Ordinal) ? FillReviewBlock.None : FillReviewBlock.WorkbookChanged;
+                && _workbook.MatchesReview(current) ? FillReviewBlock.None : FillReviewBlock.WorkbookChanged;
         }
 
         private async void OnClosed(object sender, EventArgs args)

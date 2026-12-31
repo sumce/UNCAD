@@ -21,7 +21,9 @@ namespace UNCAD.Infra
         internal MachineWorkbookSnapshotInfo Snapshot { get; }
         internal bool Updated { get; }
         internal bool HasWarning { get; }
-        internal string State => Updated ? "已更新" : Snapshot?.RowCount > 0 ? "使用旧快照" : "无可用数据";
+        internal string State => Updated ? "已更新"
+            : Snapshot?.EmptyRefreshRejected == true && Snapshot.RowCount > 0 ? "旧快照已隔离"
+            : Snapshot?.RowCount > 0 ? "使用旧快照" : "无可用数据";
         internal const string EmptyHint = "快照中没有可用回路，请检查机台 ID、回路名称和删除线后重新刷新。";
         internal string Summary { get; }
 
@@ -29,7 +31,8 @@ namespace UNCAD.Infra
             MachineWorkbookSnapshotInfo previous = null, string failure = null)
         {
             Snapshot = result?.Snapshot ?? previous;
-            Updated = result?.Updated == true && !result.UsedCachedFallback && Snapshot?.RowCount > 0;
+            Updated = result?.Updated == true && !result.UsedCachedFallback && Snapshot?.RowCount > 0
+                && !Snapshot.EmptyRefreshRejected;
             string details = string.Join(" ", new[] { failure, result?.Warning,
                 Snapshot?.RowCount == 0 ? EmptyHint : null,
                 Snapshot?.MissingMachineIdWarning, Snapshot?.DuplicateCircuitKeyWarning }
@@ -119,6 +122,11 @@ namespace UNCAD.Infra
             if (outcome != null && (snapshot == null
                 ? outcome.Snapshot != null : !snapshot.IsSameSnapshot(outcome.Snapshot)))
                 outcome = null;
+            // The in-memory outcome may have expired or belong to a different
+            // CAD process. Never present the retained rows as a fresh success.
+            if (!running && outcome == null && snapshot?.EmptyRefreshRejected == true)
+                outcome = new MachineRefreshOutcome(source, null, snapshot,
+                    MachineWorkbookSnapshotInfo.EmptyRefreshHint);
             return running ? task : null;
         }
 

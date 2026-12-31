@@ -17,6 +17,11 @@ namespace UNCAD.Core.Excel
         public string WorkbookHash { get; set; }
         public string RefreshedUtc { get; set; }
         public int RowCount { get; set; }
+        // Independent from the last successful import time and content hash.
+        internal string ReviewId { get; set; }
+        internal bool EmptyRefreshRejected { get; set; }
+        internal const string EmptyRefreshHint =
+            "刷新未得到有效回路，未替换快照。请检查机台 ID、回路名称和删除线后重新刷新。";
         public int MissingMachineIdRowCount { get; set; }
         public IReadOnlyList<int> MissingMachineIdRowNumbers { get; set; }
         /// <summary>D-056：同机台「同名且同上游编号」重复行提示（刷新时回填，不落库）。</summary>
@@ -24,7 +29,8 @@ namespace UNCAD.Core.Excel
 
         internal bool IsSameSnapshot(MachineWorkbookSnapshotInfo other)
             => other != null && SourceKey == other.SourceKey && WorkbookHash == other.WorkbookHash
-                && RefreshedUtc == other.RefreshedUtc && RowCount == other.RowCount;
+                && RefreshedUtc == other.RefreshedUtc && RowCount == other.RowCount
+                && ReviewId == other.ReviewId && EmptyRefreshRejected == other.EmptyRefreshRejected;
 
         internal string MissingMachineIdWarning
         {
@@ -52,7 +58,7 @@ namespace UNCAD.Core.Excel
     internal sealed class MachineWorkbookSnapshotChangedException : InvalidOperationException
     {
         internal MachineWorkbookSnapshotChangedException()
-            : base("机台数据快照已刷新或移除，请关闭当前核对窗口并重新执行命令。") { }
+            : base("机台数据快照已刷新、隔离或移除，请关闭当前核对窗口并重新执行命令。") { }
     }
 
     /// <summary>
@@ -68,7 +74,9 @@ CREATE TABLE IF NOT EXISTS machine_sources (
     source_display TEXT NOT NULL,
     workbook_hash TEXT NOT NULL,
     refreshed_utc TEXT NOT NULL,
-    row_count INTEGER NOT NULL
+    row_count INTEGER NOT NULL,
+    review_id TEXT NOT NULL DEFAULT '',
+    empty_refresh INTEGER NOT NULL DEFAULT 0
 )";
 
         private const string CreateRowsSql = @"
@@ -147,11 +155,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             string afterHash = HashFile(workbookPath);
             if (!string.Equals(beforeHash, afterHash, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("机台数据 Excel 在读取期间发生变化，请保存完成后重新点击“刷新”。");
-            MachineWorkbookSnapshotInfo snapshot = Replace(source, read.Rows, afterHash);
-            snapshot.MissingMachineIdRowCount = read.MissingMachineIdRowCount;
-            snapshot.MissingMachineIdRowNumbers = read.MissingMachineIdRowNumbers;
-            snapshot.DuplicateCircuitKeyNotes = read.DuplicateCircuitKeyNotes;
-            return snapshot;
+            return Replace(source, read.Rows, afterHash, read);
         }
 
         internal MachineWorkbookSnapshotInfo RefreshRows(string source,
@@ -216,8 +220,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             WindowsSqliteConnection connection, string key)
         {
             using (WindowsSqliteStatement statement = connection.Prepare(
-                "SELECT source_key, source_display, workbook_hash, refreshed_utc, row_count "
-                + "FROM machine_sources WHERE source_key = ?"))
+                "SELECT source_key, source_display, workbook_hash, refreshed_utc, row_count, "
+                + "review_id, empty_refresh FROM machine_sources WHERE source_key = ?"))
             {
                 statement.Bind(1, key);
                 int code = statement.Step();
@@ -449,12 +453,28 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         }
 
         private MachineWorkbookSnapshotInfo Replace(string source,
-            IList<MachineRow> rows, string workbookHash)
+            IList<MachineRow> rows, string workbookHash, MachineWorkbookReadResult read = null)
         {
             string normalized = NormalizeSource(source);
             string key = SourceKey(normalized);
-            string refreshed = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-            string display = (source ?? "").Trim();
+            var info = new MachineWorkbookSnapshotInfo
+            {
+                SourceKey = key,
+                SourceDisplay = (source ?? "").Trim(),
+                WorkbookHash = workbookHash ?? "",
+                RefreshedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                RowCount = rows.Count,
+                ReviewId = Guid.NewGuid().ToString("N"),
+                MissingMachineIdRowCount = read?.MissingMachineIdRowCount ?? 0,
+                MissingMachineIdRowNumbers = read?.MissingMachineIdRowNumbers,
+                DuplicateCircuitKeyNotes = read?.DuplicateCircuitKeyNotes
+            };
+            if (rows.Count == 0)
+            {
+                RejectEmptyRefresh(key, info.ReviewId);
+                throw new InvalidDataException(MachineWorkbookSnapshotInfo.EmptyRefreshHint
+                    + info.MissingMachineIdWarning);
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(_databasePath));
 
             lock (_writeGate)
@@ -478,13 +498,14 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                     }
                     using (WindowsSqliteStatement insertSource = connection.Prepare(
                         "INSERT INTO machine_sources(source_key, source_display, workbook_hash, "
-                        + "refreshed_utc, row_count) VALUES (?, ?, ?, ?, ?)"))
+                        + "refreshed_utc, row_count, review_id) VALUES (?, ?, ?, ?, ?, ?)"))
                     {
                         insertSource.Bind(1, key);
-                        insertSource.Bind(2, display);
-                        insertSource.Bind(3, workbookHash ?? "");
-                        insertSource.Bind(4, refreshed);
-                        insertSource.Bind(5, rows?.Count ?? 0);
+                        insertSource.Bind(2, info.SourceDisplay);
+                        insertSource.Bind(3, info.WorkbookHash);
+                        insertSource.Bind(4, info.RefreshedUtc);
+                        insertSource.Bind(5, info.RowCount);
+                        insertSource.Bind(6, info.ReviewId);
                         StepDone(insertSource);
                     }
 
@@ -495,7 +516,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                         + "sheet_name, excel_row) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"))
                     {
-                        for (int index = 0; index < (rows?.Count ?? 0); index++)
+                        for (int index = 0; index < rows.Count; index++)
                         {
                             MachineRow row = rows[index] ?? new MachineRow();
                             insert.Bind(1, key);
@@ -531,14 +552,26 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 }
             }
 
-            return new MachineWorkbookSnapshotInfo
+            return info;
+        }
+
+        // A single atomic UPDATE invalidates reviews in other processes too.
+        // Never insert a source here or change its successful import metadata.
+        private void RejectEmptyRefresh(string key, string reviewId)
+        {
+            if (!File.Exists(_databasePath)) return;
+            lock (_writeGate)
+            using (WindowsSqliteConnection connection = Open())
             {
-                SourceKey = key,
-                SourceDisplay = display,
-                WorkbookHash = workbookHash ?? "",
-                RefreshedUtc = refreshed,
-                RowCount = rows?.Count ?? 0
-            };
+                EnsureSchema(connection);
+                using (WindowsSqliteStatement update = connection.Prepare(
+                    "UPDATE machine_sources SET review_id = ?, empty_refresh = 1 WHERE source_key = ?"))
+                {
+                    update.Bind(1, reviewId);
+                    update.Bind(2, key);
+                    StepDone(update);
+                }
+            }
         }
 
         private WindowsSqliteConnection Open()
@@ -557,21 +590,34 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             lock (_schemaGate)
             {
                 if (_schemaReady) return;
-                connection.Execute(CreateSourcesSql);
-                connection.Execute(CreateRowsSql);
-                // Existing users may have a SQLite snapshot from an earlier
-                // release. CREATE TABLE IF NOT EXISTS does not alter that table,
-                // so add the new optional metadata column in place and preserve
-                // all previously refreshed rows.
-                EnsureColumn(connection, "machine_rows", "batch",
-                    "TEXT NOT NULL DEFAULT ''");
-                EnsureColumn(connection, "machine_rows", "cable_length",
-                    "TEXT NOT NULL DEFAULT ''");
-                EnsureColumn(connection, "machine_rows", "sheet_name",
-                    "TEXT NOT NULL DEFAULT ''");
-                EnsureColumn(connection, "machine_rows", "excel_row",
-                    "INTEGER NOT NULL DEFAULT 0");
-                connection.Execute(CreateIdentityIndexSql);
+                // Serialize the check/ALTER sequence across stores and CAD processes.
+                connection.Execute("BEGIN IMMEDIATE");
+                try
+                {
+                    connection.Execute(CreateSourcesSql);
+                    EnsureColumn(connection, "machine_sources", "review_id", "TEXT NOT NULL DEFAULT ''");
+                    EnsureColumn(connection, "machine_sources", "empty_refresh", "INTEGER NOT NULL DEFAULT 0");
+                    connection.Execute(CreateRowsSql);
+                    // Existing users may have a SQLite snapshot from an earlier
+                    // release. CREATE TABLE IF NOT EXISTS does not alter that table,
+                    // so add the new optional metadata column in place and preserve
+                    // all previously refreshed rows.
+                    EnsureColumn(connection, "machine_rows", "batch",
+                        "TEXT NOT NULL DEFAULT ''");
+                    EnsureColumn(connection, "machine_rows", "cable_length",
+                        "TEXT NOT NULL DEFAULT ''");
+                    EnsureColumn(connection, "machine_rows", "sheet_name",
+                        "TEXT NOT NULL DEFAULT ''");
+                    EnsureColumn(connection, "machine_rows", "excel_row",
+                        "INTEGER NOT NULL DEFAULT 0");
+                    connection.Execute(CreateIdentityIndexSql);
+                    connection.Execute("COMMIT");
+                }
+                catch
+                {
+                    TryRollback(connection);
+                    throw;
+                }
                 _schemaReady = true;
             }
         }
@@ -653,7 +699,9 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 SourceDisplay = statement.Text(1),
                 WorkbookHash = statement.Text(2),
                 RefreshedUtc = statement.Text(3),
-                RowCount = (int)statement.Int64(4)
+                RowCount = (int)statement.Int64(4),
+                ReviewId = statement.Text(5),
+                EmptyRefreshRejected = statement.Int64(6) != 0
             };
 
         private static void StepDone(WindowsSqliteStatement statement)

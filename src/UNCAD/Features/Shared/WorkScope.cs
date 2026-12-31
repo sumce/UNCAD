@@ -33,6 +33,8 @@ namespace UNCAD.Features.Shared
                 notes.Add($"有 {Drawing.Issues.Count} 项无法核实。{Drawing.Issues[0]}");
             if (Ledger == null) notes.Add("无法读取本地台账，请用 U1DATA 刷新。");
             else if (!Ledger.HasSnapshot) notes.Add("本地没有台账快照。");
+            else if (Ledger.EmptyRefreshRejected)
+                notes.Add("旧快照已保留，暂停台账核对。" + MachineWorkbookSnapshotInfo.EmptyRefreshHint);
             if (Drawing.BlankFrames != 0) notes.Add($"当前空间有 {Drawing.BlankFrames} 张空模板。");
             Notice = string.Join(" ", notes);
         }

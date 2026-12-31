@@ -1,7 +1,10 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using NPOI.XSSF.UserModel;
 using UNCAD.Core.Excel;
+using UNCAD.Core.Work;
+using UNCAD.Infra;
 using Xunit;
 
 namespace UNCAD.Tests
@@ -169,6 +172,98 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public async Task HeaderOnlyAndFilteredImports_LeaveLastGoodRowsButInvalidateReviewsAcrossStores()
+        {
+            string root = TempDirectory("source_empty");
+            try
+            {
+                string path = Path.Combine(root, "machines.xlsx");
+                string db = Path.Combine(root, "machine.db");
+                var store = new MachineWorkbookSnapshotStore(db);
+                var other = new MachineWorkbookSnapshotStore(db);
+                MachineDataRefreshCoordinator Coordinator() => new MachineDataRefreshCoordinator(
+                    name => MachineWorkbookSource.Refresh(name, store), run => run(),
+                    name => other.TryGetSnapshot(name, out var info) ? info : null);
+                var refresh = Coordinator();
+                File.WriteAllBytes(path, WorkbookBytes(false));
+                Assert.Empty(ExcelMachineReader.ReadRows(path));
+                refresh.TryStartManualRefresh(path, out var firstTask);
+                var first = await firstTask;
+                Assert.False(first.Updated);
+                Assert.False(other.HasSnapshot(path));
+
+                byte[] valid = WorkbookBytes();
+                File.WriteAllBytes(path, valid);
+                refresh.TryStartManualRefresh(path, out var seedTask);
+                var seed = await seedTask;
+                var before = seed.Snapshot;
+                Assert.True(seed.Updated);
+                var work = new WorkLedger(path, new[] { "NET01" }, other);
+                File.WriteAllBytes(path, WorkbookBytes(false));
+                refresh.TryStartManualRefresh(path, out var rejectedTask);
+                var rejected = await rejectedTask;
+                Assert.True(rejected.HasWarning);
+                Assert.False(rejected.Updated);
+                Assert.Contains("旧快照", rejected.Summary);
+                Assert.False(work.IsCurrent(path));
+                Assert.Empty(new WorkLedger(path, new[] { "NET01" }, other).Rows);
+                _ = Coordinator().ReadStatus(path, out var after, out var persisted);
+                Assert.True(persisted.HasWarning);
+                Assert.False(persisted.Updated);
+                Assert.True(after.EmptyRefreshRejected);
+                Assert.Equal(before.WorkbookHash, after.WorkbookHash);
+                Assert.Equal(before.RefreshedUtc, after.RefreshedUtc);
+                Assert.Equal("设备A", Assert.Single(other.ReadAllRows(path)).CircuitName);
+
+                File.WriteAllBytes(path, WorkbookBytes(false, true));
+                refresh.TryStartManualRefresh(path, out var blankIdTask);
+                var blankId = await blankIdTask;
+                Assert.Contains("Excel 行 3", blankId.Summary);
+                Assert.False(after.IsSameSnapshot(blankId.Snapshot));
+                Assert.Equal(before.WorkbookHash, blankId.Snapshot.WorkbookHash);
+                File.WriteAllBytes(path, valid);
+                var recovered = MachineWorkbookSource.Refresh(path, other);
+                Assert.True(recovered.Updated);
+                Assert.False(recovered.Snapshot.EmptyRefreshRejected);
+                Assert.False(work.IsCurrent(path));
+                _ = refresh.ReadStatus(path, out _, out var superseded);
+                Assert.Null(superseded);
+                store.Remove(path);
+                Assert.False(other.HasSnapshot(path));
+            }
+            finally { DeleteDirectory(root); }
+        }
+
+        [Fact]
+        public async Task ConcurrentEmptyAndValidImports_NeverDeleteCommittedRowsOrReviveAnOldPlan()
+        {
+            string root = TempDirectory("refresh_race");
+            try
+            {
+                string path = Path.Combine(root, "machines.xlsx");
+                string db = Path.Combine(root, "machine.db");
+                var reader = new MachineWorkbookSnapshotStore(db);
+                reader.RefreshRows(path, new[] { new MachineRow { MachineId = "BEFORE", CircuitName = "A" } });
+                var before = FillWorkbookSnapshot.Load(path, reader);
+                var empty = Task.Run(() => Assert.Throws<InvalidDataException>(() =>
+                    new MachineWorkbookSnapshotStore(db).RefreshRows(path, Array.Empty<MachineRow>())));
+                var valid = Task.Run(() => new MachineWorkbookSnapshotStore(db).RefreshRows(path,
+                    new[] { new MachineRow { MachineId = "AFTER", CircuitName = "B" } }, "new"));
+                await Task.WhenAll(empty, valid);
+                Assert.Equal("AFTER", Assert.Single(reader.ReadAllRows(path)).MachineId);
+                Assert.True(reader.TryGetSnapshot(path, out var current));
+                Assert.Equal("new", current.WorkbookHash);
+                Assert.Equal((await valid).RefreshedUtc, current.RefreshedUtc);
+                Assert.Throws<MachineWorkbookSnapshotChangedException>(() => before.ValidateCurrent());
+                if (current.EmptyRefreshRejected)
+                    Assert.Throws<InvalidDataException>(() => FillWorkbookSnapshot.Load(path, reader));
+                else
+                    FillWorkbookSnapshot.Load(path, reader).ValidateCurrent();
+            }
+            finally { DeleteDirectory(root); }
+        }
+
+        [Fact]
         public void ValidateWorkbook_ReportsHtmlAsInvalidData()
         {
             string path = Path.Combine(Path.GetTempPath(), "uncad_html_"
@@ -219,7 +314,7 @@ namespace UNCAD.Tests
                 for (int index = 0; index < headers.Length; index++)
                     row.CreateCell(index).SetCellValue(values[index]);
             }
-            if (includeData && includeUnboundCircuit)
+            if (includeUnboundCircuit)
                 sheet.CreateRow(2).CreateCell(2).SetCellValue("新增回路");
             using (var stream = new MemoryStream())
             {

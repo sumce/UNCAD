@@ -32,7 +32,6 @@ namespace UNCAD.Core.Excel
             ListItems = Catalog.Items;
             MachineSourcePath = snapshot.SourceDisplay;
             LastRefreshUtc = snapshot.RefreshedUtc;
-            WorkbookHash = snapshot.WorkbookHash;
             SnapshotRowCount = snapshot.RowCount;
             // Machine IDs are a small picker list; circuit rows remain query-on-demand.
             _snapshot = snapshot;
@@ -50,7 +49,6 @@ namespace UNCAD.Core.Excel
         /// <summary>保留旧调用方的语义名称；现在表示已从 SQLite 快照读取。</summary>
         public bool MachineCacheHit => true;
         public string LastRefreshUtc { get; }
-        internal string WorkbookHash { get; }
         public int SnapshotRowCount { get; }
 
         /// <summary>内嵌固定清单的项目数（数据随插件版本固化，不再有外部清单文件）。</summary>
@@ -58,8 +56,7 @@ namespace UNCAD.Core.Excel
 
         /// <summary>
         /// 加载上次成功写入的 SQLite 快照并合并内嵌固定清单。
-        /// 命令不检查源 Excel 当前内容；远程源由启动刷新或 U1DATA 更新，
-        /// 本地源由 U1DATA/U1SET 手动刷新。
+        /// 命令不检查源 Excel 当前内容；仅由 U1DATA/U1SET 手动刷新。
         /// </summary>
         public static FillWorkbookSnapshot Load(string machineSource)
             => Load(machineSource, MachineWorkbookSnapshotStore.Default);
@@ -72,6 +69,9 @@ namespace UNCAD.Core.Excel
                 out List<string> aliases);
             if (snapshot == null)
                 throw new InvalidDataException("机台数据尚未刷新到 SQLite。请执行 U1DATA，或在 U1SET 中选择数据源并点击“刷新”。");
+            if (snapshot.EmptyRefreshRejected)
+                throw new InvalidDataException("旧快照已保留，暂停核对。"
+                    + MachineWorkbookSnapshotInfo.EmptyRefreshHint);
             List<ListItem> listItems = ListItemReader.ReadEmbedded();
             return new FillWorkbookSnapshot(store,
                 MachineWorkbookSnapshotStore.NormalizeSource(machineSource), snapshot,
@@ -98,6 +98,9 @@ namespace UNCAD.Core.Excel
 
         // Called after review and before any CAD write; cached rows remain
         // from the original generation and uncached reads never mix generations.
+        internal bool MatchesReview(MachineWorkbookSnapshotInfo current)
+            => _snapshot.IsSameSnapshot(current);
+
         internal void ValidateCurrent() => _store.ValidateSnapshot(_source, _snapshot);
 
         internal List<MachineRow> CaptureRowsForMachines(IEnumerable<string> machineIds)

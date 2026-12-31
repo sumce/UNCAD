@@ -17,12 +17,14 @@ namespace UNCAD.Core.Work
             _store = store;
             Rows = Array.Empty<MachineRow>();
             if (_source.Length == 0 || !_store.TryGetSnapshot(_source, out _snapshot)) return;
+            if (EmptyRefreshRejected) return;
             Rows = _store.ReadRowsForMachines(_source, machines);
             _store.ValidateSnapshot(_source, _snapshot);
         }
 
         internal IReadOnlyList<MachineRow> Rows { get; }
         internal bool HasSnapshot => _snapshot != null;
+        internal bool EmptyRefreshRejected => _snapshot?.EmptyRefreshRejected == true;
 
         internal bool IsCurrent(string source)
         {
