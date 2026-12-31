@@ -1100,7 +1100,7 @@ namespace UNCAD.UI
             try
             {
                 string code = ConfigShareService.Export();
-                if (string.IsNullOrWhiteSpace(code))
+                if (string.IsNullOrWhiteSpace(code) || ConfigShareService.Preview(code).Items.Count == 0)
                 {
                     ShowShareStatus(InfoBarSeverity.Warning, "本机没有可导出的配置项。");
                     return;
@@ -1148,14 +1148,15 @@ namespace UNCAD.UI
                 return;
             }
             var dialog = new ConfigSharePreviewWindow(preview) { Owner = this };
-            if (dialog.ShowDialog() != true) return;
+            dialog.ShowDialog();
+            if (!dialog.ImportConfirmed || preview.Changes.Count == 0) return;
             try
             {
                 ConfigShareImportResult result = ConfigShareService.Import(code);
                 ShowShareStatus(InfoBarSeverity.Success, "已导入 " + result.AppliedCount
                     + " 项配置"
                     + (result.SkippedCount > 0
-                        ? "，跳过 " + result.SkippedCount + " 项（未知或禁止分享的键）。"
+                        ? "，跳过 " + result.SkippedCount + " 项（不支持的键或值）。"
                         : "。"));
                 // 导入已经写入注册表；重新载入界面值，避免用户随后按“保存”用旧值覆盖。
                 LoadValues();

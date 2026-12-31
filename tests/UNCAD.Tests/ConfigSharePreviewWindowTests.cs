@@ -80,12 +80,29 @@ namespace UNCAD.Tests
                 Assert.Equal(System.Windows.Visibility.Collapsed,
                     window.ImportButton.Visibility);
                 Assert.True(window.CancelButton.IsVisible);
-                // 与本机一致：显示空状态而不是空表格。
+                Assert.Equal("没有可应用的配置项", window.EmptyPanel.Title);
                 Assert.Equal(System.Windows.Visibility.Visible,
                     window.EmptyPanel.Visibility);
                 Assert.Equal(System.Windows.Visibility.Collapsed,
                     window.ConfigShareChanges.Visibility);
                 window.Close();
+            });
+        }
+
+        [Fact]
+        public void ConfirmingChangesSetsTheExplicitImportFlag()
+        {
+            RunSta(() =>
+            {
+                ConfigSharePreviewWindow window = Window(Preview(
+                    items: new Dictionary<string, string> { { "UNL_HEIGHT", "220" } },
+                    changes: new List<ConfigShareChange> { new ConfigShareChange("UNL_HEIGHT", "180", "220") }));
+                window.Show();
+                Pump(2);
+                Assert.False(window.ImportConfirmed);
+                window.ImportButton.RaiseEvent(new System.Windows.RoutedEventArgs(
+                    System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Assert.True(window.ImportConfirmed);
             });
         }
 

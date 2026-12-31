@@ -55,7 +55,7 @@ namespace UNCAD.Tests
             Assert.Equal("UNCAD", payload.Product);
             Assert.Equal(ProductMetadata.DetailedVersionText, payload.AppVersion);
             Assert.Contains(ConfigKeys.UnlHeight, payload.Items.Keys);
-            Assert.Contains(ConfigKeys.SubmitFolder, payload.Items.Keys);
+            Assert.DoesNotContain(ConfigKeys.SubmitFolder, payload.Items.Keys);
             Assert.Equal("180", payload.Items[ConfigKeys.UnlHeight]);
             Assert.DoesNotContain(ConfigKeys.UnlText, payload.Items.Keys);
             // 导出必须和导入一样应用排除表：授权账号/时钟水位线/更新提示/UI 记忆永不进分享码。
@@ -72,6 +72,80 @@ namespace UNCAD.Tests
                 Assert.DoesNotContain("account@example.com", payload.Items.Values);
             }
             Assert.Matches(new Regex("^[0-9a-f]{64}$"), payload.Checksum);
+        }
+
+        [Theory]
+        [InlineData(@"C:\Synthetic Team\book.xlsx")]
+        [InlineData(@"\\synthetic\share\book.xlsx")]
+        [InlineData("https://example.invalid/book.xlsx?sig=sample#section")]
+        public void PathsAndFreeText_StayLocalEvenInOldCodes(string path)
+        {
+            var source = new MemoryStore();
+            foreach (string key in new[] { ConfigKeys.FillExcelPath, ConfigKeys.SubmitFolder,
+                ConfigKeys.StyleFont, ConfigKeys.UnlText, ConfigKeys.FillInfoDrafter,
+                ConfigKeys.FillInfoReviewer, ConfigKeys.BoqTitleLine1, ConfigKeys.PreviewReferenceLevels,
+                ConfigKeys.UnqHeight, ConfigKeys.QuickLineHighlight, "UNC_FUTURE_FIELD" })
+                source.Set(key, path);
+            source.Set(ConfigKeys.UnlHeight, "180");
+            source.Set(ConfigKeys.QuickLineFollow, "1");
+            source.Set(ConfigKeys.UnlPos, "2");
+            source.Set(ConfigKeys.StyleWidth, "0.85");
+            var shared = ConfigShareCodec.Decode(Service(source).ExportCode());
+            Assert.Equal(4, shared.Items.Count);
+            Assert.DoesNotContain(path, shared.Items.Values);
+            Assert.Equal(path, source.Get(ConfigKeys.FillExcelPath, null));
+            Assert.Equal(0, source.SetManyCalls);
+
+            string legacy = ConfigShareCodec.Encode(new ConfigSharePayload
+            {
+                CreatedUtc = DateTimeOffset.Now, AppVersion = "3.2.0.6", Items = source.Values
+            });
+            var target = new MemoryStore();
+            target.Set(ConfigKeys.FillExcelPath, "local.xlsx");
+            target.Set(ConfigKeys.SubmitFolder, "out");
+            var preview = Service(target).PreviewCode(legacy);
+            Assert.Equal(0, target.SetManyCalls);
+            Assert.Equal(4, preview.Changes.Count);
+            Assert.DoesNotContain(preview.Changes, change => change.SharedValue == path);
+            Assert.Contains(ConfigKeys.FillExcelPath, preview.SkippedKeys);
+            Assert.Contains(ConfigKeys.SubmitFolder, preview.SkippedKeys);
+            var result = Service(target).ImportCode(legacy);
+            Assert.Equal(1, target.SetManyCalls);
+            Assert.Equal(4, result.AppliedCount);
+            Assert.Equal("local.xlsx", target.Get(ConfigKeys.FillExcelPath, null));
+            Assert.Equal("out", target.Get(ConfigKeys.SubmitFolder, null));
+            foreach (var item in shared.Items)
+                Assert.Equal(item.Value, target.Get(item.Key, null));
+        }
+
+        [Fact]
+        public void LegacyOnlyPaths_AndUnsupportedValues_NeverWrite()
+        {
+            var target = new MemoryStore();
+            var values = new Dictionary<string, string>
+            {
+                [ConfigKeys.FillExcelPath] = @"\\synthetic\share\book.xlsx",
+                [ConfigKeys.SubmitFolder] = @"C:\synthetic"
+            };
+            foreach (bool invalid in new[] { false, true })
+            {
+                if (invalid)
+                {
+                    values[ConfigKeys.UnlHeight] = "NaN";
+                    values[ConfigKeys.UnlPos] = "3";
+                    values[ConfigKeys.UnqHeight] = "100001";
+                    values[ConfigKeys.QuickLineFollow] = "yes";
+                }
+                string legacy = ConfigShareCodec.Encode(new ConfigSharePayload
+                {
+                    CreatedUtc = DateTimeOffset.Now, Items = values
+                });
+                var service = Service(target);
+                Assert.Empty(service.PreviewCode(legacy).Items);
+                Assert.Throws<InvalidOperationException>(() => service.ImportCode(legacy));
+                Assert.Equal(0, target.SetManyCalls);
+                Assert.Empty(target.Values);
+            }
         }
 
         [Fact]

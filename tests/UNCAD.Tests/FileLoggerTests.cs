@@ -36,6 +36,25 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void Error_MasksSourceAndCredentialsIncludingNestedExceptionText()
+        {
+            var logger = new FileLogger(_directory, () => "INFO", () => 30);
+            const string business = "机台 M-02 / 回路 A2 · 1250 mm · #M? · 图框 1A2B";
+            using (Log.Command("U1DATA"))
+                logger.Error(business + "；https://DemoUser:DemoPass@example.invalid/DemoPath?x=DemoQuery#DemoPart"
+                    + @"；\\DemoServer\share\file.xlsx；C:\Demo Team\data.xlsx",
+                    new InvalidOperationException("Authorization: Bearer DemoBearer",
+                        new ArgumentException("api_key=DemoValue；password='Demo Alias'；共 23 个有效回路")));
+            string text = File.ReadAllText(LogPath(DateTime.Now));
+            Assert.DoesNotContain("Demo", text);
+            Assert.Contains(business, text);
+            Assert.Contains("共 23 个有效回路", text);
+            Assert.Contains("[cmd=U1DATA]", text);
+            Assert.Contains("InvalidOperationException", text);
+            Assert.Contains("ArgumentException", text);
+        }
+
+        [Fact]
         public void LevelFilter_DropsMessagesBelowConfiguredLevel()
         {
             var logger = new FileLogger(_directory, () => "WARN", () => 30);

@@ -52,7 +52,7 @@
 
             <!-- 配置分享 -->
             <controls:SettingGroup Title="配置导出与团队同步"
-                                   Subtitle="通过 Base64 分享码导出或导入 U1SET 配置；不包含授权账号、时钟水位线与窗口记忆"
+                                   Subtitle="仅分享部分绘图标注、文字和排版参数。路径、账号和自定义文本保留在本机。"
                                    Symbol="Share24"
                                    CardStyle="{DynamicResource UncadCard}">
                 <StackPanel>

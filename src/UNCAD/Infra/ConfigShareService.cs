@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
+using System.Globalization;
 using UNCAD.Core.ConfigShare;
 using UNCAD.Core.Contracts;
 
@@ -55,7 +55,7 @@ namespace UNCAD.Infra
         public IReadOnlyDictionary<string, string> Items { get; }
         /// <summary>与本机当前值不同的配置项，按 Key 排序；相同值不会出现在这里。</summary>
         public IReadOnlyList<ConfigShareChange> Changes { get; }
-        /// <summary>被跳过的键：未知键或禁止分享的敏感键。</summary>
+        /// <summary>被跳过的键，包括不支持的配置项和值。</summary>
         public IReadOnlyList<string> SkippedKeys { get; }
     }
 
@@ -79,21 +79,46 @@ namespace UNCAD.Infra
 
     /// <summary>
     /// 配置分享服务：把本机 U1SET 配置导出为 Base64 分享码，或从分享码预览/导入配置。
-    /// 只接受 ConfigKeys 白名单内的键，并排除授权、时钟水位线、更新提示和 UI 记忆等敏感/机器相关键；
+    /// 只接受明确列出的绘图、文字和排版参数。路径、授权、自由文本及新增字段默认不参与分享。
     /// 导入通过 Settings.SetMany 一次原子写入（注册表实现自带快照回滚）。
     /// </summary>
     public sealed class ConfigShareService
     {
-        private static readonly HashSet<string> ShareableKeys = BuildShareableKeys();
-        private static readonly HashSet<string> ExcludedKeys = new HashSet<string>(
-            StringComparer.Ordinal)
-        {
-            ConfigKeys.OnlineAuthorizationCode,
-            ConfigKeys.ClockWatermarkUtc,
-            ConfigKeys.UpdateNotesSeenVersion,
-            ConfigKeys.LicenseLastValidatedUtc,
-            ConfigKeys.FillRecentCatalogItems
-        };
+        // 只放行固定选项及 U1SET 数值控件的范围。旧码也在解码并核对原校验和后走同一规则。
+        private static readonly Dictionary<string, Func<string, bool>> Shareable =
+            new Dictionary<string, Func<string, bool>>(StringComparer.Ordinal)
+            {
+                [ConfigKeys.UnlHeight] = Number(1, 100000),
+                [ConfigKeys.UnlPos] = value => Flag(value) || value == "2",
+                [ConfigKeys.UnlOffset] = Number(0, 100000),
+                [ConfigKeys.QuickLineFollow] = Flag,
+                [ConfigKeys.QuickLineHighlight] = Flag,
+                [ConfigKeys.QuickLineRestore] = Flag,
+                [ConfigKeys.UnqHeight] = Number(1, 100000),
+                [ConfigKeys.UnqLineOff] = Number(0, 100000),
+                [ConfigKeys.UnqTextOff] = Number(0, 100000),
+                [ConfigKeys.UnqSide] = Flag,
+                [ConfigKeys.ConduitLineOff] = Number(0, 100000),
+                [ConfigKeys.ConduitTextOff] = Number(0, 100000),
+                [ConfigKeys.ConduitSide] = Flag,
+                [ConfigKeys.UnaddHeight] = Number(1, 100000),
+                [ConfigKeys.FillTextHeight] = Number(1, 100000),
+                [ConfigKeys.StyleWidth] = Number(0.01m, 100),
+                [ConfigKeys.XLayoutSpacing] = Number(1, 10000000),
+                [ConfigKeys.XLayoutLabelTextHeight] = Number(1, 1000000),
+                [ConfigKeys.XLayoutLabelDistance] = Number(0, 100000000),
+                [ConfigKeys.XLayoutLabelGap] = Number(0, 10000000),
+                [ConfigKeys.XLayoutWarningMarker] = Flag
+            };
+
+        private static bool Flag(string value) => value == "0" || value == "1";
+
+        private static Func<string, bool> Number(decimal min, decimal max)
+            => value => value != null && value.Length <= 32
+                && value.All(c => c == '.' || (c >= '0' && c <= '9'))
+                && decimal.TryParse(value, NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out var number)
+                && number >= min && number <= max;
 
         /// <summary>生产默认实例：读写注册表当前配置档。</summary>
         public static ConfigShareService Default { get; } =
@@ -118,13 +143,10 @@ namespace UNCAD.Infra
         internal string ExportCode()
         {
             var items = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            foreach (string key in ShareableKeys.OrderBy(value => value,
-                StringComparer.Ordinal))
+            foreach (var rule in Shareable)
             {
-                // 白名单含 ConfigKeys 全部键；导出必须与导入一样排除授权/时钟/更新提示等敏感键。
-                if (!IsShareable(key)) continue;
-                string value = _store.Get(key, null);
-                if (value != null) items[key] = value;
+                string value = _store.Get(rule.Key, null);
+                if (rule.Value(value)) items[rule.Key] = value;
             }
             var payload = new ConfigSharePayload
             {
@@ -145,7 +167,7 @@ namespace UNCAD.Infra
             var skipped = new List<string>();
             foreach (KeyValuePair<string, string> item in payload.Items)
             {
-                if (!IsShareable(item.Key))
+                if (!Shareable.TryGetValue(item.Key, out var accepts) || !accepts(item.Value))
                 {
                     skipped.Add(item.Key);
                     continue;
@@ -165,7 +187,7 @@ namespace UNCAD.Infra
             ConfigSharePreview preview = PreviewCode(code);
             if (preview.Items.Count == 0)
                 throw new InvalidOperationException(
-                    "分享码中没有可应用的 UNCAD 配置项（未知键或敏感键已全部跳过）。");
+                    "分享码中没有可应用的 UNCAD 配置项（不支持的键或值已全部跳过）。");
 
             var values = new SortedDictionary<string, string>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, string> item in preview.Items)
@@ -182,24 +204,6 @@ namespace UNCAD.Infra
             }
             return new ConfigShareImportResult(values.Keys.ToArray(),
                 preview.SkippedKeys);
-        }
-
-        /// <summary>键是否在 ConfigKeys 白名单内且不在禁止分享清单中。</summary>
-        internal static bool IsShareable(string key)
-            => !string.IsNullOrWhiteSpace(key)
-                && ShareableKeys.Contains(key.Trim())
-                && !ExcludedKeys.Contains(key.Trim());
-
-        private static HashSet<string> BuildShareableKeys()
-        {
-            // ConfigKeys 是配置键唯一来源；反射白名单让新增键自动可分享，新增敏感键只需加入排除表。
-            return new HashSet<string>(typeof(ConfigKeys)
-                .GetFields(BindingFlags.Public | BindingFlags.Static)
-                .Where(field => field.IsLiteral && !field.IsInitOnly
-                    && field.FieldType == typeof(string))
-                .Select(field => (string)field.GetRawConstantValue())
-                .Where(value => !string.IsNullOrWhiteSpace(value)),
-                StringComparer.Ordinal);
         }
     }
 }

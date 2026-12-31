@@ -328,18 +328,18 @@ namespace UNCAD.Infra
             var payload = new Dictionary<string, object>(StringComparer.Ordinal)
             {
                 ["timestamp"] = entry.Timestamp.ToString("o", CultureInfo.InvariantCulture),
-                ["command"] = entry.Command ?? "",
-                ["summary"] = entry.Summary ?? "",
-                ["result"] = entry.Result ?? "",
-                ["detail"] = entry.Detail ?? "",
+                ["command"] = DiagnosticRedaction.ForLog(entry.Command),
+                ["summary"] = DiagnosticRedaction.ForLog(entry.Summary),
+                ["result"] = DiagnosticRedaction.ForLog(entry.Result),
+                ["detail"] = DiagnosticRedaction.ForLog(entry.Detail),
                 ["machineCount"] = entry.MachineCount,
                 ["circuitCount"] = entry.CircuitCount,
-                ["pendingFrameHandles"] = entry.PendingFrameHandles.ToArray(),
-                ["outputPaths"] = entry.OutputPaths?.ToArray() ?? Array.Empty<string>(),
+                ["pendingFrameHandles"] = entry.PendingFrameHandles.Select(DiagnosticRedaction.ForLog).ToArray(),
+                ["outputPaths"] = entry.OutputPaths?.Select(DiagnosticRedaction.ForLocalOutput).ToArray() ?? Array.Empty<string>(),
                 ["durationMs"] = entry.DurationMs,
                 ["threadId"] = entry.ThreadId,
-                ["operationId"] = entry.OperationId ?? "",
-                ["transactionResult"] = entry.TransactionResult ?? "",
+                ["operationId"] = DiagnosticRedaction.ForLog(entry.OperationId),
+                ["transactionResult"] = DiagnosticRedaction.ForLog(entry.TransactionResult),
                 ["stages"] = SerializeStages(entry.Stages)
             };
             return Json.Serialize(payload);
@@ -359,10 +359,10 @@ namespace UNCAD.Infra
                 }
                 items[index] = new Dictionary<string, object>(StringComparer.Ordinal)
                 {
-                    ["name"] = stage.Name ?? "",
+                    ["name"] = DiagnosticRedaction.ForLog(stage.Name),
                     ["started"] = stage.Started.ToString("o", CultureInfo.InvariantCulture),
                     ["durationMs"] = stage.DurationMs,
-                    ["result"] = stage.Result ?? ""
+                    ["result"] = DiagnosticRedaction.ForLog(stage.Result)
                 };
             }
             return items;

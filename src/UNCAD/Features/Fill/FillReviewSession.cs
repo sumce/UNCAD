@@ -224,7 +224,12 @@ namespace UNCAD.Features.Fill
             return typeof(ConfigKeys).GetFields(BindingFlags.Public | BindingFlags.Static)
                 .Where(f => f.IsLiteral && f.FieldType == typeof(string))
                 .Select(f => (string)f.GetRawConstantValue())
-                .Where(ConfigShareService.IsShareable)
+                // 复核仍监控本地路径、模板等所有原有输入，与允许跨机分享的字段无关。
+                .Where(key => key != ConfigKeys.OnlineAuthorizationCode
+                    && key != ConfigKeys.ClockWatermarkUtc
+                    && key != ConfigKeys.UpdateNotesSeenVersion
+                    && key != ConfigKeys.LicenseLastValidatedUtc
+                    && key != ConfigKeys.FillRecentCatalogItems)
                 .Distinct(StringComparer.Ordinal)
                 .ToDictionary(k => k, k => Settings.Get(k, null), StringComparer.Ordinal);
         }

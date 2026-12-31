@@ -18,25 +18,15 @@ namespace UNCAD.Infra
     {
         /// <summary>导出文件里必须出现的脱敏范围说明，让接收方知道哪些字段不可信/已移除。</summary>
         public const string RedactionNotice =
-            "脱敏说明：已替换本机路径、用户目录、用户名、计算机名、登录账号、邮箱，以及输出目录与文件名"
+            "脱敏说明：已替换识别出的网址、查询参数、常见凭证、本机路径、用户目录、用户名、计算机名、登录账号、邮箱，以及输出目录与文件名"
             + "（输出路径常含机台/回路等业务标识）；命令、阶段、摘要、结果、耗时与诊断明细保留用于排障。"
             + "明细中若出现机台/回路名称，请人工确认后再分享。本文件仅在本机生成，不上传。";
-
-        private static readonly Regex EmailPattern = new Regex(
-            @"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}",
-            RegexOptions.CultureInvariant);
-
-        // 盘符路径或 UNC 路径：从路径起点一直吞到行尾/引号/常见中文标点，宁可多脱敏。
-        private static readonly Regex PathPattern = new Regex(
-            @"(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\)[^\r\n""'|<>，；。]*",
-            RegexOptions.CultureInvariant);
 
         /// <summary>把一段文本里的路径、账号、邮箱、用户名统一替换为占位符。</summary>
         public static string Sanitize(string value, string knownAccount = null)
         {
-            string text = value ?? "";
+            string text = DiagnosticRedaction.ForExport(value, knownAccount);
             if (text.Length == 0) return "";
-            text = ReplaceToken(text, knownAccount, "<账号>");
             text = ReplaceToken(text, Environment.UserName, "<用户名>");
             text = ReplaceToken(text, Environment.MachineName, "<计算机名>");
             string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -45,8 +35,6 @@ namespace UNCAD.Infra
                 text = ReplaceToken(text, profile, "<用户目录>");
                 text = ReplaceToken(text, profile.Replace('\\', '/'), "<用户目录>");
             }
-            text = EmailPattern.Replace(text, "<邮箱>");
-            text = PathPattern.Replace(text, "<路径>");
             return text;
         }
 
@@ -59,17 +47,10 @@ namespace UNCAD.Infra
             string value = (labeledPath ?? "").Trim();
             if (value.Length == 0) return "";
             int separator = value.IndexOf(": ", StringComparison.Ordinal);
-            if (separator <= 0)
-            {
-                // 没有 "kind: path" 结构（例如旧记录只写了路径）时整条输出脱敏。
-                return value.StartsWith(@"\\", StringComparison.Ordinal)
-                    || (value.Length >= 2 && char.IsLetter(value[0]) && value[1] == ':')
-                    ? "<输出文件已脱敏>"
-                    : Sanitize(value);
-            }
+            if (separator <= 0) return "<输出文件已脱敏>";
             string kind = value.Substring(0, separator).Trim();
             if (kind.Length == 0) return "<输出文件已脱敏>";
-            if (kind.Length > 24 || kind.Contains("\\") || kind.Contains("/"))
+            if (kind.Length > 24 || !kind.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_'))
                 return "<输出文件已脱敏>";
             return Sanitize(kind) + ": <输出文件已脱敏>";
         }
@@ -87,7 +68,7 @@ namespace UNCAD.Infra
             text.AppendLine("生成时间: " + generatedAt.ToString("yyyy-MM-dd HH:mm:ss zzz",
                 CultureInfo.InvariantCulture));
             text.AppendLine("范围: " + (string.IsNullOrWhiteSpace(scope)
-                ? "最近操作记录" : scope.Trim()));
+                ? "最近操作记录" : Sanitize(scope.Trim(), knownAccount)));
             text.AppendLine("记录数: " + list.Count);
             text.AppendLine(RedactionNotice);
             text.AppendLine(new string('-', 72));
@@ -98,18 +79,18 @@ namespace UNCAD.Infra
                 text.AppendLine("[" + (index + 1) + "] "
                     + entry.Timestamp.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss",
                         CultureInfo.InvariantCulture)
-                    + " · " + DescribeCommand(entry.Command)
-                    + " · " + DescribeResult(entry.Result)
+                    + " · " + Sanitize(DescribeCommand(entry.Command), knownAccount)
+                    + " · " + Sanitize(DescribeResult(entry.Result), knownAccount)
                     + " · " + entry.DurationMs.ToString(CultureInfo.InvariantCulture) + " ms");
                 text.AppendLine("操作ID: " + (string.IsNullOrWhiteSpace(entry.OperationId)
-                    ? "（旧记录无操作ID）" : entry.OperationId));
+                    ? "（旧记录无操作ID）" : Sanitize(entry.OperationId, knownAccount)));
                 text.AppendLine("摘要: " + Sanitize(entry.Summary, knownAccount));
-                text.AppendLine("事务: " + DescribeTransaction(entry.TransactionResult));
-                text.AppendLine("阶段: " + DescribeStages(entry.Stages));
+                text.AppendLine("事务: " + Sanitize(DescribeTransaction(entry.TransactionResult), knownAccount));
+                text.AppendLine("阶段: " + DescribeStages(entry.Stages, knownAccount));
                 text.AppendLine(entry.HasSeparateCounts
                     ? $"机台 {entry.MachineCount} · 已确认回路 {entry.CircuitCount} · 待确认图框 {entry.PendingFrameCount} · 文件 {entry.OutputPaths.Count}"
                     : "机台/回路数: " + entry.MachineCount.ToString(CultureInfo.InvariantCulture));
-                text.AppendLine("输出: " + DescribeOutputs(entry.OutputPaths));
+                text.AppendLine("输出: " + Sanitize(DescribeOutputs(entry.OutputPaths), knownAccount));
                 if (!string.IsNullOrWhiteSpace(entry.Detail))
                     text.AppendLine("明细: " + Sanitize(entry.Detail, knownAccount));
                 text.AppendLine();
@@ -171,13 +152,13 @@ namespace UNCAD.Infra
             return value;
         }
 
-        internal static string DescribeStages(IReadOnlyList<OperationStageRecord> stages)
+        internal static string DescribeStages(IReadOnlyList<OperationStageRecord> stages, string knownAccount = null)
         {
             if (stages == null || stages.Count == 0) return "（旧记录无阶段）";
             return string.Join("；", stages.Select(stage =>
-                Sanitize(stage.Name) + " "
+                Sanitize(stage.Name, knownAccount) + " "
                 + stage.DurationMs.ToString(CultureInfo.InvariantCulture) + "ms ["
-                + DescribeStageResult(stage.Result) + "]"));
+                + Sanitize(DescribeStageResult(stage.Result), knownAccount) + "]"));
         }
 
         internal static string DescribeOutputs(IReadOnlyList<string> outputPaths)

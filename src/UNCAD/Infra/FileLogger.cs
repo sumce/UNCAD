@@ -81,10 +81,10 @@ namespace UNCAD.Infra
                     string line = "[" + now.ToString("yyyy-MM-dd HH:mm:ss.fff",
                             CultureInfo.InvariantCulture)
                         + "] [" + ScaleName(severity)
-                        + "] [cmd=" + CommandLabel()
+                        + "] [cmd=" + DiagnosticRedaction.ForLog(CommandLabel())
                         + "] [t" + Thread.CurrentThread.ManagedThreadId + "] "
-                        + (message ?? "")
-                        + (ex != null ? " | " + ex : "")
+                        + DiagnosticRedaction.ForLog(message)
+                        + (ex != null ? " | " + DiagnosticRedaction.ForLog(ex.ToString()) : "")
                         + Environment.NewLine;
                     File.AppendAllText(path, line, Utf8NoBom);
                 }
