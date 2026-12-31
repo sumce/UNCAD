@@ -46,6 +46,35 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void CompleteListRetainsPasteFormatButPartialCopyCarriesItsEvidence()
+        {
+            var list = SearchList.Find(new[] { Item("M1") }, "M2\nM1\nM2\nM3", SearchField.Any, false);
+            string expected = "M2" + Environment.NewLine + "M3";
+            Assert.Equal(expected, list.MissingText(false, 1, 0, "", false, "全部类型", out bool qualified));
+            Assert.False(qualified);
+            string partial = list.MissingText(false, 1, 1, "表格单元格读取失败 1 次", false, "全部类型", out qualified);
+            Assert.True(qualified);
+            Assert.Contains("当前空间", partial);
+            Assert.Contains("跳过 1 项", partial);
+            Assert.Contains("表格单元格读取失败", partial);
+            Assert.Contains("不能证明", partial);
+            Assert.EndsWith(Environment.NewLine + expected, partial);
+        }
+
+        [Fact]
+        public void PickCancelAndNarrowQueriesCarryScopeEvenWithNoReadErrors()
+        {
+            var list = SearchList.Find(new[] { Item("M1") }, "m1", SearchField.Text, true);
+            string text = list.MissingText(true, 1, 0, "", true, "文字", out var qualified);
+            Assert.True(qualified);
+            foreach (string item in new[] { "取消", "选区", "文字", "区分大小写", "可见", "未找到" })
+                Assert.Contains(item, text);
+            Assert.EndsWith(Environment.NewLine + "m1", text);
+            var empty = SearchList.Find(Array.Empty<SearchItem>(), "A", SearchField.Any, false);
+            Assert.Contains("0 个对象", empty.MissingText(false, 0, 0, "", false, "全部类型", out _));
+        }
+
+        [Fact]
         public void LargeListAndCancellationDoNotRequireOneDrawingScanPerTerm()
         {
             var items = Enumerable.Range(0, 100000).Select(i => Item("M" + i)).ToArray();

@@ -51,18 +51,21 @@ namespace UNCAD.Features.Search
 
         private void Read(ObjectId[] selection)
         {
+            // 扫描中止或失败后，旧清单不能冒充这次的结果。
+            Dirty = true;
             _review = ReviewSettings.Current();
             var snapshot = DrawingSearchReader.Read(_ctx, selection);
             _snapshot = snapshot;
             _selection = selection;
             Dirty = false;
             if (_original != null && !_original.IsCurrent(_ctx)) _original = null;
-            _window.SetSnapshot(snapshot.Items, selection != null, snapshot.Objects, snapshot.Skipped);
+            _window.SetSnapshot(snapshot.Items, selection != null, snapshot.Objects, snapshot.Skipped, snapshot.Limits);
             UpdateStatus();
         }
 
         private void Attach()
         {
+            _window.BeforeCopyMissing += UpdateStatus;
             _window.ScopeRequested += ChangeScope;
             _window.LocateRequested += Locate;
             _window.SelectRequested += Select;
@@ -73,6 +76,8 @@ namespace UNCAD.Features.Search
         protected override void Disconnected()
         {
             if (ReferenceEquals(_active, this)) _active = null;
+            _window.BeforeCopyMissing -= UpdateStatus;
+            _window.SetAvailability("原图纸会话已关闭。", false, false);
             _window.ScopeRequested -= ChangeScope;
             _window.LocateRequested -= Locate;
             _window.SelectRequested -= Select;
@@ -92,7 +97,7 @@ namespace UNCAD.Features.Search
                 bool same = active && _snapshot.IsCurrent(_ctx);
                 string reason = !active ? "已切换图纸。请回到原图或在新图中运行 XSEARCH。"
                     : !same ? "空间或视口已变化，按 F5 搜索当前空间。"
-                    : Dirty ? "图纸已修改，按 F5 刷新后继续定位。" : "";
+                    : Dirty ? "图纸已修改或扫描未完成，按 F5 刷新后继续。" : "";
                 _window.SetAvailability(reason, active, same && _original != null);
             }
             catch (Exception)
@@ -118,7 +123,7 @@ namespace UNCAD.Features.Search
                     if (Closed) return;
                     if (pick.Status != PromptStatus.OK || pick.Value == null || pick.Value.Count == 0)
                     {
-                        _window.Report("已取消选择，仍使用原范围。");
+                        _window.PickCancelled();
                         return;
                     }
                     selection = pick.Value.GetObjectIds();
