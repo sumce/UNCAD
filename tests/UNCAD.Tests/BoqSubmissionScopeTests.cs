@@ -10,6 +10,7 @@ using UNCAD.Core.Stat;
 using UNCAD.Core.Submission;
 using UNCAD.Features.Fill;
 using UNCAD.Features.Submit;
+using UNCAD.Infra;
 using Xunit;
 
 namespace UNCAD.Tests
@@ -109,6 +110,42 @@ namespace UNCAD.Tests
                 Write(new[] { a }, Frame(a, "11"));
                 AssertDelivery(11, 1);
             }
+        }
+
+        [Fact]
+        public void InvalidItem_ForcedSecondMachineIsUntouchedAndFirstCanRollBack()
+        {
+            var a = Row("P1");
+            var b = Row("P2", "Pump", "M02");
+            var old = new[] { Frame(a, "10"), Frame(b, "20") };
+            old[1].Materials.Add(new SubmissionMaterial { Code = "8.5", Quantity = "3" });
+            BoqDeviceLabels.Apply(old, new[] { a, b }, true, null);
+            AutomaticSubmissionService.WriteMachineGroups(_root,
+                old.GroupBy(r => r.MachineId), Template, false, null, null);
+            string second = BoqWorkbookWriter.ComposeTargetPath(_root, "M02");
+            XSSFWorkbook book;
+            using (var stream = File.OpenRead(second)) book = new XSSFWorkbook(stream);
+            try
+            {
+                book.GetSheet("Sheet1").GetRow(1).GetCell(0).SetCellValue("");
+                using (var stream = File.Create(second)) book.Write(stream);
+            }
+            finally { book.Close(); }
+            byte[] firstBytes = File.ReadAllBytes(Target), secondBytes = File.ReadAllBytes(second);
+            var updates = new[] { Frame(a, "11"), Frame(b, "22") };
+            BoqDeviceLabels.Apply(updates, new[] { a, b, Row("P3", "Fan", "M02") },
+                true, new HashSet<string> { "M02" });
+            using (var batch = new FileBatchRollback(new[] { Target, second }))
+            {
+                var error = Assert.Throws<InvalidDataException>(() =>
+                    AutomaticSubmissionService.WriteMachineGroups(_root,
+                        updates.GroupBy(r => r.MachineId), null, true, batch, null));
+                Assert.Contains("A2", error.Message);
+                Assert.Equal(secondBytes, File.ReadAllBytes(second));
+                batch.Rollback();
+            }
+            Assert.Equal(firstBytes, File.ReadAllBytes(Target));
+            Assert.Equal(secondBytes, File.ReadAllBytes(second));
         }
 
         [Fact]

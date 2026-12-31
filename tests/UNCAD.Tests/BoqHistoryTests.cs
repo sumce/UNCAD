@@ -188,6 +188,151 @@ namespace UNCAD.Tests
         }
 
         [Theory]
+        [InlineData(89, "4.11", "2", "")]
+        [InlineData(90, "4.12", "3", "")]
+        [InlineData(89, "4.11", "2", "4.x")]
+        [InlineData(90, "4.12", "3", "  ")]
+        [InlineData(141, "8.5", "4", "8")]
+        [InlineData(8, "1.2", "5", null)]
+        public void InvalidItem_RepeatedUpdateCannotStrandQuantity(int number, string code,
+            string quantity, string damaged)
+        {
+            File.Delete(_path);
+            var initial = Frame(_a, "10");
+            initial.Materials.Add(new SubmissionMaterial { Code = code, Quantity = quantity });
+            SubmitWithoutSnapshot(OfficialTemplate, initial);
+            Book((sheet, data) =>
+            {
+                IRow item = sheet.GetRow(number - 1);
+                Assert.Equal(double.Parse(quantity), item.GetCell(11).NumericCellValue);
+                Assert.Equal(double.Parse(quantity), item.GetCell(4).NumericCellValue);
+                if (damaged == null) item.RemoveCell(item.GetCell(0));
+                else item.GetCell(0).SetCellValue(damaged);
+            }, true);
+            byte[] original = File.ReadAllBytes(_path);
+            Assert.All(new[] { 1, 2 }, attempt =>
+            {
+                var records = new[] { Frame(_a, "11") };
+                BoqDeviceLabels.Apply(records, Array.Empty<MachineRow>(), false, null);
+                var progress = new BoqWorkbookWriteProgress();
+                bool staged = false;
+                var error = Record.Exception(() => BoqWorkbookWriter.WriteTracked(
+                    _path, null, records, false, progress, () => staged = true, null, null));
+                if (error == null)
+                    Book((sheet, data) =>
+                    {
+                        IRow row = sheet.GetRow(number - 1);
+                        Assert.Fail($"#{attempt} BOQ/DATA={sheet.GetRow(6).GetCell(4).NumericCellValue}/"
+                            + $"{data.GetRow(1).GetCell(5).NumericCellValue}, L{number}/E{number}="
+                            + $"{row.GetCell(11).NumericCellValue}/{row.GetCell(4).NumericCellValue}");
+                    });
+                Assert.IsType<InvalidDataException>(error);
+                Assert.Contains("A" + number, error.Message);
+                Assert.Contains("项目编码", error.Message);
+                Assert.False(staged);
+                Assert.Equal(BoqWorkbookWriteState.Untouched, progress.State);
+                Assert.Null(progress.WrittenFingerprint);
+                Assert.Equal(original, File.ReadAllBytes(_path));
+            });
+        }
+
+        [Theory]
+        [InlineData("device")]
+        [InlineData("far-text")]
+        [InlineData("zero")]
+        [InlineData("formula")]
+        [InlineData("total")]
+        [InlineData("cached-total")]
+        [InlineData("false-subtotal")]
+        [InlineData("details")]
+        [InlineData("formula-code")]
+        public void InvalidItem_EvidenceDoesNotRequireARecognizedCodeOrRowPosition(string evidence)
+        {
+            Seed(_a);
+            Book((sheet, data) =>
+            {
+                IRow row = sheet.CreateRow(evidence == "device" ? 0 : 198);
+                switch (evidence)
+                {
+                    case "device": row.CreateCell(11).SetCellValue(2d); break;
+                    case "far-text": row.CreateCell(32).SetCellValue("2"); break;
+                    case "zero": row.CreateCell(11).SetCellValue(0d); break;
+                    case "formula": row.CreateCell(11).SetCellFormula("1+1"); break;
+                    case "total": row.CreateCell(4).SetCellValue(2d); break;
+                    case "false-subtotal":
+                        row.CreateCell(1).SetCellValue("小计");
+                        goto case "cached-total";
+                    case "cached-total":
+                        row.CreateCell(4).SetCellFormula("SUM(L199:L199)");
+                        row.GetCell(4).SetCellValue(2d);
+                        break;
+                    case "details":
+                        row.CreateCell(1).SetCellValue("电缆");
+                        row.CreateCell(2).SetCellValue("规格");
+                        row.CreateCell(3).SetCellValue("m");
+                        break;
+                    case "formula-code":
+                        row.CreateCell(0).SetCellFormula("1.2");
+                        row.CreateCell(11).SetCellValue(2d);
+                        break;
+                    default: throw new ArgumentException(evidence);
+                }
+            }, true);
+            Reject(Array.Empty<MachineRow>(), Frame(_a, "11"));
+            Reject(new[] { _a }, Frame(_a, "11"));
+            Reject(new[] { _a, _b }, Frame(_a, "11"));
+        }
+
+        [Fact]
+        public void ValidItems_ClearOldQuantitiesAndKeepTemplateStructureAndManualFields()
+        {
+            File.Delete(_path);
+            var initial = Frame(_a, "10");
+            foreach (string code in new[] { "4.11", "4.12", "8.5" })
+                initial.Materials.Add(new SubmissionMaterial { Code = code, Quantity = "3" });
+            SubmitWithoutSnapshot(OfficialTemplate, initial);
+            Book((sheet, data) =>
+            {
+                IRow blank = sheet.CreateRow(199);
+                blank.CreateCell(4).SetCellValue("  ");
+                blank.CreateCell(11);
+                IRow row = sheet.GetRow(88);
+                row.CreateCell(5).SetCellFormula("70+3");
+                row.GetCell(5).SetCellValue(73d);
+                row.CreateCell(7).SetCellValue(45d);
+                row.CreateCell(9).SetCellValue("品牌");
+                row.CreateCell(10).SetCellValue("备注");
+            }, true);
+            for (int i = 0; i < 2; i++)
+            {
+                SubmitWithoutSnapshot(null, Frame(_a, "11"));
+                Book((sheet, data) =>
+                {
+                    Assert.Equal(11d, sheet.GetRow(6).GetCell(4).NumericCellValue);
+                    Assert.Equal(11d, data.GetRow(1).GetCell(5).NumericCellValue);
+                    foreach (int number in new[] { 89, 90, 141 })
+                    {
+                        IRow item = sheet.GetRow(number - 1);
+                        Assert.Equal(0d, item.GetCell(11).NumericCellValue);
+                        Assert.Equal($"SUM(L{number}:L{number})", item.GetCell(4).CellFormula);
+                        Assert.Equal(0d, item.GetCell(4).NumericCellValue);
+                    }
+                    IRow row = sheet.GetRow(88);
+                    Assert.Equal("70+3", row.GetCell(5).CellFormula);
+                    Assert.Equal(73d, row.GetCell(5).NumericCellValue);
+                    Assert.Equal(45d, row.GetCell(7).NumericCellValue);
+                    Assert.Equal("品牌", row.GetCell(9).StringCellValue);
+                    Assert.Equal("备注", row.GetCell(10).StringCellValue);
+                    Assert.Equal("20A", row.GetCell(12).StringCellValue);
+                    Assert.Equal("16A", sheet.GetRow(89).GetCell(12).StringCellValue);
+                    Assert.Equal("SUM(E79:E94)", sheet.GetRow(94).GetCell(4).CellFormula);
+                    Assert.Equal(0d, sheet.GetRow(135).GetCell(4).NumericCellValue);
+                    Assert.Equal("  ", sheet.GetRow(199).GetCell(4).StringCellValue);
+                });
+            }
+        }
+
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public void EmptyFeeder_IsNotAConfirmedIdentityInEitherOrder(bool reverse)
