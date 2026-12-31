@@ -219,6 +219,7 @@ namespace UNCAD.CadIntegration
                     && (File.Exists(realSource) || Directory.Exists(realSource)))
                     VerifyRealSource(ctx, document.Database, tempRoot, realSource);
 
+                VerifyEqualBoundsConflict(tempRoot);
                 VerifyUnreadableFileTolerance(ctx, document.Database, tempRoot);
                 Pass(document);
             }
@@ -321,10 +322,46 @@ namespace UNCAD.CadIntegration
                 "tolerance: all-bad selection must be rejected with file names");
         }
 
+        // D-022: the two diagonals have identical extents, as do the enclosing frames.
+        private static void VerifyEqualBoundsConflict(string tempRoot)
+        {
+            string up = Path.Combine(tempRoot, "diagonal-up.dwg");
+            string down = Path.Combine(tempRoot, "diagonal-down.dwg");
+            CreateSource(up, "xframe", "MUP", "D1", descending: false);
+            CreateSource(down, "xframe", "MDOWN", "D2", descending: true);
+            string upHash = FileHash(up), downHash = FileHash(down);
+            using (var target = new Database(true, true))
+            {
+                XmergeService.Merge(target, new[] { up });
+                XmergeService.Merge(target, new[] { up });
+                XmergeService.Merge(target, new[] { down });
+                using (var tx = target.TransactionManager.StartTransaction())
+                {
+                    var space = (BlockTableRecord)tx.GetObject(target.CurrentSpaceId, OpenMode.ForRead);
+                    var ids = space.Cast<ObjectId>().Select(id => tx.GetObject(id, OpenMode.ForRead))
+                        .OfType<BlockReference>().Where(b => !(b is Table))
+                        .Select(b => b.BlockTableRecord).ToArray();
+                    Require(ids.Length == 3 && ids[0] == ids[1] && ids[0] != ids[2],
+                        "equal-bounds conflict: expected one shared and one isolated definition");
+                    foreach (var id in ids.Distinct())
+                    {
+                        var def = (BlockTableRecord)tx.GetObject(id, OpenMode.ForRead);
+                        Line edge = def.Cast<ObjectId>().Select(i => tx.GetObject(i, OpenMode.ForRead))
+                            .OfType<Line>().Single();
+                        Require(edge.StartPoint.Y == (id == ids[0] ? 5d : 45d)
+                            && edge.EndPoint.Y == (id == ids[0] ? 45d : 5d),
+                            "equal-bounds conflict changed a diagonal");
+                    }
+                }
+            }
+            Require(FileHash(up) == upHash && FileHash(down) == downHash,
+                "equal-bounds conflict modified a source");
+        }
+
         private static void CreateSource(string path, string frameName,
             string machineId, string deviceName, double width = 100d,
             bool includeFrameInfo = false, string standardFont = "arial.ttf",
-            double standardXScale = 0.85d, bool emptyText = false)
+            double standardXScale = 0.85d, bool emptyText = false, bool? descending = null)
         {
             using (var database = new Database(true, true))
             {
@@ -350,6 +387,13 @@ namespace UNCAD.CadIntegration
                     definition.AppendEntity(border);
                     transaction.AddNewlyCreatedDBObject(border, true);
 
+                    if (descending.HasValue)
+                    {
+                        var edge = new Line(new Point3d(5, descending.Value ? 45 : 5, 0),
+                            new Point3d(95, descending.Value ? 5 : 45, 0));
+                        definition.AppendEntity(edge);
+                        transaction.AddNewlyCreatedDBObject(edge, true);
+                    }
                     AttributeDefinition power = AddAttribute(transaction, definition,
                         "MACHINEID-POWER", new Point3d(10, 10, 0));
                     AttributeDefinition device = AddAttribute(transaction, definition,

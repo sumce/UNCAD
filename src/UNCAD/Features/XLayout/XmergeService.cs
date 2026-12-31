@@ -470,10 +470,11 @@ namespace UNCAD.Features.XLayout
             ObjectIdCollection ids, string stage)
         {
             var result = new List<EntitySnapshot>();
+            var geometry = new Dictionary<ObjectId, object[]>();
             foreach (ObjectId id in ids ?? new ObjectIdCollection())
             {
                 Entity entity = RequireEntity(transaction, id, OpenMode.ForRead, stage);
-                result.Add(EntitySnapshot.Capture(transaction, entity));
+                result.Add(EntitySnapshot.CaptureCached(transaction, entity, geometry));
             }
             return result;
         }
@@ -570,6 +571,7 @@ namespace UNCAD.Features.XLayout
             // MangleName already isolates every conflicting definition; AutoCAD may lazily
             // regenerate dynamic-block extents after that clone even when its state is intact.
             bool compareEntityBounds = policy != DuplicateRecordCloning.MangleName;
+            var geometry = new Dictionary<ObjectId, object[]>();
             foreach (EntitySnapshot snapshot in expected ?? Array.Empty<EntitySnapshot>())
             {
                 ObjectId cloneId = MappedId(mapping, snapshot.Id, stage);
@@ -577,8 +579,14 @@ namespace UNCAD.Features.XLayout
                 if (clone == null || clone.IsErased)
                     throw new InvalidDataException(stage + " 时实体 " + snapshot.Handle
                         + " 未完整复制。");
-                EntitySnapshot actual = EntitySnapshot.Capture(transaction, clone);
-                if (!snapshot.Matches(actual, compareEntityBounds, out string reason))
+                EntitySnapshot actual = EntitySnapshot.CaptureCached(transaction, clone, geometry);
+                // Replace copies the source definition; MangleName isolates it. Only Ignore
+                // may substitute an existing definition and needs proof of equivalence.
+                string reason;
+                bool compatible = policy == DuplicateRecordCloning.Ignore
+                    ? snapshot.Matches(actual, compareEntityBounds, out reason)
+                    : snapshot.MatchesCloneState(actual, compareEntityBounds, out reason);
+                if (!compatible)
                     throw new IncompatibleCloneException(stage + " 时实体 " + snapshot.Handle
                         + " 的同名定义不兼容（" + reason
                         + "）。操作已停止，请使用空白图纸或统一源块版本。");
@@ -727,7 +735,7 @@ namespace UNCAD.Features.XLayout
         {
             private EntitySnapshot(ObjectId id, string handle, string type,
                 BoundsSnapshot bounds, BoundsSnapshot frameBoundary, string blockState,
-                string styleSignature)
+                string styleSignature, object[] geometry)
             {
                 Id = id;
                 Handle = handle;
@@ -736,6 +744,7 @@ namespace UNCAD.Features.XLayout
                 FrameBoundary = frameBoundary;
                 BlockState = blockState;
                 StyleSignature = styleSignature;
+                Geometry = geometry;
             }
 
             public ObjectId Id { get; }
@@ -745,10 +754,23 @@ namespace UNCAD.Features.XLayout
             private BoundsSnapshot FrameBoundary { get; }
             private string BlockState { get; }
             private string StyleSignature { get; }
+            private object[] Geometry { get; }
 
             public static EntitySnapshot Capture(Transaction transaction, Entity entity)
+                => CaptureCached(transaction, entity, new Dictionary<ObjectId, object[]>());
+
+            public static EntitySnapshot CaptureCached(Transaction transaction, Entity entity,
+                Dictionary<ObjectId, object[]> cache)
             {
                 BlockReference block = entity as BlockReference;
+                object[] geometry = Array.Empty<object>();
+                if (block != null && !(entity is Table))
+                {
+                    if (block.GetType() != typeof(BlockReference) || block.IsDynamicBlock)
+                        geometry = null;
+                    else if (!cache.TryGetValue(block.BlockTableRecord, out geometry))
+                        cache[block.BlockTableRecord] = geometry = DefinitionGeometry.Read(transaction, block);
+                }
                 string state = block != null && !(entity is Table)
                     ? CaptureBlockState(transaction, block) : "";
                 BoundsSnapshot frameBoundary = null;
@@ -765,10 +787,22 @@ namespace UNCAD.Features.XLayout
                     entity.GetType().FullName ?? entity.GetType().Name,
                     BoundsSnapshot.TryCapture(entity),
                     frameBoundary, state,
-                    CaptureStyleSignature(transaction, entity));
+                    CaptureStyleSignature(transaction, entity), geometry);
             }
 
             public bool Matches(EntitySnapshot other, bool compareEntityBounds,
+                out string reason)
+            {
+                if (!MatchesCloneState(other, compareEntityBounds, out reason)) return false;
+                if (Geometry == null || other.Geometry == null || !Geometry.SequenceEqual(other.Geometry))
+                {
+                    reason = "块定义内部几何不同或无法确认等价";
+                    return false;
+                }
+                return true;
+            }
+
+            public bool MatchesCloneState(EntitySnapshot other, bool compareEntityBounds,
                 out string reason)
             {
                 if (other == null || !string.Equals(Type, other.Type,
@@ -883,6 +917,137 @@ namespace UNCAD.Features.XLayout
                 catch (Exception ex) when (!Cancelled(ex)) { return null; }
             }
 
+            // D-022: compare definition-local members, never database IDs or just extents.
+            // Keep member order (overdraw can matter) and use typed values so that text,
+            // separators and rounded coordinates cannot alias a different shape.
+            private sealed class DefinitionGeometry
+            {
+                private const int MaxFields = 100000;
+                private readonly List<object> parts = new List<object>();
+                private readonly HashSet<ObjectId> path = new HashSet<ObjectId>();
+                private readonly Transaction transaction;
+
+                private DefinitionGeometry(Transaction transaction)
+                    => this.transaction = transaction;
+
+                public static object[] Read(Transaction transaction, BlockReference block)
+                {
+                    var geometry = new DefinitionGeometry(transaction);
+                    try
+                    {
+                        if (geometry.AddBlock(block)) return geometry.parts.ToArray();
+                    }
+                    catch (Exception ex) when (!Cancelled(ex)
+                        && (ex is Autodesk.AutoCAD.Runtime.Exception || ex is InvalidDataException))
+                    {
+                        // An unreadable definition cannot justify sharing the target's copy.
+                    }
+                    return null;
+                }
+
+                private void Add(params object[] fields) => parts.AddRange(fields);
+
+                private bool AddBlock(BlockReference block)
+                {
+                    // Dynamic actions and external dependencies are not described by the
+                    // current insert's visible entities. Require an isolated clone for them.
+                    if (block.GetType() != typeof(BlockReference) || block.IsDynamicBlock
+                        || path.Count >= 32 || !path.Add(block.BlockTableRecord)) return false;
+                    var record = transaction.GetObject(block.BlockTableRecord,
+                        OpenMode.ForRead) as BlockTableRecord;
+                    if (record == null || record.IsFromExternalReference
+                        || record.IsFromOverlayReference) return false;
+                    Add(record.Origin, record.Units);
+                    foreach (ObjectId id in record)
+                    {
+                        Entity member = RequireEntity(transaction, id, OpenMode.ForRead, "检查块定义");
+                        // Optional non-constant FRAMEINFO_JSON was added to newer frames.
+                        // Its actual per-insert value is already checked by CaptureBlockState.
+                        if (member is AttributeDefinition metadata && !metadata.Constant
+                            && metadata.Invisible && IsSourceFrameName(record.Name)
+                            && string.Equals(metadata.Tag, "FRAMEINFO_JSON",
+                                StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!AddMember(member)) return false;
+                    }
+                    Add(typeof(BlockTableRecord));
+                    path.Remove(block.BlockTableRecord);
+                    return true;
+                }
+
+                private bool AddMember(Entity member)
+                {
+                    // Bound expansion of a deeply shared graph. Exceeding the budget
+                    // invalidates the whole comparison, never just the unvisited tail.
+                    if (parts.Count > MaxFields) return false;
+                    Type type = member.GetType();
+                    string linetype = "ByLayer";
+                    if (!member.LinetypeId.IsNull)
+                    {
+                        var symbol = transaction.GetObject(member.LinetypeId,
+                            OpenMode.ForRead) as SymbolTableRecord;
+                        if (symbol == null) return false;
+                        linetype = symbol.Name;
+                    }
+                    Add(type, member.Visible, member.Layer, member.EntityColor.TrueColor,
+                        member.LineWeight, member.LinetypeScale, linetype);
+                    if (type == typeof(Line) && member is Line line)
+                        Add(line.StartPoint, line.EndPoint, line.Normal, line.Thickness);
+                    else if (type == typeof(Circle) && member is Circle circle)
+                        Add(circle.Center, circle.Radius, circle.Normal, circle.Thickness);
+                    else if (type == typeof(Arc) && member is Arc arc)
+                        Add(arc.Center, arc.Radius, arc.Normal, arc.StartAngle, arc.EndAngle, arc.Thickness);
+                    else if (type == typeof(Polyline) && member is Polyline poly)
+                    {
+                        Add(poly.Closed, poly.Normal, poly.Thickness, poly.Plinegen, poly.NumberOfVertices);
+                        for (int i = 0; i < poly.NumberOfVertices; i++)
+                        {
+                            if (parts.Count > MaxFields) return false;
+                            Add(poly.GetPoint3dAt(i), poly.GetBulgeAt(i),
+                                poly.GetStartWidthAt(i), poly.GetEndWidthAt(i));
+                        }
+                    }
+                    else if (member is DBText text)
+                    {
+                        if (member is AttributeDefinition attribute)
+                        {
+                            if (attribute.IsMTextAttributeDefinition) return false;
+                            Add(attribute.Tag, attribute.Constant, attribute.Invisible);
+                        }
+                        else if (member is AttributeReference value)
+                        {
+                            if (value.IsMTextAttribute) return false;
+                            Add(value.Tag, value.Invisible);
+                        }
+                        else if (type != typeof(DBText)) return false;
+                        if (!text.TextStyleId.IsNull)
+                        {
+                            var style = transaction.GetObject(text.TextStyleId,
+                                OpenMode.ForRead) as TextStyleTableRecord;
+                            if (style == null) return false;
+                            Add(style.FileName, style.BigFontFileName, style.XScale);
+                        }
+                        Add(text.TextString, text.Position, text.Normal, text.Rotation, text.Height,
+                            text.WidthFactor, text.Thickness, text.Oblique, text.HorizontalMode,
+                            text.VerticalMode, text.IsMirroredInX, text.IsMirroredInY);
+                        if (!text.IsDefaultAlignment) Add(text.AlignmentPoint);
+                    }
+                    else if (member is BlockReference nested && !(member is Table))
+                    {
+                        Add(DefinitionName(transaction, nested), nested.Position, nested.Normal,
+                            nested.Rotation, nested.ScaleFactors.X, nested.ScaleFactors.Y,
+                            nested.ScaleFactors.Z);
+                        foreach (ObjectId id in nested.AttributeCollection)
+                        {
+                            var attr = transaction.GetObject(id, OpenMode.ForRead) as AttributeReference;
+                            if (attr == null || !AddMember(attr)) return false;
+                        }
+                        if (!AddBlock(nested)) return false;
+                    }
+                    else return false;
+                    return true;
+                }
+            }
+
             private static string CaptureBlockState(Transaction transaction,
                 BlockReference block)
             {
@@ -890,6 +1055,8 @@ namespace UNCAD.Features.XLayout
                 {
                     "name=" + DefinitionName(transaction, block),
                     "position=" + FormatValue(block.Position),
+                    "normal=" + FormatValue(block.Normal.X) + "," + FormatValue(block.Normal.Y)
+                        + "," + FormatValue(block.Normal.Z),
                     "rotation=" + FormatValue(block.Rotation),
                     "scale=" + FormatValue(block.ScaleFactors.X) + ","
                         + FormatValue(block.ScaleFactors.Y) + ","
