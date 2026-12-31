@@ -26,6 +26,7 @@ namespace UNCAD.Infra
             : Snapshot?.RowCount > 0 ? "使用旧快照" : "无可用数据";
         internal const string EmptyHint = "快照中没有可用回路，请检查机台 ID、回路名称和删除线后重新刷新。";
         internal string Summary { get; }
+        internal string LogSummary { get; }
 
         internal MachineRefreshOutcome(string source, MachineWorkbookSourceResult result,
             MachineWorkbookSnapshotInfo previous = null, string failure = null)
@@ -38,9 +39,13 @@ namespace UNCAD.Infra
                 Snapshot?.MissingMachineIdWarning, Snapshot?.DuplicateCircuitKeyWarning }
                 .Where(text => !string.IsNullOrWhiteSpace(text)));
             HasWarning = !Updated || details.Length > 0;
-            Summary = SourceLabel(source) + " · " + State
-                + (Snapshot == null ? "" : " · " + Snapshot.RowCount + " 个有效回路")
-                + (details.Length == 0 ? "" : "。" + details);
+            string status = State + (Snapshot == null ? "" : " · " + Snapshot.RowCount + " 个有效回路");
+            string label = SourceLabel(source);
+            Summary = label + " · " + status + (details.Length == 0 ? "" : "。" + details);
+            // 本机界面仍显示来源。日志不拼接文件名，并在追加异常前剔除已知来源。
+            if (!string.IsNullOrWhiteSpace(source)) details = details.Replace(source, "<台账来源>");
+            if (!string.IsNullOrWhiteSpace(label)) details = details.Replace(label, "<台账来源>");
+            LogSummary = status + (details.Length == 0 ? "" : "。" + details);
         }
 
         internal static string SourceLabel(string source)
@@ -52,8 +57,8 @@ namespace UNCAD.Infra
 
         internal void FinishOperation(OperationLogScope operation)
         {
-            if (Updated) operation?.Complete(Summary);
-            else operation?.Fail(Summary);
+            if (Updated) operation?.Complete(LogSummary);
+            else operation?.Fail(LogSummary);
         }
     }
 
@@ -161,8 +166,8 @@ namespace UNCAD.Infra
             try
             {
                 outcome = new MachineRefreshOutcome(source, _refresh(source));
-                if (outcome.HasWarning) Log.Warn("机台数据刷新：" + outcome.Summary);
-                else Log.Info("机台数据刷新：" + outcome.Summary);
+                if (outcome.HasWarning) Log.Warn("机台数据刷新：" + outcome.LogSummary);
+                else Log.Info("机台数据刷新：" + outcome.LogSummary);
             }
             catch (Exception ex) { outcome = Failure(source, ex); }
             Finish(key, request, outcome);

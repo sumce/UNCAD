@@ -9,11 +9,15 @@ namespace UNCAD.Infra
         private static Regex Pattern(string pattern) => new Regex(pattern,
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(150));
 
-        // 中文标点和空格都可能在目录或查询值内。只有明确的下一个字段才提前结束，
-        // 后面仍有查询、片段或路径分隔符时按来源的一部分处理。
+        // 旧版无快照明细可能已经替换了网址或路径的前半段。按生产格式重查整段，
+        // 不把来源内的空格、扩展名或伪字段当作边界，保留之后的真实提交状态。
+        private static readonly Regex SnapshotSource = Pattern(
+            @"（源: [^\r\n]*）。）(?=；提交边界=| \| |$)");
+
+        // 自由文本只认明确的后续诊断。单独的“回路123”或“.xlsx ”都可能是来源的一部分。
         private const string NextField =
-            @"[，；。] *(?:机台|回路|图框|有效回路|账号|剩余|共|异常|长度|标高|相别)(?=[ :：\d])"
-            + @"(?![^\r\n""<>|]*[\\?&#]|[^\r\n""<>|]*\S/\S)";
+            @"(?:；提交边界=CAD |(?:[，；。] *| +)机台 [^，；。\r\n""<>|\\/?&#]+(?![^\r\n""<>|]*[\\?&#])(?:，图框 |（\d+ 条回路）| 缺少 )"
+            + @"|[，；。] *(?:共 +\d+ +个有效回路|有效回路 +\d+)(?=[，；。\r\n""<>|]|$))";
         private static readonly Regex Address = Pattern(
             @"(?:(?:https?|ftp|file)://|\?[\p{L}\d_%~.-]+=)[^\r\n""<>|]*?"
             + @"(?=[\r\n""<>|]|$|" + NextField + @")");
@@ -24,12 +28,9 @@ namespace UNCAD.Infra
             + @"|(?:client[_-]?)?secret|sig(?:nature)?|密码|密钥|令牌)[""']?\s*[:=：]\s*)"
             + @"(?:""[^""\r\n]*""|'[^'\r\n]*'|[^\s<>，；。]+)");
 
-        // 允许目录中有空格。常见文件扩展名后有空格时，保留后面的业务说明。
         private static readonly Regex LocalPath = Pattern(
             @"(?:[a-z]:[\\/]|\\\\|(?<![:/])//)[^\r\n""|<>]*?"
-            + @"(?:\.(?:xlsx?|xlsm|dwg|pdf|txt|dxf|dll|cs)(?=\s|[，；。][^\\/\s，；。]*@)"
-            + @"(?![^\r\n""|<>:]*[^:\s][\\/])"
-            + @"|(?=[\r\n""|<>]|$|" + NextField + @"))");
+            + @"(?=[\r\n""|<>]|$|" + NextField + @")");
         private static readonly Regex Email = Pattern(
             @"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}");
 
@@ -46,8 +47,14 @@ namespace UNCAD.Infra
             if (string.IsNullOrEmpty(value)) return "";
             try
             {
-                string text = Address.Replace(value, "<网址>");
-                if (!localOutput) text = LocalPath.Replace(text, "<路径>");
+                string text = localOutput ? value : SnapshotSource.Replace(value, "（源: <台账来源>）。）");
+                text = Address.Replace(text, "<网址>");
+                if (!localOutput)
+                {
+                    // 无法可靠分割路径与紧跟的账号时整体隐藏，仍提示此处含账号。
+                    text = LocalPath.Replace(text, match => !Email.IsMatch(match.Value) ? "<路径>"
+                        : exportAccount == "" ? "<路径><邮箱>" : "<路径><账号>");
+                }
                 text = Credential.Replace(text, "<凭证>");
                 if (localOutput) return text;
                 if (!string.IsNullOrWhiteSpace(exportAccount))

@@ -92,10 +92,21 @@ namespace UNCAD.Infra
                     : "机台/回路数: " + entry.MachineCount.ToString(CultureInfo.InvariantCulture));
                 text.AppendLine("输出: " + Sanitize(DescribeOutputs(entry.OutputPaths), knownAccount));
                 if (!string.IsNullOrWhiteSpace(entry.Detail))
-                    text.AppendLine("明细: " + Sanitize(entry.Detail, knownAccount));
+                    text.AppendLine("明细: " + Sanitize(DiagnosticDetail(entry), knownAccount));
                 text.AppendLine();
             }
             return text.ToString();
+        }
+
+        private static string DiagnosticDetail(OperationLogEntry entry)
+        {
+            // 旧版 U1DATA 在结果前写入文件名或主机名，未必有盘符可供路径匹配。
+            if (!string.Equals(entry.Command?.Trim(), "U1DATA", StringComparison.OrdinalIgnoreCase))
+                return entry.Detail;
+            int split = -1;
+            foreach (string status in new[] { "已更新", "旧快照已隔离", "使用旧快照", "无可用数据" })
+                split = Math.Max(split, entry.Detail.LastIndexOf(" · " + status, StringComparison.Ordinal));
+            return split < 0 ? entry.Detail : "<台账来源>" + entry.Detail.Substring(split);
         }
 
         /// <summary>写入 UTF-8（无 BOM）文本文件；目录不存在时创建。失败抛出，由调用方显示原因。</summary>
