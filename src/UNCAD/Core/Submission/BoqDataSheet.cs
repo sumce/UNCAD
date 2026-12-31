@@ -76,8 +76,15 @@ namespace UNCAD.Core.Submission
             {
                 foreach (IRow row in sheet)
                 {
-                    if (row.RowNum <= HeaderRowIndex || !row.Cells.Any(c =>
-                        c.ColumnIndex < ColumnCount && CellText(c).Length != 0)) continue;
+                    if (!row.Cells.Any(c => c.ColumnIndex < ColumnCount
+                        && (c.CellType == CellType.Formula || CellText(c).Length != 0))) continue;
+                    if (row.RowNum == HeaderRowIndex)
+                    {
+                        if (CellText(row.GetCell(MachineIdIndex)) != Headers[MachineIdIndex]
+                            || row.GetCell(MachineIdIndex).CellType == CellType.Formula)
+                            throw new InvalidDataException("BOQ 的 DATA 第 1 行已有内容但无法识别机台表头，请先核对。");
+                        continue;
+                    }
                     ICell id = row.GetCell(MachineIdIndex);
                     if (id == null || id.CellType == CellType.Formula
                         || !IdentityTextNormalizer.Equals(CellText(id), machine))

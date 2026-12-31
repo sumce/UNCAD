@@ -143,6 +143,23 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void DataInFirstRowMustNotBeOverwrittenByHeader()
+        {
+            string path = Write(false, Frame(_pump, "10"), Frame(_fan, "20"));
+            var wb = Read(path);
+            try
+            {
+                wb.GetSheet("DATA").GetRow(0).GetCell(1).SetCellValue("X09");
+                using (var stream = File.Create(path)) wb.Write(stream);
+            }
+            finally { wb.Close(); }
+            var before = File.ReadAllBytes(path);
+            Assert.Throws<InvalidDataException>(() => BoqWorkbookWriter.ValidateTargetForUpdate(path, null));
+            Assert.Throws<InvalidDataException>(() => Write(false, Frame(_pump, "99")));
+            Assert.Equal(before, File.ReadAllBytes(path));
+        }
+
+        [Fact]
         public void RejectAliasesAppearingAfterReviewOrDuringStaging()
         {
             var path = Write(false, Frame(_pump, "10"), Frame(_fan, "20"));
