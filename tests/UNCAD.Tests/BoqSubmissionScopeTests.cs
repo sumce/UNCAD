@@ -239,6 +239,51 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void IncrementalUpdate_ReplacesSelectedQuantityButKeepsUnselectedFormulaAndCache()
+        {
+            MachineRow a = Row("P1"), b = Row("P2");
+            Write(new[] { a, b }, Frame(a, "10"), Frame(b, "20"));
+            XSSFWorkbook workbook;
+            using (var stream = File.OpenRead(Target)) workbook = new XSSFWorkbook(stream);
+            try
+            {
+                IRow quantities = workbook.GetSheet("Sheet1").GetRow(0);
+                quantities.GetCell(11).SetCellFormula("5+5");
+                quantities.GetCell(11).SetCellValue(10d);
+                quantities.GetCell(12).SetCellFormula("10+10");
+                quantities.GetCell(12).SetCellValue(20d);
+                ICell price = quantities.GetCell(5);
+                price.SetCellFormula("70+3");
+                price.SetCellValue(73d);
+                using (var stream = File.Create(Target)) workbook.Write(stream);
+            }
+            finally { workbook.Close(); }
+            Write(new[] { a, b }, Frame(a, "11"));
+            AssertDelivery(31, 2);
+            using (var stream = File.OpenRead(Target)) workbook = new XSSFWorkbook(stream);
+            try
+            {
+                IRow quantities = workbook.GetSheet("Sheet1").GetRow(0);
+                Assert.Equal(CellType.Numeric, quantities.GetCell(11).CellType);
+                Assert.Equal(11d, quantities.GetCell(11).NumericCellValue);
+                Assert.Equal("10+10", quantities.GetCell(12).CellFormula);
+                Assert.Equal(20d, quantities.GetCell(12).NumericCellValue);
+                Assert.Equal("70+3", quantities.GetCell(5).CellFormula);
+            }
+            finally { workbook.Close(); }
+        }
+
+        [Fact]
+        public void LegacyWithoutSnapshot_DoesNotMergeWithPreviouslyDisambiguatedColumns()
+        {
+            MachineRow a = Row("P1"), b = Row("P2");
+            Write(new[] { a, b }, Frame(a, "10"), Frame(b, "20"));
+            byte[] before = File.ReadAllBytes(Target);
+            Assert.Throws<InvalidDataException>(() => Write(null, Frame(a, "11")));
+            Assert.Equal(before, File.ReadAllBytes(Target));
+        }
+
+        [Fact]
         public void SnapshotBinding_RejectsTruncationAndIdentityMutationBeforePublication()
         {
             MachineRow a = Row("P1"), b = Row("P2");

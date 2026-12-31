@@ -526,7 +526,26 @@ namespace UNCAD.Core.Submission
             Dictionary<string, int> items, Dictionary<string, int> columns,
             IReadOnlyList<SubmissionRecord> frames, BoqWriteScope scope)
         {
-            if (scope == null) return new HashSet<int>(columns.Values);
+            if (scope == null)
+            {
+                // 未校验路径可以更新无歧义的旧表，却没有足够信息合并曾经分列的回路。
+                var previous = BoqDataSheet.History(workbook.GetSheet(BoqDataSheet.SheetName),
+                    frames.First().MachineId).ToLookup(old => old.DeviceName, IdentityTextNormalizer.Comparer);
+                foreach (SubmissionRecord frame in frames)
+                {
+                    string feed = CircuitIdentityKey.UpstreamKey(frame.UpstreamId);
+                    foreach (SubmissionRecord old in previous[frame.DeviceName])
+                    {
+                        string prior = BoqWriteScope.Qualified(old.DeviceName, old.UpstreamId);
+                        if ((old.UpstreamId.Length > 0 && CircuitIdentityKey.UpstreamKey(old.UpstreamId) != feed)
+                            || (columns.ContainsKey(prior)
+                                && !IdentityTextNormalizer.Equals(prior, BoqDeviceLabels.LabelOf(frame))))
+                            throw new InvalidDataException("BOQ 缺少台账快照，无法核对已有上游："
+                                + frame.DeviceName + "。请刷新台账后重试。");
+                    }
+                }
+                return new HashSet<int>(columns.Values);
+            }
             var selected = new HashSet<string>(frames.Select(frame =>
                 CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId)));
             var selectedLabels = new HashSet<string>(frames.Select(BoqDeviceLabels.LabelOf),
@@ -752,6 +771,8 @@ namespace UNCAD.Core.Submission
         private static void SetNumber(ICell cell, decimal value)
         {
             if (cell == null) return;
+            // 这里只写本次选中设备的固定项目数量。不能只改旧公式的缓存值。
+            if (cell.CellType == CellType.Formula) cell.SetCellFormula(null);
             cell.SetCellValue((double)value);
         }
 

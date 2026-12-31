@@ -290,6 +290,7 @@ namespace UNCAD.Core.Submission
             ICell cell = row.GetCell(column) ?? row.CreateCell(column);
             if (TryParseNumber(value, out decimal number))
             {
+                if (cell.CellType == CellType.Formula) cell.SetCellFormula(null);
                 cell.SetCellValue((double)number);
                 return;
             }
