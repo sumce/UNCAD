@@ -1,0 +1,207 @@
+using System;
+using System.IO;
+using System.Linq;
+using NPOI.SS.UserModel;
+using NPOI.XSSF.UserModel;
+using UNCAD.Core.Excel;
+using UNCAD.Core.Fill;
+using UNCAD.Core.Stat;
+using UNCAD.Core.Submission;
+using UNCAD.Features.Submit;
+using Xunit;
+
+namespace UNCAD.Tests
+{
+    public sealed class BoqSubmissionScopeTests : IDisposable
+    {
+        private readonly string _root = Path.Combine(Path.GetTempPath(),
+            "uncad_scope_" + Guid.NewGuid().ToString("N"));
+        private string Template => Path.Combine(_root, "template.xlsx");
+        private string Target => BoqWorkbookWriter.ComposeTargetPath(_root, "M01");
+
+        public BoqSubmissionScopeTests()
+        {
+            Directory.CreateDirectory(_root);
+            var workbook = new XSSFWorkbook();
+            try
+            {
+                ISheet sheet = workbook.CreateSheet("Sheet1");
+                IRow row = sheet.CreateRow(0);
+                row.CreateCell(0).SetCellValue("1.1");
+                row.CreateCell(5).SetCellValue(73d);
+                row.CreateCell(9).SetCellValue("人工备注");
+                sheet.CreateRow(1).CreateCell(0).SetCellValue("8.5");
+                using (var stream = File.Create(Template)) workbook.Write(stream);
+            }
+            finally { workbook.Close(); }
+        }
+
+        public void Dispose() => Directory.Delete(_root, true);
+
+        private static MachineRow Row(string feed, string name = "Pump", string machine = "M01")
+            => new MachineRow { MachineId = machine, CircuitName = name, Fr = feed };
+
+        private static SubmissionRecord Frame(MachineRow row, string meters)
+            => new SubmissionRecord
+            {
+                MachineId = row.MachineId, DeviceName = row.CircuitName, Fr = row.Fr,
+                CircuitKey = CircuitIdentityKey.Of(row), CableMeters = meters,
+                Materials = { new SubmissionMaterial { Code = "1.1", Quantity = meters } }
+            };
+
+        private void Write(MachineRow[] rows, params SubmissionRecord[] frames)
+        {
+            BoqDeviceLabels.Apply(frames, rows);
+            BoqWorkbookWriter.Write(Target, Template, frames);
+        }
+
+        private void AssertDelivery(double meters, int circuits, int item = 0)
+        {
+            XSSFWorkbook workbook;
+            using (var stream = File.OpenRead(Target)) workbook = new XSSFWorkbook(stream);
+            try
+            {
+                ISheet sheet = workbook.GetSheet("Sheet1");
+                Assert.Equal(73d, sheet.GetRow(0).GetCell(5).NumericCellValue);
+                Assert.Equal("人工备注", sheet.GetRow(0).GetCell(9).StringCellValue);
+                ICell total = sheet.GetRow(item).GetCell(4);
+                Assert.Equal(CellType.Formula, total.CellType);
+                Assert.Equal(meters, total.NumericCellValue);
+                Assert.Equal(meters, workbook.GetCreationHelper().CreateFormulaEvaluator()
+                    .Evaluate(total).NumberValue);
+                ISheet data = workbook.GetSheet("DATA");
+                var rows = Enumerable.Range(1, data.LastRowNum).Select(data.GetRow)
+                    .Where(row => row?.GetCell(1)?.ToString() == "M01").ToList();
+                Assert.Equal(circuits, rows.Count);
+                Assert.Equal(meters, rows.Sum(row => row.GetCell(5).NumericCellValue));
+            }
+            finally { workbook.Close(); }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void WithdrawalAndRepeatedRewrite_OnlyCurrentFeederCounts(bool reverse)
+        {
+            MachineRow a = Row("P1"), b = Row("P2");
+            var frames = new[] { Frame(a, "10"), Frame(b, "20") };
+            Write(new[] { a, b }, reverse ? frames.Reverse().ToArray() : frames);
+            AssertDelivery(30, 2);
+            for (int i = 0; i < 2; i++)
+            {
+                Write(new[] { a }, Frame(a, "11"));
+                AssertDelivery(11, 1);
+            }
+        }
+
+        [Fact]
+        public void IncrementalRewrite_RetainsOnlyLiveIdentities()
+        {
+            MachineRow a = Row("P1"), b = Row("P2"), c = Row("P3", "Fan");
+            Write(new[] { a, b, c }, Frame(a, "10"), Frame(b, "20"), Frame(c, "7"));
+            Write(new[] { a, b, c }, Frame(a, "11"));
+            AssertDelivery(38, 3);
+            Write(new[] { a, c }, Frame(a, "12"));
+            AssertDelivery(19, 2);
+        }
+
+        [Fact]
+        public void RehomedFrame_UpdatesDataAndRejectsOldIdentity()
+        {
+            MachineRow old = Row("P1"), current = Row("P3");
+            Write(new[] { old }, Frame(old, "10"));
+            Write(new[] { current }, Frame(current, "11"));
+            AssertDelivery(11, 1);
+            byte[] before = File.ReadAllBytes(Target);
+            Assert.Throws<InvalidDataException>(() => Write(new[] { current }, Frame(old, "50")));
+            Assert.Equal(before, File.ReadAllBytes(Target));
+        }
+
+        [Fact]
+        public void WithdrawnFrameAlone_CannotClaimTheNowUniqueName()
+        {
+            MachineRow a = Row("P1"), b = Row("P2");
+            Write(new[] { a, b }, Frame(a, "10"), Frame(b, "20"));
+            byte[] before = File.ReadAllBytes(Target);
+            Assert.Throws<InvalidDataException>(() => Write(new[] { a }, Frame(b, "20")));
+            Assert.Equal(before, File.ReadAllBytes(Target));
+        }
+
+        [Theory]
+        [InlineData("10", "12")]
+        [InlineData("12", "10")]
+        public void DuplicateIdentityInLaterMachine_FailsBeforeFirstPublication(string x, string y)
+        {
+            MachineRow a = Row("P1"), b = Row("P2", "Pump", "M02");
+            var frames = new[] { Frame(a, "3"), Frame(b, x), Frame(b, y) };
+            string second = BoqWorkbookWriter.ComposeTargetPath(_root, "M02");
+            var error = Assert.Throws<InvalidDataException>(() =>
+            {
+                BoqDeviceLabels.Apply(frames, new[] { a, b });
+                AutomaticSubmissionService.WriteMachineGroups(_root,
+                    frames.GroupBy(frame => frame.MachineId), Template, false, null, null);
+            });
+            Assert.Contains("重复", error.Message);
+            Assert.False(File.Exists(Target));
+            Assert.False(File.Exists(second));
+        }
+
+        [Fact]
+        public void WriterRejectsDuplicateFramesButSumsItemsWithinOneFrame()
+        {
+            MachineRow a = Row("P1");
+            var one = Frame(a, "10");
+            one.Materials.Add(new SubmissionMaterial { Code = "1.1", Quantity = "2" });
+            one.CableMeters = "12";
+            Write(new[] { a }, one);
+            AssertDelivery(12, 1);
+            byte[] before = File.ReadAllBytes(Target);
+            Assert.Throws<InvalidDataException>(() => BoqWorkbookWriter.Write(Target,
+                Template, new[] { Frame(a, "10"), Frame(a, "12") }));
+            Assert.Equal(before, File.ReadAllBytes(Target));
+        }
+
+        [Theory]
+        [InlineData(0, "2000", "16")]
+        [InlineData(2000, "0", "14")]
+        public void AutomaticGrounding_FollowsReserveThroughReviewAndWorkbook(
+            double initial, string next, string expected)
+        {
+            var machine = Row("P1");
+            machine.Cable = "1*6";
+            var catalog = new BoqCatalogIndex(ListItemReader.ReadEmbedded());
+            var stats = new CableStatResult { CableSum = 10 };
+            var reserve = CableReservePolicy.Apply(stats, "插座盘", initial);
+            var plan = TableGenerationModule.Plan(new TableGenerationRequest(
+                machine, catalog, stats, FillPlanningOptions.Default));
+            var review = plan.CreateReview(machine, FillPlanningOptions.Default).Snapshot();
+            CableReserveReview.InitializeReserveReview(review, reserve);
+            review.DeviceReserveMm = next;
+            for (int i = 0; i < 2; i++)
+            {
+                review.SyncCableReserveMeters();
+                CableReserveReview.ApplyReviewReserve(stats, reserve, review);
+                var row = Assert.Single(review.SelectedRows());
+                Assert.Equal("8.5", row.Code);
+                Assert.Equal(TableFillCategory.Manual, row.Category);
+                Assert.Equal(expected, review.CableMeters);
+                Assert.Equal(expected, row.Quantity);
+                var source = new SubmissionSourceData();
+                source.AddAttribute(FrameBlockFiller.TagCable, "1*6: 10+预留=" + review.CableMeters + "M");
+                source.AddTableRow("1", row.Name, row.Description, row.Unit, row.Quantity, row.Code);
+                var record = SubmissionRecordExtractor.Extract(source, false, new FrameInfoJsonRecord
+                    { MachineId = machine.MachineId, DeviceName = machine.CircuitName, Fr = machine.Fr });
+                Assert.Equal(expected, record.CableMeters);
+                Write(new[] { machine }, record);
+                AssertDelivery(stats.CableSum, 1, 1);
+            }
+            var manual = review.AddCatalogItem(catalog.FindByCode("8.5"), "5");
+            review.SetCableMeters("17");
+            Assert.Equal("17", review.Items[0].Quantity);
+            Assert.Equal("5", manual.Quantity);
+            review.RemoveItem(review.Items[0]);
+            review.SetCableMeters("18");
+            Assert.Equal("5", manual.Quantity);
+        }
+    }
+}

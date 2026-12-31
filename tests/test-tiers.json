@@ -22,6 +22,7 @@
     {"name":"BoqFeatureNameTests","file":"BoqFeatureNameTests.cs","tier":"PureBehavior"},
     {"name":"BoqForceSelectionWindowTests","file":"BoqForceSelectionWindowTests.cs","tier":"WindowsIO-WPF"},
     {"name":"BoqSameNameCircuitTests","file":"BoqSameNameCircuitTests.cs","tier":"PureBehavior","area":"boq"},
+    {"name":"BoqSubmissionScopeTests","file":"BoqSubmissionScopeTests.cs","tier":"PureBehavior","area":"boq"},
     {"name":"BoqWorkbookWriterTests","file":"BoqWorkbookWriterTests.cs","tier":"PureBehavior","area":"boq"},
     {"name":"BridgeLabelFormatterTests","file":"BridgeLabelFormatterTests.cs","tier":"PureBehavior"},
     {"name":"BridgeLabelMigrationContractTests","file":"BridgeLabelMigrationContractTests.cs","tier":"SourceContract"},
