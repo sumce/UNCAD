@@ -67,8 +67,22 @@ namespace UNCAD.Tests
                 ICell total = sheet.GetRow(item).GetCell(4);
                 Assert.Equal(CellType.Formula, total.CellType);
                 Assert.Equal(meters, total.NumericCellValue);
-                Assert.Equal(meters, workbook.GetCreationHelper().CreateFormulaEvaluator()
-                    .Evaluate(total).NumberValue);
+                // Independently expand the persisted SUM ranges. NPOI 2.5.6's
+                // evaluator can throw in FormulaCellCacheEntrySet on Mono.
+                string formula = total.CellFormula;
+                Assert.StartsWith("SUM(", formula);
+                Assert.EndsWith(")", formula);
+                double calculated = 0;
+                foreach (string range in formula.Substring(4, formula.Length - 5).Split(','))
+                {
+                    var address = NPOI.SS.Util.CellRangeAddress.ValueOf(range);
+                    Assert.Equal(item, address.FirstRow);
+                    Assert.Equal(item, address.LastRow);
+                    Assert.True(address.FirstColumn >= 11);
+                    for (int column = address.FirstColumn; column <= address.LastColumn; column++)
+                        calculated += sheet.GetRow(item).GetCell(column)?.NumericCellValue ?? 0;
+                }
+                Assert.Equal(meters, calculated);
                 ISheet data = workbook.GetSheet("DATA");
                 var rows = Enumerable.Range(1, data.LastRowNum).Select(data.GetRow)
                     .Where(row => row?.GetCell(1)?.ToString() == "M01").ToList();
