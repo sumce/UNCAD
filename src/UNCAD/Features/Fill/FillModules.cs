@@ -53,7 +53,7 @@ namespace UNCAD.Features.Fill
                     record == null ? null : hit => record(sources[hit.Index], lines[hit.Index], hit)));
             output.Statistics.ApplySourceCoverage(statisticsScopeComplete);
             if (reportExcluded != null)
-                foreach (var label in output.Statistics.ExcludedCableLabels)
+                foreach (var label in output.Statistics.StandaloneExclusions(lines, sources))
                     reportExcluded(sources[label.Index], label);
             Log.Info("MODULE " + SummationModule.Descriptor.Label + " result: sources="
                 + output.SourceLineCount + ", cable=" + output.CableMatchCount

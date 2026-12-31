@@ -122,6 +122,19 @@ namespace UNCAD.Core.Stat
         public MeasurementState BridgeState { get; internal set; }
         public MeasurementState ConduitState { get; internal set; }
 
+        // D-018：未配成规范标注的多行文字仍可能带桥架/线管标题。
+        // 只过滤同一实体的电缆诊断，不改统计输入、命中或数量。
+        internal IEnumerable<CableLabelExclusion> StandaloneExclusions<T>(
+            IReadOnlyList<string> lines, IReadOnlyList<T> sources)
+        {
+            if (ExcludedCableLabels.Count == 0) yield break;
+            var headings = new HashSet<T>();
+            for (int i = 0; i < lines.Count; ++i)
+                if (TextParser.IsBridgeOrConduitText(lines[i])) headings.Add(sources[i]);
+            foreach (var label in ExcludedCableLabels)
+                if (!headings.Contains(sources[label.Index])) yield return label;
+        }
+
         internal void ApplySourceCoverage(bool completeScope)
         {
             CableState = ResolveState(IncludeCable, CableFormatted.Count > 0,

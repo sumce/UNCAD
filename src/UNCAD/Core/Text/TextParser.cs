@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -29,6 +30,13 @@ namespace UNCAD.Core.Text
         private static readonly Regex BridgeMillimetreLabelRegex = new Regex(
             @"^桥架\s*([0-9]+(?:\.[0-9]+)?)\s*[\*xX×]\s*([0-9]+(?:\.[0-9]+)?)\s+([0-9]+0)\s*mm$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        internal static bool IsBridgeOrConduitText(string value)
+        {
+            string text = value ?? "";
+            return text.IndexOf("桥架", StringComparison.Ordinal) >= 0
+                || text.IndexOf("线管", StringComparison.Ordinal) >= 0;
+        }
 
         public static string CleanMText(string s)
         {

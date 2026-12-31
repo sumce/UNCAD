@@ -51,6 +51,19 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void AnnotationHeadings_OnlyExcludeCableDiagnosticsForTheSameEntity()
+        {
+            var lines = new[] { "梯形桥架200Wx100H", "1255mm", "1250.5mm", "镀锌穿线管",
+                "（共用）桥架", "1250.5mm", "说明", "1255mm", "1250mm", "1255mm" };
+            var ids = new[] { 1, 1, 2, 2, 3, 3, 4, 4, 4, 5 };
+            var stats = StatCalculator.Calculate(lines, 250);
+            Assert.Equal(new[] { 7, 9 }, stats.StandaloneExclusions(lines, ids).Select(x => x.Index));
+            Assert.Equal(1.25, stats.CableSum);
+            Assert.Empty(stats.Bridges);
+            Assert.Empty(stats.Conduits);
+        }
+
+        [Fact]
         public void Execute_ReportsSourceAndCategoryMatchCounts()
         {
             var output = SummationModule.Execute(new SummationRequest(new[]
