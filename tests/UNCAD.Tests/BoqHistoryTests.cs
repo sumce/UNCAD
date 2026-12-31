@@ -84,6 +84,109 @@ namespace UNCAD.Tests
             }
         }
 
+        private static string OfficialTemplate => Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+            "Fixtures", "BOQ_Template.xlsx");
+
+        private void SubmitWithoutSnapshot(string template, params SubmissionRecord[] records)
+        {
+            BoqDeviceLabels.Apply(records, Array.Empty<MachineRow>(), false, null);
+            var progress = new BoqWorkbookWriteProgress();
+            BoqWorkbookWriter.WriteTracked(_path, template, records, false, progress, null, null, null);
+            Assert.Equal(BoqWorkbookWriteState.Replaced, progress.State);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OfficialTemplate_NoSnapshotCreatesAndUpdatesOneVerifiedFeeder(bool existing)
+        {
+            File.Delete(_path);
+            if (existing)
+            {
+                var seed = new[] { Frame(_a, "10") };
+                BoqDeviceLabels.Apply(seed, new[] { _a }, true, null);
+                BoqWorkbookWriter.Write(_path, OfficialTemplate, seed);
+            }
+            for (int i = 0; i < 2; i++)
+            {
+                SubmitWithoutSnapshot(File.Exists(_path) ? null : OfficialTemplate, Frame(_a, "11"));
+                Book((sheet, data) =>
+                {
+                    Assert.Equal("Pump", sheet.GetRow(4).GetCell(11).StringCellValue);
+                    Assert.Equal("SUM(L7:L7)", sheet.GetRow(6).GetCell(4).CellFormula);
+                    Assert.Equal(11d, sheet.GetRow(6).GetCell(4).NumericCellValue);
+                    Assert.Equal(11d, sheet.GetRow(6).GetCell(11).NumericCellValue);
+                    Assert.Equal("20A", sheet.GetRow(88).GetCell(12).StringCellValue);
+                    Assert.Equal("16A", sheet.GetRow(89).GetCell(12).StringCellValue);
+                    Assert.Equal(1, data.LastRowNum);
+                    Assert.Equal("P1", data.GetRow(1).GetCell(15).StringCellValue);
+                    Assert.Equal(11d, data.GetRow(1).GetCell(5).NumericCellValue);
+                });
+            }
+            Reject(Array.Empty<MachineRow>(), Frame(_b, "50"));
+        }
+
+        [Fact]
+        public void OfficialTemplate_NotesAreNeitherAllocatedNorSummed()
+        {
+            File.Delete(_path);
+            SubmitWithoutSnapshot(OfficialTemplate, Frame(_a, "11"), Frame(Pump("P3", "Fan"), "7"));
+            Book((sheet, data) =>
+            {
+                Assert.Equal("20A", sheet.GetRow(88).GetCell(12).StringCellValue);
+                Assert.Equal("16A", sheet.GetRow(89).GetCell(12).StringCellValue);
+                Assert.Equal("Fan", sheet.GetRow(4).GetCell(13).StringCellValue);
+                Assert.Equal("SUM(L7:L7,N7:N7)", sheet.GetRow(6).GetCell(4).CellFormula);
+                Assert.Equal(18d, sheet.GetRow(6).GetCell(4).NumericCellValue);
+                Assert.Equal(2, data.LastRowNum);
+            });
+        }
+
+        [Theory]
+        [InlineData("number")]
+        [InlineData("numeric-text")]
+        [InlineData("formula")]
+        [InlineData("wrong-rating")]
+        [InlineData("different-item")]
+        [InlineData("different-column")]
+        [InlineData("changed-feature")]
+        [InlineData("price")]
+        public void OfficialTemplate_NoSnapshotRejectsUnknownContentBeforeReplace(string edit)
+        {
+            File.Copy(OfficialTemplate, _path, true);
+            Seed(_a);
+            Book((sheet, data) =>
+            {
+                ICell note = sheet.GetRow(88).GetCell(12);
+                switch (edit)
+                {
+                    case "number": note.SetCellValue(73d); break;
+                    case "numeric-text": note.SetCellValue("73"); break;
+                    case "formula": note.SetCellFormula("70+3"); break;
+                    case "wrong-rating": note.SetCellValue("16A"); break;
+                    case "different-item": sheet.GetRow(6).CreateCell(12).SetCellValue("20A"); break;
+                    case "different-column": sheet.GetRow(88).CreateCell(13).SetCellValue("20A"); break;
+                    case "changed-feature": sheet.GetRow(88).GetCell(2).SetCellValue("自定义"); break;
+                    case "price":
+                        sheet.GetRow(4).CreateCell(12).SetCellValue("人工单价");
+                        sheet.GetRow(6).CreateCell(12).SetCellValue(73d);
+                        break;
+                    default: throw new ArgumentException(edit);
+                }
+            }, true);
+            Reject(Array.Empty<MachineRow>(), Frame(_a, "11"));
+            if (edit != "price") return;
+            var updated = new[] { Frame(_a, "11") };
+            BoqDeviceLabels.Apply(updated, new[] { _a }, true, null);
+            BoqWorkbookWriter.WriteTracked(_path, null, updated, false, new BoqWorkbookWriteProgress());
+            Book((sheet, data) =>
+            {
+                Assert.Equal(73d, sheet.GetRow(6).GetCell(12).NumericCellValue);
+                Assert.Equal(11d, sheet.GetRow(6).GetCell(4).NumericCellValue);
+                Assert.Equal(11d, data.GetRow(1).GetCell(5).NumericCellValue);
+            });
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
