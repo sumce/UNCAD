@@ -122,7 +122,7 @@ namespace UNCAD.Features.Fill
                     return;
                 }
                 currentDeviceBlockName = identity?.DeviceBlockName ?? "";
-                // D-056：键/唯一同名直接命中；同名歧义弹窗指认（CircuitAmbiguityPrompt）。
+                // D-056：键命中直接采用；旧键失配或同名歧义弹窗指认（CircuitAmbiguityPrompt）。
                 // U1U 同步采用 Excel 表格内的规范回路名称，并在写入阶段自动更新设备块 DEVICENAME。
                 machineRows = workbook.FindRows(identity.MachineId);
                 picked = CircuitAmbiguityPrompt.MatchOrPrompt(identity,

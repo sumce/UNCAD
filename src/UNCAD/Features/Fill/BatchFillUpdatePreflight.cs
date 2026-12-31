@@ -122,7 +122,7 @@ namespace UNCAD.Features.Fill
             }
             else
             {
-                machine = ExistingFillIdentityResolver.MatchMachine(identity,
+                machine = ExistingFillIdentityResolver.MatchForUpdate(identity,
                     machineRows, preferWorkbookCircuitName: true,
                     out IReadOnlyList<MachineRow> ambiguous, out matchError);
                 if (machine == null && ambiguous.Count > 0)

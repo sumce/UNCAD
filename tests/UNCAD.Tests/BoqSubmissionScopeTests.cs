@@ -143,6 +143,31 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void UpdateRequiresConfirmationForChangedKey_ThenRecordsFeederHistory()
+        {
+            var before = new FrameInfoJsonRecord
+                { MachineId = "M01", DeviceName = "Pump", Fr = "P2" };
+            var identity = new ExistingFillIdentity
+            {
+                MachineId = before.MachineId, DeviceName = before.DeviceName,
+                CircuitKey = before.CircuitKey, UpstreamId = before.Fr
+            };
+            var snapshot = new[] { Row("P1") };
+            Assert.Null(ExistingFillIdentityResolver.MatchForUpdate(identity, snapshot, true,
+                out var choices, out _));
+            var chosen = Assert.Single(choices);
+            var after = FrameInfoJsonRecordUpdater.Update(before, chosen, null,
+                "U1U", new DateTime(2026, 12, 1, 1, 0, 0, DateTimeKind.Utc));
+            Assert.Contains(after.Changes, change => change.Field == "Fr"
+                && change.Before == "P2" && change.After == "P1");
+            identity.CircuitKey = after.CircuitKey;
+            identity.UpstreamId = after.Fr;
+            Assert.NotNull(ExistingFillIdentityResolver.MatchForUpdate(identity, snapshot, true,
+                out var remaining, out _));
+            Assert.Empty(remaining);
+        }
+
+        [Fact]
         public void ForcedPartial_DoesNotCarryEvenLiveHistory_AndClearsNoticeOnlyOnComplete()
         {
             MachineRow a = Row("P1"), b = Row("P2");

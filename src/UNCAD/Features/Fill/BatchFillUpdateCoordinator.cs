@@ -170,7 +170,7 @@ namespace UNCAD.Features.Fill
             if (circuitAmbiguities.Count > 0)
             {
                 ctx.Write("\n[U1U] 有 " + circuitAmbiguities.Count
-                    + " 个图框存在同名回路，请在窗口中指认对应回路...");
+                    + " 个图框存在同名回路或上游变更，请核对后指认对应回路...");
                 foreach (CircuitAmbiguityCase ambiguity in circuitAmbiguities)
                 {
                     MachineRow resolved = CircuitAmbiguityPrompt.Resolve(

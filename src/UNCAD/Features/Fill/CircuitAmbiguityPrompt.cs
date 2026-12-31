@@ -28,20 +28,21 @@ namespace UNCAD.Features.Fill
         {
             if (candidates == null || candidates.Count == 0) return null;
             var window = new CircuitAmbiguityWindow(
-                identity?.MachineId ?? "", identity?.DeviceName ?? "", candidates);
+                identity?.MachineId ?? "", identity?.DeviceName ?? "", candidates,
+                identity?.UpstreamId);
             ModalWindowHost.Show(window);
             return window.Confirmed ? window.SelectedRow : null;
         }
 
         /// <summary>
-        /// 单框 U1U 的「匹配 + 必要时指认」一步入口（D-056）：键/唯一同名直接
-        /// 命中；同名歧义弹窗指认；取消返回 null（error 已给中文提示）。
+        /// 单框 U1U 的「匹配 + 必要时指认」一步入口（D-056）：键命中直接采用；
+        /// 旧键失配或同名歧义弹窗指认；取消返回 null（error 已给中文提示）。
         /// </summary>
         internal static MachineRow MatchOrPrompt(ExistingFillIdentity identity,
             IReadOnlyList<MachineRow> candidates, out string error,
             bool preferWorkbookCircuitName = false)
         {
-            MachineRow match = ExistingFillIdentityResolver.MatchMachine(identity,
+            MachineRow match = ExistingFillIdentityResolver.MatchForUpdate(identity,
                 candidates, preferWorkbookCircuitName,
                 out IReadOnlyList<MachineRow> ambiguous, out error);
             if (match != null || ambiguous.Count == 0) return match;
