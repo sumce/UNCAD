@@ -98,6 +98,9 @@ function Get-VerifiedPackageAcceptance {
     param([string]$ZipPath, $Manifest, [string]$ManifestSha256)
     $path = [IO.Path]::ChangeExtension($ZipPath, '.acceptance.json')
     $log = [IO.Path]::ChangeExtension($ZipPath, '.acceptance.log')
+    foreach ($file in @($path, $log)) {
+        if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked acceptance file.' }
+    }
     $raw = [IO.File]::ReadAllBytes($path)
     $progress = [IO.File]::ReadAllBytes($log)
     $receipt = [Text.Encoding]::UTF8.GetString($raw).TrimStart([char]0xfeff) | ConvertFrom-Json
@@ -123,10 +126,18 @@ function Get-VerifiedPackageAcceptance {
     if ($lines.Count -ne ($n + 3) -or $lines[0] -ne "ZIP SHA-256 $($fields.zipSha256)" -or
         $lines[1] -ne "UNCAD $($fields.version) DLL SHA-256 $($fields.dllSha256)" -or
         $lines[-1] -cne "Passed $n/$n") { throw 'Incorrect package identity or incomplete progress.' }
+    # test-package.ps1 runs serially and rounds each Stopwatch value to 0.01 s.
+    # Allow half a unit per row, including locales that format a decimal comma.
+    $minimumSeconds = [decimal]0
     for ($i = 0; $i -lt $n; $i++) {
-        if ($lines[$i+2] -cnotmatch ('^PASS ' + $cases[$i] + ' [0-9]+([.,][0-9]+)?s$')) {
+        if ($lines[$i+2] -cnotmatch ('^PASS ' + $cases[$i] + ' ([0-9]+(?:[.,][0-9]+)?)s$')) {
             throw "Missing or failed package case $($cases[$i])."
         }
+        $elapsed = [decimal]::Parse($Matches[1].Replace(',', '.'), [Globalization.CultureInfo]::InvariantCulture)
+        if ($elapsed -gt 0.005d) { $minimumSeconds += $elapsed - 0.005d }
+    }
+    if ($minimumSeconds * [TimeSpan]::TicksPerSecond -gt ($completed - $started).Ticks) {
+        throw 'Serial package case durations exceed the acceptance window.'
     }
     return [ordered]@{
         sha256 = (Get-ReleaseBytesSha256Hex $raw); progressSha256 = $fields.progressSha256

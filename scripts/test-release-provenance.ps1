@@ -98,6 +98,7 @@ function New-ReleaseFixture {
     $trxEvidence = Get-ReleaseTrxEvidence -TrxDirectory $trxDir -RelativeDirectory "evidence/$base/trx"
     $reportRelBase = "evidence/$base"
     $manifest = New-ReleaseManifest `
+        -GeneratedAtUtc ([DateTime]::UtcNow.AddSeconds(-90).ToString('o')) `
         -Version $Version -VersionLabel '3.9.0' -Channel 'stable' -Channels @('website', 'github-release') `
         -Source ([ordered]@{ commit = $Commit; branch = 'test'; dirty = $false; dirtyCount = 0; dirtyPaths = @(); tag = $Tag; tagCommit = $Commit }) `
         -Artifact ([ordered]@{ fileName = [IO.Path]::GetFileName($zipPath); sha256 = (Get-ReleaseSha256Hex -Path $zipPath); bytes = [int64]$artifactBytes.Length }) `
@@ -572,6 +573,95 @@ try {
     Assert-Contains $workflow 'contents: read' 'candidate workflow is read-only'
     Assert-Contains $workflow 'release.ps1 -PackageOnly -NoRestore' 'candidate workflow uses package-only'
     Assert-True ($workflow -notmatch 'contents:\s*write|gh\s+release|--clobber|GH_TOKEN|action-gh-release|publish-release\.ps1') 'candidate workflow has no release publisher'
+    # Call the gate directly, rebinding the manifest and log after each synthetic change.
+    # Otherwise an unrelated stale digest would hide the reason for rejection.
+    Write-Host '[14] evidence identity, pass consistency and serialized case times'
+    $controls = @('valid','dot-single','distinct','warning','perf-detail','rounding')
+    $cases = $controls + @('dot-alias','copy','case-alias','parent','run-error','error-count',
+        'two-summaries','two-counters','result-count','perf-mixed','perf-disagree','migration-mixed',
+        'short-window','zero-window','too-short-after-rounding')
+    if ([IO.Path]::DirectorySeparatorChar -eq '/') { $cases += @('symlink','linked-parent','linked-report') }
+    foreach ($mode in $cases) {
+        $fix = New-ReleaseFixture -Root (New-CaseDirectory "evidence-$mode").FixtureRoot
+        $m = $fix.Manifest
+        $tests = $m.evidence.tests
+        $trx = $tests.trx[0]
+        $file = Join-Path $fix.Root $trx.relativePath
+        $xml = [IO.File]::ReadAllText($file)
+        if ($mode -in @('dot-alias','copy','case-alias','distinct')) {
+            $second = @{} + $trx
+            $second.relativePath = $trx.relativePath.Replace('/trx/','/trx/./')
+            if ($mode -ne 'dot-alias') {
+                $name = if ($mode -eq 'case-alias') { 'RESULTS.trx' } else { 'second.trx' }
+                $path = Join-Path $fix.TrxDir $name
+                if (!(Test-Path -LiteralPath $path)) {
+                    $content = if ($mode -eq 'copy') { $xml } else { $xml.Replace('sample','second') }
+                    [IO.File]::WriteAllText($path, $content)
+                }
+                $second = Get-ReleaseFileEvidence $path ($trx.relativePath.Replace('results.trx',$name))
+                $second.fileName = $name
+            }
+            $tests.trx = @($trx, $second)
+            $tests.passed = $tests.executed = $tests.total = 2
+        }
+        switch ($mode) {
+            'dot-single' { $trx.relativePath = $trx.relativePath.Replace('/trx/','/trx/./') }
+            'parent' { $trx.relativePath = $trx.relativePath.Replace('/trx/','/trx/../trx/') }
+            'linked-parent' {
+                New-Item -ItemType SymbolicLink -Path (Join-Path $fix.Root 'link') -Target $fix.TrxDir | Out-Null
+                $trx.relativePath = 'link/results.trx'
+            }
+            'symlink' {
+                [IO.File]::Move($file, "$file.original")
+                New-Item -ItemType SymbolicLink -Path $file -Target "$file.original" | Out-Null
+            }
+            'linked-report' {
+                $path = Join-Path $fix.Root $m.evidence.gates.perfSmoke.report.relativePath
+                [IO.File]::Move($path, "$path.original")
+                New-Item -ItemType SymbolicLink -Path $path -Target "$path.original" | Out-Null
+            }
+            'warning' { $xml = $xml.Replace('</ResultSummary>',"<RunInfos><RunInfo outcome='Warning'/></RunInfos></ResultSummary>") }
+            'run-error' { $xml = $xml.Replace('</ResultSummary>',"<RunInfos><RunInfo outcome='Error'/></RunInfos></ResultSummary>") }
+            'error-count' { $xml = $xml.Replace('<Counters ',"<Counters error='1' ") }
+            'two-summaries' { $xml = $xml.Replace('</TestRun>',"<ResultSummary outcome='Failed'/></TestRun>") }
+            'two-counters' { $xml = $xml.Replace('</ResultSummary>',"<Counters failed='1'/></ResultSummary>") }
+            'result-count' { $xml = $xml.Replace('</Results>',"<UnitTestResult outcome='Passed'/></Results>") }
+            'short-window' { $fix.Receipt.completedAtUtc = (Get-ReleaseUtc $fix.Receipt.startedAtUtc).AddSeconds(1).ToString('o') }
+            'zero-window' { $fix.Receipt.completedAtUtc = $fix.Receipt.startedAtUtc }
+            { $_ -in @('rounding','too-short-after-rounding') } {
+                $duration = if ($mode -eq 'rounding') { 40515 } else { 40514 }
+                $fix.Receipt.completedAtUtc = (Get-ReleaseUtc $fix.Receipt.startedAtUtc).AddMilliseconds($duration).ToString('o')
+                [IO.File]::WriteAllText($fix.Progress, [IO.File]::ReadAllText($fix.Progress).Replace('1.1s','1,1s'))
+                $fix.Receipt.progressSha256 = Get-ReleaseSha256Hex $fix.Progress
+            }
+        }
+        if ($mode -in @('run-error','warning','error-count','two-summaries','two-counters','result-count')) {
+            [IO.File]::WriteAllText($file, $xml)
+            $tests.trx = @(Get-ReleaseFileEvidence $file $trx.relativePath)
+        }
+        if ($mode -like 'perf-*' -or $mode -eq 'migration-mixed') {
+            $gate = $m.evidence.gates.perfSmoke
+            $report = "=== UNCAD_PERF_SMOKE ===`nVERDICT: FAIL`nVERDICT: PASS"
+            if ($mode -eq 'perf-detail') { $report = "=== UNCAD_PERF_SMOKE ===`n  结论: PASS（余量 1 ms）`nVERDICT: PASS" }
+            if ($mode -eq 'perf-disagree') { $report = "=== UNCAD_PERF_SMOKE ===`n  结论: FAIL（超预算 1 ms）`nVERDICT: PASS" }
+            if ($mode -eq 'migration-mixed') {
+                $gate = $m.evidence.gates.migrationSelftest
+                $report = "=== UNCAD_MIGRATION_SELFTEST ===`n结论: FAIL`n结论: PASS"
+            }
+            $path = Join-Path $fix.Root $gate.report.relativePath
+            [IO.File]::WriteAllText($path, $report)
+            $gate.report = Get-ReleaseFileEvidence $path $gate.report.relativePath
+        }
+        Write-ReleaseManifestFile $fix.ManifestPath $m
+        $fix.Receipt.manifestSha256 = Get-ReleaseSha256Hex $fix.ManifestPath
+        Write-ReleaseManifestFile $fix.Acceptance $fix.Receipt
+        $problems = @(Get-ReleasePromotionProblems -Manifest (Read-ReleaseManifest $fix.ManifestPath) `
+            -Version $fix.Version -ExpectedCommit $commitOk -Channel 'website' -ZipPath $fix.ZipPath `
+            -ArtifactSha256 $m.artifact.sha256 -ArtifactBytes $m.artifact.bytes -EvidenceRoot $fix.Root `
+            -ManifestSha256 $fix.Receipt.manifestSha256 -ZipBytes ([IO.File]::ReadAllBytes($fix.ZipPath)))
+        $expected = if ($mode -in $controls) { '^$' } elseif ($mode -match 'window|too-short') { '^ACCEPTANCE_INVALID:' } else { '^EVIDENCE_' }
+        Assert-True (($problems -join ' / ') -match $expected) "$mode expects $expected, got [$($problems -join ' / ')]"
+    }
     $succeeded = $true
     Write-Host ''
     Write-Host ("Release provenance regression checks passed ({0} checks)." -f $script:CheckCount)

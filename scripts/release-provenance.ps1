@@ -77,59 +77,108 @@ function Get-ReleaseFileEvidence {
     }
 }
 
+function Resolve-ReleaseEvidenceFile {
+    param([string]$Root, [string]$Relative)
+    # Resolve a manifest path under the caller's root, with Windows path semantics
+    # even on the offline verifier. Never follow a junction or symlink in the path.
+    $path = [IO.Path]::GetFullPath($Root)
+    $relativePath = $Relative.Replace('\', '/')
+    if ($relativePath -match '^/|:|(^|/)\.\.(/|$)') { throw 'Unsafe evidence path.' }
+    foreach ($part in $relativePath.Split('/')) {
+        if (!$part -or $part -eq '.') { continue }
+        if ($part -match '[. ]$') { throw 'Ambiguous evidence path component.' }
+        $path = [IO.Path]::Combine($path, $part)
+        if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Linked evidence path.'
+        }
+    }
+    if (![IO.File]::Exists($path)) { throw 'Missing evidence file.' }
+    return $path
+}
+
+function Get-VerifiedReleaseTrxCounters {
+    param([byte[]]$Bytes)
+    # Validate the same bytes that are hashed. A digest binds content but does not
+    # authenticate the issuer. Only one complete summary may describe the results.
+    $trx = [xml]::new()
+    $trx.XmlResolver = $null
+    $stream = [IO.MemoryStream]::new($Bytes, $false)
+    $reader = [Xml.XmlReader]::Create($stream)
+    try { $trx.Load($reader) } finally { $reader.Dispose(); $stream.Dispose() }
+    $run = $trx.SelectSingleNode("/*[local-name()='TestRun']")
+    $summary = $run.SelectNodes("*[local-name()='ResultSummary']")
+    $results = $run.SelectNodes("*[local-name()='Results']")
+    if ($summary.Count -ne 1 -or $results.Count -ne 1 -or
+        $summary[0].GetAttribute('outcome') -notin @('Completed','Passed')) {
+        throw 'Missing, ambiguous or failed TRX summary or results.'
+    }
+    $counters = $summary[0].SelectNodes("*[local-name()='Counters']")
+    if ($counters.Count -ne 1) { throw 'Missing or ambiguous TRX counters.' }
+    $counter = $counters[0]
+    $count = 0
+    $rows = $results[0].SelectNodes('*')
+    if (![int]::TryParse($counter.GetAttribute('total'), [ref]$count) -or $count -le 0 -or
+        $rows.Count -ne $count -or $counter.GetAttribute('passed') -ne "$count" -or
+        $counter.GetAttribute('executed') -ne "$count" -or $counter.GetAttribute('failed') -ne '0' -or
+        $counter.GetAttribute('notExecuted') -ne '0') { throw 'Inconsistent TRX totals.' }
+    foreach ($name in @('error','timeout','aborted','inconclusive','passedButRunAborted','notRunnable',
+                        'disconnected','warning','completed','inProgress','pending')) {
+        if ($counter.HasAttribute($name) -and $counter.GetAttribute($name) -ne '0') {
+            throw "Contradictory TRX counter '$name'."
+        }
+    }
+    foreach ($info in $run.SelectNodes(".//*[local-name()='RunInfo']")) {
+        if ($info.GetAttribute('outcome') -notin @('Passed','Completed','Warning','Informational')) {
+            throw 'TRX contains a failed or unrecognized run message.'
+        }
+    }
+    foreach ($row in $rows) {
+        if ($row.LocalName -ne 'UnitTestResult' -or $row.GetAttribute('outcome') -ne 'Passed') {
+            throw 'TRX contains a non-passing result.'
+        }
+    }
+    if ($run.SelectSingleNode(".//*[local-name()='InnerResults']/*[not(@outcome='Passed')]")) {
+        throw 'TRX contains a non-passing inner result.'
+    }
+    return @{
+        total = $count
+        executed = [int]$counter.GetAttribute('executed')
+        passed = [int]$counter.GetAttribute('passed')
+        failed = [int]$counter.GetAttribute('failed')
+        skipped = [int]$counter.GetAttribute('notExecuted')
+    }
+}
+
 function Get-ReleaseTrxEvidence {
-    # Aggregate the real TRX counters produced by the release test run. The
-    # caller is responsible for putting the files under the evidence directory.
     param(
         [Parameter(Mandatory = $true)][string]$TrxDirectory,
         [Parameter(Mandatory = $true)][string]$RelativeDirectory
     )
-    $files = @(Get-ChildItem -LiteralPath $TrxDirectory -Filter '*.trx' -File -ErrorAction SilentlyContinue |
+    $files = @(Get-ChildItem -LiteralPath $TrxDirectory -Filter '*.trx' -File -ErrorAction Stop |
         Sort-Object Name)
     if ($files.Count -eq 0) {
         throw "Release test evidence is missing: no .trx file was produced under $TrxDirectory."
     }
     $entries = New-Object System.Collections.ArrayList
-    $total = 0
-    $executed = 0
-    $passed = 0
-    $failed = 0
-    $skipped = 0
+    $totals = [ordered]@{ total = 0; executed = 0; passed = 0; failed = 0; skipped = 0 }
+    $seen = @{}
     foreach ($file in $files) {
-        [xml]$trx = [IO.File]::ReadAllText($file.FullName, [Text.Encoding]::UTF8)
-        $counters = $trx.SelectSingleNode(
-            "/*[local-name()='TestRun']/*[local-name()='ResultSummary']/*[local-name()='Counters']")
-        if ($null -eq $counters) {
-            throw "TRX has no ResultSummary/Counters: $($file.Name)"
-        }
-        $values = @{}
-        foreach ($name in @('total', 'executed', 'passed', 'failed', 'notExecuted')) {
-            $value = 0
-            if (-not [int]::TryParse($counters.GetAttribute($name), [ref]$value)) {
-                throw "TRX has a missing or invalid '$name' counter: $($file.Name)"
-            }
-            $values[$name] = $value
-        }
-        $total += $values['total']
-        $executed += $values['executed']
-        $passed += $values['passed']
-        $failed += $values['failed']
-        $skipped += $values['notExecuted']
+        $path = Resolve-ReleaseEvidenceFile $TrxDirectory $file.Name
+        $bytes = [IO.File]::ReadAllBytes($path)
+        $sha = Get-ReleaseBytesSha256Hex $bytes
+        if ($seen.ContainsKey($file.Name) -or $seen.ContainsKey($sha)) { throw "Duplicate TRX '$($file.Name)'." }
+        $seen[$file.Name] = $seen[$sha] = $true
+        $values = Get-VerifiedReleaseTrxCounters $bytes
+        foreach ($key in $values.Keys) { $totals[$key] += $values[$key] }
         [void]$entries.Add([ordered]@{
                 fileName = $file.Name
                 relativePath = ($RelativeDirectory.Replace('\', '/').TrimEnd('/') + '/' + $file.Name)
-                sha256 = (Get-ReleaseSha256Hex $file.FullName)
-                bytes = [int64]$file.Length
+                sha256 = $sha
+                bytes = [int64]$bytes.Length
             })
     }
-    return [ordered]@{
-        total = $total
-        executed = $executed
-        passed = $passed
-        failed = $failed
-        skipped = $skipped
-        trx = $entries.ToArray()
-    }
+    $totals.trx = $entries.ToArray()
+    return $totals
 }
 
 function New-ReleaseManifest {
@@ -427,43 +476,25 @@ function Get-ReleasePromotionProblems {
                 [void]$problems.Add('EVIDENCE_MISSING: a tests.trx entry has no relativePath.')
                 continue
             }
-            $relativeNormalized = $relative.Replace('/', '\')
-            if ([IO.Path]::IsPathRooted($relativeNormalized) -or $relativeNormalized -match '(^|\\)\.\.(\\|$)') {
-                [void]$problems.Add("EVIDENCE_MISSING: tests.trx relativePath '$relative' escapes the evidence root.")
-                continue
-            }
-            $fullPath = Join-Path $EvidenceRoot $relativeNormalized
-            if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
-                [void]$problems.Add("EVIDENCE_MISSING: tests.trx file '$relative' was not found under the evidence root.")
+            try {
+                $fullPath = Resolve-ReleaseEvidenceFile $EvidenceRoot $relative
+                $bytes = [IO.File]::ReadAllBytes($fullPath)
+            } catch {
+                [void]$problems.Add("EVIDENCE_MISSING: missing or unsafe TRX '$relative'.")
                 continue
             }
             try {
-                if ($fullPath -notlike '*.trx' -or $seenTrx.ContainsKey($fullPath)) { throw 'Invalid or duplicate TRX.' }
-                $seenTrx[$fullPath] = $true
-                [xml]$trx = [IO.File]::ReadAllText($fullPath)
-                $summary = $trx.SelectSingleNode("/*[local-name()='TestRun']/*[local-name()='ResultSummary']")
-                $counter = $summary.SelectSingleNode("*[local-name()='Counters']")
-                $count = [int]$counter.GetAttribute('total')
-                $results = $trx.SelectNodes("/*[local-name()='TestRun']/*[local-name()='Results']/*[local-name()='UnitTestResult']")
-                if ($summary.GetAttribute('outcome') -notin @('Completed','Passed') -or $count -le 0 -or
-                    $counter.GetAttribute('passed') -ne "$count" -or $counter.GetAttribute('executed') -ne "$count" -or
-                    $counter.GetAttribute('failed') -ne '0' -or $counter.GetAttribute('notExecuted') -ne '0' -or
-                    $results.Count -ne $count -or @($results | Where-Object { $_.GetAttribute('outcome') -ne 'Passed' }).Count) {
-                    throw 'TRX results are not a complete pass.'
+                $actualSha = Get-ReleaseBytesSha256Hex $bytes
+                if ($fullPath -notlike '*.trx' -or $seenTrx.ContainsKey($fullPath) -or $seenTrx.ContainsKey($actualSha)) {
+                    throw 'Invalid or duplicate TRX path or content.'
                 }
-                $actualTotal += $count
+                if ([string]$entry.sha256 -ne $actualSha -or [string]$entry.bytes -ne [string]$bytes.Length) {
+                    throw 'TRX digest or size mismatch.'
+                }
+                $seenTrx[$fullPath] = $seenTrx[$actualSha] = $true
+                $actualTotal += (Get-VerifiedReleaseTrxCounters $bytes).total
             } catch {
-                [void]$problems.Add("EVIDENCE_MISMATCH: invalid or failed TRX '$relative'.")
-            }
-            $expectedSha = [string]$entry.sha256
-            $actualSha = Get-ReleaseSha256Hex $fullPath
-            if ($expectedSha -notmatch '^[0-9a-f]{64}$' -or $expectedSha -ne $actualSha) {
-                [void]$problems.Add("EVIDENCE_MISMATCH: tests.trx file '$relative' SHA-256 '$actualSha' does not match manifest '$expectedSha'.")
-            }
-            $expectedBytes = [int64]0
-            if (-not [int64]::TryParse([string]$entry.bytes, [ref]$expectedBytes) -or
-                $expectedBytes -ne [int64]((Get-Item -LiteralPath $fullPath).Length)) {
-                [void]$problems.Add("EVIDENCE_MISMATCH: tests.trx file '$relative' byte size does not match manifest.")
+                [void]$problems.Add("EVIDENCE_MISMATCH: invalid or failed TRX '$relative'. $($_.Exception.Message)")
             }
         }
         if ($actualTotal -ne $counts['total']) {
@@ -494,32 +525,34 @@ function Get-ReleasePromotionProblems {
             [void]$problems.Add("EVIDENCE_MISSING: gate '$gateName' has no report evidence.")
             continue
         }
-        $reportRelative = ([string]$report.relativePath).Replace('/', '\')
-        if ([IO.Path]::IsPathRooted($reportRelative) -or $reportRelative -match '(^|\\)\.\.(\\|$)') {
-            [void]$problems.Add("EVIDENCE_MISSING: gate '$gateName' report path '$($report.relativePath)' escapes the evidence root.")
-            continue
-        }
-        $reportPath = Join-Path $EvidenceRoot $reportRelative
-        if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
-            [void]$problems.Add("EVIDENCE_MISSING: gate '$gateName' report '$($report.relativePath)' was not found under the evidence root.")
+        try {
+            $reportPath = Resolve-ReleaseEvidenceFile $EvidenceRoot $report.relativePath
+            $reportData = [IO.File]::ReadAllBytes($reportPath)
+        } catch {
+            [void]$problems.Add("EVIDENCE_MISSING: gate '$gateName' has a missing or unsafe report.")
             continue
         }
         $isPerf = $gateName -eq 'perfSmoke'
         $command = if ($isPerf) { 'UNCAD_PERF_SMOKE' } else { 'UNCAD_MIGRATION_SELFTEST' }
         $verdict = if ($isPerf) { 'VERDICT: PASS' } else { '结论: PASS' }
-        $lines = [IO.File]::ReadAllLines($reportPath)
-        if ($lines.Count -lt 2 -or !$lines[0].Contains($command) -or $lines[-1].Trim() -cne $verdict -or
+        $lines = [Text.Encoding]::UTF8.GetString($reportData).TrimStart([char]0xfeff).TrimEnd() -split '\r\n?|\n'
+        # PERF also emits an optional Chinese budget detail before the final verdict.
+        $verdicts = @($lines -match '^\s*(VERDICT|结论)\s*[:：]')
+        $consistent = $verdicts.Count -eq 1 -or ($isPerf -and $verdicts.Count -eq 2 -and
+            $verdicts[0].Trim() -cmatch '^结论: PASS（余量 [0-9]+ ms）$')
+        if (!$consistent -or ($lines -match '^\s*异常(\[|[:：])') -or $lines.Count -lt 2 -or
+            !$lines[0].Contains($command) -or $lines[-1].Trim() -cne $verdict -or
             [string]$gate.command -notmatch ('-Command\s+' + $command + '(\s|$)')) {
             [void]$problems.Add("EVIDENCE_MISMATCH: '$gateName' command or final verdict mismatch.")
         }
         $reportSha = [string]$report.sha256
-        $actualReportSha = Get-ReleaseSha256Hex $reportPath
+        $actualReportSha = Get-ReleaseBytesSha256Hex $reportData
         if ($reportSha -notmatch '^[0-9a-f]{64}$' -or $reportSha -ne $actualReportSha) {
             [void]$problems.Add("EVIDENCE_MISMATCH: gate '$gateName' report SHA-256 '$actualReportSha' does not match manifest '$reportSha'.")
         }
         $reportBytes = [int64]0
         if (-not [int64]::TryParse([string]$report.bytes, [ref]$reportBytes) -or
-            $reportBytes -ne [int64]((Get-Item -LiteralPath $reportPath).Length)) {
+            $reportBytes -ne [int64]$reportData.Length) {
             [void]$problems.Add("EVIDENCE_MISMATCH: gate '$gateName' report byte size does not match manifest.")
         }
     }
