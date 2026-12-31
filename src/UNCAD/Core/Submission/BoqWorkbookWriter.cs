@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
 using UNCAD.Core.IO;
 using UNCAD.Core.Text;
@@ -66,6 +67,7 @@ namespace UNCAD.Core.Submission
         public const string SheetName = "Sheet1";
         public const string OutputPrefix = "[BOQ]";
         private const int FirstDeviceColumn = 11;
+        private const int PanelNoteColumn = 12; // 官方模板 M 列
         private const int DeviceHeaderGroupRow = 3;
         private const int DeviceHeaderNamesRow = 4;
         public const string TemplateFileName = "BOQ模板.xlsx";
@@ -297,6 +299,9 @@ namespace UNCAD.Core.Submission
                     CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId)));
                 var activeColumns = ReconcileDeviceColumns(workbook, sheet, rows, deviceColumns,
                     sourceRecords, scope, expectedKeys);
+                // 无快照允许保留的模板注记列不能被下一台设备占用或写入 SUM。
+                bool keepNotes = scope == null && !deviceColumns.ContainsValue(PanelNoteColumn)
+                    && rows.Values.Any(row => IsTemplatePanelNote(sheet.GetRow(row)?.GetCell(PanelNoteColumn)));
                 var usedColumns = new HashSet<int>();
                 foreach (IGrouping<string, SubmissionRecord> deviceGroup in deviceGroups)
                 {
@@ -305,7 +310,7 @@ namespace UNCAD.Core.Submission
                     if (deviceLabel.Length == 0)
                         throw new InvalidDataException("BOQ 设备名称不能为空，不能创建设备列。");
                     int deviceColumn = GetOrCreateDeviceColumn(sheet, deviceColumns,
-                        deviceLabel, lead.DeviceName.Trim());
+                        deviceLabel, lead.DeviceName.Trim(), keepNotes);
                     // Legacy column migration can also alias two distinct labels.
                     if (!usedColumns.Add(deviceColumn))
                         throw new InvalidDataException("BOQ 不同回路对应同一设备列：" + deviceLabel
@@ -633,9 +638,33 @@ namespace UNCAD.Core.Submission
             foreach (int item in items.Values)
                 foreach (var cell in sheet.GetRow(item).Cells)
                     if (cell.ColumnIndex >= FirstDeviceColumn && !known.Contains(cell.ColumnIndex)
-                        && CellText(cell).Length != 0)
+                        && CellText(cell).Length != 0 && !IsTemplatePanelNote(cell))
                         throw Unverified(cell.Address.ToString());
             return retained;
+        }
+
+        // 已有文件更新时 templatePath 可为空。只认原装模板的插座盘注记位置，
+        // 且额定电流须在内嵌清单中精确命中本行 A:D。不能用待写工作簿自证。
+        private static bool IsTemplatePanelNote(ICell cell)
+        {
+            if (cell == null || cell.ColumnIndex != PanelNoteColumn || cell.CellType != CellType.String
+                || cell.Sheet.SheetName != SheetName) return false;
+            string code = cell.RowIndex == 88 ? "4.11" : cell.RowIndex == 89 ? "4.12" : null;
+            if (code == null) return false;
+            string text = cell.StringCellValue;
+            if (!text.EndsWith("A", StringComparison.Ordinal)
+                || !int.TryParse(text.Substring(0, text.Length - 1), NumberStyles.None,
+                    CultureInfo.InvariantCulture, out int amps)
+                || text != amps.ToString(CultureInfo.InvariantCulture) + "A") return false;
+
+            ListItem panel = ListItemReader.EmbeddedCatalogIndex.FindOutletPanel(amps);
+            bool Matches(int index, string value)
+            {
+                ICell field = cell.Row.GetCell(index);
+                return field?.CellType == CellType.String && field.StringCellValue == value;
+            }
+            return panel != null && panel.Code == code && Matches(0, code)
+                && Matches(1, panel.Name) && Matches(2, panel.Feature) && Matches(3, panel.Unit);
         }
 
         private static string SumFormula(IEnumerable<int> active, int row)
@@ -671,7 +700,7 @@ namespace UNCAD.Core.Submission
         /// 数量随后按本回路清零重写；第二条同名回路另起一列。
         /// </summary>
         private static int GetOrCreateDeviceColumn(ISheet sheet,
-            Dictionary<string, int> deviceColumns, string deviceName, string legacyName)
+            Dictionary<string, int> deviceColumns, string deviceName, string legacyName, bool keepNotes)
         {
             if (deviceColumns.TryGetValue(deviceName, out int existing)) return existing;
             if (!string.IsNullOrEmpty(legacyName)
@@ -684,7 +713,7 @@ namespace UNCAD.Core.Submission
                 return legacyColumn;
             }
             int column = FirstDeviceColumn;
-            while (deviceColumns.Values.Contains(column)) column++;
+            while (deviceColumns.ContainsValue(column) || (keepNotes && column == PanelNoteColumn)) column++;
             IRow groupHeader = GetOrCreateRow(sheet, DeviceHeaderGroupRow);
             IRow namesHeader = GetOrCreateRow(sheet, DeviceHeaderNamesRow);
             ICell groupCell = groupHeader.GetCell(column) ?? groupHeader.CreateCell(column);
