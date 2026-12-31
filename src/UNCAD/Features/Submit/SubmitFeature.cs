@@ -73,12 +73,12 @@ namespace UNCAD.Features.Submit
                     + record.MachineId + " / " + record.DeviceName + "，清单 "
                     + record.Materials.Count + " 项（含当前 M 数量）。");
             }
-            AutomaticSubmissionService.ValidateIdentityKeys(identities);
             AutomaticSubmissionWriteResult result;
             string outputRoot;
             CircuitCoverageReport coverage;
             try
             {
+                AutomaticSubmissionService.ValidateIdentityKeys(identities);
                 // 整机校验与输出固定在同一代台账；快照变化时在写盘前中止。
                 bool allowed = CircuitCoverageGuard.Ensure(ctx, CommandIds.Submit, identities,
                     out var pinnedWorkbookRows, out coverage);

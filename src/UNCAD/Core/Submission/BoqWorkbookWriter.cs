@@ -242,6 +242,7 @@ namespace UNCAD.Core.Submission
                 && !sourceRecords.Any(record => record.Materials != null
                     && record.Materials.Count > 0))
                 throw new InvalidDataException("没有可写入 BOQ 的清单材料。");
+            BoqDeviceLabels.ValidateUnique(sourceRecords);
             // D-057: distinct identities must never resolve to the same visible
             // column, even when the workbook snapshot is missing or ambiguous.
             var deviceGroups = sourceRecords.GroupBy(BoqDeviceLabels.ColumnKey,

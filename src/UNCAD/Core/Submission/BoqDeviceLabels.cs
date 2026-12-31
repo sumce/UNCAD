@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
@@ -54,6 +55,30 @@ namespace UNCAD.Core.Submission
                 record.DeviceLabel = !duplicated ? name
                     : name + (upstream.Length > 0
                         ? "（上游 " + upstream + "）" : "（上游未记录）");
+            }
+        }
+
+        // 一个图框可以有多行同编码材料，但同一回路只能有一个图框。
+        // 先校验整个批次，避免后面机台的冲突导致前面机台先发布再回滚。
+        internal static void ValidateUnique(IEnumerable<SubmissionRecord> records)
+            => ValidateUnique(records.Select(record => new CircuitSelection
+            {
+                MachineId = record.MachineId, CircuitName = record.DeviceName,
+                CircuitKey = record.CircuitKey, UpstreamId = record.UpstreamId
+            }));
+
+        internal static void ValidateUnique(IEnumerable<CircuitSelection> selections)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (CircuitSelection frame in selections)
+            {
+                string key = (frame.CircuitKey ?? "").Trim();
+                if (key.Length == 0)
+                    key = CircuitIdentityKey.Of(frame.MachineId, frame.CircuitName, "");
+                if (!seen.Add(key))
+                    throw new InvalidDataException("BOQ 重复回路身份：机台 " + frame.MachineId
+                        + " / " + frame.CircuitName + " / 上游 " + frame.UpstreamId
+                        + " 对应多个图框。请核对重复图框，整批清单未写入。");
             }
         }
 

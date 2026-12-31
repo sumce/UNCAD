@@ -391,8 +391,7 @@ namespace UNCAD.Features.Fill
             try
             {
                 AutomaticSubmissionService.ValidateIdentityKeys(boqPlans.Select(plan =>
-                    new KeyValuePair<string, string>(plan.Machine.MachineId,
-                        plan.Machine.CircuitName)));
+                    CircuitSelection.Of(plan.Machine)));
                 (automaticExcelPath, automaticExcelRevisions) = FillBoqOutputStage.PrepareBatch(
                     boqPlans.Select(plan => plan.Machine.MachineId),
                     ids => AutomaticSubmissionService.PrepareTargetPath(ids),

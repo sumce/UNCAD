@@ -88,14 +88,15 @@ namespace UNCAD.Features.Submit
         public static void ValidateIdentityKeys(
             IEnumerable<UNCAD.Core.Fill.CircuitSelection> identities)
         {
-            foreach (UNCAD.Core.Fill.CircuitSelection identity in identities
-                ?? Enumerable.Empty<UNCAD.Core.Fill.CircuitSelection>())
+            var selections = (identities ?? Enumerable.Empty<CircuitSelection>()).ToList();
+            foreach (CircuitSelection identity in selections)
             {
                 string machineId = (identity?.MachineId ?? "").Trim();
                 string deviceName = (identity?.CircuitName ?? "").Trim();
                 if (machineId.Length == 0 || deviceName.Length == 0)
                     throw new InvalidDataException("机台ID和设备名称不能为空。");
             }
+            BoqDeviceLabels.ValidateUnique(selections);
         }
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, string filePath,
@@ -216,6 +217,7 @@ namespace UNCAD.Features.Submit
             // 列名按台账判定是否重名，带“（上游 X）”后缀；快照不可用时退回旧口径。
             List<UNCAD.Core.Excel.MachineRow> workbookRows = pinnedWorkbookRows ?? LoadRowsForDeviceLabels(
                 records.Select(record => record.MachineId));
+            BoqDeviceLabels.ValidateUnique(records);
             BoqDeviceLabels.Apply(records, workbookRows);
             ApplyReferenceCableLengths(records, workbookRows);
 
@@ -319,6 +321,7 @@ namespace UNCAD.Features.Submit
             List<IGrouping<string, SubmissionRecord>> groups = (machineGroups
                     ?? Enumerable.Empty<IGrouping<string, SubmissionRecord>>())
                 .Where(group => group != null).ToList();
+            BoqDeviceLabels.ValidateUnique(groups.SelectMany(group => group));
             var counts = new BoqBatchWriteCounts();
             int machineDone = 0;
             foreach (IGrouping<string, SubmissionRecord> machineGroup in groups)
