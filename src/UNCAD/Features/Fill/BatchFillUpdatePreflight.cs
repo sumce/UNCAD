@@ -122,9 +122,9 @@ namespace UNCAD.Features.Fill
             }
             else
             {
-                machine = ExistingFillIdentityResolver.MatchForUpdate(identity,
+                machine = ExistingFillIdentityResolver.MatchMachine(identity,
                     machineRows, preferWorkbookCircuitName: true,
-                    out IReadOnlyList<MachineRow> ambiguous, out matchError);
+                    out IReadOnlyList<MachineRow> ambiguous, out matchError, confirmChangedUpstream: true);
                 if (machine == null && ambiguous.Count > 0)
                 {
                     // 读事务内不弹窗：只记录待选案例，协调器在事务关闭后

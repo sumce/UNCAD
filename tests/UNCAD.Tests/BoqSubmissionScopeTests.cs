@@ -153,8 +153,8 @@ namespace UNCAD.Tests
                 CircuitKey = before.CircuitKey, UpstreamId = before.Fr
             };
             var snapshot = new[] { Row("P1") };
-            Assert.Null(ExistingFillIdentityResolver.MatchForUpdate(identity, snapshot, true,
-                out var choices, out _));
+            Assert.Null(ExistingFillIdentityResolver.MatchMachine(identity, snapshot, true,
+                out var choices, out _, confirmChangedUpstream: true));
             var chosen = Assert.Single(choices);
             var after = FrameInfoJsonRecordUpdater.Update(before, chosen, null,
                 "U1U", new DateTime(2026, 12, 1, 1, 0, 0, DateTimeKind.Utc));
@@ -162,8 +162,8 @@ namespace UNCAD.Tests
                 && change.Before == "P2" && change.After == "P1");
             identity.CircuitKey = after.CircuitKey;
             identity.UpstreamId = after.Fr;
-            Assert.NotNull(ExistingFillIdentityResolver.MatchForUpdate(identity, snapshot, true,
-                out var remaining, out _));
+            Assert.NotNull(ExistingFillIdentityResolver.MatchMachine(identity, snapshot, true,
+                out var remaining, out _, confirmChangedUpstream: true));
             Assert.Empty(remaining);
         }
 

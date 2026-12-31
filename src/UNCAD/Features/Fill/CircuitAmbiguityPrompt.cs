@@ -42,9 +42,9 @@ namespace UNCAD.Features.Fill
             IReadOnlyList<MachineRow> candidates, out string error,
             bool preferWorkbookCircuitName = false)
         {
-            MachineRow match = ExistingFillIdentityResolver.MatchForUpdate(identity,
+            MachineRow match = ExistingFillIdentityResolver.MatchMachine(identity,
                 candidates, preferWorkbookCircuitName,
-                out IReadOnlyList<MachineRow> ambiguous, out error);
+                out IReadOnlyList<MachineRow> ambiguous, out error, confirmChangedUpstream: true);
             if (match != null || ambiguous.Count == 0) return match;
             match = Resolve(identity, ambiguous);
             if (match == null)

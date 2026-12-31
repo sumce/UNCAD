@@ -117,7 +117,8 @@ namespace UNCAD.Core.Fill
 
         public static MachineRow MatchMachine(ExistingFillIdentity identity,
             IEnumerable<MachineRow> candidates, bool preferWorkbookCircuitName,
-            out IReadOnlyList<MachineRow> ambiguousCandidates, out string error)
+            out IReadOnlyList<MachineRow> ambiguousCandidates, out string error,
+            bool confirmChangedUpstream = false)
         {
             error = "";
             ambiguousCandidates = new List<MachineRow>();
@@ -153,7 +154,13 @@ namespace UNCAD.Core.Fill
                     identity.DeviceName))
                 .ToList();
             if (byName.Count == 1)
-                return Adopt(byName[0], identity, preferWorkbookCircuitName);
+            {
+                MachineRow candidate = Adopt(byName[0], identity, preferWorkbookCircuitName);
+                if (!confirmChangedUpstream || !UpstreamChanged(identity, candidate)) return candidate;
+                ambiguousCandidates = new[] { candidate };
+                error = "原图框身份已不在台账中，请核对是否确实改挂上游。";
+                return null;
+            }
             if (byName.Count > 1)
             {
                 // 同名回路（上游不同）是不同回路；按行序静默取第一条会把 U1U
@@ -184,21 +191,13 @@ namespace UNCAD.Core.Fill
 
         // D-056 允许按唯一名称找到改挂候选，但撤回同名回路也能产生同样的
         // 快照。写回图框前要求用户确认上游变更，不能让替代项复用授权计量。
-        internal static MachineRow MatchForUpdate(ExistingFillIdentity identity,
-            IEnumerable<MachineRow> candidates, bool preferWorkbookCircuitName,
-            out IReadOnlyList<MachineRow> choices, out string error)
+        private static bool UpstreamChanged(ExistingFillIdentity identity, MachineRow candidate)
         {
-            MachineRow match = MatchMachine(identity, candidates, preferWorkbookCircuitName,
-                out choices, out error);
-            if (match == null) return null;
-            string key = (identity?.CircuitKey ?? "").Trim();
-            if (key.Length == 0 && !string.IsNullOrWhiteSpace(identity?.UpstreamId))
+            string key = (identity.CircuitKey ?? "").Trim();
+            if (key.Length == 0 && !string.IsNullOrWhiteSpace(identity.UpstreamId))
                 key = CircuitIdentityKey.Of(identity.MachineId, identity.DeviceName, identity.UpstreamId);
-            if (key.Length == 0 || string.Equals(key, CircuitIdentityKey.Of(match),
-                StringComparison.OrdinalIgnoreCase)) return match;
-            choices = new[] { match };
-            error = "原图框身份已不在台账中，请核对是否确实改挂上游。";
-            return null;
+            return key.Length != 0 && !string.Equals(key, CircuitIdentityKey.Of(candidate),
+                StringComparison.OrdinalIgnoreCase);
         }
 
         // D-056：比较前后两次实际命中的台账行。唯一名仍允许按名回退，
