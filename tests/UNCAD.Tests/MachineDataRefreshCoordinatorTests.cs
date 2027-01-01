@@ -112,11 +112,31 @@ namespace UNCAD.Tests
             Assert.Contains("18 个有效回路", old.Summary);
             coordinator.TryStartManualRefresh(@"D:\data\two.xlsx", out var failed);
             Assert.Equal("无可用数据", (await failed).State);
-            var invalidQueue = new MachineDataRefreshCoordinator(_ => null,
-                work => throw new InvalidOperationException("queue"));
-            invalidQueue.TryStartManualRefresh("test.xlsx", out var queued);
+            // D-073: two failed dispatches must be rejected. Only a retry that
+            // actually reaches the queue can report Started.
+            Action pending = null;
+            bool available = false;
+            var invalidQueue = new MachineDataRefreshCoordinator(_ => new MachineWorkbookSourceResult
+            {
+                Updated = true,
+                Snapshot = new MachineWorkbookSnapshotInfo { RowCount = 1 }
+            }, work =>
+            {
+                if (!available) throw new InvalidOperationException("queue");
+                pending = work;
+            });
+            Assert.Equal(MachineDataRefreshStartStatus.Rejected,
+                invalidQueue.TryStartManualRefresh("test.xlsx", out var queued));
             Assert.Contains("queue", (await queued).Summary);
+            Assert.Equal(MachineDataRefreshStartStatus.Rejected, invalidQueue.TryStartManualRefresh("test.xlsx"));
+            Assert.False((await invalidQueue.Current("test.xlsx")).Updated);
+            Assert.Null(pending);
+            available = true;
             Assert.Equal(MachineDataRefreshStartStatus.Started, invalidQueue.TryStartManualRefresh("test.xlsx"));
+            Assert.NotNull(pending);
+            Assert.False(invalidQueue.Current("test.xlsx").IsCompleted);
+            pending();
+            Assert.True((await invalidQueue.Current("test.xlsx")).Updated);
         }
 
         [Fact]
