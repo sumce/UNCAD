@@ -257,7 +257,7 @@ namespace UNCAD.Features.Fill
             {
                 try
                 {
-                    workbook.RequireDeliveryRefresh();
+                    deliveryInputs.RequireRefresh(workbook);
                     automaticExcelPath = updateMode
                         ? AutomaticSubmissionService.PrepareTargetPath(new[] { picked.MachineId })
                         : OutputLayout.NormalizeRoot(Settings.Get(ConfigKeys.SubmitFolder, ""));

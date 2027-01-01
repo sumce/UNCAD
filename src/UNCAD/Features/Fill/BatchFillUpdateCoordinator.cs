@@ -391,7 +391,7 @@ namespace UNCAD.Features.Fill
             IReadOnlyList<BoqWorkbookRevision> automaticExcelRevisions;
             try
             {
-                if (boqPlans.Count > 0) workbook.RequireDeliveryRefresh();
+                if (boqPlans.Count > 0) deliveryInputs.RequireRefresh(workbook);
                 AutomaticSubmissionService.ValidateIdentityKeys(boqPlans.Select(plan =>
                     CircuitSelection.Of(plan.Machine)));
                 (automaticExcelPath, automaticExcelRevisions) = FillBoqOutputStage.PrepareBatch(

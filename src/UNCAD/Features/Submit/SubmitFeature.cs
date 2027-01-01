@@ -93,7 +93,7 @@ namespace UNCAD.Features.Submit
                         + "；提交边界=CAD 图纸未修改，Excel 未写入（" + coverage.StateLabel + "）");
                     return;
                 }
-                workbook.RequireDeliveryRefresh();
+                deliveryInputs.RequireRefresh(workbook);
                 // Resolve the preview with exactly the BOQ identity policy. Leave
                 // the raw CAD records intact for the post-confirmation comparison.
                 var preview = records.Select(frame => new SubmissionRecord

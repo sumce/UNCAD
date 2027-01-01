@@ -187,6 +187,12 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             }
         }
 
+        internal void RevokeReview(MachineWorkbookSnapshotInfo info)
+        {
+            lock (_receiptGate)
+                if (_receipt != null && _receipt.IsSameSnapshot(info)) ForgetReceipt(info.SourceKey, _receipt);
+        }
+
         internal EventWaitHandle ClaimReceipt(MachineWorkbookSnapshotInfo info)
         {
             lock (_receiptGate)

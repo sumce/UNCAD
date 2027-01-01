@@ -43,7 +43,24 @@ namespace UNCAD.Infra
                     && _settings.All(pair => pair.Key == ConfigKeys.SubmitFolder ||
                         string.Equals(pair.Value, Settings.Get(pair.Key, null), StringComparison.Ordinal));
             }
+            RequireClear(workbook, outputRoot);
             return workbook.BeginDelivery(Current);
+        }
+
+        internal void RequireRefresh(FillWorkbookSnapshot workbook)
+        {
+            RequireClear(workbook, OutputLayout.NormalizeRoot(_settings[ConfigKeys.SubmitFolder]));
+            workbook.RequireDeliveryRefresh();
+        }
+
+        private static void RequireClear(FillWorkbookSnapshot workbook, string root)
+        {
+            try { FileBatchRollback.RequireBoqClear(root); }
+            catch
+            {
+                workbook.RevokeDelivery();
+                throw;
+            }
         }
     }
 }

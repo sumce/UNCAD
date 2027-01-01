@@ -198,6 +198,7 @@ namespace UNCAD.Features.Submit
                 (inferLegacySocketPanels ? reviewedRecords == null || revisions == null : externalBatch == null))
                 throw new InvalidDataException("缺少本次交付的台账、复核或批次保护，禁止输出 BOQ。");
             delivery.StartBatch();
+            FileBatchRollback.RequireBoqClear(filePath);
 
             List<SubmissionRecord> records = ModuleRunner.Run(BoqOutputModule.Descriptor,
                 "读取图框记录", () => ReadRecords(ctx, transaction, sourceGroups,
@@ -265,7 +266,12 @@ namespace UNCAD.Features.Submit
                 BoqTitleTemplates titles = FillSettings.BoqTitles();
                 BoqBatchWriteCounts counts = WriteMachineGroups(outputRoot, machineGroups,
                     template, allowEmptyMaterials, batch, titles,
-                    (done, total) => ReportBoqProgress(ctx, done, total), delivery.BeforeReplace);
+                    (done, total) => ReportBoqProgress(ctx, done, total), () =>
+                    {
+                        delivery.BeforeReplace();
+                        batch.RegisterBoq(outputRoot, delivery.BatchId, delivery.ReviewId,
+                            delivery.SourceKey, delivery.WorkbookHash, outputPaths);
+                    });
                 result.AddedCount += counts.Added;
                 result.ReplacedCount += counts.Replaced;
             };
@@ -336,6 +342,8 @@ namespace UNCAD.Features.Submit
                 OutputLayout.ValidateNotLocked(new[] { target });
                 bool existed = File.Exists(target);
                 var progress = new BoqWorkbookWriteProgress();
+                if (beforeReplace != null && batch != null)
+                    progress.BeforePublish = fingerprint => batch.RecordBoqStage(target, fingerprint);
                 batch?.BeginPlannedWrite(target);
                 try
                 {

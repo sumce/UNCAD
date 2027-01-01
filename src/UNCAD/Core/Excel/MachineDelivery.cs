@@ -202,6 +202,11 @@ namespace UNCAD.Core.Excel
                 throw new InvalidOperationException("已取消或交付配置、台账状态已变化。请显式刷新后重新核对。");
         }
 
+        internal Guid BatchId => _id;
+        internal string ReviewId => _info.ReviewId;
+        internal string SourceKey => _info.SourceKey;
+        internal string WorkbookHash => _info.WorkbookHash;
+
         internal void StartBatch()
         {
             if (Interlocked.Exchange(ref _started, 1) != 0)

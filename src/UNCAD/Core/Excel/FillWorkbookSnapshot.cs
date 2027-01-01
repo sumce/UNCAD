@@ -124,6 +124,8 @@ namespace UNCAD.Core.Excel
                 throw new InvalidOperationException("缺少本批 BOQ 的有效刷新，请在本进程执行 U1DATA 或 U1SET 刷新后重新复核。");
         }
 
+        internal void RevokeDelivery() => _store.RevokeReview(_snapshot);
+
         internal MachineDelivery BeginDelivery(Func<bool> inputsCurrent)
         {
             ValidateCurrent();

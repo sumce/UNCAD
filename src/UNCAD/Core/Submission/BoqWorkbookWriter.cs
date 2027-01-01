@@ -45,6 +45,7 @@ namespace UNCAD.Core.Submission
     /// <summary>Reports whether a failed BOQ write still needs batch-level recovery.</summary>
     internal sealed class BoqWorkbookWriteProgress
     {
+        internal Action<byte[]> BeforePublish { get; set; }
         public BoqWorkbookWriteState State { get; private set; }
         public byte[] WrittenFingerprint { get; private set; }
 
@@ -377,6 +378,7 @@ namespace UNCAD.Core.Submission
                 // Fingerprint our staged bytes, never adopt an external edit made immediately
                 // after publication as our own write (including at batch handoff).
                 writtenFingerprint = ComputeFingerprint(temporary);
+                progress?.BeforePublish?.Invoke(writtenFingerprint);
                 Replace(fullPath, temporary, originalFingerprint, verificationBackup);
                 replacementApplied = true;
                 temporary = null;
