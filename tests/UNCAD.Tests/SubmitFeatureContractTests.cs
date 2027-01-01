@@ -19,7 +19,7 @@ namespace UNCAD.Tests
         }
 
         [Fact]
-        public void U1S_SubmitsCurrentFramesWithoutMachineWorkbookOrCadWrites()
+        public void U1S_ConfirmsCurrentFramesAndPinnedLedgerWithoutSourceOrCadWrites()
         {
             string service = File.ReadAllText(RepoFile("src", "UNCAD", "Features",
                 "Submit", "AutomaticSubmissionService.cs"));
@@ -37,15 +37,30 @@ namespace UNCAD.Tests
             Assert.Contains("FrameIdentityReader.Read(ctx, current, ids,", service);
             Assert.Contains("AutomaticSubmissionService.Write", submit);
             Assert.Contains("record.Materials.Count", submit);
-            Assert.DoesNotContain("FillWorkbookSnapshot", submit);
+            Assert.DoesNotContain("MachineWorkbookSource.Refresh", submit);
+            Assert.Contains("prompt.Keywords.Default = \"Cancel\"", submit);
+            Assert.True(submit.IndexOf("ctx.Ed.GetKeywords", StringComparison.Ordinal) > 0);
+            Assert.True(submit.IndexOf("deliveryInputs.Begin(", StringComparison.Ordinal) >
+                submit.IndexOf("ctx.Ed.GetKeywords", StringComparison.Ordinal));
             string guard = File.ReadAllText(RepoFile("src", "UNCAD", "Features",
                 "Shared", "CircuitCoverageGuard.cs"));
             Assert.Contains("out var pinnedWorkbookRows", submit);
-            Assert.Contains("pinnedWorkbookRows);", submit);
+            Assert.Contains("pinnedWorkbookRows, delivery, records, revisions);", submit);
             Assert.Contains("workbook.CaptureRowsForMachines(", guard);
             Assert.Contains("pinnedWorkbookRows = new List<MachineRow>();", guard);
             Assert.Contains("sourceGroups, null, true, false,", service);
-            Assert.Contains("pinnedWorkbookRows ?? LoadRowsForDeviceLabels(", service);
+            Assert.DoesNotContain("LoadRowsForDeviceLabels", service);
+            Assert.Contains("records.Zip(reviewedRecords, SameFrame)", service);
+            Assert.Contains("ValidateTargetRevisions(revisions, requireWritable: true)", service);
+            Assert.Contains("delivery.BeforeReplace", service);
+            Assert.Contains("progress, beforeReplace, null, titles", service);
+            foreach (var route in new[] { fill, batch })
+            {
+                int guardIndex = route.IndexOf("deliveryInputs.Begin(", StringComparison.Ordinal);
+                Assert.True(guardIndex > 0 && guardIndex < route.IndexOf(
+                    "using (var outputBatch =", StringComparison.Ordinal));
+                Assert.Contains("outputBatch, delivery, pinnedWorkbookRows", route);
+            }
             Assert.DoesNotContain("StartTransaction", submit);
             // 2.6.4：BOQ 输出移到 CAD 提交之后（读真实 CAD 结果再写）。
             Assert.Contains("Write(ctx, readTransaction", fill);
@@ -99,7 +114,9 @@ namespace UNCAD.Tests
 
             // U1F/U1U must pass true for allowEmptyMaterials so a deliberately
             // empty CAD table clears the corresponding BOQ device column.
-            Assert.Contains("sourceGroups, null, false, true);", service);
+            Assert.DoesNotContain("sourceGroups, null, false, true);", service);
+            Assert.Contains("recordsToWrite = allowEmptyMaterials", service);
+            Assert.Contains("? records.ToList()", service);
             Assert.Contains("sourceGroups, batch, false, true,", service);
         }
 

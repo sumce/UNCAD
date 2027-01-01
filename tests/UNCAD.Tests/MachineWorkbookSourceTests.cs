@@ -496,7 +496,7 @@ namespace UNCAD.Tests
             catch { }
         }
 
-        private static byte[] WorkbookBytes(bool includeData = true,
+        internal static byte[] WorkbookBytes(bool includeData = true,
             bool includeUnboundCircuit = false)
         {
             var workbook = new XSSFWorkbook();
