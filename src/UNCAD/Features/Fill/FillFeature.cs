@@ -78,6 +78,7 @@ namespace UNCAD.Features.Fill
             // 2026-11-05：上一轮预留恢复与 D-043 标记决策先于统计执行——吸收的
             // 横排毫米标（如 "3000mm"）同时命中电缆长度判据（^数字0mm$），不从
             // 统计排除就会双算（统计一次、设备内预留又一次，总长虚高一份）。
+            var deliveryInputs = new DeliveryInputs();
             FillRuntimeOptions options = FillSettings.Current();
             FillDrawingStyleSettings drawingStyle = FillDrawingStyleSettings.Capture();
             FrameInfoJsonRecord frameInfoPrevious = FillReserveStage.Resolve(ctx,
@@ -441,6 +442,8 @@ namespace UNCAD.Features.Fill
                 // 阶段6：CAD 提交点——先清除模板数据区，再按连续顺序写入清单和块属性。
                 // BOQ xlsx 不在这里写：按 docs/DEVELOPMENT.md，Excel 输出在 CAD 提交之后、
                 // 读取真实 CAD 结果再写（见下面阶段7）。
+                using (var delivery = boqBlockedByCoverage ? null
+                    : deliveryInputs.Begin(workbook, automaticExcelPath))
                 using (var outputBatch = new FileBatchRollback(reviewedPaths))
                 {
                 // Recheck while the batch snapshot is held. BeginWrite then guards the
@@ -594,7 +597,7 @@ namespace UNCAD.Features.Fill
                     using (Transaction readTransaction = ctx.Db.TransactionManager.StartTransaction())
                     {
                         automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
-                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, pinnedWorkbookRows,
+                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, delivery, pinnedWorkbookRows,
                             coverage.IsVerifiedPass, boqForcedByUser
                                 ? new HashSet<string>(new[] { picked.MachineId },
                                     UNCAD.Core.Text.IdentityTextNormalizer.Comparer) : null);

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -57,7 +56,7 @@ namespace UNCAD.Features.Fill
             _path = path;
             _workbook = workbook;
             _command = command;
-            _settings = CaptureSettings();
+            _settings = DeliveryInputs.CaptureSettings();
         }
 
         internal static bool TryActivate(CadContext ctx)
@@ -219,21 +218,6 @@ namespace UNCAD.Features.Fill
             }
         }
 
-        private static Dictionary<string, string> CaptureSettings()
-        {
-            return typeof(ConfigKeys).GetFields(BindingFlags.Public | BindingFlags.Static)
-                .Where(f => f.IsLiteral && f.FieldType == typeof(string))
-                .Select(f => (string)f.GetRawConstantValue())
-                // 复核仍监控本地路径、模板等所有原有输入，与允许跨机分享的字段无关。
-                .Where(key => key != ConfigKeys.OnlineAuthorizationCode
-                    && key != ConfigKeys.ClockWatermarkUtc
-                    && key != ConfigKeys.UpdateNotesSeenVersion
-                    && key != ConfigKeys.LicenseLastValidatedUtc
-                    && key != ConfigKeys.FillRecentCatalogItems)
-                .Distinct(StringComparer.Ordinal)
-                .ToDictionary(k => k, k => Settings.Get(k, null), StringComparer.Ordinal);
-        }
-
         private FillReviewBlock CheckBeforeClose()
         {
             try
@@ -317,7 +301,7 @@ namespace UNCAD.Features.Fill
                         }
                         catch (System.Exception ex)
                         {
-                            Fail("清单提交失败；实际 CAD/BOQ 状态见日志。", ex);
+                            Fail("清单提交失败，实际 CAD/BOQ 状态见日志。" + ex.Message, ex);
                         }
                         return Task.CompletedTask;
                     }, null);

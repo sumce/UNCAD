@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Runtime;
+using Autodesk.AutoCAD.EditorInput;
 using UNCAD.Cad;
 using UNCAD.Cad.Frame;
 using UNCAD.Core.Contracts;
@@ -50,6 +51,7 @@ namespace UNCAD.Features.Submit
                 return;
             }
 
+            var deliveryInputs = new DeliveryInputs();
             var identities = new List<UNCAD.Core.Fill.CircuitSelection>();
             IReadOnlyList<SubmissionRecord> records = FrameIdentityReader.ReadAll(ctx,
                 regions.Groups);
@@ -81,7 +83,7 @@ namespace UNCAD.Features.Submit
                 AutomaticSubmissionService.ValidateIdentityKeys(identities);
                 // 整机校验与输出固定在同一代台账；快照变化时在写盘前中止。
                 bool allowed = CircuitCoverageGuard.Ensure(ctx, CommandIds.Submit, identities,
-                    out var pinnedWorkbookRows, out coverage);
+                    out var pinnedWorkbookRows, out coverage, out var workbook);
                 CircuitCoverageGuard.RecordSelection(ctx.Operation, identities, coverage);
                 if (!allowed)
                 {
@@ -93,9 +95,36 @@ namespace UNCAD.Features.Submit
                 }
                 outputRoot = AutomaticSubmissionService.PrepareTargetPath(
                     records.Select(record => record.MachineId));
-                result = AutomaticSubmissionService.Write(ctx, outputRoot,
-                    regions.Groups.Select(region => region.EntityIds.ToArray()),
-                    coverage.IsVerifiedPass, pinnedWorkbookRows);
+                var revisions = AutomaticSubmissionService.CaptureTargetRevisions(outputRoot,
+                    records.Select(record => record.MachineId));
+                for (int i = 0; i < records.Count; i++)
+                {
+                    var frame = records[i];
+                    ctx.Write("\n[U1S] " + regions.Groups[i].Handle + " / " + frame.MachineId
+                        + " / " + frame.DeviceName + " / 上游 " + frame.UpstreamId);
+                    foreach (var item in frame.Materials)
+                        ctx.Write("\n  " + item.Number + " " + item.Code + " " + item.Name
+                            + " " + item.Description + " × " + item.Quantity + " " + item.Unit);
+                }
+                foreach (var revision in revisions)
+                    ctx.Write("\n[U1S] 目标 " + revision.FullPath);
+                var prompt = new PromptKeywordOptions("\n[U1S] 台账刷新 UTC " + workbook.LastRefreshUtc
+                    + "，整机校验" + coverage.StateLabel + "。已核对本次 " + records.Count
+                    + " 个图框、数量和目标，确认提交 BOQ？") { AllowNone = true };
+                prompt.Keywords.Add("Submit", "Submit", "提交(S)");
+                prompt.Keywords.Add("Cancel", "Cancel", "取消(C)");
+                prompt.Keywords.Default = "Cancel";
+                var choice = ctx.Ed.GetKeywords(prompt);
+                if (choice.Status != PromptStatus.OK || choice.StringResult != "Submit")
+                {
+                    ctx.Write("\n[U1S] 未确认，Excel 未修改。");
+                    ctx.Operation?.Cancel("未确认本次 BOQ 交付");
+                    return;
+                }
+                using (var delivery = deliveryInputs.Begin(workbook, outputRoot))
+                    result = AutomaticSubmissionService.Write(ctx, outputRoot,
+                        regions.Groups.Select(region => region.EntityIds.ToArray()),
+                        coverage.IsVerifiedPass, pinnedWorkbookRows, delivery, records, revisions);
             }
             catch (System.Exception ex)
             {
@@ -109,7 +138,7 @@ namespace UNCAD.Features.Submit
                 new[] { "; " }, System.StringSplitOptions.RemoveEmptyEntries))
                 ctx.Operation?.Output("BOQ", path);
             // #32/#34：成功只在 Excel 实际写入后记录；覆盖状态与校验结果一并落盘
-            // （无快照/关闭设置时明确写"未校验"，不冒充"已通过"）。
+            // （关闭整机校验时明确写"未校验"，不冒充"已通过"）。
             ctx.Operation?.Complete(coverage.LogDetail
                 + "；提交边界=CAD 图纸未修改，Excel 已写入（图框 " + result.RecordCount
                 + " 个，清单 " + result.MaterialCount + " 项）");

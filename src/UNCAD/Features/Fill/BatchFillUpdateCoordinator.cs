@@ -60,6 +60,7 @@ namespace UNCAD.Features.Fill
                 ctx.Operation?.Fail("批量更新缺少可用的图框分区，图纸与清单均未修改。");
                 return;
             }
+            var deliveryInputs = new DeliveryInputs();
             FillRuntimeOptions options = FillSettings.Current();
             FillDrawingStyleSettings drawingStyle = FillDrawingStyleSettings.Capture();
             StatisticsSettingsSnapshot statisticsSettings = StatisticsSettings.Current();
@@ -516,6 +517,8 @@ namespace UNCAD.Features.Fill
                 int upstreamColorBlocks = 0;
                 short deviceColorIndex = FillColorSettings.DeviceColorIndex();
                 short upstreamColorIndex = FillColorSettings.UpstreamColorIndex();
+                using (var delivery = boqPlans.Count == 0 ? null
+                    : deliveryInputs.Begin(workbook, automaticExcelPath))
                 using (var outputBatch = new FileBatchRollback(reviewedPaths))
                 {
                 // Close the gap between the post-confirmation check and batch snapshot.
@@ -740,7 +743,7 @@ namespace UNCAD.Features.Fill
                     {
                         automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
                             automaticExcelPath, boqPlans.Select(plan => plan.Selection.SourceIds),
-                            outputBatch, pinnedWorkbookRows,
+                            outputBatch, delivery, pinnedWorkbookRows,
                             coverage.State != CircuitCoverageState.DisabledBySetting, forcedSet);
                         readTransaction.Commit();
                     }

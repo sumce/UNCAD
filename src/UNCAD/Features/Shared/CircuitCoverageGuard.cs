@@ -61,26 +61,26 @@ namespace UNCAD.Features.Shared
             => Ensure(ctx, command, machineCircuits, out pinnedWorkbookRows, out _);
 
         // U1S uses the very same generation for coverage and BOQ labels/lengths.
-        // An empty list explicitly pins the existing no-snapshot fallback.
-        // #32: 报告显式给出状态/来源/原因；正式提交在读取失败、未知机台、缺回路、
-        // 快照刷新竞态时阻止；无快照/关闭设置按历史约定放行但标记"未校验"。
+        // D-073: disabling coverage does not waive the fresh ledger or review.
         internal static bool Ensure(CadContext ctx, string command,
             IEnumerable<CircuitSelection> machineCircuits, out List<MachineRow> pinnedWorkbookRows,
             out CircuitCoverageReport report)
+            => Ensure(ctx, command, machineCircuits, out pinnedWorkbookRows, out report, out _);
+
+        internal static bool Ensure(CadContext ctx, string command,
+            IEnumerable<CircuitSelection> machineCircuits, out List<MachineRow> pinnedWorkbookRows,
+            out CircuitCoverageReport report, out FillWorkbookSnapshot workbook)
         {
             pinnedWorkbookRows = new List<MachineRow>();
             List<CircuitSelection> selections = (machineCircuits
                 ?? Enumerable.Empty<CircuitSelection>()).ToList();
-            report = LoadAndReport(ctx, command, out FillWorkbookSnapshot workbook,
+            report = LoadAndReport(ctx, command, out workbook,
                 pinForSubmit: true);
             if (workbook == null)
             {
                 if (report == null)
                     report = CircuitCoverageReport.NoSnapshot("", "缺少机台快照，未校验。", false);
-                if (report.State == CircuitCoverageState.NoSnapshot
-                    || report.State == CircuitCoverageState.DisabledBySetting)
-                    return report.AllowsFormalSubmit;
-                // 读取失败（配置/快照）不再静默放行：正式提交默认阻止。
+                ctx.Write("\n[U1S] 缺少本次交付台账，请在本进程执行 U1DATA 或 U1SET 刷新后重新核对。");
                 FillCoverageGate.WriteSubmitBlocked(ctx, command, report);
                 return false;
             }

@@ -98,24 +98,20 @@ namespace UNCAD.Features.Submit
         }
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, string filePath,
-            IEnumerable<ObjectId[]> sourceGroups, bool requireComplete, List<MachineRow> pinnedWorkbookRows)
-            // U1S is the explicit migration path for drawings whose table predates
-            // socket-panel rows, so it may infer the missing 4.x panel material.
+            IEnumerable<ObjectId[]> sourceGroups, bool requireComplete, List<MachineRow> pinnedWorkbookRows,
+            MachineDelivery delivery, IReadOnlyList<SubmissionRecord> reviewedRecords,
+            IReadOnlyList<BoqWorkbookRevision> revisions)
+            // Only U1S may infer legacy socket-panel material.
             => WriteCore(ctx, null, filePath, sourceGroups, null, true, false,
-                pinnedWorkbookRows, requireComplete);
-
-        public static AutomaticSubmissionWriteResult Write(CadContext ctx, Transaction transaction,
-            string filePath, IEnumerable<ObjectId[]> sourceGroups)
-            // U1F/U1U have just applied the user's editable table; preserve deletions.
-            => WriteCore(ctx, transaction, filePath, sourceGroups, null, false, true);
+                delivery, pinnedWorkbookRows, requireComplete, null, reviewedRecords, revisions);
 
         public static AutomaticSubmissionWriteResult Write(CadContext ctx, Transaction transaction,
             string filePath, IEnumerable<ObjectId[]> sourceGroups, FileBatchRollback batch,
-            List<MachineRow> pinnedWorkbookRows = null, bool requireComplete = false,
+            MachineDelivery delivery, List<MachineRow> pinnedWorkbookRows, bool requireComplete = false,
             ISet<string> forcedMachines = null)
-            // Batch U1U follows the same post-edit contract as single-frame U1U.
+            // U1F/U1U have just applied the user's editable table. Preserve deletions.
             => WriteCore(ctx, transaction, filePath, sourceGroups, batch, false, true,
-                pinnedWorkbookRows, requireComplete, forcedMachines);
+                delivery, pinnedWorkbookRows, requireComplete, forcedMachines);
 
         public static IReadOnlyList<string> TargetPaths(string outputRoot,
             IEnumerable<string> machineIds)
@@ -159,29 +155,18 @@ namespace UNCAD.Features.Submit
             }
         }
 
-        /// <summary>
-        /// D-057：清单设备列区分同名回路要用的台账行（这些机台）。快照未配置/
-        /// 未刷新/读取失败时返回 null——退回按回路名的旧口径，不拦清单输出。
-        /// </summary>
-        private static List<UNCAD.Core.Excel.MachineRow> LoadRowsForDeviceLabels(
-            IEnumerable<string> machineIds)
+        // U1S confirms an ordered read-only preview. Re-read the actual drawing,
+        // including legacy panel inference, before deriving any BOQ-only fields.
+        private static bool SameFrame(SubmissionRecord a, SubmissionRecord b)
         {
-            try
-            {
-                string configured = Settings.Get(ConfigKeys.FillExcelPath, "").Trim();
-                if (configured.Length == 0) return null;
-                if (!UNCAD.Core.Excel.MachineWorkbookSource.TryGetSnapshot(configured,
-                        out _)) return null;
-                return UNCAD.Core.Excel.MachineWorkbookSnapshotStore.Default
-                    .ReadRowsForMachines(configured, machineIds ?? new string[0])
-                    .ToList();
-            }
-            catch (System.Exception ex)
-            {
-                Log.Warn("读取机台快照失败，清单设备列按回路名区分（同名回路可能并列）："
-                    + ex.Message);
-                return null;
-            }
+            string[] Fields(SubmissionRecord r) => new[] { r.MachineId, r.DeviceName, r.CircuitKey,
+                r.UpstreamId, r.PanelType, r.OriginalCable, r.Cable, r.CableMeters, r.Fr, r.Detail,
+                r.Diameter, r.FlexibleConduitMeters, r.BridgeInfo, r.BridgeMeters, r.ConduitInfo,
+                r.ConduitMeters, r.DownstreamAxis, r.UpstreamAxis };
+            return Fields(a).SequenceEqual(Fields(b)) && a.DroppedRows.SequenceEqual(b.DroppedRows)
+                && a.Materials.Select(m => (m.Number, m.Name, m.Description, m.Unit, m.Quantity, m.Code))
+                    .SequenceEqual(b.Materials.Select(m =>
+                        (m.Number, m.Name, m.Description, m.Unit, m.Quantity, m.Code)));
         }
 
         private static void ApplyReferenceCableLengths(IReadOnlyList<SubmissionRecord> records,
@@ -200,12 +185,19 @@ namespace UNCAD.Features.Submit
         private static AutomaticSubmissionWriteResult WriteCore(CadContext ctx,
             Transaction transaction, string filePath, IEnumerable<ObjectId[]> sourceGroups,
             FileBatchRollback externalBatch, bool inferLegacySocketPanels,
-            bool allowEmptyMaterials = false, List<MachineRow> pinnedWorkbookRows = null,
-            bool requireComplete = false, ISet<string> forcedMachines = null)
+            bool allowEmptyMaterials, MachineDelivery delivery, List<MachineRow> workbookRows,
+            bool requireComplete, ISet<string> forcedMachines,
+            IReadOnlyList<SubmissionRecord> reviewedRecords = null,
+            IReadOnlyList<BoqWorkbookRevision> revisions = null)
         {
             if (ctx == null) throw new ArgumentNullException(nameof(ctx));
             if (string.IsNullOrWhiteSpace(filePath))
                 throw new ArgumentException("Excel 自动记录文件路径为空。", nameof(filePath));
+
+            if (delivery == null || workbookRows == null || workbookRows.Count == 0 ||
+                (inferLegacySocketPanels ? reviewedRecords == null || revisions == null : externalBatch == null))
+                throw new InvalidDataException("缺少本次交付的台账、复核或批次保护，禁止输出 BOQ。");
+            delivery.StartBatch();
 
             List<SubmissionRecord> records = ModuleRunner.Run(BoqOutputModule.Descriptor,
                 "读取图框记录", () => ReadRecords(ctx, transaction, sourceGroups,
@@ -213,10 +205,9 @@ namespace UNCAD.Features.Submit
             if (records.Count == 0)
                 throw new InvalidDataException("没有可写入 Excel 的图框记录。");
 
-            // D-057：同机台同名回路（上游编号不同）在清单里各占一列/DATA 各占一行。
-            // 列名按台账判定是否重名，带“（上游 X）”后缀；快照不可用时退回旧口径。
-            List<UNCAD.Core.Excel.MachineRow> workbookRows = pinnedWorkbookRows ?? LoadRowsForDeviceLabels(
-                records.Select(record => record.MachineId));
+            if (inferLegacySocketPanels && (records.Count != reviewedRecords.Count ||
+                !records.Zip(reviewedRecords, SameFrame).All(match => match)))
+                throw new InvalidDataException("图框与 U1S 确认内容不同，请刷新后重新核对。");
             BoqDeviceLabels.ValidateUnique(records);
             BoqDeviceLabels.Apply(records, workbookRows, requireComplete, forcedMachines);
             ApplyReferenceCableLengths(records, workbookRows);
@@ -241,6 +232,9 @@ namespace UNCAD.Features.Submit
             string outputRoot = Path.GetFullPath(filePath);
             string template = null;
             var outputPaths = TargetPaths(outputRoot, records.Select(record => record.MachineId));
+            if (inferLegacySocketPanels && !new HashSet<string>(outputPaths,
+                StringComparer.OrdinalIgnoreCase).SetEquals(revisions.Select(item => item.FullPath)))
+                throw new InvalidDataException("U1S 输出目标已变化，请刷新后重新核对。");
             if (outputPaths.Any(path => !File.Exists(path)))
                 template = BoqWorkbookWriter.ResolveTemplatePath();
             var result = new AutomaticSubmissionWriteResult
@@ -271,7 +265,7 @@ namespace UNCAD.Features.Submit
                 BoqTitleTemplates titles = FillSettings.BoqTitles();
                 BoqBatchWriteCounts counts = WriteMachineGroups(outputRoot, machineGroups,
                     template, allowEmptyMaterials, batch, titles,
-                    (done, total) => ReportBoqProgress(ctx, done, total));
+                    (done, total) => ReportBoqProgress(ctx, done, total), delivery.BeforeReplace);
                 result.AddedCount += counts.Added;
                 result.ReplacedCount += counts.Replaced;
             };
@@ -288,6 +282,7 @@ namespace UNCAD.Features.Submit
                 {
                     try
                     {
+                        ValidateTargetRevisions(revisions, requireWritable: true);
                         ModuleRunner.Run(BoqOutputModule.Descriptor, "写入 BOQ 工作簿",
                             () => writeRecords(batch));
                         batch.Complete();
@@ -311,7 +306,8 @@ namespace UNCAD.Features.Submit
         internal static BoqBatchWriteCounts WriteMachineGroups(string outputRoot,
             IEnumerable<IGrouping<string, SubmissionRecord>> machineGroups,
             string template, bool allowEmptyMaterials, FileBatchRollback batch,
-            BoqTitleTemplates titles, Action<int, int> reportProgress = null)
+            BoqTitleTemplates titles, Action<int, int> reportProgress = null,
+            Action beforeReplace = null)
         {
             List<IGrouping<string, SubmissionRecord>> groups = (machineGroups
                     ?? Enumerable.Empty<IGrouping<string, SubmissionRecord>>())
@@ -344,7 +340,7 @@ namespace UNCAD.Features.Submit
                 try
                 {
                     BoqWorkbookWriter.WriteTracked(target, template, machineGroup,
-                        allowEmptyMaterials, progress, null, null, titles);
+                        allowEmptyMaterials, progress, beforeReplace, null, titles);
                     batch?.MarkWritten(target, progress.WrittenFingerprint);
                 }
                 catch (BoqExternalModificationException)
