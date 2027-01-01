@@ -154,11 +154,12 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         private MachineWorkbookSnapshotInfo _receipt;
         private EventWaitHandle _stop;
 
-        internal void ForgetReceipt(string key)
+        internal void ForgetReceipt(string key, MachineWorkbookSnapshotInfo observed = null)
         {
             lock (_receiptGate)
             {
-                if (_receipt?.SourceKey != key) return;
+                if (_receipt?.SourceKey != key || (observed != null && !ReferenceEquals(observed, _receipt)))
+                    return;
                 _receipt = null;
                 _stop?.Dispose();
                 _stop = null;
@@ -178,7 +179,12 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         internal bool CanReviewDelivery(MachineWorkbookSnapshotInfo info)
         {
             lock (_receiptGate)
-                return _receipt != null && _receipt.IsSameSnapshot(info) && !(_stop?.WaitOne(0) ?? false);
+            {
+                if (_receipt == null || !_receipt.IsSameSnapshot(info)) return false;
+                if (!(_stop?.WaitOne(0) ?? false)) return true;
+                ForgetReceipt(info.SourceKey, _receipt);
+                return false;
+            }
         }
 
         internal EventWaitHandle ClaimReceipt(MachineWorkbookSnapshotInfo info)
@@ -261,14 +267,32 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         internal bool TryGetSnapshot(string source,
             out MachineWorkbookSnapshotInfo info)
         {
-            info = null;
-            if (!File.Exists(_databasePath)) return false;
-            string key = SourceKey(source);
-            using (WindowsSqliteConnection connection = Open())
+            info = ReadHeader(source, includeAliases: false)?.Info;
+            return info != null;
+        }
+
+        // Observe only the receipt in scope before I/O. An old window failing
+        // late must never clear a newer refresh published during that read.
+        private T ReadForReview<T>(string key, MachineWorkbookSnapshotInfo expected,
+            Func<T> read, Func<T, MachineWorkbookSnapshotInfo> header = null)
+        {
+            MachineWorkbookSnapshotInfo observed;
+            lock (_receiptGate)
+                observed = _receipt?.SourceKey == key &&
+                    (expected == null || _receipt.IsSameSnapshot(expected)) ? _receipt : null;
+            if (observed == null) return read();
+
+            try
             {
-                EnsureSchema(connection);
-                info = ReadSnapshotInfo(connection, key);
-                return info != null;
+                T result = read();
+                if (header != null && !observed.IsSameSnapshot(header(result)))
+                    ForgetReceipt(key, observed);
+                return result;
+            }
+            catch
+            {
+                ForgetReceipt(key, observed);
+                throw;
             }
         }
 
@@ -277,17 +301,25 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         internal MachineWorkbookSnapshotInfo ReadSnapshotHeader(string source,
             out List<string> aliases)
         {
-            aliases = new List<string>();
-            if (!File.Exists(_databasePath)) return null;
+            SnapshotHeader header = ReadHeader(source, includeAliases: true);
+            aliases = header?.Aliases ?? new List<string>();
+            return header?.Info;
+        }
+
+        private SnapshotHeader ReadHeader(string source, bool includeAliases)
+        {
             string key = SourceKey(source);
-            using (WindowsSqliteConnection connection = Open())
+            return ReadForReview(key, null, () =>
             {
-                EnsureSchema(connection);
-                SnapshotHeader header = ReadTransaction(connection,
-                    () => ReadHeaderAndAliases(connection, key));
-                aliases = header.Aliases;
-                return header.Info;
-            }
+                if (!File.Exists(_databasePath)) return null;
+                using (WindowsSqliteConnection connection = Open())
+                {
+                    EnsureSchema(connection);
+                    return includeAliases
+                        ? ReadTransaction(connection, () => ReadHeaderAndAliases(connection, key))
+                        : new SnapshotHeader { Info = ReadSnapshotInfo(connection, key) };
+                }
+            }, header => header?.Info);
         }
 
         private sealed class SnapshotHeader
@@ -318,7 +350,18 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 statement.CheckStep(code);
                 var info = ReadInfo(statement);
                 new MachineReviewEpoch(_databasePath, key).Check(info, statement.Text(7));
-                info.RefreshIncomplete = !ownsAdmission && MachineRefreshAdmission.Suspended(_databasePath, key);
+                if (!ownsAdmission)
+                {
+                    info.RefreshIncomplete = MachineRefreshAdmission.Suspended(_databasePath, key,
+                        out string readyReview);
+                    // Legacy snapshots without an intent remain readable. Only
+                    // an exact Ready marker can preserve a live, unclaimed receipt.
+                    if (readyReview != info.ReviewId)
+                    {
+                        lock (_receiptGate)
+                            if (_receipt?.ReviewId == info.ReviewId) ForgetReceipt(key, _receipt);
+                    }
+                }
                 return info;
             }
         }
@@ -392,33 +435,36 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             string key = SourceKey(source);
             string value = (keyword ?? "").Trim();
             if (value.Length == 0) return new List<MachineRow>();
-            if (!File.Exists(_databasePath))
+            return ReadForReview(key, expected, () =>
             {
-                EnsureSameSnapshot(expected, null);
-                return new List<MachineRow>();
-            }
-
-            using (WindowsSqliteConnection connection = Open())
-            {
-                EnsureSchema(connection);
-                return ReadTransaction(connection, () =>
+                if (!File.Exists(_databasePath))
                 {
-                    if (expected != null)
-                        EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
-                    var wanted = new HashSet<string>(IdentityTextNormalizer.Comparer) { value };
-                    List<MachineRow> rows = ReadMatchingMachines(connection, key, wanted,
-                        aliases ?? ReadMachineAliases(connection, key));
-                    if (rows.Count > 0) return rows;
+                    EnsureSameSnapshot(expected, null);
+                    return new List<MachineRow>();
+                }
 
-                    // A circuit-name search is the uncommon fallback. Apply the
-                    // same Core comparison to every candidate; a partial LIKE
-                    // hit cannot hide another normalized match.
-                    return QueryRows(connection, "SELECT " + SelectColumns
-                        + " FROM machine_rows WHERE source_key = ? ORDER BY source_row", key)
-                        .Where(row => IdentityTextNormalizer.Contains(row.CircuitName, value))
-                        .ToList();
-                });
-            }
+                using (WindowsSqliteConnection connection = Open())
+                {
+                    EnsureSchema(connection);
+                    return ReadTransaction(connection, () =>
+                    {
+                        if (expected != null)
+                            EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
+                        var wanted = new HashSet<string>(IdentityTextNormalizer.Comparer) { value };
+                        List<MachineRow> rows = ReadMatchingMachines(connection, key, wanted,
+                            aliases ?? ReadMachineAliases(connection, key));
+                        if (rows.Count > 0) return rows;
+
+                        // A circuit-name search is the uncommon fallback. Apply the
+                        // same Core comparison to every candidate; a partial LIKE
+                        // hit cannot hide another normalized match.
+                        return QueryRows(connection, "SELECT " + SelectColumns
+                            + " FROM machine_rows WHERE source_key = ? ORDER BY source_row", key)
+                            .Where(row => IdentityTextNormalizer.Contains(row.CircuitName, value))
+                            .ToList();
+                    });
+                }
+            });
         }
 
         // 完整性核对传入已读取的快照，在取行的同一事务内校验。历史原始数据仍可读取。
@@ -429,24 +475,27 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             string key = SourceKey(source);
             var wanted = new HashSet<string>((machineIds ?? Enumerable.Empty<string>())
                 .Where(id => !string.IsNullOrWhiteSpace(id)), IdentityTextNormalizer.Comparer);
-            if (!File.Exists(_databasePath))
+            return ReadForReview(key, expected, () =>
             {
-                EnsureSameSnapshot(expected, null);
-                return new List<MachineRow>();
-            }
-            if (wanted.Count == 0 && expected == null) return new List<MachineRow>();
-
-            using (WindowsSqliteConnection connection = Open())
-            {
-                EnsureSchema(connection);
-                return ReadTransaction(connection, () =>
+                if (!File.Exists(_databasePath))
                 {
-                    if (expected != null)
-                        EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
-                    if (wanted.Count == 0) return new List<MachineRow>();
-                    return ReadMatchingMachines(connection, key, wanted, ReadMachineAliases(connection, key));
-                });
-            }
+                    EnsureSameSnapshot(expected, null);
+                    return new List<MachineRow>();
+                }
+                if (wanted.Count == 0 && expected == null) return new List<MachineRow>();
+
+                using (WindowsSqliteConnection connection = Open())
+                {
+                    EnsureSchema(connection);
+                    return ReadTransaction(connection, () =>
+                    {
+                        if (expected != null)
+                            EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
+                        if (wanted.Count == 0) return new List<MachineRow>();
+                        return ReadMatchingMachines(connection, key, wanted, ReadMachineAliases(connection, key));
+                    });
+                }
+            });
         }
 
         private static List<MachineRow> ReadMatchingMachines(

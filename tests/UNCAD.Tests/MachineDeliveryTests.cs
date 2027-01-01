@@ -180,5 +180,56 @@ namespace UNCAD.Tests
                 Assert.False(File.Exists(Intent));
             }
         }
+
+        [Theory]
+        [InlineData("preflight")]
+        [InlineData("review")]
+        [InlineData("rows")]
+        [InlineData("search")]
+        [InlineData("approval")]
+        public void ObservedIsolationReadFailureRequiresNewRefresh(string phase)
+        {
+            var plan = Refresh();
+            var slot = _store.DatabasePath + ".review-" + MachineWorkbookSnapshotStore.SourceKey(_source);
+            byte[] original = File.ReadAllBytes(slot);
+            File.WriteAllBytes(slot, new byte[] { 0 });
+            try
+            {
+                Assert.Throws<InvalidDataException>(() =>
+                {
+                    switch (phase)
+                    {
+                        case "preflight": FillWorkbookSnapshot.Load(_source, _store); break;
+                        case "review": plan.ValidateCurrent(); break;
+                        case "rows": plan.CaptureRowsForMachines(new[] { "NET01" }); break;
+                        case "search": plan.FindRows("NET01"); break;
+                        default: plan.BeginDelivery(() => true).Dispose(); break;
+                    }
+                });
+            }
+            finally { File.WriteAllBytes(slot, original); }
+
+            var reopened = FillWorkbookSnapshot.Load(_source, _store);
+            Assert.Single(reopened.FindRows("NET01"));
+            Assert.Throws<InvalidOperationException>(() => reopened.RequireDeliveryRefresh());
+            Assert.Throws<InvalidOperationException>(() => plan.BeginDelivery(() => true));
+            Assert.Throws<InvalidOperationException>(() => reopened.BeginDelivery(() => true));
+            using (var job = Refresh().BeginDelivery(() => true))
+            {
+                job.StartBatch();
+                job.BeforeReplace();
+            }
+        }
+
+        [Fact]
+        public void OlderReviewFailingAfterRefreshCannotRevokeNewGeneration()
+        {
+            var old = Refresh();
+            var current = Refresh();
+            Assert.Throws<MachineWorkbookSnapshotChangedException>(() => old.ValidateCurrent());
+            Assert.Throws<MachineWorkbookSnapshotChangedException>(() => old.FindRows("NET01"));
+            Assert.Throws<MachineWorkbookSnapshotChangedException>(() => old.BeginDelivery(() => true));
+            using (var job = current.BeginDelivery(() => true)) job.StartBatch();
+        }
     }
 }

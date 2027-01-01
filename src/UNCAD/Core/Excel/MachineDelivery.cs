@@ -124,13 +124,15 @@ namespace UNCAD.Core.Excel
 
         // Pending survives an empty import even when the two old revocation
         // slots and SQLite cannot be updated. Legacy caches remain readable.
-        internal static bool Suspended(string db, string key)
+        internal static bool Suspended(string db, string key, out string readyReview)
         {
+            readyReview = null;
             try
             {
                 using (var file = File.Open(PathFor(db, key), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
-                    Read(file, out int state);
+                    Guid id = Read(file, out int state);
+                    if (state == Ready) readyReview = id.ToString("N");
                     return state != Ready && state != Claimed;
                 }
             }
