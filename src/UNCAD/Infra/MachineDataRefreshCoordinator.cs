@@ -34,9 +34,10 @@ namespace UNCAD.Infra
         {
             Snapshot = result?.Snapshot ?? previous;
             Updated = result?.Updated == true && !result.UsedCachedFallback && Snapshot?.RowCount > 0
-                && !Snapshot.EmptyRefreshRejected;
+                && !Snapshot.EmptyRefreshRejected && !Snapshot.RefreshIncomplete;
             string details = string.Join(" ", new[] { failure, result?.Warning,
                 Snapshot?.RowCount == 0 ? EmptyHint : null,
+                Snapshot?.RefreshIncomplete == true ? "旧数据仅供查看，交付前请重新刷新并核对。" : null,
                 Snapshot?.MissingMachineIdWarning, Snapshot?.DuplicateCircuitKeyWarning }
                 .Where(text => !string.IsNullOrWhiteSpace(text)));
             HasWarning = !Updated || details.Length > 0;
@@ -143,7 +144,7 @@ namespace UNCAD.Infra
                     MachineWorkbookSnapshotInfo.EmptyRefreshHint);
             if (!running && outcome == null && snapshot?.RefreshIncomplete == true)
                 outcome = new MachineRefreshOutcome(source, null, snapshot,
-                    "刷新未完成或协调不可用。旧数据仅供查看，交付前请重新刷新并核对。");
+                    "刷新未完成或协调不可用。");
             return running ? task : null;
         }
 
@@ -204,7 +205,7 @@ namespace UNCAD.Infra
 
         private MachineRefreshOutcome Failure(string source, Exception ex)
         {
-            Log.Error("机台数据刷新失败，未替换原快照", ex);
+            Log.Error("机台数据刷新未获确认，暂停 BOQ 交付", ex);
             MachineWorkbookSnapshotInfo previous = null;
             try { previous = _readSnapshot?.Invoke(source); }
             catch (Exception readError) { Log.Warn("无法读取上一次快照：" + readError.Message); }

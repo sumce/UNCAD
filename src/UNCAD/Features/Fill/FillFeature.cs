@@ -257,6 +257,7 @@ namespace UNCAD.Features.Fill
             {
                 try
                 {
+                    workbook.RequireDeliveryRefresh();
                     automaticExcelPath = updateMode
                         ? AutomaticSubmissionService.PrepareTargetPath(new[] { picked.MachineId })
                         : OutputLayout.NormalizeRoot(Settings.Get(ConfigKeys.SubmitFolder, ""));
@@ -266,10 +267,10 @@ namespace UNCAD.Features.Fill
                 catch (System.Exception ex)
                 {
                     ctx.Write("\n[" + command
-                        + "] BOQ 输出路径不可用，图纸未修改: " + ex.Message);
+                        + "] BOQ 交付预检未通过，图纸未修改: " + ex.Message);
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                         CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
-                        null, "原因=BOQ 输出路径不可用：" + ex.Message), ex);
+                        null, "原因=BOQ 交付预检未通过：" + ex.Message), ex);
                     return;
                 }
             }

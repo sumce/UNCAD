@@ -391,6 +391,7 @@ namespace UNCAD.Features.Fill
             IReadOnlyList<BoqWorkbookRevision> automaticExcelRevisions;
             try
             {
+                if (boqPlans.Count > 0) workbook.RequireDeliveryRefresh();
                 AutomaticSubmissionService.ValidateIdentityKeys(boqPlans.Select(plan =>
                     CircuitSelection.Of(plan.Machine)));
                 (automaticExcelPath, automaticExcelRevisions) = FillBoqOutputStage.PrepareBatch(
@@ -400,11 +401,11 @@ namespace UNCAD.Features.Fill
             }
             catch (System.Exception ex)
             {
-                ctx.Write("\n[U1U] BOQ 输出路径不可用，图纸未修改: "
+                ctx.Write("\n[U1U] BOQ 交付预检未通过，图纸未修改: "
                     + ex.Message);
                 ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                     CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
-                    null, "原因=BOQ 输出路径不可用：" + ex.Message), ex);
+                    null, "原因=BOQ 交付预检未通过：" + ex.Message), ex);
                 return;
             }
 

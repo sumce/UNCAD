@@ -48,6 +48,8 @@ namespace UNCAD.Tests
             var reader = new MachineWorkbookSnapshotStore(_store.DatabasePath);
             var old = FillWorkbookSnapshot.Load(_source, reader);
             Assert.Single(old.FindRows("NET01"));
+            Assert.Throws<InvalidOperationException>(() => old.RequireDeliveryRefresh());
+            fresh.RequireDeliveryRefresh();
             Assert.Throws<InvalidOperationException>(() => old.BeginDelivery(() => true));
             using (var job = fresh.BeginDelivery(() => true))
             {
@@ -55,6 +57,7 @@ namespace UNCAD.Tests
                 job.BeforeReplace();
                 Assert.Throws<InvalidOperationException>(() => job.StartBatch());
             }
+            Assert.Throws<InvalidOperationException>(() => fresh.RequireDeliveryRefresh());
             Assert.Throws<InvalidOperationException>(() => fresh.BeginDelivery(() => true));
         }
 

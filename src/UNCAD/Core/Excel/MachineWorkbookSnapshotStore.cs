@@ -175,6 +175,12 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             }
         }
 
+        internal bool CanReviewDelivery(MachineWorkbookSnapshotInfo info)
+        {
+            lock (_receiptGate)
+                return _receipt != null && _receipt.IsSameSnapshot(info) && !(_stop?.WaitOne(0) ?? false);
+        }
+
         internal EventWaitHandle ClaimReceipt(MachineWorkbookSnapshotInfo info)
         {
             lock (_receiptGate)

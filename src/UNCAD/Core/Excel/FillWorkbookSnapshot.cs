@@ -117,6 +117,13 @@ namespace UNCAD.Core.Excel
             => !string.IsNullOrWhiteSpace(configured)
                 && _snapshot.SourceKey == MachineWorkbookSnapshotStore.SourceKey(configured);
 
+        // Early guidance only. Claim and final guarded validation are still mandatory.
+        internal void RequireDeliveryRefresh()
+        {
+            if (!_store.CanReviewDelivery(_snapshot))
+                throw new InvalidOperationException("缺少本批 BOQ 的有效刷新，请在本进程执行 U1DATA 或 U1SET 刷新后重新复核。");
+        }
+
         internal MachineDelivery BeginDelivery(Func<bool> inputsCurrent)
         {
             ValidateCurrent();

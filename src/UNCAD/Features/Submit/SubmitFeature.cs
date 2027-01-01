@@ -93,6 +93,15 @@ namespace UNCAD.Features.Submit
                         + "；提交边界=CAD 图纸未修改，Excel 未写入（" + coverage.StateLabel + "）");
                     return;
                 }
+                workbook.RequireDeliveryRefresh();
+                // Resolve the preview with exactly the BOQ identity policy. Leave
+                // the raw CAD records intact for the post-confirmation comparison.
+                var preview = records.Select(frame => new SubmissionRecord
+                {
+                    MachineId = frame.MachineId, DeviceName = frame.DeviceName,
+                    CircuitKey = frame.CircuitKey, Fr = frame.Fr
+                }).ToList();
+                BoqDeviceLabels.Apply(preview, pinnedWorkbookRows, coverage.IsVerifiedPass, null);
                 outputRoot = AutomaticSubmissionService.PrepareTargetPath(
                     records.Select(record => record.MachineId));
                 var revisions = AutomaticSubmissionService.CaptureTargetRevisions(outputRoot,
@@ -101,7 +110,7 @@ namespace UNCAD.Features.Submit
                 {
                     var frame = records[i];
                     ctx.Write("\n[U1S] " + regions.Groups[i].Handle + " / " + frame.MachineId
-                        + " / " + frame.DeviceName + " / 上游 " + frame.UpstreamId);
+                        + " / " + frame.DeviceName + " / 上游 " + preview[i].UpstreamId);
                     foreach (var item in frame.Materials)
                         ctx.Write("\n  " + item.Number + " " + item.Code + " " + item.Name
                             + " " + item.Description + " × " + item.Quantity + " " + item.Unit);

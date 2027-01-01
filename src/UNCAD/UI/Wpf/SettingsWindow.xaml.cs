@@ -1000,6 +1000,9 @@ namespace UNCAD.UI
                 if (snapshot != null)
                 {
                     state += " · " + snapshot.RowCount + " 个有效回路";
+                    if (!running)
+                        state += MachineWorkbookSnapshotStore.Default.CanReviewDelivery(snapshot)
+                            ? " · 可复核一批 BOQ" : " · 交付前请重新刷新";
                     detail += " · " + (running ? "上次快照 " : "") + RefreshedTime(snapshot.RefreshedUtc);
                 }
                 else if (running) detail += " · 暂无可用快照";

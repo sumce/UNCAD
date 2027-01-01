@@ -46,6 +46,8 @@ namespace UNCAD.Tests
                 "Shared", "CircuitCoverageGuard.cs"));
             Assert.Contains("out var pinnedWorkbookRows", submit);
             Assert.Contains("pinnedWorkbookRows, delivery, records, revisions);", submit);
+            Assert.Contains("BoqDeviceLabels.Apply(preview, pinnedWorkbookRows", submit);
+            Assert.Contains("preview[i].UpstreamId", submit);
             Assert.Contains("workbook.CaptureRowsForMachines(", guard);
             Assert.Contains("pinnedWorkbookRows = new List<MachineRow>();", guard);
             Assert.Contains("sourceGroups, null, true, false,", service);

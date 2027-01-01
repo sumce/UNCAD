@@ -24,6 +24,7 @@ namespace UNCAD.Core.Work
 
         internal IReadOnlyList<MachineRow> Rows { get; }
         internal bool HasSnapshot => _snapshot != null;
+        internal bool RefreshIncomplete => _snapshot?.RefreshIncomplete == true;
         internal bool EmptyRefreshRejected => _snapshot?.EmptyRefreshRejected == true;
 
         internal bool IsCurrent(string source)
