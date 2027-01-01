@@ -293,6 +293,34 @@ namespace UNCAD.Tests
         }
 
         [Fact]
+        public void EmptyRefresh_RejectsWarmCacheAndStaysIsolatedUntilSuccessfulRefresh()
+        {
+            Seed(Row("M1", "C1", "PP-01"));
+            var selected = new[] { Selection("M1", "C1", "PP-01") };
+            var snapshot = FillWorkbookSnapshot.Load(_source, _store);
+            Assert.True(FillCoverageGate.EvaluateCoverage(snapshot, selected, true).IsVerifiedPass);
+            var writer = new MachineWorkbookSnapshotStore(_databasePath);
+            Assert.Throws<InvalidDataException>(() => writer.RefreshRows(_source, Array.Empty<MachineRow>()));
+            Assert.True(_store.TryGetSnapshot(_source, out var retained));
+            Assert.False(snapshot.MatchesReview(retained));
+            Assert.Throws<MachineWorkbookSnapshotChangedException>(() =>
+                snapshot.CaptureRowsForMachines(new[] { "M1" }));
+            var stale = FillCoverageGate.EvaluateCoverage(snapshot, selected, true);
+            Assert.True(stale.AbortsBeforeWrite);
+            Assert.False(stale.IsVerifiedPass);
+            var blocked = CircuitCoverageGuard.LoadSource(_source, true, _store.HasSnapshot,
+                path => FillWorkbookSnapshot.Load(path, _store), out var unavailable);
+            Assert.Null(unavailable);
+            Assert.False(blocked.IsVerifiedPass);
+            Assert.False(blocked.AllowsFormalSubmit);
+            Assert.Contains("旧快照", blocked.Reason);
+            Seed(Row("M1", "C1", "PP-01"));
+            Assert.Throws<MachineWorkbookSnapshotChangedException>(() => snapshot.ValidateCurrent());
+            var current = FillWorkbookSnapshot.Load(_source, _store);
+            Assert.True(FillCoverageGate.EvaluateCoverage(current, selected, true).IsVerifiedPass);
+        }
+
+        [Fact]
         public void EvaluateCoverage_VerifiedPass_RequiresEveryExpectedCircuit()
         {
             Seed(Row("M1", "C1", "PP-01"), Row("M1", "C2", "PP-02"));

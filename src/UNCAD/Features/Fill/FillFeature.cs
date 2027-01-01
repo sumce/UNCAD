@@ -78,6 +78,7 @@ namespace UNCAD.Features.Fill
             // 2026-11-05：上一轮预留恢复与 D-043 标记决策先于统计执行——吸收的
             // 横排毫米标（如 "3000mm"）同时命中电缆长度判据（^数字0mm$），不从
             // 统计排除就会双算（统计一次、设备内预留又一次，总长虚高一份）。
+            var deliveryInputs = new DeliveryInputs();
             FillRuntimeOptions options = FillSettings.Current();
             FillDrawingStyleSettings drawingStyle = FillDrawingStyleSettings.Capture();
             FrameInfoJsonRecord frameInfoPrevious = FillReserveStage.Resolve(ctx,
@@ -121,8 +122,9 @@ namespace UNCAD.Features.Fill
                     ctx.Write("\n[U1U] " + identityError);
                     return;
                 }
+                frameIdentity = identity;
                 currentDeviceBlockName = identity?.DeviceBlockName ?? "";
-                // D-056：键/唯一同名直接命中；同名歧义弹窗指认（CircuitAmbiguityPrompt）。
+                // D-056：键命中直接采用；旧键失配或同名歧义弹窗指认（CircuitAmbiguityPrompt）。
                 // U1U 同步采用 Excel 表格内的规范回路名称，并在写入阶段自动更新设备块 DEVICENAME。
                 machineRows = workbook.FindRows(identity.MachineId);
                 picked = CircuitAmbiguityPrompt.MatchOrPrompt(identity,
@@ -143,7 +145,7 @@ namespace UNCAD.Features.Fill
                 }
                 originalCableModel = (picked.Cable ?? "").Trim();
                 FillMachinePickStage.ResolveUpdateCableFromExistingTable(ctx, selection,
-                    picked, catalog);
+                    picked, catalog, machineRows: machineRows);
                 ctx.Write("\n[U1U] 已自动读取: "
                     + picked.MachineId + " " + picked.CircuitName);
             }
@@ -164,11 +166,14 @@ namespace UNCAD.Features.Fill
             // 算进新机台）：旧 JSON 记录与 CABLE_INFO 建议值属于「图框原来的
             // 那台机」。U1F 改选别的机台（复制改号/换机台重定义）时整体丢弃，
             // 不进清单、不进公式、不进新 JSON；同机台（重跑/同机台第二只框/
-            // 跨文件搬场）不受影响。U1U 的机台来自图框自身身份，恒等于原机台，
-            // 守卫天然空转。
+            // 跨文件搬场）不受影响。U1U 还须核实同名回路的上游归属。
+            string absorbedReserve = deviceReserveEraseIds.Count > 0 ? frameInfoPrevious?.DeviceReserveMm : null;
             frameInfoPrevious = UNCAD.Core.Fill.FrameRedefineGuard.Apply(frameIdentity,
                 frameInfoPrevious, picked, ref copiedDeviceReserveHint,
-                out string redefineNote);
+                out string redefineNote, machineRows);
+            // D-043：本次吸收的现场标记独立于旧记录的归属。
+            if (frameInfoPrevious == null && !string.IsNullOrWhiteSpace(absorbedReserve))
+                frameInfoPrevious = new FrameInfoJsonRecord { DeviceReserveMm = absorbedReserve };
             if (redefineNote.Length > 0)
                 ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                     + "] " + redefineNote);
@@ -252,6 +257,7 @@ namespace UNCAD.Features.Fill
             {
                 try
                 {
+                    deliveryInputs.RequireRefresh(workbook);
                     automaticExcelPath = updateMode
                         ? AutomaticSubmissionService.PrepareTargetPath(new[] { picked.MachineId })
                         : OutputLayout.NormalizeRoot(Settings.Get(ConfigKeys.SubmitFolder, ""));
@@ -261,10 +267,10 @@ namespace UNCAD.Features.Fill
                 catch (System.Exception ex)
                 {
                     ctx.Write("\n[" + command
-                        + "] BOQ 输出路径不可用，图纸未修改: " + ex.Message);
+                        + "] BOQ 交付预检未通过，图纸未修改: " + ex.Message);
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                         CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
-                        null, "原因=BOQ 输出路径不可用：" + ex.Message), ex);
+                        null, "原因=BOQ 交付预检未通过：" + ex.Message), ex);
                     return;
                 }
             }
@@ -367,10 +373,7 @@ namespace UNCAD.Features.Fill
                 if (!FillReviewStage.ConfirmRowsAndCapacity(ctx, tableRows, selection,
                         options, out int tableCapacity)) return false;
                 string reviewedCableMeters = review.CableMeters ?? "";
-                if (!string.Equals(plan.DefaultCableMeters, reviewedCableMeters,
-                    StringComparison.OrdinalIgnoreCase)
-                    && !CableReserveReview.ApplyCableLengthOverride(statistics,
-                        reviewedCableMeters))
+                if (!plan.ApplyCableLengthOverride(statistics, reviewedCableMeters))
                     ctx.Write("\n[U1F/U1U] 电缆米数 \"" + reviewedCableMeters
                         + "\" 无法识别，已保留图上实测值。");
                 if (cableReserve != null)
@@ -420,8 +423,12 @@ namespace UNCAD.Features.Fill
                     return false;
                 }
 
+                // 即便只写 CAD，也必须核对代次。
                 List<MachineRow> pinnedWorkbookRows = workbook.CaptureRowsForMachines(
-                    new[] { picked.MachineId });
+                    boqBlockedByCoverage ? Array.Empty<string>() : new[] { picked.MachineId });
+                // 失败与恢复报告只引用已复核的路径，不能因目录再次变动而丢失提交边界。
+                var reviewedPaths = boqBlockedByCoverage ? Array.Empty<string>()
+                    : automaticExcelRevisions.Select(item => item.FullPath).ToArray();
                 int filled;
                 int layerGovernorMoved = 0;
                 var drawingStyleCorrection = new FillDrawingSettingsCorrectionResult();
@@ -436,11 +443,9 @@ namespace UNCAD.Features.Fill
                 // 阶段6：CAD 提交点——先清除模板数据区，再按连续顺序写入清单和块属性。
                 // BOQ xlsx 不在这里写：按 docs/DEVELOPMENT.md，Excel 输出在 CAD 提交之后、
                 // 读取真实 CAD 结果再写（见下面阶段7）。
-                using (var outputBatch = new FileBatchRollback(
-                    boqBlockedByCoverage
-                        ? new string[0]
-                        : AutomaticSubmissionService.TargetPaths(automaticExcelPath,
-                            new[] { picked.MachineId })))
+                using (var delivery = boqBlockedByCoverage ? null
+                    : deliveryInputs.Begin(workbook, automaticExcelPath))
+                using (var outputBatch = new FileBatchRollback(reviewedPaths))
                 {
                 // Recheck while the batch snapshot is held. BeginWrite then guards the
                 // remaining CAD-processing window against another external save.
@@ -524,7 +529,7 @@ namespace UNCAD.Features.Fill
                             updateMode ? CommandIds.FillUpdate : CommandIds.Fill, null,
                             cableReserve, frameInfoPrevious,
                             // 3.2.0.5：U1F=重新定义，不继承遗留独立块记录（D-052 附录7）。
-                            updateMode);
+                            updateMode && redefineNote.Length == 0 && !copiedFrameDetected);
                         upstreamInfoResult = CadBlockAttributeWriter.FillTagged(ctx, transaction,
                             selection.UpstreamInfoBlockIds, ConnectionBlockFiller.TagUpstreamInfo,
                             ConnectionBlockFiller.UpstreamInfo(picked), true);
@@ -570,7 +575,7 @@ namespace UNCAD.Features.Fill
                     // #34：CAD 回滚 + BOQ 未写不是成功——先落 FAILED，防止 CommandBase 补记 SUCCESS。
                     ctx.Operation?.Fail(CrossResourceOutcomeText.Detail(
                         CadBoqOutcome.CadNotCommittedBoqUntouched, coverage.LogDetail,
-                        BoqTargets(automaticExcelPath, picked.MachineId), rollbackDetail),
+                        reviewedPaths, rollbackDetail),
                         writeError);
                     return false;
                 }
@@ -593,7 +598,10 @@ namespace UNCAD.Features.Fill
                     using (Transaction readTransaction = ctx.Db.TransactionManager.StartTransaction())
                     {
                         automaticExcel = AutomaticSubmissionService.Write(ctx, readTransaction,
-                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, pinnedWorkbookRows);
+                            automaticExcelPath, new[] { selection.SourceIds }, outputBatch, delivery, pinnedWorkbookRows,
+                            coverage.IsVerifiedPass, boqForcedByUser
+                                ? new HashSet<string>(new[] { picked.MachineId },
+                                    UNCAD.Core.Text.IdentityTextNormalizer.Comparer) : null);
                         readTransaction.Commit();
                     }
                     // 读清单表会让 AutoCAD 懒重算表几何，提交后必须再按固定行高回写一次，
@@ -622,7 +630,7 @@ namespace UNCAD.Features.Fill
                             "图纸已提交，但 BOQ 文件回滚不完整。", boqError, rollbackError));
                     }
                     Log.Error(command + " BOQ 输出失败（CAD 已提交）", boqError);
-                    var targets = BoqTargets(automaticExcelPath, picked.MachineId);
+                    var targets = reviewedPaths;
                     string recovery = FillBoqOutputStage.RecoveryAdvice(outcome,
                         !boqForcedByUser && tableRows.Count > 0, boqForcedByUser,
                         !boqForcedByUser && tableRows.Count == 0);
@@ -687,7 +695,7 @@ namespace UNCAD.Features.Fill
                     ctx.Write("\n[" + (updateMode ? CommandIds.FillUpdate : CommandIds.Fill)
                         + "] BOQ 已自动输出：处理记录 " + automaticExcel.AddedCount
                         + " 条，BOQ 新建 " + FillBoqOutputStage.CreatedFileCount(
-                            BoqTargets(automaticExcelPath, picked.MachineId), automaticExcel.ReplacedCount)
+                            reviewedPaths, automaticExcel.ReplacedCount)
                         + " 份 / 覆盖 " + automaticExcel.ReplacedCount
                         + " 份，材料明细 " + automaticExcel.MaterialCount + " 项；文件 "
                         + automaticExcel.FilePath);
@@ -716,7 +724,7 @@ namespace UNCAD.Features.Fill
                     coverage.LogDetail,
                     boqBlockedByCoverage
                         ? null
-                        : BoqTargets(automaticExcelPath, picked.MachineId),
+                        : reviewedPaths,
                     forceNote);
                 if (finalOutcome == CadBoqOutcome.CadCommittedBoqUnverified)
                     ctx.Operation?.Fail(finalDetail);
@@ -725,12 +733,6 @@ namespace UNCAD.Features.Fill
                 return finalOutcome != CadBoqOutcome.CadCommittedBoqUnverified;
             }
         }
-
-        /// <summary>BOQ 目标文件（仅拼路径、不建目录）：失败/成功操作记录点名受影响文件用。</summary>
-        private static IReadOnlyList<string> BoqTargets(string outputRoot, string machineId)
-            => string.IsNullOrWhiteSpace(outputRoot)
-                ? (IReadOnlyList<string>)Array.Empty<string>()
-                : BoqWorkbookWriter.ComposeTargetPaths(outputRoot, new[] { machineId });
 
         /// <summary>读 frameinfo_json 里已记录的设备内预留（无记录返回 null）。</summary>
         internal static double? ParseJsonReserve(FrameInfoJsonRecord previous)
@@ -867,9 +869,10 @@ namespace UNCAD.Features.Fill
 
         internal static void ResolveUpdateCableFromExistingTable(CadContext ctx,
             FillSelection selection, MachineRow picked, BoqCatalogIndex catalog,
-            Transaction transaction = null, CadBlockDefinitionReader definitions = null)
+            Transaction transaction = null, CadBlockDefinitionReader definitions = null,
+            IReadOnlyList<MachineRow> machineRows = null)
             => FillMachinePickStage.ResolveUpdateCableFromExistingTable(ctx, selection,
-                picked, catalog, transaction, definitions);
+                picked, catalog, transaction, definitions, machineRows);
 
         /// <summary>应用审阅窗中修改的电缆米数；无效输入保留图上实测值并返回 false。</summary>
         internal static bool ApplyCableLengthOverride(CableStatResult statistics, string value)

@@ -8,7 +8,7 @@ using UNCAD.Core.IO;
 namespace UNCAD.Infra
 {
     /// <summary>Snapshots output files so a multi-file operation can restore its prior state.</summary>
-    internal sealed class FileBatchRollback : IDisposable
+    internal sealed partial class FileBatchRollback : IDisposable
     {
         private sealed class Entry
         {
@@ -48,6 +48,8 @@ namespace UNCAD.Infra
 
         public void Complete()
         {
+            if (_completed) return;
+            FinishBoq(restored: false);
             _completed = true;
             try { DeleteBackups(); }
             finally { ReleaseLocks(); }
@@ -98,6 +100,15 @@ namespace UNCAD.Infra
                 FileCleanup.TryDelete(displaced);
             }
             finally { FileCleanup.TryDelete(temporary); }
+        }
+
+        // BOQ 已在用户确认前统一解析机台路径，不得因别名变化认领另一文件。
+        internal void BeginPlannedWrite(string path)
+        {
+            Entry entry = TryFind(path);
+            if (entry == null || !string.Equals(entry.Target, Path.GetFullPath(path), StringComparison.Ordinal))
+                throw new IOException("BOQ 批次的清单路径已变化，请重新复核：" + path);
+            BeginWrite(path);
         }
 
         public void BeginWrite(string path)
@@ -180,21 +191,31 @@ namespace UNCAD.Infra
             // 恢复失败时的最后防线；此前无论恢复成败一律删除备份，恰在"无法
             // 完整恢复"这一刻把旧版唯一副本销毁（写入后被外部短暂锁定的窄窗口
             // 下，用户手里只剩已写入新内容的输出文件，旧数据不可找回）。
-            try { DeleteBackups(failedTargets); }
+            try
+            {
+                if (_pendingPath != null && failures.Count == 0)
+                {
+                    try { FinishBoq(restored: true); }
+                    catch (Exception ex) { failures.Add(Unfinished(_pendingPath, ex)); }
+                }
+                if (_pendingPath == null) DeleteBackups(failedTargets);
+            }
             finally
             {
                 _completed = true;
-                ReleaseLocks();
+                try { _journal?.Dispose(); }
+                finally { ReleaseLocks(); }
             }
             if (failures.Count > 0)
             {
                 var retained = new List<string>();
                 foreach (Entry entry in _entries)
-                    if (failedTargets.Contains(entry.Target)
+                    if ((_pendingPath != null || failedTargets.Contains(entry.Target))
                         && !string.IsNullOrEmpty(entry.Backup))
                         retained.Add(entry.Backup);
                 throw new AggregateException(
                     "批次输出失败后无法完整恢复原文件。"
+                    + (_pendingPath != null ? Unfinished(_pendingPath).Message : "")
                     + (retained.Count > 0
                         ? "以下旧版备份已保留，可用其手工恢复："
                         + string.Join("；", retained)
@@ -213,6 +234,8 @@ namespace UNCAD.Infra
             try
             {
                 File.Copy(entry.Backup, temporary, false);
+                if (!SameFingerprint(entry.InitialFingerprint, ComputeFingerprint(temporary)))
+                    throw new IOException("恢复副本与批次原件不一致，停止回滚：" + entry.Target);
                 if (!File.Exists(entry.Target))
                 {
                     if (entry.WriteCompleted && entry.WrittenFileExists)

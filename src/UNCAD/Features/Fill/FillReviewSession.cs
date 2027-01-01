@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -57,7 +56,7 @@ namespace UNCAD.Features.Fill
             _path = path;
             _workbook = workbook;
             _command = command;
-            _settings = CaptureSettings();
+            _settings = DeliveryInputs.CaptureSettings();
         }
 
         internal static bool TryActivate(CadContext ctx)
@@ -219,16 +218,6 @@ namespace UNCAD.Features.Fill
             }
         }
 
-        private static Dictionary<string, string> CaptureSettings()
-        {
-            return typeof(ConfigKeys).GetFields(BindingFlags.Public | BindingFlags.Static)
-                .Where(f => f.IsLiteral && f.FieldType == typeof(string))
-                .Select(f => (string)f.GetRawConstantValue())
-                .Where(ConfigShareService.IsShareable)
-                .Distinct(StringComparer.Ordinal)
-                .ToDictionary(k => k, k => Settings.Get(k, null), StringComparer.Ordinal);
-        }
-
         private FillReviewBlock CheckBeforeClose()
         {
             try
@@ -263,12 +252,7 @@ namespace UNCAD.Features.Fill
             if (_settings.Any(p => !string.Equals(p.Value, Settings.Get(p.Key, null),
                     StringComparison.Ordinal))) return FillReviewBlock.SettingsChanged;
             return MachineWorkbookSource.TryGetSnapshot(_path, out MachineWorkbookSnapshotInfo current)
-                && current != null
-                && string.Equals(current.RefreshedUtc, _workbook.LastRefreshUtc,
-                    StringComparison.Ordinal)
-                && current.RowCount == _workbook.SnapshotRowCount
-                && string.Equals(current.WorkbookHash, _workbook.WorkbookHash,
-                    StringComparison.Ordinal) ? FillReviewBlock.None : FillReviewBlock.WorkbookChanged;
+                && _workbook.MatchesReview(current) ? FillReviewBlock.None : FillReviewBlock.WorkbookChanged;
         }
 
         private async void OnClosed(object sender, EventArgs args)
@@ -317,7 +301,7 @@ namespace UNCAD.Features.Fill
                         }
                         catch (System.Exception ex)
                         {
-                            Fail("清单提交失败；实际 CAD/BOQ 状态见日志。", ex);
+                            Fail("清单提交失败，实际 CAD/BOQ 状态见日志。" + ex.Message, ex);
                         }
                         return Task.CompletedTask;
                     }, null);

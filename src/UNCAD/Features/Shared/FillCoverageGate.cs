@@ -171,6 +171,17 @@ namespace UNCAD.Features.Shared
                 }
                 results.Add(CircuitCoverage.Evaluate(machineId, expected, group));
             }
+            // All lookups may have hit the review's in-memory cache. Recheck the
+            // generation once before reporting any of those machines as verified.
+            try { workbook.ValidateCurrent(); }
+            catch (MachineWorkbookSnapshotChangedException ex)
+            {
+                return CircuitCoverageReport.Stale(display, ex.Message);
+            }
+            catch (System.Exception ex)
+            {
+                return CircuitCoverageReport.ReadFailure(display, ex.Message, results);
+            }
             return CircuitCoverageReport.ForMachines(display, results);
         }
 

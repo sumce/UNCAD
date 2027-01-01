@@ -43,7 +43,8 @@ namespace UNCAD.Features.Fill
 
         internal static string MarkFailedBatch(CadBoqOutcome outcome, string root,
             IEnumerable<BatchUpdateMachineRow> results, IEnumerable<string> outputMachines,
-            ISet<string> partialMachines, IEnumerable<string> emptyMachines, ISet<string> unverified)
+            ISet<string> partialMachines, IEnumerable<string> emptyMachines, ISet<string> unverified,
+            IReadOnlyDictionary<string, string> reviewed = null)
         {
             var output = new HashSet<string>(outputMachines, IdentityTextNormalizer.Comparer);
             var empty = new HashSet<string>(emptyMachines, IdentityTextNormalizer.Comparer);
@@ -63,7 +64,8 @@ namespace UNCAD.Features.Fill
                 complete |= regular;
                 partial |= forced;
                 clear |= needsClear;
-                row.BoqPath = BoqWorkbookWriter.ComposeTargetPath(root, id);
+                row.BoqPath = reviewed == null ? BoqWorkbookWriter.ComposeTargetPath(root, id)
+                    : reviewed[id];
                 row.BoqStatus = outcome == CadBoqOutcome.CadCommittedBoqUnsafe
                     ? "失败（待核对）" : "失败（已回滚）";
                 row.AddNote(RecoveryAdvice(outcome, regular, forced, needsClear));

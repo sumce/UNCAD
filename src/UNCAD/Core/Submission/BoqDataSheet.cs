@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using NPOI.SS.UserModel;
 using UNCAD.Core.Fill;
@@ -67,6 +68,100 @@ namespace UNCAD.Core.Submission
                 new Dictionary<string, int>(IdentityTextNormalizer.Comparer);
         }
 
+        // 先验证归属，再按本机过滤历史。右侧手工注释不能单独构成一条 DATA 记录。
+        internal static void ValidateOwner(ISheet sheet, string machine, string path)
+        {
+            bool identified = false;
+            if (sheet != null)
+            {
+                foreach (IRow row in sheet)
+                {
+                    if (!row.Cells.Any(c => c.ColumnIndex < ColumnCount
+                        && (c.CellType == CellType.Formula || CellText(c).Length != 0))) continue;
+                    if (row.RowNum == HeaderRowIndex)
+                    {
+                        if (CellText(row.GetCell(MachineIdIndex)) != Headers[MachineIdIndex]
+                            || row.GetCell(MachineIdIndex).CellType == CellType.Formula)
+                            throw new InvalidDataException("BOQ 的 DATA 第 1 行已有内容但无法识别机台表头，请先核对。");
+                        continue;
+                    }
+                    ICell id = row.GetCell(MachineIdIndex);
+                    if (id == null || id.CellType == CellType.Formula
+                        || !IdentityTextNormalizer.Equals(CellText(id), machine))
+                        throw new InvalidDataException("BOQ 的 DATA 第 " + (row.RowNum + 1)
+                            + " 行机台归属不符或缺失，预期 " + machine + "。请核对原清单。");
+                    identified = true;
+                }
+            }
+            // 历史无 DATA 的原位清单继续遵循旧版迁移规则，不能借别名认领它。
+            if (!identified && MachineOutputPath.IsLegacyAlias(path, machine))
+                throw new InvalidDataException("旧清单没有可核实机台的 DATA，不能按别名接管：" + path);
+        }
+
+        // 旧表的上游只从 DATA 明文读取。绝不从带括号的列标题反推身份。
+        internal static IEnumerable<SubmissionRecord> History(ISheet sheet, string machine)
+        {
+            if (sheet == null) yield break;
+            for (int i = HeaderRowIndex + 1; i <= sheet.LastRowNum; i++)
+            {
+                IRow row = sheet.GetRow(i);
+                if (row == null || !IdentityTextNormalizer.Equals(
+                    CellText(row.GetCell(MachineIdIndex)), machine)) continue;
+                string name = CellText(row.GetCell(DeviceNameIndex));
+                if (name.Length == 0) continue;
+                string upstream = CircuitIdentityKey.UpstreamDisplay(CellText(row.GetCell(UpstreamIdIndex)));
+                yield return new SubmissionRecord
+                {
+                    MachineId = machine, DeviceName = name, UpstreamId = upstream,
+                    CircuitKey = CircuitIdentityKey.Of(machine, name, upstream)
+                };
+            }
+        }
+
+        private static void Reconcile(ISheet sheet, BoqWriteScope scope,
+            IReadOnlyList<SubmissionRecord> source)
+        {
+            if (scope == null) return;
+            var selected = new HashSet<string>(source.Select(frame =>
+                CircuitIdentityKey.Of(frame.MachineId, frame.DeviceName, frame.UpstreamId)));
+            var retained = new HashSet<string>();
+            for (int i = sheet.LastRowNum; i > HeaderRowIndex; i--)
+            {
+                IRow row = sheet.GetRow(i);
+                if (row == null || !IdentityTextNormalizer.Equals(
+                    CellText(row.GetCell(MachineIdIndex)), scope.MachineId)) continue;
+                string name = CellText(row.GetCell(DeviceNameIndex));
+                if (name.Length == 0) continue;
+                string key = CircuitIdentityKey.Of(scope.MachineId, name,
+                    CellText(row.GetCell(UpstreamIdIndex)));
+                if (selected.Contains(key) && retained.Add(key)) continue;
+                if (!selected.Contains(key) && scope.Mode == BoqWriteMode.Incremental
+                    && scope.TryGetLabel(key, out _))
+                {
+                    if (!retained.Add(key))
+                        throw new InvalidDataException("BOQ 增量写入遇到重复 DATA 身份：" + name);
+                    continue;
+                }
+                // 只移除 UNCAD 管理的字段，保留用户在右侧追加的注释列。
+                foreach (ICell cell in row.Cells.Where(c => c.ColumnIndex < ColumnCount).ToList())
+                    row.RemoveCell(cell);
+                if (row.PhysicalNumberOfCells == 0) sheet.RemoveRow(row);
+            }
+        }
+
+        private const string PartialNotice = "UNCAD 部分清单（仅含已画回路）";
+
+        private static void MarkPartial(IRow header, BoqWriteScope scope)
+        {
+            if (scope == null) return;
+            ICell notice = header.Cells.FirstOrDefault(cell => cell.ColumnIndex >= ColumnCount
+                && CellText(cell) == PartialNotice);
+            if (scope.Mode == BoqWriteMode.ForcedPartial && notice == null)
+                SetText(header, Math.Max(ColumnCount, (int)header.LastCellNum), PartialNotice);
+            if (scope.Mode == BoqWriteMode.Complete && notice != null)
+                header.RemoveCell(notice);
+        }
+
         internal static void Write(IWorkbook workbook, IEnumerable<SubmissionRecord> records,
             DateTime updatedAt)
         {
@@ -74,6 +169,12 @@ namespace UNCAD.Core.Submission
             List<SubmissionRecord> source = (records ?? Enumerable.Empty<SubmissionRecord>())
                 .Where(record => record != null).ToList();
             if (source.Count == 0) return;
+
+            // 本批的空上游不是可被同名回路认领的旧占位行。先检查整批，避免顺序依赖。
+            foreach (var group in source.GroupBy(r => NameKey(r.MachineId, r.DeviceName)))
+                if (group.Count() > 1 && group.Any(r => CircuitIdentityKey.UpstreamKey(r.UpstreamId).Length == 0))
+                    throw new InvalidDataException("DATA 同名回路缺少上游：" + group.First().DeviceName
+                        + "。请核实上游后再提交。");
 
             ISheet sheet = workbook.GetSheet(SheetName);
             bool created = sheet == null;
@@ -83,6 +184,9 @@ namespace UNCAD.Core.Submission
             WriteHeader(sheet);
             if (created || headerMissing) StyleNewSheet(workbook, sheet);
 
+            BoqWriteScope scope = BoqWriteScope.Check(source);
+            MarkPartial(sheet.GetRow(HeaderRowIndex), scope);
+            Reconcile(sheet, scope, source);
             SheetIndex index = FindRows(sheet);
             string timestamp = updatedAt.ToString("yyyy-MM-dd HH:mm:ss",
                 CultureInfo.InvariantCulture);
@@ -109,8 +213,8 @@ namespace UNCAD.Core.Submission
                     }
                     else
                     {
+                        // NameCounts 只统计写入前存在的行。
                         rowIndex = NextRowIndex(sheet);
-                        index.NameCounts[nameKey] = named + 1;
                     }
                     index.Rows[key] = rowIndex;
                 }
@@ -200,14 +304,12 @@ namespace UNCAD.Core.Submission
             return rowIndex;
         }
 
-        // '\u001f' 不是空白：IdentityTextNormalizer 的比较器忽略空白，用它做
-        // 分隔符才不会把「机台/回路名/上游」的边界抹掉。
+        // 与快照和图框共用 D-056 全半角、空白和上游标注归一化规则。
         private static string RowKey(string machineId, string deviceName, string upstreamKey)
-            => (machineId ?? "").Trim() + "\u001f" + (deviceName ?? "").Trim()
-                + "\u001f" + (upstreamKey ?? "");
+            => CircuitIdentityKey.Of(machineId, deviceName, upstreamKey);
 
         private static string NameKey(string machineId, string deviceName)
-            => (machineId ?? "").Trim() + "\u001f" + (deviceName ?? "").Trim();
+            => CircuitIdentityKey.Of(machineId, deviceName, "");
 
         private static string CellText(ICell cell)
             => cell == null ? "" : (cell.ToString() ?? "").Trim();
@@ -224,6 +326,7 @@ namespace UNCAD.Core.Submission
             ICell cell = row.GetCell(column) ?? row.CreateCell(column);
             if (TryParseNumber(value, out decimal number))
             {
+                if (cell.CellType == CellType.Formula) cell.SetCellFormula(null);
                 cell.SetCellValue((double)number);
                 return;
             }

@@ -12,7 +12,7 @@ namespace UNCAD.Tests
     public class WorkMachineTests
     {
         private static MachineRow Row(string name, string upstream, int row = 1, string machine = "M-1") =>
-            new MachineRow { MachineId = machine, CircuitName = name, Fr = upstream, SourceRow = row };
+            new MachineRow { MachineId = machine, CircuitName = name, Fr = upstream, SheetName = "电气表", ExcelRow = row };
 
         internal static WorkFrame Frame(string handle, string name, string upstream, string machine = "M-1",
             bool keyed = true, string warning = "", FrameInfoJsonRecord record = null) =>
@@ -34,7 +34,7 @@ namespace UNCAD.Tests
             Assert.Equal(1, machine.CandidateCount);
             var add = Assert.Single(machine.Rows, r => r.State == WorkState.Candidate);
             Assert.Equal("B", add.Handle);
-            Assert.Contains("118", add.Detail);
+            Assert.Contains("工作表“电气表”台账第 118 行", add.Detail);
             machine.AddCandidates();
             machine.AddCandidates();
             Assert.Equal(0, machine.CandidateCount);

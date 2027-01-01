@@ -102,7 +102,7 @@ namespace UNCAD.Core.Fill
             // （或复制粘贴）后，合并结果必须仍能被读成桥架/线管，否则裸长度会漏进
             // 电缆合计、而桥架/线管本身被静默丢弃。
             List<string> ordered = new List<string>(result);
-            int heading = ordered.FindIndex(IsBridgeOrConduitText);
+            int heading = ordered.FindIndex(TextParser.IsBridgeOrConduitText);
             int length = ordered.FindIndex(TextParser.IsBareLengthToken);
             if (heading > 0 && length >= 0 && length < heading)
             {
@@ -130,13 +130,6 @@ namespace UNCAD.Core.Fill
             return collapsed.Count == 1 ? collapsed[0] : raw;
         }
 
-        private static bool IsBridgeOrConduitText(string value)
-        {
-            string text = value ?? "";
-            return text.IndexOf("桥架", StringComparison.Ordinal) >= 0
-                || text.IndexOf("线管", StringComparison.Ordinal) >= 0;
-        }
-
         private static bool ContainsAnnotationLength(IReadOnlyList<string> lines)
         {
             // 与顺序无关：同一 MTEXT 里只要有桥架/线管标题，又有独立的裸长度，
@@ -145,7 +138,7 @@ namespace UNCAD.Core.Fill
             bool foundLength = false;
             foreach (string line in lines)
             {
-                if (IsBridgeOrConduitText(line)) foundHeading = true;
+                if (TextParser.IsBridgeOrConduitText(line)) foundHeading = true;
                 else if (TextParser.IsBareLengthToken(line)) foundLength = true;
             }
             return foundHeading && foundLength;

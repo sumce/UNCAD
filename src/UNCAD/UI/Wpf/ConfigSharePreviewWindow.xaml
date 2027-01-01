@@ -79,7 +79,7 @@
 
         <controls:DialogFrame.FooterBanner>
             <ui:InfoBar IsOpen="True" IsClosable="False" Severity="Informational" Margin="0,0,0,10"
-                        Message="分享码不包含授权账号、时钟水位线和界面记忆；导入后请在 U1SET 中按需复核。" />
+                        Message="仅应用支持的绘图标注、文字和排版参数。旧码中的路径、账号和自定义文本会跳过。" />
         </controls:DialogFrame.FooterBanner>
         <controls:DialogFrame.FooterLeft>
             <TextBlock VerticalAlignment="Center" Style="{DynamicResource UncadCaption}"

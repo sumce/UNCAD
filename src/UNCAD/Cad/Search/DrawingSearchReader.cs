@@ -50,14 +50,26 @@ namespace UNCAD.Cad.Search
 
         private DBObject Open(ObjectId id) => _tr.GetObject(id, OpenMode.ForRead);
 
+        private static bool MaySkip(CadException exception)
+            => exception.ErrorStatus != Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak;
+
         private void ReadRoot(ObjectId id)
         {
             try
             {
-                if (!id.IsValid || id.IsErased || !(Open(id) is Entity entity)
-                    || entity.OwnerId != _snapshot.Space)
+                if (!id.IsValid || id.IsErased)
                 {
-                    _snapshot.Skipped++;
+                    _snapshot.Skip("对象无效或已删除");
+                    return;
+                }
+                if (!(Open(id) is Entity entity))
+                {
+                    _snapshot.Skip("不支持的非实体对象");
+                    return;
+                }
+                if (entity.OwnerId != _snapshot.Space)
+                {
+                    _snapshot.Skip("对象不在当前空间");
                     return;
                 }
                 // 布局的 1 号视口由 CAD 管理，不是用户可以选取的图纸对象。
@@ -70,13 +82,18 @@ namespace UNCAD.Cad.Search
                 Add(context, entity, SearchField.Layer, layer, entity.GetRXClass().DxfName);
                 ReadEntity(entity, context);
             }
-            catch (CadException) { _snapshot.Skipped++; }
+            catch (CadException ex) when (MaySkip(ex))
+            { _snapshot.Skip("对象读取失败"); }
         }
 
         // 块内 0 层对象随插入所在层显示。图层过滤按顶层对象，结果文字标出实际所在层。
         private string VisibleLayer(Entity entity, string parent)
         {
-            if (!entity.Visible) return null;
+            if (!entity.Visible)
+            {
+                _snapshot.Exclude("对象不可见");
+                return null;
+            }
             ObjectId id = entity.LayerId;
             if (!_layers.TryGetValue(id, out string name))
             {
@@ -84,6 +101,7 @@ namespace UNCAD.Cad.Search
                 name = layer.IsFrozen || layer.IsOff || _frozen.Contains(id) ? null : layer.Name;
                 _layers.Add(id, name);
             }
+            if (name == null) _snapshot.Exclude("图层关闭或冻结");
             return name == "0" && parent.Length > 0 ? parent : name;
         }
 
@@ -121,6 +139,9 @@ namespace UNCAD.Cad.Search
             // Table 继承 BlockReference，AttributeDefinition 继承 DBText，必须先辨认子类。
             switch (entity)
             {
+                case ProxyEntity _:
+                    _snapshot.Skip("不支持读取代理对象内容");
+                    break;
                 case Table table:
                     ReadCells(table, context);
                     break;
@@ -128,8 +149,12 @@ namespace UNCAD.Cad.Search
                     ReadInsert(block, context);
                     break;
                 case AttributeDefinition definition:
-                    if (!definition.Constant || definition.Invisible
-                        || FrameInfoJsonBlockReader.IsJsonTag(definition.Tag)) break;
+                    if (!definition.Constant || FrameInfoJsonBlockReader.IsJsonTag(definition.Tag)) break;
+                    if (definition.Invisible)
+                    {
+                        _snapshot.Exclude("常量块属性不可见");
+                        break;
+                    }
                     string text = definition.TextString;
                     if (definition.IsMTextAttributeDefinition)
                         using (MText mt = definition.MTextAttributeDefinition) text = mt?.Text ?? text;
@@ -147,6 +172,9 @@ namespace UNCAD.Cad.Search
                 case MLeader leader when leader.ContentType == ContentType.MTextContent:
                     using (MText mt = leader.MText)
                         Add(context, entity, SearchField.Annotation, mt?.Text, "多重引线");
+                    break;
+                case MLeader _:
+                    _snapshot.Skip("不支持的非文字多重引线内容");
                     break;
             }
         }
@@ -189,14 +217,23 @@ namespace UNCAD.Cad.Search
                         && (merged.TopRow != r || merged.LeftColumn != c)) continue;
                     Add(context, table, SearchField.Cell, value, $"第 {r + 1} 行 · 第 {c + 1} 列", r, c);
                 }
-                catch (CadException) { _snapshot.Skipped++; }
+                catch (CadException ex) when (MaySkip(ex))
+                { _snapshot.Skip("表格单元格读取失败"); }
             }
         }
 
         private void ReadInsert(BlockReference block, Context context)
         {
-            var definition = (BlockTableRecord)Open(block.BlockTableRecord);
-            if (definition.IsFromExternalReference || definition.IsFromOverlayReference) return;
+            if (!(Open(block.BlockTableRecord) is BlockTableRecord definition))
+            {
+                _snapshot.Skip("块定义无效");
+                return;
+            }
+            if (definition.IsFromExternalReference || definition.IsFromOverlayReference)
+            {
+                _snapshot.Skip("外部参照内容不在检索范围内");
+                return;
+            }
             var original = block.IsDynamicBlock
                 ? (BlockTableRecord)Open(block.DynamicBlockTableRecord) : definition;
             string name = original.Name;
@@ -207,8 +244,17 @@ namespace UNCAD.Cad.Search
             {
                 try
                 {
-                    if (!(Open(id) is AttributeReference attribute) || attribute.Invisible
-                        || FrameInfoJsonBlockReader.IsJsonTag(attribute.Tag)) continue;
+                    if (!(Open(id) is AttributeReference attribute))
+                    {
+                        _snapshot.Skip("块属性无效");
+                        continue;
+                    }
+                    if (FrameInfoJsonBlockReader.IsJsonTag(attribute.Tag)) continue;
+                    if (attribute.Invisible)
+                    {
+                        _snapshot.Exclude("块属性不可见");
+                        continue;
+                    }
                     string layer = VisibleLayer(attribute, context.Layer);
                     if (layer == null) continue;
                     string text = attribute.TextString;
@@ -218,13 +264,14 @@ namespace UNCAD.Cad.Search
                     var attr = new Context(context.Root, context.Handle, layer, label, context.Path);
                     Add(attr, attribute, SearchField.Attribute, text, attribute.Tag);
                 }
-                catch (CadException) { _snapshot.Skipped++; }
+                catch (CadException ex) when (MaySkip(ex))
+                { _snapshot.Skip("块属性读取失败"); }
             }
 
             // 动态块只读当前实例的匿名定义。循环或异常深的块定义不能拖垮整个图纸的扫描。
             if (context.Path.Length >= 32 || !_ancestors.Add(definition.ObjectId))
             {
-                _snapshot.Skipped++;
+                _snapshot.Skip(context.Path.Length >= 32 ? "块嵌套过深" : "块循环引用");
                 return;
             }
             try
@@ -243,7 +290,8 @@ namespace UNCAD.Cad.Search
                         if (layer != null)
                             ReadEntity(member, new Context(context.Root, context.Handle, layer, label, path));
                     }
-                    catch (CadException) { _snapshot.Skipped++; }
+                    catch (CadException ex) when (MaySkip(ex))
+                    { _snapshot.Skip("嵌套块成员读取失败"); }
                 }
             }
             finally { _ancestors.Remove(definition.ObjectId); }
@@ -261,10 +309,13 @@ namespace UNCAD.Cad.Search
             {
                 try
                 {
-                    if (Open(id) is DBText or MText or Dimension or MLeader or BlockReference)
+                    if (!id.IsValid || id.IsErased || !(Open(id) is Entity member))
+                        _snapshot.Skip("嵌套块成员无效");
+                    else if (member is DBText or MText or Dimension or MLeader or BlockReference or ProxyEntity)
                         ids.Add(id);
                 }
-                catch (CadException) { _snapshot.Skipped++; }
+                catch (CadException ex) when (MaySkip(ex))
+                { _snapshot.Skip("块定义成员读取失败"); }
             }
             return _members[definition.ObjectId] = ids.ToArray();
         }

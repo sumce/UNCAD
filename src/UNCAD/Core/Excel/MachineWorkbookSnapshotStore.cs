@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using UNCAD.Core.Text;
 
 namespace UNCAD.Core.Excel
@@ -17,6 +18,12 @@ namespace UNCAD.Core.Excel
         public string WorkbookHash { get; set; }
         public string RefreshedUtc { get; set; }
         public int RowCount { get; set; }
+        // Independent from the last successful import time and content hash.
+        internal string ReviewId { get; set; }
+        internal bool RefreshIncomplete { get; set; }
+        internal bool EmptyRefreshRejected { get; set; }
+        internal const string EmptyRefreshHint =
+            "刷新未得到有效回路，未替换快照。请检查机台 ID、回路名称和删除线后重新刷新。";
         public int MissingMachineIdRowCount { get; set; }
         public IReadOnlyList<int> MissingMachineIdRowNumbers { get; set; }
         /// <summary>D-056：同机台「同名且同上游编号」重复行提示（刷新时回填，不落库）。</summary>
@@ -24,7 +31,17 @@ namespace UNCAD.Core.Excel
 
         internal bool IsSameSnapshot(MachineWorkbookSnapshotInfo other)
             => other != null && SourceKey == other.SourceKey && WorkbookHash == other.WorkbookHash
-                && RefreshedUtc == other.RefreshedUtc && RowCount == other.RowCount;
+                && RefreshedUtc == other.RefreshedUtc && RowCount == other.RowCount
+                && RefreshIncomplete == other.RefreshIncomplete
+                && ReviewId == other.ReviewId && EmptyRefreshRejected == other.EmptyRefreshRejected;
+
+        internal void EnsureReviewable()
+        {
+            if (RefreshIncomplete && !EmptyRefreshRejected)
+                throw new InvalidDataException("台账刷新未确认完成或交付协调不可用。旧数据仅供查阅，请重新显式刷新并核对。");
+            if (EmptyRefreshRejected)
+                throw new InvalidDataException("旧快照已保留，暂停核对。" + EmptyRefreshHint);
+        }
 
         internal string MissingMachineIdWarning
         {
@@ -52,7 +69,7 @@ namespace UNCAD.Core.Excel
     internal sealed class MachineWorkbookSnapshotChangedException : InvalidOperationException
     {
         internal MachineWorkbookSnapshotChangedException()
-            : base("机台数据快照已刷新或移除，请关闭当前核对窗口并重新执行命令。") { }
+            : base("机台数据快照已刷新、隔离或移除，请关闭当前核对窗口并重新执行命令。") { }
     }
 
     /// <summary>
@@ -68,7 +85,10 @@ CREATE TABLE IF NOT EXISTS machine_sources (
     source_display TEXT NOT NULL,
     workbook_hash TEXT NOT NULL,
     refreshed_utc TEXT NOT NULL,
-    row_count INTEGER NOT NULL
+    row_count INTEGER NOT NULL,
+    review_id TEXT NOT NULL DEFAULT '',
+    empty_refresh INTEGER NOT NULL DEFAULT 0,
+    review_epoch TEXT NOT NULL DEFAULT ''
 )";
 
         private const string CreateRowsSql = @"
@@ -91,6 +111,8 @@ CREATE TABLE IF NOT EXISTS machine_rows (
     panel_floor TEXT NOT NULL,
     facility_switch TEXT NOT NULL,
     cable_length TEXT NOT NULL DEFAULT '',
+    sheet_name TEXT NOT NULL DEFAULT '',
+    excel_row INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (source_key, source_row),
     FOREIGN KEY (source_key) REFERENCES machine_sources(source_key)
 )";
@@ -101,7 +123,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
 
         private const string SelectColumns =
             "source_row, machine_id, circuit_name, region, cable, fr, detail, batch, seq, dia, "
-            + "upstream_type, downstream_axis, upstream_axis, device_floor, panel_floor, facility_switch, cable_length";
+            + "upstream_type, downstream_axis, upstream_axis, device_floor, panel_floor, facility_switch, cable_length, sheet_name, excel_row";
 
         private readonly string _databasePath;
         private readonly object _writeGate = new object();
@@ -126,6 +148,85 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
 
         internal string DatabasePath => _databasePath;
 
+        // Only this live cache owner can issue one batch after a successful
+        // explicit refresh. Cold readers and lower-level imports have no receipt.
+        private readonly object _receiptGate = new object();
+        private MachineWorkbookSnapshotInfo _receipt;
+        private EventWaitHandle _stop;
+
+        internal void ForgetReceipt(string key, MachineWorkbookSnapshotInfo observed = null)
+        {
+            lock (_receiptGate)
+            {
+                if (_receipt?.SourceKey != key || (observed != null && !ReferenceEquals(observed, _receipt)))
+                    return;
+                _receipt = null;
+                _stop?.Dispose();
+                _stop = null;
+            }
+        }
+
+        internal void PublishReceipt(MachineWorkbookSnapshotInfo info, EventWaitHandle stop)
+        {
+            lock (_receiptGate)
+            {
+                _stop?.Dispose();
+                _receipt = info;
+                _stop = stop;
+            }
+        }
+
+        internal bool CanReviewDelivery(MachineWorkbookSnapshotInfo info)
+        {
+            lock (_receiptGate)
+            {
+                if (_receipt == null || !_receipt.IsSameSnapshot(info)) return false;
+                if (!(_stop?.WaitOne(0) ?? false)) return true;
+                ForgetReceipt(info.SourceKey, _receipt);
+                return false;
+            }
+        }
+
+        internal void RevokeReview(MachineWorkbookSnapshotInfo info)
+        {
+            lock (_receiptGate)
+                if (_receipt != null && _receipt.IsSameSnapshot(info)) ForgetReceipt(info.SourceKey, _receipt);
+        }
+
+        internal EventWaitHandle ClaimReceipt(MachineWorkbookSnapshotInfo info)
+        {
+            lock (_receiptGate)
+            {
+                if (_receipt == null || !_receipt.IsSameSnapshot(info))
+                    throw new InvalidOperationException("本次 BOQ 交付没有可用的新刷新。请在本进程执行 U1DATA 或 U1SET 刷新成功后重新核对。");
+                _receipt = null;
+                var stop = _stop;
+                _stop = null;
+                return stop;
+            }
+        }
+
+        internal WindowsSqliteConnection ProtectDelivery(MachineWorkbookSnapshotInfo expected)
+        {
+            if (!File.Exists(_databasePath)) throw new MachineWorkbookSnapshotChangedException();
+            var connection = Open();
+            try
+            {
+                connection.Execute("PRAGMA busy_timeout=0");
+                connection.Execute("BEGIN IMMEDIATE");
+                VerifyDelivery(connection, expected);
+                return connection;
+            }
+            catch { connection.Dispose(); throw; }
+        }
+
+        internal void VerifyDelivery(WindowsSqliteConnection connection, MachineWorkbookSnapshotInfo expected)
+        {
+            var current = ReadSnapshotInfo(connection, expected.SourceKey, ownsAdmission: true);
+            EnsureSameSnapshot(expected, current);
+            current.EnsureReviewable();
+        }
+
         internal MachineWorkbookSnapshotInfo RefreshFromFile(string source,
             string workbookPath)
         {
@@ -134,30 +235,36 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             if (!File.Exists(workbookPath))
                 throw new FileNotFoundException("机台数据 Excel 不存在。", workbookPath);
 
-            // Parse completely before opening the database.  Hashing both sides
+            // Parse completely before starting the write transaction.  Hashing both sides
             // prevents a workbook being saved halfway through the parse from
             // producing a snapshot whose rows and metadata describe different
             // versions. An invalid or unstable workbook cannot remove the last
             // valid snapshot.
+            string key = SourceKey(source);
+            var epoch = new MachineReviewEpoch(_databasePath, key);
+            string observed = epoch.Read(out _);
+            string local = epoch.LocalStop;
+            var database = ObserveRejection(key);
             string beforeHash = HashFile(workbookPath);
             MachineWorkbookReadResult read =
                 ExcelMachineReader.ReadRowsWithDiagnostics(workbookPath);
             string afterHash = HashFile(workbookPath);
             if (!string.Equals(beforeHash, afterHash, StringComparison.OrdinalIgnoreCase))
                 throw new IOException("机台数据 Excel 在读取期间发生变化，请保存完成后重新点击“刷新”。");
-            MachineWorkbookSnapshotInfo snapshot = Replace(source, read.Rows, afterHash);
-            snapshot.MissingMachineIdRowCount = read.MissingMachineIdRowCount;
-            snapshot.MissingMachineIdRowNumbers = read.MissingMachineIdRowNumbers;
-            snapshot.DuplicateCircuitKeyNotes = read.DuplicateCircuitKeyNotes;
-            return snapshot;
+            return Replace(source, read.Rows, afterHash, epoch, observed, local, database, read);
         }
 
         internal MachineWorkbookSnapshotInfo RefreshRows(string source,
             IEnumerable<MachineRow> rows, string workbookHash = "")
         {
+            string key = SourceKey(source);
+            var epoch = new MachineReviewEpoch(_databasePath, key);
+            string observed = epoch.Read(out _);
+            string local = epoch.LocalStop;
+            var database = ObserveRejection(key);
             List<MachineRow> snapshot = (rows ?? Enumerable.Empty<MachineRow>())
                 .Where(row => row != null).Select(Clone).ToList();
-            return Replace(source, snapshot, workbookHash ?? "");
+            return Replace(source, snapshot, workbookHash ?? "", epoch, observed, local, database);
         }
 
         internal bool HasSnapshot(string source)
@@ -166,14 +273,32 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         internal bool TryGetSnapshot(string source,
             out MachineWorkbookSnapshotInfo info)
         {
-            info = null;
-            if (!File.Exists(_databasePath)) return false;
-            string key = SourceKey(source);
-            using (WindowsSqliteConnection connection = Open())
+            info = ReadHeader(source, includeAliases: false)?.Info;
+            return info != null;
+        }
+
+        // Observe only the receipt in scope before I/O. An old window failing
+        // late must never clear a newer refresh published during that read.
+        private T ReadForReview<T>(string key, MachineWorkbookSnapshotInfo expected,
+            Func<T> read, Func<T, MachineWorkbookSnapshotInfo> header = null)
+        {
+            MachineWorkbookSnapshotInfo observed;
+            lock (_receiptGate)
+                observed = _receipt?.SourceKey == key &&
+                    (expected == null || _receipt.IsSameSnapshot(expected)) ? _receipt : null;
+            if (observed == null) return read();
+
+            try
             {
-                EnsureSchema(connection);
-                info = ReadSnapshotInfo(connection, key);
-                return info != null;
+                T result = read();
+                if (header != null && !observed.IsSameSnapshot(header(result)))
+                    ForgetReceipt(key, observed);
+                return result;
+            }
+            catch
+            {
+                ForgetReceipt(key, observed);
+                throw;
             }
         }
 
@@ -182,17 +307,25 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         internal MachineWorkbookSnapshotInfo ReadSnapshotHeader(string source,
             out List<string> aliases)
         {
-            aliases = new List<string>();
-            if (!File.Exists(_databasePath)) return null;
+            SnapshotHeader header = ReadHeader(source, includeAliases: true);
+            aliases = header?.Aliases ?? new List<string>();
+            return header?.Info;
+        }
+
+        private SnapshotHeader ReadHeader(string source, bool includeAliases)
+        {
             string key = SourceKey(source);
-            using (WindowsSqliteConnection connection = Open())
+            return ReadForReview(key, null, () =>
             {
-                EnsureSchema(connection);
-                SnapshotHeader header = ReadTransaction(connection,
-                    () => ReadHeaderAndAliases(connection, key));
-                aliases = header.Aliases;
-                return header.Info;
-            }
+                if (!File.Exists(_databasePath)) return null;
+                using (WindowsSqliteConnection connection = Open())
+                {
+                    EnsureSchema(connection);
+                    return includeAliases
+                        ? ReadTransaction(connection, () => ReadHeaderAndAliases(connection, key))
+                        : new SnapshotHeader { Info = ReadSnapshotInfo(connection, key) };
+                }
+            }, header => header?.Info);
         }
 
         private sealed class SnapshotHeader
@@ -202,7 +335,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
 
         }
 
-        private static SnapshotHeader ReadHeaderAndAliases(
+        private SnapshotHeader ReadHeaderAndAliases(
             WindowsSqliteConnection connection, string key)
             => new SnapshotHeader
             {
@@ -210,18 +343,32 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 Aliases = ReadMachineAliases(connection, key)
             };
 
-        private static MachineWorkbookSnapshotInfo ReadSnapshotInfo(
-            WindowsSqliteConnection connection, string key)
+        private MachineWorkbookSnapshotInfo ReadSnapshotInfo(
+            WindowsSqliteConnection connection, string key, bool ownsAdmission = false)
         {
             using (WindowsSqliteStatement statement = connection.Prepare(
-                "SELECT source_key, source_display, workbook_hash, refreshed_utc, row_count "
-                + "FROM machine_sources WHERE source_key = ?"))
+                "SELECT source_key, source_display, workbook_hash, refreshed_utc, row_count, "
+                + "review_id, empty_refresh, review_epoch FROM machine_sources WHERE source_key = ?"))
             {
                 statement.Bind(1, key);
                 int code = statement.Step();
                 if (code == WindowsSqliteConnection.SqliteDone) return null;
                 statement.CheckStep(code);
-                return ReadInfo(statement);
+                var info = ReadInfo(statement);
+                new MachineReviewEpoch(_databasePath, key).Check(info, statement.Text(7));
+                if (!ownsAdmission)
+                {
+                    info.RefreshIncomplete = MachineRefreshAdmission.Suspended(_databasePath, key,
+                        out string readyReview);
+                    // Legacy snapshots without an intent remain readable. Only
+                    // an exact Ready marker can preserve a live, unclaimed receipt.
+                    if (readyReview != info.ReviewId)
+                    {
+                        lock (_receiptGate)
+                            if (_receipt?.ReviewId == info.ReviewId) ForgetReceipt(key, _receipt);
+                    }
+                }
+                return info;
             }
         }
 
@@ -294,50 +441,67 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             string key = SourceKey(source);
             string value = (keyword ?? "").Trim();
             if (value.Length == 0) return new List<MachineRow>();
-            if (!File.Exists(_databasePath))
+            return ReadForReview(key, expected, () =>
             {
-                EnsureSameSnapshot(expected, null);
-                return new List<MachineRow>();
-            }
-
-            using (WindowsSqliteConnection connection = Open())
-            {
-                EnsureSchema(connection);
-                return ReadTransaction(connection, () =>
+                if (!File.Exists(_databasePath))
                 {
-                    if (expected != null)
-                        EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
-                    var wanted = new HashSet<string>(IdentityTextNormalizer.Comparer) { value };
-                    List<MachineRow> rows = ReadMatchingMachines(connection, key, wanted,
-                        aliases ?? ReadMachineAliases(connection, key));
-                    if (rows.Count > 0) return rows;
+                    EnsureSameSnapshot(expected, null);
+                    return new List<MachineRow>();
+                }
 
-                    // A circuit-name search is the uncommon fallback. Apply the
-                    // same Core comparison to every candidate; a partial LIKE
-                    // hit cannot hide another normalized match.
-                    return QueryRows(connection, "SELECT " + SelectColumns
-                        + " FROM machine_rows WHERE source_key = ? ORDER BY source_row", key)
-                        .Where(row => IdentityTextNormalizer.Contains(row.CircuitName, value))
-                        .ToList();
-                });
-            }
+                using (WindowsSqliteConnection connection = Open())
+                {
+                    EnsureSchema(connection);
+                    return ReadTransaction(connection, () =>
+                    {
+                        if (expected != null)
+                            EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
+                        var wanted = new HashSet<string>(IdentityTextNormalizer.Comparer) { value };
+                        List<MachineRow> rows = ReadMatchingMachines(connection, key, wanted,
+                            aliases ?? ReadMachineAliases(connection, key));
+                        if (rows.Count > 0) return rows;
+
+                        // A circuit-name search is the uncommon fallback. Apply the
+                        // same Core comparison to every candidate; a partial LIKE
+                        // hit cannot hide another normalized match.
+                        return QueryRows(connection, "SELECT " + SelectColumns
+                            + " FROM machine_rows WHERE source_key = ? ORDER BY source_row", key)
+                            .Where(row => IdentityTextNormalizer.Contains(row.CircuitName, value))
+                            .ToList();
+                    });
+                }
+            });
         }
 
+        // 完整性核对传入已读取的快照，在取行的同一事务内校验。历史原始数据仍可读取。
         internal List<MachineRow> ReadRowsForMachines(string source,
-            IEnumerable<string> machineIds)
+            IEnumerable<string> machineIds, MachineWorkbookSnapshotInfo expected = null)
         {
+            expected?.EnsureReviewable();
             string key = SourceKey(source);
             var wanted = new HashSet<string>((machineIds ?? Enumerable.Empty<string>())
                 .Where(id => !string.IsNullOrWhiteSpace(id)), IdentityTextNormalizer.Comparer);
-            if (!File.Exists(_databasePath) || wanted.Count == 0)
-                return new List<MachineRow>();
-
-            using (WindowsSqliteConnection connection = Open())
+            return ReadForReview(key, expected, () =>
             {
-                EnsureSchema(connection);
-                return ReadTransaction(connection, () => ReadMatchingMachines(
-                    connection, key, wanted, ReadMachineAliases(connection, key)));
-            }
+                if (!File.Exists(_databasePath))
+                {
+                    EnsureSameSnapshot(expected, null);
+                    return new List<MachineRow>();
+                }
+                if (wanted.Count == 0 && expected == null) return new List<MachineRow>();
+
+                using (WindowsSqliteConnection connection = Open())
+                {
+                    EnsureSchema(connection);
+                    return ReadTransaction(connection, () =>
+                    {
+                        if (expected != null)
+                            EnsureSameSnapshot(expected, ReadSnapshotInfo(connection, key));
+                        if (wanted.Count == 0) return new List<MachineRow>();
+                        return ReadMatchingMachines(connection, key, wanted, ReadMachineAliases(connection, key));
+                    });
+                }
+            });
         }
 
         private static List<MachineRow> ReadMatchingMachines(
@@ -446,14 +610,66 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             }
         }
 
+        // Read only. Starting schema migration here could block BEFORE we
+        // discover the empty input and revoke via the independent record.
+        private (string Id, Exception Error) ObserveRejection(string key)
+        {
+            if (!File.Exists(_databasePath)) return (null, null);
+            try
+            {
+                using (var connection = Open())
+                    return (HasColumn(connection, "machine_sources", "empty_refresh")
+                        ? ReadRejectedId(connection, key) : null, null);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is IOException)
+            {
+                // Still detect empty data. Never approve good rows on a failed observation.
+                return (null, ex);
+            }
+        }
+
+        private static string ReadRejectedId(WindowsSqliteConnection connection, string key)
+        {
+            using (var query = connection.Prepare(
+                "SELECT review_id FROM machine_sources WHERE source_key = ? AND empty_refresh = 1"))
+            {
+                query.Bind(1, key);
+                int step = query.Step();
+                if (step == WindowsSqliteConnection.SqliteDone) return null;
+                query.CheckStep(step);
+                return query.Text(0);
+            }
+        }
+
         private MachineWorkbookSnapshotInfo Replace(string source,
-            IList<MachineRow> rows, string workbookHash)
+            IList<MachineRow> rows, string workbookHash, MachineReviewEpoch epoch,
+            string observed, string local, (string Id, Exception Error) database,
+            MachineWorkbookReadResult read = null)
         {
             string normalized = NormalizeSource(source);
             string key = SourceKey(normalized);
-            string refreshed = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-            string display = (source ?? "").Trim();
+            var info = new MachineWorkbookSnapshotInfo
+            {
+                SourceKey = key,
+                SourceDisplay = (source ?? "").Trim(),
+                WorkbookHash = workbookHash ?? "",
+                RefreshedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                RowCount = rows.Count,
+                ReviewId = Guid.NewGuid().ToString("N"),
+                MissingMachineIdRowCount = read?.MissingMachineIdRowCount ?? 0,
+                MissingMachineIdRowNumbers = read?.MissingMachineIdRowNumbers,
+                DuplicateCircuitKeyNotes = read?.DuplicateCircuitKeyNotes
+            };
+            if (rows.Count == 0)
+            {
+                RejectEmptyRefresh(key, info.ReviewId, epoch);
+                throw new InvalidDataException(MachineWorkbookSnapshotInfo.EmptyRefreshHint
+                    + info.MissingMachineIdWarning);
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(_databasePath));
+            if (database.Error != null)
+                throw new IOException("采集前无法核实台账隔离状态，请重新刷新。", database.Error);
+            string generation = epoch.Prepare(observed);
 
             lock (_writeGate)
             using (WindowsSqliteConnection connection = Open())
@@ -462,6 +678,14 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 connection.Execute("BEGIN IMMEDIATE");
                 try
                 {
+                    // SQLite can be the only successful rejection write. A later
+                    // rejection must survive this replacement even in that case.
+                    string rejected = ReadRejectedId(connection, key);
+                    if (rejected != null && rejected != database.Id)
+                    {
+                        info.EmptyRefreshRejected = true;
+                        info.ReviewId = rejected;
+                    }
                     using (WindowsSqliteStatement deleteRows = connection.Prepare(
                         "DELETE FROM machine_rows WHERE source_key = ?"))
                     {
@@ -476,23 +700,27 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                     }
                     using (WindowsSqliteStatement insertSource = connection.Prepare(
                         "INSERT INTO machine_sources(source_key, source_display, workbook_hash, "
-                        + "refreshed_utc, row_count) VALUES (?, ?, ?, ?, ?)"))
+                        + "refreshed_utc, row_count, review_id, review_epoch, empty_refresh) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"))
                     {
                         insertSource.Bind(1, key);
-                        insertSource.Bind(2, display);
-                        insertSource.Bind(3, workbookHash ?? "");
-                        insertSource.Bind(4, refreshed);
-                        insertSource.Bind(5, rows?.Count ?? 0);
+                        insertSource.Bind(2, info.SourceDisplay);
+                        insertSource.Bind(3, info.WorkbookHash);
+                        insertSource.Bind(4, info.RefreshedUtc);
+                        insertSource.Bind(5, info.RowCount);
+                        insertSource.Bind(6, info.ReviewId);
+                        insertSource.Bind(7, generation);
+                        insertSource.Bind(8, info.EmptyRefreshRejected ? 1 : 0);
                         StepDone(insertSource);
                     }
 
                     using (WindowsSqliteStatement insert = connection.Prepare(
                         "INSERT INTO machine_rows(source_key, source_row, machine_id, "
                         + "circuit_name, region, cable, fr, detail, batch, seq, dia, upstream_type, "
-                        + "downstream_axis, upstream_axis, device_floor, panel_floor, facility_switch, cable_length) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"))
+                        + "downstream_axis, upstream_axis, device_floor, panel_floor, facility_switch, cable_length, "
+                        + "sheet_name, excel_row) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"))
                     {
-                        for (int index = 0; index < (rows?.Count ?? 0); index++)
+                        for (int index = 0; index < rows.Count; index++)
                         {
                             MachineRow row = rows[index] ?? new MachineRow();
                             insert.Bind(1, key);
@@ -513,6 +741,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                             insert.Bind(16, row.PanelFloor);
                             insert.Bind(17, row.FacilitySwitch);
                             insert.Bind(18, row.CableLength);
+                            insert.Bind(19, row.SheetName);
+                            insert.Bind(20, row.ExcelRow);
                             StepDone(insert);
                             insert.Reset();
                         }
@@ -525,15 +755,60 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                     throw;
                 }
             }
+            // Keep concurrent good rows, but never acknowledge a rejection
+            // that happened while these rows were being collected or committed.
+            epoch.Recover(local);
+            epoch.Check(info, generation);
+            return info;
+        }
 
-            return new MachineWorkbookSnapshotInfo
+        private void RejectEmptyRefresh(string key, string reviewId, MachineReviewEpoch epoch)
+        {
+            if (!File.Exists(_databasePath)) return;
+            Exception recordFailure = null;
+            Exception fallbackWarning = null;
+            try { fallbackWarning = epoch.Revoke(reviewId); }
+            catch (Exception ex) { recordFailure = ex; }
+            try { MarkRejectedInDatabase(key, reviewId); }
+            catch (Exception dbFailure)
             {
-                SourceKey = key,
-                SourceDisplay = display,
-                WorkbookHash = workbookHash ?? "",
-                RefreshedUtc = refreshed,
-                RowCount = rows?.Count ?? 0
-            };
+                if (fallbackWarning != null)
+                    throw new InvalidDataException(MachineWorkbookSnapshotInfo.EmptyRefreshHint
+                        + " 已写备用隔离记录，主库隔离失败：" + dbFailure.Message
+                        + " 主记录故障：" + fallbackWarning.Message,
+                        new AggregateException(dbFailure, fallbackWarning));
+                if (recordFailure == null)
+                    throw new InvalidDataException(MachineWorkbookSnapshotInfo.EmptyRefreshHint
+                        + " 已写隔离记录，主库隔离失败：" + dbFailure.Message, dbFailure);
+                epoch.Pause(reviewId);
+                throw new InvalidDataException(MachineWorkbookSnapshotInfo.EmptyRefreshHint
+                    + " 隔离未能落盘，其他进程可能仍使用旧快照。请停止所有进程的提交并重新刷新。"
+                    + dbFailure.Message + " " + recordFailure.Message,
+                    new AggregateException(dbFailure, recordFailure));
+            }
+            if (fallbackWarning != null)
+                throw new InvalidDataException(MachineWorkbookSnapshotInfo.EmptyRefreshHint
+                    + " 已写备用记录并隔离主库，主记录故障：" + fallbackWarning.Message, fallbackWarning);
+            if (recordFailure != null)
+                throw new InvalidDataException(MachineWorkbookSnapshotInfo.EmptyRefreshHint
+                    + " 主库已隔离，独立记录写入失败：" + recordFailure.Message, recordFailure);
+        }
+
+        // Keep the existing SQLite barrier too, without changing good rows or import metadata.
+        private void MarkRejectedInDatabase(string key, string reviewId)
+        {
+            lock (_writeGate)
+            using (WindowsSqliteConnection connection = Open())
+            {
+                EnsureSchema(connection);
+                using (WindowsSqliteStatement update = connection.Prepare(
+                    "UPDATE machine_sources SET review_id = ?, empty_refresh = 1 WHERE source_key = ?"))
+                {
+                    update.Bind(1, reviewId);
+                    update.Bind(2, key);
+                    StepDone(update);
+                }
+            }
         }
 
         private WindowsSqliteConnection Open()
@@ -552,17 +827,35 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             lock (_schemaGate)
             {
                 if (_schemaReady) return;
-                connection.Execute(CreateSourcesSql);
-                connection.Execute(CreateRowsSql);
-                // Existing users may have a SQLite snapshot from an earlier
-                // release. CREATE TABLE IF NOT EXISTS does not alter that table,
-                // so add the new optional metadata column in place and preserve
-                // all previously refreshed rows.
-                EnsureColumn(connection, "machine_rows", "batch",
-                    "TEXT NOT NULL DEFAULT ''");
-                EnsureColumn(connection, "machine_rows", "cable_length",
-                    "TEXT NOT NULL DEFAULT ''");
-                connection.Execute(CreateIdentityIndexSql);
+                // Serialize the check/ALTER sequence across stores and CAD processes.
+                connection.Execute("BEGIN IMMEDIATE");
+                try
+                {
+                    connection.Execute(CreateSourcesSql);
+                    EnsureColumn(connection, "machine_sources", "review_id", "TEXT NOT NULL DEFAULT ''");
+                    EnsureColumn(connection, "machine_sources", "empty_refresh", "INTEGER NOT NULL DEFAULT 0");
+                    EnsureColumn(connection, "machine_sources", "review_epoch", "TEXT NOT NULL DEFAULT ''");
+                    connection.Execute(CreateRowsSql);
+                    // Existing users may have a SQLite snapshot from an earlier
+                    // release. CREATE TABLE IF NOT EXISTS does not alter that table,
+                    // so add the new optional metadata column in place and preserve
+                    // all previously refreshed rows.
+                    EnsureColumn(connection, "machine_rows", "batch",
+                        "TEXT NOT NULL DEFAULT ''");
+                    EnsureColumn(connection, "machine_rows", "cable_length",
+                        "TEXT NOT NULL DEFAULT ''");
+                    EnsureColumn(connection, "machine_rows", "sheet_name",
+                        "TEXT NOT NULL DEFAULT ''");
+                    EnsureColumn(connection, "machine_rows", "excel_row",
+                        "INTEGER NOT NULL DEFAULT 0");
+                    connection.Execute(CreateIdentityIndexSql);
+                    connection.Execute("COMMIT");
+                }
+                catch
+                {
+                    TryRollback(connection);
+                    throw;
+                }
                 _schemaReady = true;
             }
         }
@@ -570,7 +863,13 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
         private static void EnsureColumn(WindowsSqliteConnection connection,
             string table, string column, string definition)
         {
-            bool found = false;
+            if (!HasColumn(connection, table, column))
+                connection.Execute("ALTER TABLE " + table + " ADD COLUMN "
+                    + column + " " + definition);
+        }
+
+        private static bool HasColumn(WindowsSqliteConnection connection, string table, string column)
+        {
             using (WindowsSqliteStatement statement = connection.Prepare(
                 "PRAGMA table_info(" + table + ")"))
             {
@@ -581,15 +880,10 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                     statement.CheckStep(result);
                     if (string.Equals(statement.Text(1), column,
                         StringComparison.OrdinalIgnoreCase))
-                    {
-                        found = true;
-                        break;
-                    }
+                        return true;
                 }
             }
-            if (!found)
-                connection.Execute("ALTER TABLE " + table + " ADD COLUMN "
-                    + column + " " + definition);
+            return false;
         }
 
         private static List<MachineRow> QueryRows(WindowsSqliteConnection connection,
@@ -629,7 +923,9 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                     DeviceFloor = statement.Text(13),
                     PanelFloor = statement.Text(14),
                     FacilitySwitch = statement.Text(15),
-                    CableLength = statement.Text(16)
+                    CableLength = statement.Text(16),
+                    SheetName = statement.Text(17),
+                    ExcelRow = (int)statement.Int64(18)
                 });
             }
             return result;
@@ -642,7 +938,9 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 SourceDisplay = statement.Text(1),
                 WorkbookHash = statement.Text(2),
                 RefreshedUtc = statement.Text(3),
-                RowCount = (int)statement.Int64(4)
+                RowCount = (int)statement.Int64(4),
+                ReviewId = statement.Text(5),
+                EmptyRefreshRejected = statement.Int64(6) != 0
             };
 
         private static void StepDone(WindowsSqliteStatement statement)
@@ -674,6 +972,8 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             => new MachineRow
             {
                 SourceRow = source?.SourceRow ?? 0,
+                SheetName = source?.SheetName ?? "",
+                ExcelRow = source?.ExcelRow ?? 0,
                 Region = source?.Region ?? "",
                 MachineId = source?.MachineId ?? "",
                 CircuitName = source?.CircuitName ?? "",

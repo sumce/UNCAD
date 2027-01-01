@@ -45,7 +45,7 @@ namespace UNCAD.Features.Fill
         {
             if (updateMode && (!IdentityTextNormalizer.Equals(updateMachineId,
                     review.Machine?.MachineId)
-                || !IdentityTextNormalizer.Equals(updateDeviceName,
+                || !CircuitIdentityKey.NameComparer.Equals(updateDeviceName,
                     review.Machine?.CircuitName)))
             {
                 MessageBox.Show(new WindowWrapper(

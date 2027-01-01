@@ -94,7 +94,7 @@ namespace UNCAD.Core.Fill
         /// <see cref="UNCAD.Core.Text.IdentityTextNormalizer"/> semantics are
         /// load-bearing elsewhere and must not change.
         /// </summary>
-        private static string NormalizeIdentityText(string value)
+        internal static string NormalizeIdentityText(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return "";
             string folded = value.Normalize(NormalizationForm.FormKC);
@@ -111,9 +111,35 @@ namespace UNCAD.Core.Fill
         /// Circuit names keep parentheses: “AC Rack (630A)” and “AC Rack” are
         /// different circuits in the same machine.
         /// </summary>
-        private static string NormalizeCircuitName(string value)
+        internal static string NormalizeCircuitName(string value)
         {
             return NormalizeIdentityText(value);
+        }
+
+        // D-056 只折叠回路名。机台分组仍按 D-021 比较，原文明文用于显示与持久化。
+        internal static IEqualityComparer<string> NameComparer { get; } = new CircuitNameComparer();
+
+        private sealed class CircuitNameComparer : IEqualityComparer<string>
+        {
+            public bool Equals(string x, string y)
+                => NormalizeCircuitName(x) == NormalizeCircuitName(y);
+
+            public int GetHashCode(string value)
+                => StringComparer.Ordinal.GetHashCode(NormalizeCircuitName(value));
+        }
+
+        // 仅匹配原文的设备后缀。NFKC 可能改变字符数，不能用规范化后的长度截取机台。
+        internal static bool TryMachinePrefix(string composite, string device, out string machine)
+        {
+            machine = "";
+            if (string.IsNullOrWhiteSpace(device)) return false;
+            for (int dash = composite.IndexOf('-'); dash >= 0; dash = composite.IndexOf('-', dash + 1))
+            {
+                if (!NameComparer.Equals(composite.Substring(dash + 1), device)) continue;
+                machine = composite.Substring(0, dash).TrimEnd('-').Trim();
+                return machine.Length > 0;
+            }
+            return false;
         }
 
         /// <summary>

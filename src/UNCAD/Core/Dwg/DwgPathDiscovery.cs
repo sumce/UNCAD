@@ -13,6 +13,9 @@ namespace UNCAD.Core.Dwg
 
     public static class DwgPathDiscovery
     {
+        internal static string Unavailable(string path)
+            => path + "：文件或目录不存在或无法访问，请检查路径和权限";
+
         public static DwgPathDiscoveryResult Find(IEnumerable<string> paths)
         {
             var result = new DwgPathDiscoveryResult();
@@ -30,7 +33,9 @@ namespace UNCAD.Core.Dwg
                     continue;
                 }
                 if (Directory.Exists(path)) pending.Push(path);
-                else if (File.Exists(path) && string.Equals(Path.GetExtension(path), ".dwg",
+                else if (!File.Exists(path))
+                    result.Errors.Add(Unavailable(path));
+                else if (string.Equals(Path.GetExtension(path), ".dwg",
                     StringComparison.OrdinalIgnoreCase)) files.Add(path);
             }
 
@@ -40,8 +45,10 @@ namespace UNCAD.Core.Dwg
                 if (!visited.Add(directory)) continue;
                 try
                 {
-                    foreach (string file in Directory.EnumerateFiles(directory, "*.dwg",
-                        SearchOption.TopDirectoryOnly)) files.Add(Path.GetFullPath(file));
+                    foreach (string file in Directory.EnumerateFiles(directory, "*",
+                        SearchOption.TopDirectoryOnly))
+                        if (string.Equals(Path.GetExtension(file), ".dwg", StringComparison.OrdinalIgnoreCase))
+                            files.Add(Path.GetFullPath(file));
                 }
                 catch (Exception ex)
                 {
@@ -55,7 +62,10 @@ namespace UNCAD.Core.Dwg
                         try
                         {
                             if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0)
+                            {
+                                result.Errors.Add(child + "：目录是重解析点，为避免循环未递归扫描");
                                 continue;
+                            }
                             pending.Push(Path.GetFullPath(child));
                         }
                         catch (Exception ex)

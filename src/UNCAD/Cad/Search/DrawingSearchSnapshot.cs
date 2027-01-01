@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using UNCAD.Core.Search;
@@ -40,7 +41,23 @@ namespace UNCAD.Cad.Search
         internal ObjectId Space { get; }
         internal ObjectId Viewport { get; }
         internal int Objects { get; set; }
-        internal int Skipped { get; set; }
+        // 次数按读取事件计，不能推算未读取的对象数或遗漏的匹配数。
+        private readonly Dictionary<string, int> _limits = new Dictionary<string, int>();
+        internal int Skipped { get; private set; }
+        internal string Limits => string.Join("、", _limits.Select(pair => $"{pair.Key} {pair.Value:N0} 次"));
+
+        internal void Skip(string reason)
+        {
+            Skipped++;
+            Exclude(reason);
+        }
+
+        internal void Exclude(string reason)
+        {
+            _limits.TryGetValue(reason, out int count);
+            _limits[reason] = count + 1;
+        }
+
         internal IReadOnlyList<SearchItem> Items => _items;
 
         internal void Add(SearchItem item, SearchTarget target)

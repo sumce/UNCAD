@@ -1,11 +1,46 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UNCAD.Core.QuickLine;
 using UNCAD.Core.Text;
 
 namespace UNCAD.Core.Stat
 {
     internal enum StatKind { Cable, Bridge, Conduit }
+
+    // D-028：只解释图面裸毫米标未命中的原因，不把 U1LX 输入或几何长度补入合计。
+    internal sealed class CableLabelExclusion
+    {
+        internal CableLabelExclusion(int index, string text, string reason)
+        {
+            Index = index;
+            Text = text;
+            Reason = reason;
+        }
+
+        internal int Index { get; }
+        internal string Text { get; }
+        internal string Reason { get; }
+        internal string Message => $"「{Text}」未计入电缆长度。{Reason}";
+
+        internal static string WriteWarning(string text)
+        {
+            string reason = ReasonFor(text);
+            return reason.Length == 0 ? "" : $"「{text}」不计入 U1F/U1U 电缆长度。{reason}";
+        }
+
+        internal static string ReasonFor(string text)
+        {
+            if (!QuickLineMillimeterText.TryParse(text, out double value) || value <= 0
+                || TextParser.IsBareLengthToken(text)) return "";
+            string number = text.Trim();
+            number = number.Substring(0, number.Length - 2);
+            if (number.Contains(".")) return "标注含小数，统计要求末位为 0 的整数毫米。";
+            if (!number.TrimEnd().EndsWith("0", StringComparison.Ordinal))
+                return "整数毫米的末位不是 0，统计要求 10 mm 的整数倍。";
+            return "整数与 mm 之间有空白，统计要求紧接 mm。";
+        }
+    }
 
     // 一次命中来自哪一行。行号对应实体内已折叠的统计输入，保留重复行和原始精度。
     internal readonly struct StatContribution
@@ -63,6 +98,7 @@ namespace UNCAD.Core.Stat
     /// <summary>统计结果。</summary>
     public sealed class CableStatResult
     {
+        internal List<CableLabelExclusion> ExcludedCableLabels { get; } = new List<CableLabelExclusion>();
         public List<string> CableFormatted { get; } = new List<string>();
         public double CableSum { get; set; }
         /// <summary>U1U：图上实测电缆总长（米，不含盘内/设备内预留）。</summary>
@@ -85,6 +121,19 @@ namespace UNCAD.Core.Stat
         public MeasurementState CableState { get; internal set; }
         public MeasurementState BridgeState { get; internal set; }
         public MeasurementState ConduitState { get; internal set; }
+
+        // D-018：未配成规范标注的多行文字仍可能带桥架/线管标题。
+        // 只过滤同一实体的电缆诊断，不改统计输入、命中或数量。
+        internal IEnumerable<CableLabelExclusion> StandaloneExclusions<T>(
+            IReadOnlyList<string> lines, IReadOnlyList<T> sources)
+        {
+            if (ExcludedCableLabels.Count == 0) yield break;
+            var headings = new HashSet<T>();
+            for (int i = 0; i < lines.Count; ++i)
+                if (TextParser.IsBridgeOrConduitText(lines[i])) headings.Add(sources[i]);
+            foreach (var label in ExcludedCableLabels)
+                if (!headings.Contains(sources[label.Index])) yield return label;
+        }
 
         internal void ApplySourceCoverage(bool completeScope)
         {
@@ -155,6 +204,12 @@ namespace UNCAD.Core.Stat
                     result.CableSum += m;
                     record?.Invoke(new StatContribution(index, StatKind.Cable, mm.Value));
                     continue;
+                }
+                if (options.IncludeCable)
+                {
+                    string reason = CableLabelExclusion.ReasonFor(source);
+                    if (reason.Length > 0)
+                        result.ExcludedCableLabels.Add(new CableLabelExclusion(index, source, reason));
                 }
 
                 // 条件 B：桥架标注必须整行命中，不允许“共用”等前后缀或中间备注。

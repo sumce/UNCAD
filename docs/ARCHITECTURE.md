@@ -60,7 +60,9 @@
 
 | 模块 | 命令 | 入口 | 主要共享能力 |
 |---|---|---|---|
-| Fill | U1F/U1U/U1S/U1DWG/U1PDF/U1SET/U1DATA | `Features/Fill` | Frame 管线、BOQ 输出、整机门禁 |
+| Fill | U1F/U1U | `Features/Fill` | Frame 管线、BOQ 输出、整机门禁 |
+| 提交与出图 | U1S/U1DWG/U1PDF/U1BP | `Features/Submit`、`DwgExport`、`PdfExport`、`BatchPlot` | 按[工程规则](ENGINEERING-RULES.md)核对输出范围，U1BP 沿用 D-062 的嵌入与授权边界 |
+| 配置与台账 | U1SET/U1DATA | `Features/ConfigCenter` | 编辑设置、显式刷新快照 |
 | QuickLine | U1L/U1LX/U1UL/U13D/Xauto | `Features/Unl`、`Features/XAuto` | Route 管线、QuickLine 扫描/标注 |
 | Marking | U1Q/U1C/U1R/U1B/U1DT | `Features/Unq`、`Conduit`、`Unr`、`Hose`、`Dimension` | 平行标注、图层治理、几何 |
 | Layout | XLAYOUT/Xmerge | `Features/XLayout` | Frame 快照、排版规则 |

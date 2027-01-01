@@ -459,14 +459,16 @@ namespace UNCAD.Tests
         public void DiagnosticExport_RedactsPathsAccountAndBusinessOutputs()
         {
             const string account = "alice@example.test";
-            string outputFile = @"C:\out\UNCAD输出\M-2F-01\[BOQ]M-2F-01.xlsx";
+            // 合成 Windows 路径，不让测试主机的分隔符规则把目录解析为空字符串。
+            const string outputDirectory = @"C:\out\UNCAD输出\M-2F-01";
+            const string outputFile = outputDirectory + @"\[BOQ]M-2F-01.xlsx";
             using (OperationLogScope scope = OperationLog.Begin("U1U", "更新清单"))
             {
                 scope.Machine("M-2F-01", "AC Rack 2-1");
                 scope.Output("BOQ", outputFile);
                 scope.Transaction(OperationTransactionResult.RolledBack);
                 using (scope.BeginStage("写入图纸"))
-                    scope.Fail("写入失败：输出目录 " + Path.GetDirectoryName(outputFile)
+                    scope.Fail("写入失败：输出目录 " + outputDirectory
                         + " 被占用；账号 " + account + " 无权写入");
             }
 
@@ -508,6 +510,84 @@ namespace UNCAD.Tests
                 OperationDiagnosticExport.SanitizeOutput(@"C:\out\M-01\file.pdf"));
             Assert.Equal("PDF: <输出文件已脱敏>",
                 OperationDiagnosticExport.SanitizeOutput(@"PDF: C:\out\M-01\file.pdf"));
+        }
+
+        [Fact]
+        public void OperationHistory_RedactsBeforeWritingAndKeepsLocalOutputUsable()
+        {
+            const string url = "HtTpS://DemoLogin:DemoPwd@example.invalid/DemoPath?anything=DemoValue#DemoPart";
+            const string business = "机台 M-2F-01 / 回路 R-17，1250 mm，电缆 3×50+2×25";
+            const string file = @"C:\Synthetic Team\M-2F-01.xlsx";
+            const string share = @"\\synthetic\工程\M-2F-01.pdf";
+            using (var op = OperationLog.Begin("U1DATA", business + "；" + url))
+            {
+                op.Output("Excel", file);
+                op.Output("PDF", share);
+                op.Output("诊断", url);
+                using (op.BeginStage("读取 " + url))
+                    op.Fail(@"路径 C:\Demo Local\Temp.xlsx；\\DemoServer\work\book.xlsx；token=DemoToken",
+                        new InvalidOperationException("Authorization: Bearer DemoKey；共 23 个有效回路"));
+            }
+            string json = File.ReadAllText(CurrentFile);
+            Assert.DoesNotContain("Demo", json);
+            var entry = Assert.Single(OperationLog.ReadRecent());
+            Assert.Contains(business, entry.Summary);
+            Assert.Contains("共 23 个有效回路", entry.Detail);
+            Assert.Contains("InvalidOperationException", entry.Detail);
+            Assert.Contains("Excel: " + file, entry.OutputPaths);
+            Assert.Contains("PDF: " + share, entry.OutputPaths);
+            var report = OperationDiagnosticExport.Build(new[] { entry }, DateTimeOffset.Now);
+            Assert.DoesNotContain(file, report);
+            Assert.DoesNotContain(share, report);
+            Assert.Contains(business, report);
+        }
+
+        [Theory]
+        [InlineData("https://example.invalid/Team A/Hidden.xlsx?arg=value")]
+        [InlineData("https://example.invalid/台账.xlsx?项目=甲；乙&code=Hidden")]
+        [InlineData("https://example.invalid/台账.xlsx?项目=甲，乙&code=Hidden")]
+        [InlineData("https://example.invalid/台账.xlsx?项目=甲；回路 22&code=Hidden")]
+        [InlineData(@"C:\图纸，合并\Hidden\台账.xlsx")]
+        [InlineData(@"\\local\台账。旧\Hidden\台账.xlsx")]
+        [InlineData(@"C:\文件.xlsx 备份\Hidden\台账.xlsx")]
+        [InlineData(@"C:\文件.xlsx，备份\Hidden\台账.xlsx")]
+        public void Diagnostics_KeepTheNextBusinessFieldButNotSourceSuffix(string source)
+        {
+            const string context = "；机台 M-03，图框 C11；共 12 个有效回路";
+            string detail = "快照不存在。源: " + source + context;
+            using (var op = OperationLog.Begin("U1DATA", "检查")) op.Fail(detail);
+            string archived = OperationDiagnosticExport.Sanitize(detail);
+            string recorded = Assert.Single(OperationLog.ReadRecent()).Detail;
+            foreach (string copy in new[] { archived, recorded })
+            {
+                Assert.DoesNotContain("Hidden", copy);
+                Assert.EndsWith(context, copy);
+            }
+        }
+
+        [Fact]
+        public void DiagnosticExport_RechecksOldRecordsAndFilterWithoutChangingThem()
+        {
+            const string url = "https://DemoUser:DemoPass@example.invalid/DemoLedger?download=DemoKey#DemoFile";
+            const string business = "机台 M-2F-01 / 回路 R-17，1250 mm，电缆 3×50+2×25，批次=F1";
+            var entry = new OperationLogEntry
+            {
+                OperationId = "abc123", Command = "U1DATA", Summary = business + "；" + url,
+                Detail = "api_key=DemoToken；password=DemoPwd；Authorization: Basic DemoValue；共 23 个有效回路",
+                Stages = new[] { new OperationStageRecord { Name = "读取 " + url, DurationMs = 32 } },
+                OutputPaths = new[] { url, "DemoFile.xlsx", @"BOQ: \\DemoServer\AP\DemoFile.xlsx" }
+            };
+            string report = OperationDiagnosticExport.Build(new[] { entry }, DateTimeOffset.Now,
+                scope: "筛选 " + url);
+            Assert.DoesNotContain("Demo", report);
+            Assert.Contains("abc123", report);
+            Assert.Contains(business, report);
+            Assert.Contains("共 23 个有效回路", report);
+            Assert.Contains("读取", report);
+            Assert.Contains("32ms", report);
+            Assert.Contains("BOQ: <输出文件已脱敏>", report);
+            Assert.Equal(url, entry.OutputPaths[0]);
+            Assert.Contains(url, entry.Summary);
         }
 
         [Fact]

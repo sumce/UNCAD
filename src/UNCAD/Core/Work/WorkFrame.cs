@@ -54,7 +54,6 @@ namespace UNCAD.Core.Work
             Frame = frame;
             // 仅允许全空间内已核实的唯一配对作为本次预留计算的依据。
             Matched = state == WorkState.Selected || state == WorkState.Candidate ? source : null;
-            int sourceRow = source?.SourceRow ?? 0;
             Handle = frame.Item.Handle;
             Circuit = frame.Item.DeviceName;
             Upstream = upstream.FrameUpstream;
@@ -64,19 +63,19 @@ namespace UNCAD.Core.Work
             State = state;
             RecordText = frame.RecordText;
             var detail = new[] {
-                sourceRow > 0 ? "台账第 " + sourceRow + " 行" : "",
+                source?.LedgerLocation,
                 reason, upstream.Note, frame.Warning,
                 duplicate && state != WorkState.Duplicate ? "同时涉及重复组" : ""
             };
             Detail = string.Join("  ·  ", detail.Where(v => !string.IsNullOrWhiteSpace(v)));
         }
 
-        internal WorkRow(CircuitSelection missing, int sourceRow, bool scanComplete)
+        internal WorkRow(CircuitSelection missing, MachineRow source, bool scanComplete)
         {
             Circuit = missing.CircuitName;
             Ledger = missing.UpstreamId;
             State = WorkState.Missing;
-            Detail = (sourceRow > 0 ? "台账第 " + sourceRow + " 行  ·  " : "")
+            Detail = source.LedgerLocation + "  ·  "
                 + (scanComplete ? "当前空间未找到对应图框，请核对其他空间或图纸。"
                     : "存在无法读取的图框，暂不能确认此回路是否已绘制。");
             IncompleteScan = !scanComplete;

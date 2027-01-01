@@ -6,7 +6,7 @@
 .\scripts\benchmark.ps1 -XLayoutFrames 100,1000 -Repeats 2
 ```
 
-默认还测 5000 和 10000 框。临时目录 `tmp/benchmarks/<运行编号>/` 存放 `PERFORMANCE-BASELINE.md`、分阶段 JSON、TRX 和各自检日志。原始日志可能含环境路径，保留在本机。脚本对未执行的显式跳过项作标记。任一启用的任务失败或缺少必要阶段证据时返回非零。基准没有新增发布预算，`UNCAD_PERF_SMOKE` 仍沿用原门禁。
+默认还测 5000 和 10000 框。未指定 `-ReportMarkdown` 时，脚本在 `tmp/benchmarks/<运行编号>/` 生成 [PERFORMANCE-BASELINE.md](../scripts/benchmark.ps1#L458)。该目录还存放分阶段 JSON、TRX 和各自检日志。原始日志可能含环境路径，保留在本机。脚本对未执行的显式跳过项作标记。任一启用的任务失败或缺少必要阶段证据时返回非零。基准没有新增发布预算，`UNCAD_PERF_SMOKE` 仍沿用原门禁。
 
 ## 计时范围
 
@@ -18,7 +18,7 @@
 
 ## 2026-12-20 复测
 
-[操作体验修复与复测](PRODUCT-UX-FIXES-2026-12-20.md#autocad-分阶段基准)记录了 100 至 10,000 框的分阶段数据、万框通配筛选和百框写入补测。同一份报告也单独记录了 WPF 窗口从输入到绘制的耗时。
+[操作体验修复与复测](archive/PRODUCT-UX-FIXES-2026-12-20.md#autocad-分阶段基准)记录了 100 至 10,000 框的分阶段数据、万框通配筛选和百框写入补测。同一份报告也单独记录了 WPF 窗口从输入到绘制的耗时。
 
 ## 2026-12-16 试跑
 

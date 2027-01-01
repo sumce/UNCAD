@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using UNCAD.Core.Text;
 
 namespace UNCAD.Core.Fill
 {
@@ -129,7 +128,7 @@ namespace UNCAD.Core.Fill
                 || count <= 1;
 
         internal static string NameKey(string circuitName)
-            => IdentityTextNormalizer.Key(circuitName ?? "");
+            => CircuitIdentityKey.NormalizeCircuitName(circuitName);
     }
 
     /// <summary>

@@ -15,6 +15,14 @@ namespace UNCAD.Core.Excel
         // after a large machine-ID query is split into parameter-safe batches.
         // It is not an input field and is intentionally not shown in ToString().
         internal int SourceRow { get; set; }
+
+        // Excel provenance is independent of the filtered, zero-based SQLite ordinal.
+        // Before this metadata was stored there was no way to reconstruct it.
+        internal string SheetName { get; set; }
+        internal int ExcelRow { get; set; }
+        internal string LedgerLocation => ExcelRow > 0 && !string.IsNullOrWhiteSpace(SheetName)
+            ? $"工作表“{SheetName}”台账第 {ExcelRow} 行" : "本地台账（工作表或物理行未知）";
+
         public string Region { get; set; }
         public string MachineId { get; set; }
         public string CircuitName { get; set; }
@@ -183,7 +191,7 @@ namespace UNCAD.Core.Excel
                     continue;
                 }
                 result.Add(machine);
-                numbered.Add(System.ValueTuple.Create(rowIndex + 1, machine));
+                numbered.Add(System.ValueTuple.Create(machine.ExcelRow, machine));
             }
             // D-056：同名且同上游的重复行是数据错误，刷新时即报出（修表责任
             // 在用户，不能拖到 U1U 匹配才失败）。计算在 Core.Fill 的
@@ -243,30 +251,56 @@ namespace UNCAD.Core.Excel
                 IRow header = sheet.GetRow(rowIndex);
                 if (header == null) continue;
 
+                // Cache only this candidate row. Read lazily in field order so an
+                // earlier duplicate still wins over a later malformed cell.
+                int width = header.LastCellNum;
+                if (width <= 0) continue;
+                var names = new string[width];
+                int FindColumn(string expected, bool firstOnly = false)
+                {
+                    string key = ExcelHeaderBinder.Normalize(expected);
+                    int found = -1;
+                    for (int column = 0; column < names.Length; column++)
+                    {
+                        if (names[column] == null)
+                            names[column] = ExcelHeaderBinder.Normalize(
+                                ExcelColumnReader.CellToString(header.GetCell(column)));
+                        if (!string.Equals(names[column], key, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (firstOnly) return column;
+                        if (found >= 0)
+                            throw new InvalidDataException(
+                                "工作表“" + header.Sheet.SheetName + "”存在重复字段“"
+                                + expected + "”。");
+                        found = column;
+                    }
+                    return found;
+                }
+
                 // These are the only accepted names. Source workbooks must be
                 // corrected instead of silently guessed.
-                int region = FindUnique(header, "U_区域");
-                int machineId = FindUnique(header, "U_机台ID");
-                int deviceFloor = FindUnique(header, "U_设备楼层");
-                int deviceAxis = FindUnique(header, "U_设备轴位");
-                int upstreamId = FindUnique(header, "U_上游编号");
-                int upstreamFloor = FindUnique(header, "U_上游楼层");
-                int upstreamAxis = FindUnique(header, "U_上游轴位");
-                int detail = FindUnique(header, "U_配电信息");
-                int cable = FindUnique(header, "U_电缆型号");
-                int next = FindUnique(header, "U_上游类型");
-                int facilitySwitch = FindUnique(header, "U_厂务开关");
+                int region = FindColumn("U_区域");
+                int machineId = FindColumn("U_机台ID");
+                int deviceFloor = FindColumn("U_设备楼层");
+                int deviceAxis = FindColumn("U_设备轴位");
+                int upstreamId = FindColumn("U_上游编号");
+                int upstreamFloor = FindColumn("U_上游楼层");
+                int upstreamAxis = FindColumn("U_上游轴位");
+                int detail = FindColumn("U_配电信息");
+                int cable = FindColumn("U_电缆型号");
+                int next = FindColumn("U_上游类型");
+                int facilitySwitch = FindColumn("U_厂务开关");
                 // The ordinary circuit column may appear more than once in ledgers
                 // that carry a copied/derived section.  Keep the leftmost column,
                 // while U_ fields below remain strict and unique.
-                int circuit = FindFirst(header, "回路名称");
+                int circuit = FindColumn("回路名称", firstOnly: true);
 
                 // Current ledgers derive these elsewhere. If present, read only
                 // exact U_ names; no old “序号”/“DIA” aliases are accepted.
-                int batch = FindUnique(header, "U_批次");
-                int seq = FindUnique(header, "U_序号");
-                int dia = FindUnique(header, "U_软管直径");
-                int cableLength = FindUnique(header, "U_电缆长度");
+                int batch = FindColumn("U_批次");
+                int seq = FindColumn("U_序号");
+                int dia = FindColumn("U_软管直径");
+                int cableLength = FindColumn("U_电缆长度");
 
                 if (region < 0 || machineId < 0 || deviceFloor < 0 || deviceAxis < 0
                     || upstreamId < 0 || upstreamFloor < 0 || upstreamAxis < 0
@@ -299,34 +333,12 @@ namespace UNCAD.Core.Excel
             return false;
         }
 
-        private static int FindUnique(IRow header, string expected)
-        {
-            int found = -1;
-            if (header == null) return found;
-            for (int column = 0; column < header.LastCellNum; column++)
-            {
-                if (!ExcelHeaderBinder.Equals(header.GetCell(column), expected)) continue;
-                if (found >= 0)
-                    throw new InvalidDataException(
-                        "工作表“" + header.Sheet.SheetName + "”存在重复字段“"
-                        + expected + "”。");
-                found = column;
-            }
-            return found;
-        }
-
-        private static int FindFirst(IRow header, string expected)
-        {
-            if (header == null) return -1;
-            for (int column = 0; column < header.LastCellNum; column++)
-                if (ExcelHeaderBinder.Equals(header.GetCell(column), expected)) return column;
-            return -1;
-        }
-
         private static MachineRow ToUnifiedRow(IRow row, MachineColumns columns)
         {
             return new MachineRow
             {
+                SheetName = row.Sheet.SheetName,
+                ExcelRow = row.RowNum + 1,
                 Region = Text(GetCell(row, columns.Region)),
                 MachineId = Text(GetCell(row, columns.MachineId)),
                 CircuitName = Text(GetCell(row, columns.CircuitName)),

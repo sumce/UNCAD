@@ -175,7 +175,7 @@ namespace UNCAD.Core.Fill
             }
 
             private static string NameKey(string machineId, string circuitName)
-                => (machineId ?? "").Trim() + "\u001f" + (circuitName ?? "").Trim();
+                => (machineId ?? "").Trim() + "\u001f" + CircuitIdentityKey.NormalizeCircuitName(circuitName);
         }
     }
 }

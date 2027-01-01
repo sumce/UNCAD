@@ -9,6 +9,54 @@ namespace UNCAD.Tests
     public sealed class ExcelMachineReaderStrictTests
     {
         [Fact]
+        public void DuplicateErrorUsesFieldOrderEvenOnASparseCoverSheet()
+        {
+            var workbook = new XSSFWorkbook();
+            try
+            {
+                var header = workbook.CreateSheet("封面").CreateRow(0);
+                header.CreateCell(0).SetCellValue("U_批次");
+                header.CreateCell(2).SetCellValue("u_批 次");
+                header.CreateCell(15).SetCellValue("U_机台ID");
+                header.CreateCell(80).SetCellValue(" u_\t机台id ");
+                var error = Assert.Throws<InvalidDataException>(
+                    () => ExcelMachineReader.ReadAll(workbook));
+                Assert.Equal("工作表“封面”存在重复字段“U_机台ID”。", error.Message);
+            }
+            finally { workbook.Close(); }
+        }
+
+        [Fact]
+        public void HeaderBindingsAreLocalToOneRowAndOneRead()
+        {
+            var workbook = new XSSFWorkbook();
+            try
+            {
+                var sheet = workbook.CreateSheet("台账");
+                sheet.CreateRow(0).CreateCell(0).SetCellValue("U_机台ID");
+                var header = sheet.CreateRow(50);
+                string[] names = {
+                    "U_区域", "U_设备楼层", "U_设备轴位", "U_上游编号", "U_上游楼层",
+                    "U_上游轴位", "U_配电信息", "U_电缆型号", "U_上游类型", "回路 名称"
+                };
+                for (int i = 0; i < names.Length; i++) header.CreateCell(i).SetCellValue(names[i]);
+                header.CreateCell(79).SetCellValue(" U_机 台id ");
+                var row = sheet.CreateRow(52);
+                row.CreateCell(9).SetCellValue("C1");
+                row.CreateCell(46).SetCellValue("M2");
+                row.CreateCell(79).SetCellValue("M1");
+                var first = Assert.Single(ExcelMachineReader.ReadAll(workbook));
+                Assert.Equal("M1", first.MachineId);
+                Assert.Equal(53, first.ExcelRow);
+
+                header.GetCell(79).SetCellValue("旧列");
+                header.CreateCell(46).SetCellValue("U_机台ID");
+                Assert.Equal("M2", Assert.Single(ExcelMachineReader.ReadAll(workbook)).MachineId);
+            }
+            finally { workbook.Close(); }
+        }
+
+        [Fact]
         public void LegacyColumnsAreRejectedInsteadOfUsedAsFallback()
         {
             var workbook = new XSSFWorkbook();

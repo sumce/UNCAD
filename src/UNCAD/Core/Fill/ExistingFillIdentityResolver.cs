@@ -44,14 +44,15 @@ namespace UNCAD.Core.Fill
             error = "";
             if (!TryUnique(powerValues, "机台ID", out string power, out error)
                 || !TryUnique(compositeValues, "机台/设备信息", out string composite, out error)
-                || !TryUnique(deviceValues, "设备名称", out string device, out error))
+                || !TryUnique(deviceValues, "设备名称", out string device, out error,
+                    CircuitIdentityKey.NameComparer))
                 return false;
 
             // MACHINEID-DEVICE and DEVICENAME describe the same identity.
             // 严格模式（U1S/U1DWG/旧校验）拒绝不一致；U1U 在图框本身已能解析身份时允许放行，
             // 随后严格匹配 Excel 表格并在写入阶段自动把 DEVICENAME 刷新成表格名称。
             bool compositeDeviceMismatch = composite.Length > 0 && device.Length > 0
-                && !IdentityTextNormalizer.EndsWith(composite, "-" + device);
+                && !CircuitIdentityKey.TryMachinePrefix(composite, device, out _);
             if (compositeDeviceMismatch && !allowDeviceMismatch)
             {
                 error = "图框属性“" + composite + "”与设备块 DEVICENAME“"
@@ -60,6 +61,12 @@ namespace UNCAD.Core.Fill
             }
 
             string machine = MachineFromPower(power);
+            if (!ConsistentMachine(machine, composite, device))
+            {
+                error = "图框机台属性“" + power + "”与“" + composite
+                    + "”归属不一致，请核对机台ID。";
+                return false;
+            }
             if (compositeDeviceMismatch)
             {
                 if (machine.Length == 0) machine = MachineFromComposite(composite, "");
@@ -117,7 +124,8 @@ namespace UNCAD.Core.Fill
 
         public static MachineRow MatchMachine(ExistingFillIdentity identity,
             IEnumerable<MachineRow> candidates, bool preferWorkbookCircuitName,
-            out IReadOnlyList<MachineRow> ambiguousCandidates, out string error)
+            out IReadOnlyList<MachineRow> ambiguousCandidates, out string error,
+            bool confirmChangedUpstream = false)
         {
             error = "";
             ambiguousCandidates = new List<MachineRow>();
@@ -149,15 +157,27 @@ namespace UNCAD.Core.Fill
             }
 
             List<MachineRow> byName = machines
-                .Where(row => IdentityTextNormalizer.Equals(row.CircuitName,
+                .Where(row => CircuitIdentityKey.NameComparer.Equals(row.CircuitName,
                     identity.DeviceName))
                 .ToList();
             if (byName.Count == 1)
-                return Adopt(byName[0], identity, preferWorkbookCircuitName);
+            {
+                MachineRow candidate = Adopt(byName[0], identity, preferWorkbookCircuitName);
+                if (!confirmChangedUpstream || !UpstreamChanged(identity, candidate)) return candidate;
+                ambiguousCandidates = new[] { candidate };
+                error = "原图框上游缺失或已变化，请核对实际取电点后指认。";
+                return null;
+            }
             if (byName.Count > 1)
             {
                 // 同名回路（上游不同）是不同回路；按行序静默取第一条会把 U1U
                 // 的量更新到另一条回路上。候选交还调用方，由用户选择。
+                if (byName.GroupBy(row => CircuitIdentityKey.UpstreamKey(row.Fr))
+                    .Any(group => group.Count() > 1))
+                {
+                    error = "机台 “" + identity.MachineId + "” 的Excel中存在同名同上游的重复行，请先修正表格。";
+                    return null;
+                }
                 ambiguousCandidates = byName;
                 error = "机台 “" + identity.MachineId + "” 存在 " + byName.Count
                     + " 条同名回路 “" + identity.DeviceName + "”（上游编号不同），"
@@ -180,6 +200,17 @@ namespace UNCAD.Core.Fill
                 return null;
             }
             return Adopt(match, identity, preferWorkbookCircuitName);
+        }
+
+        // D-056 允许按唯一名称找到改挂候选，但撤回同名回路也能产生同样的
+        // 快照。写回图框前要求用户确认上游变更，不能让替代项复用授权计量。
+        private static bool UpstreamChanged(ExistingFillIdentity identity, MachineRow candidate)
+        {
+            string key = (identity.CircuitKey ?? "").Trim();
+            if (key.Length == 0 && !string.IsNullOrWhiteSpace(identity.UpstreamId))
+                key = CircuitIdentityKey.Of(identity.MachineId, identity.DeviceName, identity.UpstreamId);
+            return !string.Equals(key, CircuitIdentityKey.Of(candidate),
+                StringComparison.OrdinalIgnoreCase);
         }
 
         // D-056：比较前后两次实际命中的台账行。唯一名仍允许按名回退，
@@ -218,15 +249,25 @@ namespace UNCAD.Core.Fill
         }
 
         private static bool TryUnique(IEnumerable<string> source, string label,
-            out string value, out string error)
+            out string value, out string error, IEqualityComparer<string> comparer = null)
         {
             List<string> values = (source ?? Enumerable.Empty<string>())
                 .Select(item => (item ?? "").Trim()).Where(item => item.Length > 0)
-                .GroupBy(IdentityTextNormalizer.Key, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(item => item, comparer ?? IdentityTextNormalizer.Comparer)
                 .Select(group => group.First()).ToList();
             value = values.Count == 1 ? values[0] : "";
             error = values.Count > 1 ? "框选内容包含多个不同的" + label + "，请每次只更新一台设备。" : "";
             return values.Count <= 1;
+        }
+
+        // 回路后缀可以按 ck1 匹配，机台前缀只能按 D-021 比较。设备块
+        // 名称待刷新时仍须验证已知机台前缀，不按第一个连字符截断机台。
+        internal static bool ConsistentMachine(string machine, string composite, string device)
+        {
+            if (machine.Length == 0 || composite.Length == 0) return true;
+            return CircuitIdentityKey.TryMachinePrefix(composite, device, out string prefix)
+                ? IdentityTextNormalizer.Equals(prefix, machine)
+                : IdentityTextNormalizer.TryGetSuffixAfterPrefix(composite, machine, out _);
         }
 
         private static string MachineFromPower(string value)
@@ -239,7 +280,7 @@ namespace UNCAD.Core.Fill
         private static string MachineFromComposite(string composite, string device)
         {
             string text = (composite ?? "").Trim();
-            if (IdentityTextNormalizer.TryGetPrefixBeforeSuffix(text, device,
+            if (CircuitIdentityKey.TryMachinePrefix(text, device,
                 out string prefix)) return prefix;
             int separator = text.IndexOf('-');
             return separator > 0 ? text.Substring(0, separator).Trim() : "";

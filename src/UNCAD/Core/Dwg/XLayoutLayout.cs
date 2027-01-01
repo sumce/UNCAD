@@ -168,7 +168,7 @@ namespace UNCAD.Core.Dwg
             = new Dictionary<string, List<string>>(IdentityTextNormalizer.Comparer);
 
         public static string MakeKey(string machineId, string circuitName)
-            => (machineId ?? "").Trim() + "\u001f" + (circuitName ?? "").Trim();
+            => (machineId ?? "").Trim() + "\u001f" + CircuitIdentityKey.NormalizeCircuitName(circuitName);
 
         /// <summary>
         /// 登记一条台账行：按身份键记行序/上游；名字在机台内唯一时同时记到

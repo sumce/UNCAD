@@ -22,6 +22,8 @@ namespace UNCAD.UI
         private readonly ObservableCollection<string> _files =
             new ObservableCollection<string>();
         private readonly List<string> _pendingInputs = new List<string>();
+        private readonly List<string> _scanErrors = new List<string>();
+        internal IReadOnlyList<string> ScanErrors => _scanErrors;
         private bool _scanning;
         private bool _closed;
 
@@ -110,10 +112,12 @@ namespace UNCAD.UI
 
         private void OnConfirm(object sender, RoutedEventArgs e)
         {
+            if (_closed || _scanning) return;
             // 权威校验：空列表绝不带着"确认"语义关窗。
             if (_files.Count == 0)
             {
-                WarningBar.Message = "请先添加至少一个 DWG 文件。";
+                WarningBar.Message = _scanErrors.Count == 0 ? "请先添加至少一个 DWG 文件。"
+                    : "未添加可合并的 DWG。请检查扫描失败的路径。\n" + string.Join("\n", _scanErrors);
                 WarningBar.IsOpen = true;
                 return;
             }
@@ -162,7 +166,7 @@ namespace UNCAD.UI
                     catch (Exception ex)
                     {
                         if (_closed) return;
-                        ShowWarning("扫描 DWG 失败：" + ex.Message);
+                        RecordErrors(batch.Select(path => path + "：扫描 DWG 失败，" + ex.Message));
                     }
                     if (_closed) return;
                     if (discovered != null) ApplyDiscovery(discovered);
@@ -197,9 +201,24 @@ namespace UNCAD.UI
             _files.Clear();
             foreach (string file in sorted) _files.Add(file);
             UpdateHint();
-            if (discovered.Errors.Count > 0)
-                ShowWarning("部分目录无法读取：\n" + string.Join("\n",
-                    discovered.Errors.Take(8)));
+            // 用户重新添加成功的文件不再属于缺失清单。目录扫描不完整仍须提示。
+            if (_scanErrors.Count > 0)
+            {
+                var recovered = new HashSet<string>(discovered.Files.Select(DwgPathDiscovery.Unavailable),
+                    StringComparer.OrdinalIgnoreCase);
+                _scanErrors.RemoveAll(recovered.Contains);
+                if (_scanErrors.Count == 0) WarningBar.IsOpen = false;
+            }
+            RecordErrors(discovered.Errors);
+        }
+
+        // 警告条可以关闭，实际确认清单必须跨批次保留，直到本次窗口结束。
+        private void RecordErrors(IEnumerable<string> errors)
+        {
+            var seen = new HashSet<string>(_scanErrors, StringComparer.OrdinalIgnoreCase);
+            _scanErrors.AddRange(errors.Where(seen.Add));
+            if (_scanErrors.Count > 0)
+                ShowWarning($"有 {_scanErrors.Count} 项扫描问题，开始合并前需逐项核对。\n" + _scanErrors[0]);
         }
 
         private void SetBusy(bool busy)

@@ -30,6 +30,7 @@ namespace UNCAD.Tests
                         emptyStyles = workbook.NumCellStyles;
                         var sheet = (XSSFSheet)workbook.GetSheet(xsts ? "图框明细" : "排版图框");
                         Assert.Null(sheet.GetCTWorksheet().autoFilter);
+                        Assert.Equal(xsts ? "A1:D1" : "A1:F3", sheet.GetCTWorksheet().dimension.@ref);
                         Assert.True(sheet.PaneInformation.IsFreezePane());
                     }
                     finally { workbook.Close(); }
@@ -50,6 +51,7 @@ namespace UNCAD.Tests
                         Assert.Equal(xsts ? 4 : 0, sheet.PaneInformation.VerticalSplitPosition);
                         // XLAYOUT 排版图框 sheet 在 XL-007 追加“上游来源”列（5→6 列）。
                         Assert.Equal(xsts ? "A1:D513" : "A3:F515", sheet.GetCTWorksheet().autoFilter.@ref);
+                        Assert.Equal(xsts ? "A1:D513" : "A1:F515", sheet.GetCTWorksheet().dimension.@ref);
                         var title = sheet.GetRow(header).GetCell(0);
                         Assert.True(title.CellStyle.GetFont(workbook).IsBold);
                         Assert.Equal(xsts, title.CellStyle.WrapText);

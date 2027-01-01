@@ -67,7 +67,7 @@ namespace UNCAD.Core.Fill
             if (machine == null || previous == null) return false;
             if (!string.IsNullOrWhiteSpace(machine.Dia)) return false;
             if (!IdentityTextNormalizer.Equals(previous.MachineId, machine.MachineId)
-                || !IdentityTextNormalizer.Equals(previous.DeviceName,
+                || !CircuitIdentityKey.NameComparer.Equals(previous.DeviceName,
                     machine.CircuitName))
                 return false;
             string diameter = ConduitDiameter.NormalizeOrEmpty(previous.HoseDiameter);

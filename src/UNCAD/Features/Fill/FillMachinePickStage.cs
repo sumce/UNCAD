@@ -59,7 +59,8 @@ namespace UNCAD.Features.Fill
 
         internal static void ResolveUpdateCableFromExistingTable(CadContext ctx,
             FillSelection selection, MachineRow picked, BoqCatalogIndex catalog,
-            Transaction transaction = null, CadBlockDefinitionReader definitions = null)
+            Transaction transaction = null, CadBlockDefinitionReader definitions = null,
+            IReadOnlyList<MachineRow> machineRows = null)
         {
             if (picked == null) return;
             if (transaction == null)
@@ -67,7 +68,7 @@ namespace UNCAD.Features.Fill
                 using (Transaction readTransaction = ctx.Db.TransactionManager.StartTransaction())
                 {
                     ResolveUpdateCableFromExistingTable(ctx, selection, picked, catalog,
-                        readTransaction);
+                        readTransaction, machineRows: machineRows);
                     readTransaction.Commit();
                 }
                 return;
@@ -87,6 +88,7 @@ namespace UNCAD.Features.Fill
                 FrameInfoJsonBlockWriter.OwnFrameHandle(transaction,
                     selection?.FrameBlockIds),
                 expectedIdentity, out _, out _);
+            if (!FillCatalogSubstitution.CanReuseRecord(frameInfo, picked, machineRows)) frameInfo = null;
             var sourceIds = new List<ObjectId>();
             sourceIds.AddRange(selection?.FrameBlockIds ?? Array.Empty<ObjectId>());
             sourceIds.AddRange(selection?.TableIds ?? Array.Empty<ObjectId>());

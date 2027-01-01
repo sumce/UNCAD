@@ -56,14 +56,14 @@ namespace UNCAD.Features.XLayout
             {
                 string configured = Settings.Get(ConfigKeys.FillExcelPath, "").Trim();
                 if (configured.Length == 0) return new XLayoutWorkbookContext(false, null, null, null);
-                if (!MachineWorkbookSource.TryGetSnapshot(configured, out _))
+                if (!MachineWorkbookSource.TryGetSnapshot(configured, out var snapshot))
                     return new XLayoutWorkbookContext(false, null, null, null);
                 var byMachine = new Dictionary<string, List<MachineRow>>(
                     IdentityTextNormalizer.Comparer);
                 var region = new Dictionary<string, string>(IdentityTextNormalizer.Comparer);
                 var order = new List<MachineRow>();
                 foreach (MachineRow row in MachineWorkbookSnapshotStore.Default
-                    .ReadRowsForMachines(configured, machineIds ?? new string[0]))
+                    .ReadRowsForMachines(configured, machineIds ?? new string[0], snapshot))
                 {
                     string key = IdentityTextNormalizer.Key(row.MachineId ?? "");
                     if (key.Length == 0) continue;

@@ -50,7 +50,7 @@ namespace UNCAD.Features.Shared
             if (!string.IsNullOrEmpty(path))
             {
                 ctx.Write("\n[U1F/U1U] 机台数据尚未导入 SQLite，请执行 U1DATA 或在 U1SET 点击“刷新”。");
-                Log.Warn("机台数据 SQLite 快照不存在，U1F/U1U 未读取源 Excel。源: " + path);
+                Log.Warn("机台数据 SQLite 快照不存在，U1F/U1U 未读取源 Excel。");
                 return null;
             }
 
@@ -130,7 +130,7 @@ namespace UNCAD.Features.Shared
                 return false;
             }
             int sameName = rows.Count(row => IdentityTextNormalizer.Equals(row.MachineId, machine.MachineId)
-                && IdentityTextNormalizer.Equals(row.CircuitName, machine.CircuitName));
+                && CircuitIdentityKey.NameComparer.Equals(row.CircuitName, machine.CircuitName));
             displayUpstream = CircuitIdentityKey.UpstreamDisplay(machine.Fr);
             if (sameName > 1) upstreamId = displayUpstream;
             return true;

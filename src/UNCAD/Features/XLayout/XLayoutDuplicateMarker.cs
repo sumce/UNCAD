@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Globalization;
 using Autodesk.AutoCAD.DatabaseServices;
 using UNCAD.Core.Dwg;
 using UNCAD.Infra;
@@ -59,26 +57,9 @@ namespace UNCAD.Features.XLayout
 
         internal static bool TryGetSourceHandle(Entity entity, out string sourceHandle)
         {
-            sourceHandle = "";
-            if (entity == null) return false;
-            try
-            {
-                using (ResultBuffer data = entity.GetXDataForApplication(ApplicationName))
-                {
-                    if (data == null) return false;
-                    var values = new List<string>();
-                    foreach (TypedValue value in data)
-                        if (value.TypeCode == (int)DxfCode.ExtendedDataAsciiString)
-                            values.Add(Convert.ToString(value.Value,
-                                CultureInfo.InvariantCulture) ?? "");
-                    int kind = values.FindIndex(value =>
-                        string.Equals(value, Kind, StringComparison.OrdinalIgnoreCase));
-                    if (kind < 0 || kind + 1 >= values.Count) return false;
-                    sourceHandle = values[kind + 1].Trim();
-                    return sourceHandle.Length > 0;
-                }
-            }
-            catch { return false; }
+            bool valid = XLayoutManagedData.TryRead(entity, true, out string[] owners, out _, out _);
+            sourceHandle = valid ? owners[0] : "";
+            return valid;
         }
     }
 }

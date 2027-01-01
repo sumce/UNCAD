@@ -9,6 +9,7 @@ using UNCAD.Cad.QuickLine;
 using UNCAD.Cad.Search;
 using UNCAD.Core.Contracts;
 using UNCAD.Core.QuickLine;
+using UNCAD.Core.Stat;
 using UNCAD.Infra;
 
 namespace UNCAD.Features.Unl
@@ -114,7 +115,17 @@ namespace UNCAD.Features.Unl
                     if (skip) entry.Skip();
                     else if (QuickLineCadService.TryWriteSegmentMillimetre(ctx, segment, entered,
                             out bool keptDimension))
+                    {
                         entry.Accept(entered, keptDimension);
+                        if (!keptDimension)
+                        {
+                            string text = QuickLineMillimeterText.Format(
+                                entered ?? segment.LabelMillimetres ?? segment.Length);
+                            string warning = CableLabelExclusion.WriteWarning(text);
+                            if (warning.Length > 0)
+                                ctx.Write($"\n[U1LX] 线段 {segment.LineId.Handle} {warning}");
+                        }
+                    }
                     else
                     {
                         ctx.Write("\n[U1LX] " + QuickLineCadService.DescribeWriteFailure(ctx, segment)

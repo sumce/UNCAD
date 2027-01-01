@@ -268,7 +268,7 @@ namespace UNCAD.Features.Stat
                             .Where(value => value.Length > 0),
                             IdentityTextNormalizer.Comparer);
                         IReadOnlyList<MachineRow> snapshotRows = MachineWorkbookSnapshotStore.Default
-                            .ReadRowsForMachines(configuredPath, selectedMachines);
+                            .ReadRowsForMachines(configuredPath, selectedMachines, snapshot);
                         CableLengthReferencePolicy.Lookup refLookup =
                             CableLengthReferencePolicy.BuildLookup(snapshotRows);
                         foreach (MachineRow row in snapshotRows)

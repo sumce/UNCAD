@@ -19,7 +19,8 @@ namespace UNCAD.Features.Fill
             using (var transaction = ctx.Db.TransactionManager.StartTransaction())
             {
                 SummationOutput output = Execute(ctx, transaction, textIds, mmPerGrid,
-                    statisticsScopeComplete, null, excludeTextIds);
+                    statisticsScopeComplete, null, excludeTextIds, reportExcluded: (id, label) =>
+                        ctx.Write($"\n[U1F/U1U] 毫米标 {id.Handle} {label.Message}"));
                 transaction.Commit();
                 return output;
             }
@@ -29,7 +30,8 @@ namespace UNCAD.Features.Fill
             ObjectId[] textIds, double mmPerGrid, bool statisticsScopeComplete,
             StatisticsSettingsSnapshot settings = null,
             IReadOnlyCollection<ObjectId> excludeTextIds = null,
-            System.Action<ObjectId, string, StatContribution> record = null)
+            System.Action<ObjectId, string, StatContribution> record = null,
+            System.Action<ObjectId, CableLabelExclusion> reportExcluded = null)
         {
             settings = settings ?? StatisticsSettings.Current();
             // 2026-11-05：排除被 D-043 吸收为设备内预留的横排毫米标——它同时
@@ -39,7 +41,7 @@ namespace UNCAD.Features.Fill
                 var excluded = new HashSet<ObjectId>(excludeTextIds);
                 textIds = textIds.Where(id => !excluded.Contains(id)).ToArray();
             }
-            var sources = record == null ? null : new List<ObjectId>();
+            var sources = record == null && reportExcluded == null ? null : new List<ObjectId>();
             List<string> lines = ModuleRunner.Run(SummationModule.Descriptor,
                 "读取图中文字", () => FillSelectionCollector.ReadStatisticsLines(
                     transaction, textIds, settings.IncludeText, settings.IncludeMText,
@@ -50,6 +52,9 @@ namespace UNCAD.Features.Fill
                     new SummationRequest(lines, settings.Calculation),
                     record == null ? null : hit => record(sources[hit.Index], lines[hit.Index], hit)));
             output.Statistics.ApplySourceCoverage(statisticsScopeComplete);
+            if (reportExcluded != null)
+                foreach (var label in output.Statistics.StandaloneExclusions(lines, sources))
+                    reportExcluded(sources[label.Index], label);
             Log.Info("MODULE " + SummationModule.Descriptor.Label + " result: sources="
                 + output.SourceLineCount + ", cable=" + output.CableMatchCount
                 + ", bridge=" + output.BridgeMatchCount + ", conduit="

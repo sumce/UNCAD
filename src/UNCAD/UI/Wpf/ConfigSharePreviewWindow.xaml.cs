@@ -26,7 +26,8 @@ namespace UNCAD.UI
             SourceText.Text = preview.Product + " " + preview.Version;
             CreatedText.Text = preview.CreatedUtc.LocalDateTime.ToString(
                 "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-            ItemsCountText.Text = preview.Items.Count + " 项";
+            ItemsCountText.Text = preview.Items.Count + " 项"
+                + (preview.SkippedKeys.Count > 0 ? "（已跳过 " + preview.SkippedKeys.Count + " 项）" : "");
             FormatText.Text = "分享码 v" + preview.FormatVersion;
 
             ImportButton.Content = "导入 " + preview.Changes.Count + " 项";
@@ -43,9 +44,10 @@ namespace UNCAD.UI
                 ? Visibility.Collapsed : Visibility.Visible;
             if (preview.Items.Count == 0)
             {
-                // 没有可应用项时不允许“导入”，但仍然允许关闭窗口。
-                ImportButton.Visibility = Visibility.Collapsed;
+                EmptyPanel.Title = "没有可应用的配置项";
+                EmptyPanel.Description = "请检查分享内容。路径、账号、自定义文本及不支持的值不会导入。";
             }
+            if (!hasChanges) ImportButton.Visibility = Visibility.Collapsed;
             // 默认焦点在“取消”，避免回车误触导入。
             Loaded += (sender, args) => CancelButton.Focus();
         }

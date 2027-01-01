@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -25,48 +24,7 @@ namespace UNCAD.Features.XLayout
 
         internal static bool TryRead(Entity entity, out string[] handles,
             out (double X, double Y)? rowOrigin, out bool historical)
-        {
-            handles = Array.Empty<string>();
-            rowOrigin = null;
-            historical = false;
-            if (entity == null) return false;
-            try
-            {
-                using (ResultBuffer data = entity.GetXDataForApplication(
-                    XLayoutManagedEntity.ApplicationName))
-                {
-                    if (data == null) return false;
-                    var values = new List<string>();
-                    foreach (TypedValue value in data)
-                    {
-                        if (value.TypeCode == (int)DxfCode.ExtendedDataAsciiString)
-                            values.Add(Convert.ToString(value.Value,
-                                CultureInfo.InvariantCulture) ?? "");
-                        else if (value.TypeCode == (int)DxfCode.ExtendedDataXCoordinate
-                            && value.Value is Point3d point)
-                            rowOrigin = (point.X, point.Y);
-                    }
-                    int kind = values.FindIndex(value =>
-                        string.Equals(value, XLayoutManagedEntity.RowLabelKind, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(value, XLayoutManagedEntity.RowLabelHistoryKind, StringComparison.OrdinalIgnoreCase));
-                    if (kind < 0 || kind + 1 >= values.Count) return false;
-                    historical = string.Equals(values[kind], XLayoutManagedEntity.RowLabelHistoryKind,
-                        StringComparison.OrdinalIgnoreCase);
-                    if (historical && !rowOrigin.HasValue) return false;
-                    string[] parsed = values[kind + 1]
-                        .Split(new[] { XLayoutManagedEntity.HandleSeparator },
-                            StringSplitOptions.RemoveEmptyEntries)
-                        .Select(handle => handle.Trim())
-                        .Where(handle => handle.Length > 0)
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToArray();
-                    if (parsed.Length == 0) return false;
-                    handles = parsed;
-                    return true;
-                }
-            }
-            catch { return false; }
-        }
+            => XLayoutManagedData.TryRead(entity, false, out handles, out rowOrigin, out historical);
 
         internal static bool Set(Entity entity, IEnumerable<string> handles,
             (double X, double Y)? rowOrigin = null, bool historical = false)

@@ -15,6 +15,7 @@ namespace UNCAD.Core.Submission
         /// <see cref="BoqDeviceLabels.Apply"/> 在写清单前补上；空 = 未补，按回路名。
         /// </summary>
         public string DeviceLabel { get; set; } = "";
+        internal BoqWriteScope WriteScope { get; set; }
         /// <summary>D-057：回路的上游编号（已去掉槽位/轴位标注）；清单 DATA 行按它区分同名回路。</summary>
         public string UpstreamId { get; set; } = "";
         public string PanelType { get; set; } = "";

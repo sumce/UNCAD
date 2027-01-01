@@ -33,6 +33,8 @@ namespace UNCAD.Core.Fill
         public string Quantity { get; set; }
         public string Code { get; set; }
         public bool CatalogMatched { get; set; }
+        // 规划器生成的接地行沿用 Manual 类别，但承担电缆长度。手工追加 8.5 不联动。
+        internal bool IsAutomaticGrounding { get; set; }
     }
 
     /// <summary>根据 Excel 回路、框选统计和 BOQ 清单生成有序表格行。</summary>
@@ -92,11 +94,13 @@ namespace UNCAD.Core.Fill
             if (IsGroundingCableModel(model))
             {
                 ListItem grounding = catalog.FindByCode(GroundingCatalogCode);
-                rows.Add(FromItem(TableFillCategory.Manual, 100, grounding,
+                TableFillRow row = FromItem(TableFillCategory.Manual, 100, grounding,
                     "设备接地独立连接",
                     grounding?.Feature ?? "1.名称:设备独立接地连接",
                     string.IsNullOrWhiteSpace(grounding?.Unit) ? "m" : grounding.Unit,
-                    TableFillFormatter.CableQuantity(stat)));
+                    TableFillFormatter.CableQuantity(stat));
+                row.IsAutomaticGrounding = true;
+                rows.Add(row);
                 return;
             }
             ListItem item = catalog.FindCable(model);

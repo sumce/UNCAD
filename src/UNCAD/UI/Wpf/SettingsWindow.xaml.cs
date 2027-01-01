@@ -920,19 +920,25 @@ namespace UNCAD.UI
                 ShowMachineInfo(InfoBarSeverity.Informational, "请先选择或输入机台数据源。");
                 return;
             }
-            if (!MachineWorkbookSource.IsRemote(source) && !File.Exists(source))
-            {
-                ShowMachineInfo(InfoBarSeverity.Warning, "机台数据文件不存在，未保存来源。");
-                return;
-            }
             try
             {
-                // 只提交这一项。其他修改的未保存标记不能因刷新而丢失。
-                _saveSource(source);
-                _savedValues[ConfigKeys.FillExcelPath] = source;
-                UpdateDirtyBadge();
                 MachinePage.MachineInfoBar.IsOpen = false;
-                _refreshCoordinator.TryStartManualRefresh(source, out _);
+                var status = _refreshCoordinator.TryStartManualRefresh(source, out var task,
+                    beforeQueue: () =>
+                    {
+                        if (!MachineWorkbookSource.IsRemote(source) && !File.Exists(source))
+                            throw new FileNotFoundException("机台数据文件不存在，未保存来源。");
+                        // Only the source, not other pending changes, is saved here.
+                        _saveSource(source);
+                        _savedValues[ConfigKeys.FillExcelPath] = source;
+                        UpdateDirtyBadge();
+                    });
+                if (status == MachineDataRefreshStartStatus.Rejected)
+                {
+                    ShowMachineInfo(InfoBarSeverity.Warning,
+                        "刷新未受理，请暂停 BOQ 交付。" + task.Result.Summary);
+                    return;
+                }
                 UpdateMachineSnapshotStatus();
             }
             catch (Exception ex)
@@ -994,6 +1000,9 @@ namespace UNCAD.UI
                 if (snapshot != null)
                 {
                     state += " · " + snapshot.RowCount + " 个有效回路";
+                    if (!running)
+                        state += MachineWorkbookSnapshotStore.Default.CanReviewDelivery(snapshot)
+                            ? " · 可复核一批 BOQ" : " · 交付前请重新刷新";
                     detail += " · " + (running ? "上次快照 " : "") + RefreshedTime(snapshot.RefreshedUtc);
                 }
                 else if (running) detail += " · 暂无可用快照";
@@ -1100,7 +1109,7 @@ namespace UNCAD.UI
             try
             {
                 string code = ConfigShareService.Export();
-                if (string.IsNullOrWhiteSpace(code))
+                if (string.IsNullOrWhiteSpace(code) || ConfigShareService.Preview(code).Items.Count == 0)
                 {
                     ShowShareStatus(InfoBarSeverity.Warning, "本机没有可导出的配置项。");
                     return;
@@ -1148,14 +1157,15 @@ namespace UNCAD.UI
                 return;
             }
             var dialog = new ConfigSharePreviewWindow(preview) { Owner = this };
-            if (dialog.ShowDialog() != true) return;
+            dialog.ShowDialog();
+            if (!dialog.ImportConfirmed || preview.Changes.Count == 0) return;
             try
             {
                 ConfigShareImportResult result = ConfigShareService.Import(code);
                 ShowShareStatus(InfoBarSeverity.Success, "已导入 " + result.AppliedCount
                     + " 项配置"
                     + (result.SkippedCount > 0
-                        ? "，跳过 " + result.SkippedCount + " 项（未知或禁止分享的键）。"
+                        ? "，跳过 " + result.SkippedCount + " 项（不支持的键或值）。"
                         : "。"));
                 // 导入已经写入注册表；重新载入界面值，避免用户随后按“保存”用旧值覆盖。
                 LoadValues();

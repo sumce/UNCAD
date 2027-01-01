@@ -601,7 +601,11 @@ namespace UNCAD.Tests
             // 新页的接线必须存在（否则按钮只是摆设）。
             Assert.Contains("ConfigShareService.Export()", source);
             Assert.Contains("ConfigShareService.Preview(", source);
-            Assert.Contains("ConfigShareService.Import(", source);
+            int preview = source.IndexOf("new ConfigSharePreviewWindow(preview)", StringComparison.Ordinal);
+            int show = source.IndexOf("dialog.ShowDialog();", preview, StringComparison.Ordinal);
+            int confirm = source.IndexOf("if (!dialog.ImportConfirmed || preview.Changes.Count == 0) return;", show, StringComparison.Ordinal);
+            int import = source.IndexOf("ConfigShareService.Import(", StringComparison.Ordinal);
+            Assert.True(preview >= 0 && preview < show && show < confirm && confirm < import);
             Assert.Contains("OperationLog.ReadRecent(", source);
             Assert.Contains("OperationLog.OpenFolder()", source);
             // 无效设置：UNQ_TEXT（桥架规格由命令固定传入）与 UNC_FILL_BRIDGE

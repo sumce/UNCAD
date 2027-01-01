@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 using Autodesk.AutoCAD.Runtime;
@@ -5,6 +6,7 @@ using UNCAD.Cad;
 using UNCAD.Cad.QuickLine;
 using UNCAD.Core.Contracts;
 using UNCAD.Core.QuickLine;
+using UNCAD.Core.Stat;
 using UNCAD.Core.Text;
 using UNCAD.Infra;
 
@@ -65,6 +67,8 @@ namespace UNCAD.Features.Unl
                 ("位置", posName),
                 ("偏移", TextFormatter.FormatNum(offset)));
 
+            string warning = CableLabelExclusion.WriteWarning(txt);
+            var labels = warning.Length > 0 ? new List<ObjectId>() : null;
             InteractiveDrawer.Run(ctx, "指定第一点: ", "指定下一点或 [放弃(U)] <结束>:",
                 (p1, p2, tx, segIds) =>
                 {
@@ -114,7 +118,11 @@ namespace UNCAD.Features.Unl
                     // have to guess when labels overlap or have been moved.
                     QuickLineCadService.TryLinkLineAndLabel(ctx, tx, line.Id, t.Id);
                     segIds.Add(t.Id);
+                    labels?.Add(t.Id);
                 });
+            // 每段使用同一设置。结束时只提醒一次，未绘制或已全部放弃则不提示。
+            if (labels != null && labels.Exists(id => id.IsValid && !id.IsErased))
+                ctx.Write("\n[U1L] " + warning);
         }
     }
 }

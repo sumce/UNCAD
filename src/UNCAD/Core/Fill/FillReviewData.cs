@@ -11,6 +11,7 @@ namespace UNCAD.Core.Fill
     {
         public bool Included { get; set; } = true;
         public TableFillCategory Category { get; set; }
+        internal bool IsAutomaticGrounding { get; set; }
         public string Name { get; set; } = "";
         public string Description { get; set; } = "";
         public string Unit { get; set; } = "";
@@ -32,6 +33,7 @@ namespace UNCAD.Core.Fill
             return new TableFillRow
             {
                 Category = Category,
+                IsAutomaticGrounding = IsAutomaticGrounding,
                 Name = Name ?? "",
                 Description = Description ?? "",
                 Unit = Unit ?? "",
@@ -126,6 +128,7 @@ namespace UNCAD.Core.Fill
                     // selected. There is no uncoded fallback because CAD and BOQ must agree.
                     Included = row.CatalogMatched,
                     Category = row.Category,
+                    IsAutomaticGrounding = row.IsAutomaticGrounding,
                     Name = row.Name ?? "",
                     Description = row.Description ?? "",
                     Unit = row.Unit ?? "",
@@ -134,7 +137,7 @@ namespace UNCAD.Core.Fill
                     CatalogMatched = row.CatalogMatched
                 });
             }
-            data.CableMeters = data.CableItem()?.Quantity ?? "";
+            data.CableMeters = data.CableLengthItem()?.Quantity ?? "";
             return data;
         }
 
@@ -166,6 +169,7 @@ namespace UNCAD.Core.Fill
                 {
                     Included = item.Included,
                     Category = item.Category,
+                    IsAutomaticGrounding = item.IsAutomaticGrounding,
                     Name = item.Name ?? "",
                     Description = item.Description ?? "",
                     Unit = item.Unit ?? "",
@@ -199,6 +203,10 @@ namespace UNCAD.Core.Fill
         public FillReviewItem CableItem()
             => Items.FirstOrDefault(item => item.Category == TableFillCategory.Cable);
 
+        // 替代型号仍只操作 Cable 行。长度还要联动自动接地，不能按编码认领手加行。
+        internal FillReviewItem CableLengthItem()
+            => CableItem() ?? Items.FirstOrDefault(item => item.IsAutomaticGrounding);
+
         public FillReviewItem BusPlugBoxItem()
             => Items.FirstOrDefault(item => item.Category == TableFillCategory.BusPlugBox);
 
@@ -209,7 +217,7 @@ namespace UNCAD.Core.Fill
             if (previous == null || item == null
                 || string.IsNullOrWhiteSpace(previous.BoqBusPlugBoxCode)
                 || !IdentityTextNormalizer.Equals(previous.MachineId, Machine.MachineId)
-                || !IdentityTextNormalizer.Equals(previous.DeviceName, Machine.CircuitName)
+                || !CircuitIdentityKey.NameComparer.Equals(previous.DeviceName, Machine.CircuitName)
                 || !string.Equals(previous.Next, Machine.Next, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(previous.Detail, Machine.Detail, StringComparison.OrdinalIgnoreCase))
                 return;
@@ -266,6 +274,8 @@ namespace UNCAD.Core.Fill
             item.Description = (catalogItem.Feature ?? "").Trim();
             item.Unit = (catalogItem.Unit ?? "").Trim();
             item.Code = catalogItem.Code.Trim();
+            if (!TableFillPlanner.IsGroundingCatalogItem(catalogItem))
+                item.IsAutomaticGrounding = false;
             item.CatalogMatched = true;
             item.Included = true;
             MarkSubstitution(item, source, wasUnmatched);
@@ -404,7 +414,7 @@ namespace UNCAD.Core.Fill
         public void SetCableMeters(string meters)
         {
             CableMeters = (meters ?? "").Trim();
-            FillReviewItem cable = CableItem();
+            FillReviewItem cable = CableLengthItem();
             if (cable != null) cable.Quantity = CableMeters;
         }
 

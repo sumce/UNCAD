@@ -75,6 +75,9 @@ namespace UNCAD.Core.Submission
             string deviceName = persistedDeviceName.Length == 0
                 ? NormalizeIdentity(Unique(source, DeviceBlockFiller.TagDeviceName)) : "";
 
+            if (!ExistingFillIdentityResolver.ConsistentMachine(machineId, deviceComposite, deviceName))
+                throw new InvalidDataException("图框机台属性“" + power + "”与“"
+                    + deviceComposite + "”归属不一致，请核对机台ID。");
             if (machineId.Length == 0 && deviceComposite.Length > 0)
                 machineId = NormalizeIdentity(MachineFromComposite(deviceComposite, deviceName));
             if (deviceName.Length == 0 && deviceComposite.Length > 0)
@@ -500,7 +503,8 @@ namespace UNCAD.Core.Submission
             if (!source.Attributes.TryGetValue(tag, out List<string> values)) return "";
             List<string> distinct = values.Select(v => (v ?? "").Trim())
                 .Where(v => v.Length > 0)
-                .GroupBy(IdentityTextNormalizer.Key, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(value => value, tag == DeviceBlockFiller.TagDeviceName
+                    ? CircuitIdentityKey.NameComparer : IdentityTextNormalizer.Comparer)
                 .Select(group => group.First()).ToList();
             if (distinct.Count > 1)
                 throw new InvalidDataException("框选内容中存在多个不同的 " + tag + " 值，请每次只提交一台设备。");
@@ -523,7 +527,7 @@ namespace UNCAD.Core.Submission
         private static string MachineFromComposite(string value, string deviceName)
         {
             string text = (value ?? "").Trim();
-            if (IdentityTextNormalizer.TryGetPrefixBeforeSuffix(text, deviceName,
+            if (CircuitIdentityKey.TryMachinePrefix(text, deviceName,
                 out string prefix)) return prefix;
             int dash = text.IndexOf('-');
             return dash > 0 ? text.Substring(0, dash).Trim() : "";

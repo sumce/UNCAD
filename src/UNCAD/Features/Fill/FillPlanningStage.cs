@@ -27,6 +27,15 @@ namespace UNCAD.Features.Fill
         internal bool DeviceOutletStateKnown;
         /// <summary>U1U 沿用了记录里手填的软管直径（软管长度同步后再决定要不要说明）。</summary>
         internal bool RestoredHoseDiameter;
+
+        internal bool ApplyCableLengthOverride(CableStatResult statistics, string reviewedMeters)
+        {
+            // 改过预留再把总长改回开窗值，也属于手工覆盖。预留生效后必须用
+            // 重算后的 CableSum 判定；相等时 Core 会保留原实测分段。
+            if (!statistics.CableReserveApplied && string.Equals(DefaultCableMeters,
+                reviewedMeters, StringComparison.OrdinalIgnoreCase)) return true;
+            return CableReserveReview.ApplyCableLengthOverride(statistics, reviewedMeters);
+        }
     }
 
     /// <summary>
@@ -111,6 +120,7 @@ namespace UNCAD.Features.Fill
             {
                 FrameInfoJsonRecord saved = frameInfoPrevious
                     ?? FrameInfoJsonBlockWriter.ReadOwn(ctx, selection);
+                if (!FillCatalogSubstitution.CanReuseRecord(saved, picked, machineRows)) saved = null;
                 review.RestoreBusPlugBoxChoice(saved, catalog);
                 // 软管直径先沿用、替代项后沿用：手填直径恢复出来的软管行若未匹配，
                 // 还要在同一次里对上它的替代项。

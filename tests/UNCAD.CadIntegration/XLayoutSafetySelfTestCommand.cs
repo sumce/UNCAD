@@ -65,8 +65,40 @@ namespace UNCAD.CadIntegration
             public string HandleTextOverlap, HandleTextLong;
         }
 
+        private static void CheckManagedIdentities()
+        {
+            TypedValue Text(string value) => new TypedValue(1000, value);
+            var app = new TypedValue(1001, "UNCAD_XLAYOUT");
+            var origin = new TypedValue(1010, new Point3d(0, 600, 0));
+            var row = Text("ROW_LABEL");
+            var old = Text("ROW_LABEL_HISTORY");
+            var line = Text("DUPLICATE_CIRCUIT");
+            bool Accepts(bool marker, params TypedValue[] fields)
+                => XLayoutManagedData.TryParse(fields, marker, out _, out _, out _);
+
+            Require(Accepts(true, app, line, Text("a")), "legacy marker");
+            Require(Accepts(false, app, row, Text("a;B")), "legacy row");
+            Require(Accepts(false, app, row, Text("A;0B")), "distinct hex owners");
+            Require(!Accepts(false, app, row, Text("A;0a")), "duplicate numeric owner");
+            Require(!Accepts(false, app, old, Text("A;B;00B"), origin), "duplicate history owner");
+            Require(Accepts(false, app, row, Text("B"), origin), "split row");
+            Require(Accepts(false, app, old, Text("A"), origin), "history");
+            foreach (bool marker in new[] { true, false })
+            {
+                var kind = marker ? line : row;
+                Require(!Accepts(marker, app, Text("other"), Text("B"), kind, Text("A")), "unknown prefix");
+                Require(!Accepts(marker, app, kind, Text("A"), kind, Text("B")), "ambiguous owner");
+                Require(!Accepts(marker, app, kind, new TypedValue(1070, (short)1), Text("A")), "wrong field");
+                Require(!Accepts(marker, app, kind, Text("A;")), "empty owner");
+            }
+            Require(!Accepts(false, app, old, Text("A")), "missing origin");
+            Require(!Accepts(false, app, old, Text("A"), origin, origin), "two origins");
+            Require(!Accepts(false, app, row, Text("A"), old, Text("B"), origin), "two identities");
+        }
+
         private static void RunCore()
         {
+            CheckManagedIdentities();
             var ctx = new CadContext(Application.DocumentManager.MdiActiveDocument);
             Database database = ctx.Db;
             ClearCurrentSpace(database);

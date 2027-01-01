@@ -56,25 +56,33 @@ namespace UNCAD.UI
         /// <summary>用户选中的候选行（未确认为 null）。</summary>
         public MachineRow SelectedRow { get; private set; }
 
-        public string Heading => "机台 " + _machineId + " · 同名回路 “"
+        public string Heading => _count == 1
+            ? "核对图框上游 · " + _machineId + " / " + _deviceName
+            : "机台 " + _machineId + " · 同名回路 “"
             + _deviceName + "” 有 " + _count + " 条";
 
-        public string Caption => "这些回路同名但上游编号（取电点）不同，属于不同回路。"
+        public string Caption => _count == 1
+            ? "原图框上游 " + _previousUpstream + "。若原回路已撤回，请取消。"
+                + "请核实实际取电点，仅在确认归属下表回路后继续。图框身份和工程量将按所选上游更新。"
+            : "这些回路同名但上游编号（取电点）不同，属于不同回路。"
             + "请按图框实际取电的上级编号选择对应行；确认后 frameinfo_json 会写入"
             + "回路身份键，下次 U1U 不再询问。";
 
         private readonly string _machineId;
         private readonly string _deviceName;
         private readonly int _count;
+        private readonly string _previousUpstream;
 
         public CircuitAmbiguityWindow(string machineId, string deviceName,
-            IReadOnlyList<MachineRow> candidates)
+            IReadOnlyList<MachineRow> candidates, string previousUpstream = null)
         {
             if (candidates == null || candidates.Count == 0)
                 throw new ArgumentException("候选回路不能为空。", nameof(candidates));
             _machineId = machineId ?? "";
             _deviceName = deviceName ?? "";
             _count = candidates.Count;
+            _previousUpstream = string.IsNullOrWhiteSpace(previousUpstream)
+                ? "（未记录）" : previousUpstream.Trim();
             InitializeComponent();
             UiShell.ApplyFluentTheme(this);
             DataContext = this;

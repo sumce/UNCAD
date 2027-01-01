@@ -2,7 +2,7 @@
 
 Related: #13. This is a non-blocking advisory, not an automatic cleanup tool.
 The 2026-12-15 audit record with evidence, removals and non-actions is
-[CODE-HEALTH-AUDIT-2026-12-15.md](CODE-HEALTH-AUDIT-2026-12-15.md).
+[CODE-HEALTH-AUDIT-2026-12-15.md](archive/CODE-HEALTH-AUDIT-2026-12-15.md).
 
 Run from a Windows checkout with PowerShell 7, .NET SDK 10+ and access to NuGet:
 
@@ -35,7 +35,7 @@ The report contains:
   event/binding attributes, reflection/activation, serialization). These counts
   are never deletion instructions.
 
-## Current status (2026-12-15, baseline `01f68dd`)
+## Historical measurement (2026-12-15, baseline `01f68dd`)
 
 - Initial advisory run: 116 unique selected diagnostics — 70 IDE0005, 7 IDE0051,
   4 IDE0052, 11 IDE0059, 24 IDE0060. After removing proven-dead private members

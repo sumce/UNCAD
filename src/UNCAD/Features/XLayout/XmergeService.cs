@@ -73,20 +73,23 @@ namespace UNCAD.Features.XLayout
         {
             if (database == null) throw new ArgumentNullException(nameof(database));
             string activeDrawing = GetFullPathOrEmpty(database.Filename);
+            var unreadable = new List<UnreadableDrawing>();
             var fileSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string raw in filePaths ?? Enumerable.Empty<string>())
             {
-                if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw)) continue;
+                if (string.IsNullOrWhiteSpace(raw)) continue;
                 string path = GetFullPathOrEmpty(raw);
-                if (path.Length > 0 && !string.Equals(path, activeDrawing,
-                    StringComparison.OrdinalIgnoreCase)) fileSet.Add(path);
+                if (path.Length == 0)
+                    unreadable.Add(new UnreadableDrawing { Path = raw, Reason = "DWG 路径无效，请检查路径" });
+                else if (!string.Equals(path, activeDrawing, StringComparison.OrdinalIgnoreCase))
+                    fileSet.Add(path);
             }
             string[] files = fileSet.OrderBy(value => value,
                 StringComparer.OrdinalIgnoreCase).ToArray();
-            if (files.Length == 0) throw new InvalidDataException("没有可合并的 DWG 文件。");
+            if (files.Length == 0 && unreadable.Count == 0)
+                throw new InvalidDataException("没有可合并的 DWG 文件。");
 
             var sources = new List<ImportedDrawing>();
-            var unreadable = new List<UnreadableDrawing>();
             PreparedDrawing prepared = null;
             try
             {
@@ -96,17 +99,23 @@ namespace UNCAD.Features.XLayout
                 {
                     try
                     {
+                        if (!File.Exists(file))
+                            throw new FileNotFoundException("文件不存在或无法访问，请检查路径和读取权限");
                         sources.Add(ReadSource(file));
                     }
-                    catch (Autodesk.AutoCAD.Runtime.Exception ex)
+                    catch (Autodesk.AutoCAD.Runtime.Exception ex) when (!Cancelled(ex))
                     {
                         unreadable.Add(new UnreadableDrawing
                         {
                             Path = file,
                             Reason = DescribeReadFailure(ex)
                         });
-                        Log.Warn("Xmerge 跳过无法读取的源文件: " + file + " ("
-                            + ex.ErrorStatus + ")");
+                    }
+                    catch (Exception ex) when (!Cancelled(ex) && (ex is IOException
+                        || ex is UnauthorizedAccessException || ex is InvalidDataException
+                        || ex is System.Security.SecurityException))
+                    {
+                        unreadable.Add(new UnreadableDrawing { Path = file, Reason = ex.Message });
                     }
                 }
                 if (unreadable.Count > 0)
@@ -275,7 +284,7 @@ namespace UNCAD.Features.XLayout
                             source.Database.WblockCloneObjects(source.EntityIds, target.ObjectId,
                                 mapping, policy, false);
                             ValidateClones(source.Snapshots, mapping, transaction,
-                                "合并 " + Path.GetFileName(source.Path), policy);
+                                "合并 " + source.Path, policy);
                         }
                         catch (IncompatibleCloneException) when (
                             policy == DuplicateRecordCloning.Ignore)
@@ -292,11 +301,10 @@ namespace UNCAD.Features.XLayout
                             foreach (ObjectId sourceId in frame.EntityIds)
                             {
                                 ObjectId cloneId = MappedId(mapping, sourceId,
-                                    Path.GetFileName(source.Path));
+                                    source.Path);
                                 if (!moved.Add(cloneId)) continue;
-                                Entity entity = transaction.GetObject(cloneId,
-                                    OpenMode.ForWrite, true) as Entity;
-                                if (entity == null || entity.IsErased) continue;
+                                Entity entity = RequireEntity(transaction, cloneId, OpenMode.ForWrite,
+                                    "移动 " + source.Path + " 源对象 " + sourceId);
                                 entity.TransformBy(Matrix3d.Displacement(displacement));
                             }
                         }
@@ -304,7 +312,7 @@ namespace UNCAD.Features.XLayout
                     }
 
                     var ids = new ObjectIdCollection(target.Cast<ObjectId>().ToArray());
-                    List<EntitySnapshot> snapshots = CaptureSnapshots(transaction, ids);
+                    List<EntitySnapshot> snapshots = CaptureSnapshots(transaction, ids, "内存聚合图纸");
                     transaction.Commit();
                     return new PreparedDrawing(database, ids, snapshots);
                 }
@@ -364,9 +372,9 @@ namespace UNCAD.Features.XLayout
                     {
                         foreach (ObjectId id in modelSpace)
                         {
-                            Entity entity = transaction.GetObject(id,
-                                OpenMode.ForRead, true) as Entity;
-                            if (entity == null || entity.IsErased) continue;
+                            // 源模型空间最初枚举时忽略历史删除项。一旦收录，后续各阶段不得丢失。
+                            if (!id.IsNull && id.IsValid && id.IsErased) continue;
+                            Entity entity = RequireEntity(transaction, id, OpenMode.ForRead, "模型空间");
                             allIds.Add(id);
                             if (entity is BlockReference block && !(entity is Table)
                                 && IsSourceFrame(transaction, block))
@@ -387,8 +395,9 @@ namespace UNCAD.Features.XLayout
                 if (regions.Errors.Count > 0)
                     throw new InvalidDataException("DWG 图框识别失败: " + path + "；"
                         + string.Join("；", regions.Errors));
-                if (regions.Groups.Count == 0)
-                    throw new InvalidDataException("DWG 没有有效图框: " + path);
+                if (regions.Groups.Count != frameIds.Count)
+                    throw new InvalidDataException("DWG 图框分区不完整: " + path
+                        + "（识别 " + frameIds.Count + "，分区 " + regions.Groups.Count + "）");
 
                 var frames = new List<ImportedFrame>();
                 List<EntitySnapshot> snapshots;
@@ -403,7 +412,7 @@ namespace UNCAD.Features.XLayout
                         {
                             identity = FrameIdentityReader.Read(transaction, group, definitions);
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (!Cancelled(ex))
                         {
                             throw new InvalidDataException("DWG 图框 " + group.Handle
                                 + " 身份读取失败: " + path + "；" + ex.Message, ex);
@@ -417,7 +426,7 @@ namespace UNCAD.Features.XLayout
                     }
                     unplaced = AssignRemainingEntities(transaction, allIds, frames);
                     snapshots = CaptureSnapshots(transaction,
-                        new ObjectIdCollection(allIds.ToArray()));
+                        new ObjectIdCollection(allIds.ToArray()), path);
                     transaction.Commit();
                 }
 
@@ -431,15 +440,41 @@ namespace UNCAD.Features.XLayout
             }
         }
 
+        private static bool Cancelled(Exception ex)
+        {
+            for (; ex != null; ex = ex.InnerException)
+                if (ex is OperationCanceledException || ex is Autodesk.AutoCAD.Runtime.Exception cad
+                    && cad.ErrorStatus == Autodesk.AutoCAD.Runtime.ErrorStatus.UserBreak) return true;
+            return false;
+        }
+
+        private static Entity RequireEntity(Transaction transaction, ObjectId id,
+            OpenMode mode, string stage)
+        {
+            if (id.IsNull || !id.IsValid)
+                throw new InvalidDataException(stage + " 对象 ID 无效：" + id);
+            string message = stage + " 对象 #" + id.Handle + " 无法读取";
+            try
+            {
+                if (transaction.GetObject(id, mode, true) is Entity entity && !entity.IsErased)
+                    return entity;
+            }
+            catch (Autodesk.AutoCAD.Runtime.Exception ex) when (!Cancelled(ex))
+            {
+                throw new InvalidDataException(message + "：" + DescribeReadFailure(ex), ex);
+            }
+            throw new InvalidDataException(message + "（已删除、缺失或不是实体）");
+        }
+
         private static List<EntitySnapshot> CaptureSnapshots(Transaction transaction,
-            ObjectIdCollection ids)
+            ObjectIdCollection ids, string stage)
         {
             var result = new List<EntitySnapshot>();
+            var geometry = new Dictionary<ObjectId, object[]>();
             foreach (ObjectId id in ids ?? new ObjectIdCollection())
             {
-                Entity entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
-                if (entity == null || entity.IsErased) continue;
-                result.Add(EntitySnapshot.Capture(transaction, entity));
+                Entity entity = RequireEntity(transaction, id, OpenMode.ForRead, stage);
+                result.Add(EntitySnapshot.CaptureCached(transaction, entity, geometry));
             }
             return result;
         }
@@ -451,7 +486,7 @@ namespace UNCAD.Features.XLayout
             foreach (ObjectId id in allIds ?? Array.Empty<ObjectId>())
             {
                 if (assigned.Contains(id)) continue;
-                Entity entity = transaction.GetObject(id, OpenMode.ForRead, true) as Entity;
+                Entity entity = RequireEntity(transaction, id, OpenMode.ForRead, "分配图框");
                 ImportedFrame owner = TryEntityCenter(entity, out Point3d center)
                     ? NearestFrame(frames, center)
                     : frames.Count == 1 ? frames[0] : null;
@@ -500,7 +535,7 @@ namespace UNCAD.Features.XLayout
                     (extents.MinPoint.Z + extents.MaxPoint.Z) / 2d);
                 if (IsFinite(center)) return true;
             }
-            catch { }
+            catch (Exception ex) when (!Cancelled(ex)) { }
             if (entity is BlockReference block && IsFinite(block.Position))
             {
                 center = block.Position;
@@ -536,6 +571,7 @@ namespace UNCAD.Features.XLayout
             // MangleName already isolates every conflicting definition; AutoCAD may lazily
             // regenerate dynamic-block extents after that clone even when its state is intact.
             bool compareEntityBounds = policy != DuplicateRecordCloning.MangleName;
+            var geometry = new Dictionary<ObjectId, object[]>();
             foreach (EntitySnapshot snapshot in expected ?? Array.Empty<EntitySnapshot>())
             {
                 ObjectId cloneId = MappedId(mapping, snapshot.Id, stage);
@@ -543,8 +579,14 @@ namespace UNCAD.Features.XLayout
                 if (clone == null || clone.IsErased)
                     throw new InvalidDataException(stage + " 时实体 " + snapshot.Handle
                         + " 未完整复制。");
-                EntitySnapshot actual = EntitySnapshot.Capture(transaction, clone);
-                if (!snapshot.Matches(actual, compareEntityBounds, out string reason))
+                EntitySnapshot actual = EntitySnapshot.CaptureCached(transaction, clone, geometry);
+                // Replace copies the source definition; MangleName isolates it. Only Ignore
+                // may substitute an existing definition and needs proof of equivalence.
+                string reason;
+                bool compatible = policy == DuplicateRecordCloning.Ignore
+                    ? snapshot.Matches(actual, compareEntityBounds, out reason)
+                    : snapshot.MatchesCloneState(actual, compareEntityBounds, out reason);
+                if (!compatible)
                     throw new IncompatibleCloneException(stage + " 时实体 " + snapshot.Handle
                         + " 的同名定义不兼容（" + reason
                         + "）。操作已停止，请使用空白图纸或统一源块版本。");
@@ -601,7 +643,7 @@ namespace UNCAD.Features.XLayout
                 if (pair.IsCloned && !pair.Value.IsNull && pair.Value.IsValid)
                     return pair.Value;
             }
-            catch { }
+            catch (Exception ex) when (!Cancelled(ex)) { }
             throw new InvalidDataException(stage + " 时对象 " + sourceId
                 + " 未被完整复制。");
         }
@@ -610,9 +652,9 @@ namespace UNCAD.Features.XLayout
         {
             if (string.IsNullOrWhiteSpace(path)) return "";
             try { return Path.GetFullPath(path); }
-            catch (Exception ex)
+            catch (Exception ex) when (!Cancelled(ex))
             {
-                Log.Warn("Xmerge 忽略无效 DWG 路径: " + path + "，" + ex.Message);
+                Log.Warn("Xmerge 无效 DWG 路径: " + path + "，" + ex.Message);
                 return "";
             }
         }
@@ -625,17 +667,28 @@ namespace UNCAD.Features.XLayout
 
         private static bool IsSourceFrame(Transaction transaction, BlockReference block)
         {
-            if (FrameRegionCollector.IsSupportedFrame(transaction, block)) return true;
+            // 一次读取同时支持原名和克隆后的逻辑名，避免宽松预检吞掉首次读取的取消。
+            bool readable = false;
+            Exception failure = null;
             foreach (ObjectId definitionId in FrameRegionCollector.DefinitionIds(block))
             {
                 try
                 {
                     BlockTableRecord definition = transaction.GetObject(definitionId,
                         OpenMode.ForRead, true) as BlockTableRecord;
-                    if (definition != null && IsSourceFrameName(definition.Name)) return true;
+                    if (definition == null) throw new InvalidDataException("缺少块定义 #" + definitionId.Handle);
+                    if (IsSourceFrameName(definition.Name)) return true;
+                    readable = true;
                 }
-                catch { }
+                catch (Exception ex) when (!Cancelled(ex))
+                {
+                    // 动态块的另一份定义仍能明确证明它是图框时可继续。
+                    failure = ex;
+                }
             }
+            if (!readable || failure != null)
+                throw new InvalidDataException("无法判断块 #" + block.Handle + " 是否为图框："
+                    + (failure?.Message ?? "没有可用的块定义"), failure);
             return false;
         }
 
@@ -682,7 +735,7 @@ namespace UNCAD.Features.XLayout
         {
             private EntitySnapshot(ObjectId id, string handle, string type,
                 BoundsSnapshot bounds, BoundsSnapshot frameBoundary, string blockState,
-                string styleSignature)
+                string styleSignature, object[] geometry)
             {
                 Id = id;
                 Handle = handle;
@@ -691,6 +744,7 @@ namespace UNCAD.Features.XLayout
                 FrameBoundary = frameBoundary;
                 BlockState = blockState;
                 StyleSignature = styleSignature;
+                Geometry = geometry;
             }
 
             public ObjectId Id { get; }
@@ -700,10 +754,23 @@ namespace UNCAD.Features.XLayout
             private BoundsSnapshot FrameBoundary { get; }
             private string BlockState { get; }
             private string StyleSignature { get; }
+            private object[] Geometry { get; }
 
             public static EntitySnapshot Capture(Transaction transaction, Entity entity)
+                => CaptureCached(transaction, entity, new Dictionary<ObjectId, object[]>());
+
+            public static EntitySnapshot CaptureCached(Transaction transaction, Entity entity,
+                Dictionary<ObjectId, object[]> cache)
             {
                 BlockReference block = entity as BlockReference;
+                object[] geometry = Array.Empty<object>();
+                if (block != null && !(entity is Table))
+                {
+                    if (block.GetType() != typeof(BlockReference) || block.IsDynamicBlock)
+                        geometry = null;
+                    else if (!cache.TryGetValue(block.BlockTableRecord, out geometry))
+                        cache[block.BlockTableRecord] = geometry = DefinitionGeometry.Read(transaction, block);
+                }
                 string state = block != null && !(entity is Table)
                     ? CaptureBlockState(transaction, block) : "";
                 BoundsSnapshot frameBoundary = null;
@@ -714,16 +781,28 @@ namespace UNCAD.Features.XLayout
                         frameBoundary = BoundsSnapshot.FromFrame(
                             FrameRegionCollector.ReadBoundary(transaction, block));
                     }
-                    catch { }
+                    catch (Exception ex) when (!Cancelled(ex)) { }
                 }
                 return new EntitySnapshot(entity.ObjectId, entity.Handle.ToString(),
                     entity.GetType().FullName ?? entity.GetType().Name,
                     BoundsSnapshot.TryCapture(entity),
                     frameBoundary, state,
-                    CaptureStyleSignature(transaction, entity));
+                    CaptureStyleSignature(transaction, entity), geometry);
             }
 
             public bool Matches(EntitySnapshot other, bool compareEntityBounds,
+                out string reason)
+            {
+                if (!MatchesCloneState(other, compareEntityBounds, out reason)) return false;
+                if (Geometry == null || other.Geometry == null || !Geometry.SequenceEqual(other.Geometry))
+                {
+                    reason = "块定义内部几何不同或无法确认等价";
+                    return false;
+                }
+                return true;
+            }
+
+            public bool MatchesCloneState(EntitySnapshot other, bool compareEntityBounds,
                 out string reason)
             {
                 if (other == null || !string.Equals(Type, other.Type,
@@ -800,7 +879,7 @@ namespace UNCAD.Features.XLayout
                         : ReadSymbolName(transaction, linetypeId);
                     parts.Add("L:" + linetypeName);
                 }
-                catch { }
+                catch (Exception ex) when (!Cancelled(ex)) { }
 
                 string style = entity is DBText text
                     ? ReadStyleSignature(transaction, text.TextStyleId)
@@ -820,7 +899,7 @@ namespace UNCAD.Features.XLayout
                         OpenMode.ForRead, true) as SymbolTableRecord;
                     return record != null ? LogicalName(record.Name) : id.ToString();
                 }
-                catch { return id.ToString(); }
+                catch (Exception ex) when (!Cancelled(ex)) { return id.ToString(); }
             }
 
             private static string ReadStyleSignature(Transaction transaction,
@@ -835,7 +914,138 @@ namespace UNCAD.Features.XLayout
                     return (style.FileName ?? "") + ":" + (style.BigFontFileName ?? "")
                         + ":" + FormatValue(style.XScale);
                 }
-                catch { return null; }
+                catch (Exception ex) when (!Cancelled(ex)) { return null; }
+            }
+
+            // D-022: compare definition-local members, never database IDs or just extents.
+            // Keep member order (overdraw can matter) and use typed values so that text,
+            // separators and rounded coordinates cannot alias a different shape.
+            private sealed class DefinitionGeometry
+            {
+                private const int MaxFields = 100000;
+                private readonly List<object> parts = new List<object>();
+                private readonly HashSet<ObjectId> path = new HashSet<ObjectId>();
+                private readonly Transaction transaction;
+
+                private DefinitionGeometry(Transaction transaction)
+                    => this.transaction = transaction;
+
+                public static object[] Read(Transaction transaction, BlockReference block)
+                {
+                    var geometry = new DefinitionGeometry(transaction);
+                    try
+                    {
+                        if (geometry.AddBlock(block)) return geometry.parts.ToArray();
+                    }
+                    catch (Exception ex) when (!Cancelled(ex)
+                        && (ex is Autodesk.AutoCAD.Runtime.Exception || ex is InvalidDataException))
+                    {
+                        // An unreadable definition cannot justify sharing the target's copy.
+                    }
+                    return null;
+                }
+
+                private void Add(params object[] fields) => parts.AddRange(fields);
+
+                private bool AddBlock(BlockReference block)
+                {
+                    // Dynamic actions and external dependencies are not described by the
+                    // current insert's visible entities. Require an isolated clone for them.
+                    if (block.GetType() != typeof(BlockReference) || block.IsDynamicBlock
+                        || path.Count >= 32 || !path.Add(block.BlockTableRecord)) return false;
+                    var record = transaction.GetObject(block.BlockTableRecord,
+                        OpenMode.ForRead) as BlockTableRecord;
+                    if (record == null || record.IsFromExternalReference
+                        || record.IsFromOverlayReference) return false;
+                    Add(record.Origin, record.Units);
+                    foreach (ObjectId id in record)
+                    {
+                        Entity member = RequireEntity(transaction, id, OpenMode.ForRead, "检查块定义");
+                        // Optional non-constant FRAMEINFO_JSON was added to newer frames.
+                        // Its actual per-insert value is already checked by CaptureBlockState.
+                        if (member is AttributeDefinition metadata && !metadata.Constant
+                            && metadata.Invisible && IsSourceFrameName(record.Name)
+                            && string.Equals(metadata.Tag, "FRAMEINFO_JSON",
+                                StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!AddMember(member)) return false;
+                    }
+                    Add(typeof(BlockTableRecord));
+                    path.Remove(block.BlockTableRecord);
+                    return true;
+                }
+
+                private bool AddMember(Entity member)
+                {
+                    // Bound expansion of a deeply shared graph. Exceeding the budget
+                    // invalidates the whole comparison, never just the unvisited tail.
+                    if (parts.Count > MaxFields) return false;
+                    Type type = member.GetType();
+                    string linetype = "ByLayer";
+                    if (!member.LinetypeId.IsNull)
+                    {
+                        var symbol = transaction.GetObject(member.LinetypeId,
+                            OpenMode.ForRead) as SymbolTableRecord;
+                        if (symbol == null) return false;
+                        linetype = symbol.Name;
+                    }
+                    Add(type, member.Visible, member.Layer, member.EntityColor.TrueColor,
+                        member.LineWeight, member.LinetypeScale, linetype);
+                    if (type == typeof(Line) && member is Line line)
+                        Add(line.StartPoint, line.EndPoint, line.Normal, line.Thickness);
+                    else if (type == typeof(Circle) && member is Circle circle)
+                        Add(circle.Center, circle.Radius, circle.Normal, circle.Thickness);
+                    else if (type == typeof(Arc) && member is Arc arc)
+                        Add(arc.Center, arc.Radius, arc.Normal, arc.StartAngle, arc.EndAngle, arc.Thickness);
+                    else if (type == typeof(Polyline) && member is Polyline poly)
+                    {
+                        Add(poly.Closed, poly.Normal, poly.Thickness, poly.Plinegen, poly.NumberOfVertices);
+                        for (int i = 0; i < poly.NumberOfVertices; i++)
+                        {
+                            if (parts.Count > MaxFields) return false;
+                            Add(poly.GetPoint3dAt(i), poly.GetBulgeAt(i),
+                                poly.GetStartWidthAt(i), poly.GetEndWidthAt(i));
+                        }
+                    }
+                    else if (member is DBText text)
+                    {
+                        if (member is AttributeDefinition attribute)
+                        {
+                            if (attribute.IsMTextAttributeDefinition) return false;
+                            Add(attribute.Tag, attribute.Constant, attribute.Invisible);
+                        }
+                        else if (member is AttributeReference value)
+                        {
+                            if (value.IsMTextAttribute) return false;
+                            Add(value.Tag, value.Invisible);
+                        }
+                        else if (type != typeof(DBText)) return false;
+                        if (!text.TextStyleId.IsNull)
+                        {
+                            var style = transaction.GetObject(text.TextStyleId,
+                                OpenMode.ForRead) as TextStyleTableRecord;
+                            if (style == null) return false;
+                            Add(style.FileName, style.BigFontFileName, style.XScale);
+                        }
+                        Add(text.TextString, text.Position, text.Normal, text.Rotation, text.Height,
+                            text.WidthFactor, text.Thickness, text.Oblique, text.HorizontalMode,
+                            text.VerticalMode, text.IsMirroredInX, text.IsMirroredInY);
+                        if (!text.IsDefaultAlignment) Add(text.AlignmentPoint);
+                    }
+                    else if (member is BlockReference nested && !(member is Table))
+                    {
+                        Add(DefinitionName(transaction, nested), nested.Position, nested.Normal,
+                            nested.Rotation, nested.ScaleFactors.X, nested.ScaleFactors.Y,
+                            nested.ScaleFactors.Z);
+                        foreach (ObjectId id in nested.AttributeCollection)
+                        {
+                            var attr = transaction.GetObject(id, OpenMode.ForRead) as AttributeReference;
+                            if (attr == null || !AddMember(attr)) return false;
+                        }
+                        if (!AddBlock(nested)) return false;
+                    }
+                    else return false;
+                    return true;
+                }
             }
 
             private static string CaptureBlockState(Transaction transaction,
@@ -845,6 +1055,8 @@ namespace UNCAD.Features.XLayout
                 {
                     "name=" + DefinitionName(transaction, block),
                     "position=" + FormatValue(block.Position),
+                    "normal=" + FormatValue(block.Normal.X) + "," + FormatValue(block.Normal.Y)
+                        + "," + FormatValue(block.Normal.Z),
                     "rotation=" + FormatValue(block.Rotation),
                     "scale=" + FormatValue(block.ScaleFactors.X) + ","
                         + FormatValue(block.ScaleFactors.Y) + ","
@@ -891,7 +1103,7 @@ namespace UNCAD.Features.XLayout
                                 .Select(FormatValue).OrderBy(value => value,
                                     StringComparer.Ordinal).ToArray();
                         }
-                        catch
+                        catch (Exception ex) when (!Cancelled(ex))
                         {
                             allowed = Array.Empty<string>();
                         }
@@ -913,7 +1125,7 @@ namespace UNCAD.Features.XLayout
                     if (block.IsDynamicBlock && !block.DynamicBlockTableRecord.IsNull)
                         id = block.DynamicBlockTableRecord;
                 }
-                catch { }
+                catch (Exception ex) when (!Cancelled(ex)) { }
                 BlockTableRecord definition = transaction.GetObject(id,
                     OpenMode.ForRead, true) as BlockTableRecord;
                 return LogicalName(definition?.Name);
@@ -942,7 +1154,7 @@ namespace UNCAD.Features.XLayout
             public static BoundsSnapshot TryCapture(Entity entity)
             {
                 try { return new BoundsSnapshot(entity.GeometricExtents); }
-                catch { return null; }
+                catch (Exception ex) when (!Cancelled(ex)) { return null; }
             }
 
             public static BoundsSnapshot FromFrame(FrameRectangle frame)

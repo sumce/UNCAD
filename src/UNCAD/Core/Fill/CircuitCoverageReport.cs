@@ -107,7 +107,10 @@ namespace UNCAD.Core.Fill
         {
             get
             {
-                string source = Source.Length > 0 ? Source : "（未配置）";
+                // Source 与 Reason 仍供本机界面定位。生成日志时按已知的完整来源替换，
+                // 不让文件名或查询值中的标点被误解成校验结果或后续字段。
+                string source = Source.Length > 0 ? "<台账来源>" : "（未配置）";
+                string reason = Source.Length > 0 ? Reason.Replace(SingleLine(Source), source) : Reason;
                 switch (State)
                 {
                     case CircuitCoverageState.VerifiedPass:
@@ -122,14 +125,14 @@ namespace UNCAD.Core.Fill
                             + "；来源：" + source + "）";
                     case CircuitCoverageState.NoSnapshot:
                         return "整机回路校验=未校验（无快照："
-                            + (Reason.Length > 0 ? Reason : "未配置或尚未刷新机台数据") + "）";
+                            + (reason.Length > 0 ? reason : "未配置或尚未刷新机台数据") + "）";
                     case CircuitCoverageState.ReadFailure:
                         return "整机回路校验=未校验（读取失败："
-                            + (Reason.Length > 0 ? Reason : "读取机台数据失败")
+                            + (reason.Length > 0 ? reason : "读取机台数据失败")
                             + (Source.Length > 0 ? "；来源：" + source : "") + "）";
                     case CircuitCoverageState.SnapshotStale:
                         return "整机回路校验=未校验（快照已刷新："
-                            + (Reason.Length > 0 ? Reason : "机台数据在本次操作期间发生变化") + "）";
+                            + (reason.Length > 0 ? reason : "机台数据在本次操作期间发生变化") + "）";
                     case CircuitCoverageState.DisabledBySetting:
                         return "整机回路校验=未校验（已关闭整机回路校验）";
                     case CircuitCoverageState.UserForcedOutput:

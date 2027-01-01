@@ -29,6 +29,10 @@ namespace UNCAD.UI
         private bool Listing => ListMode.IsChecked == true;
         private bool? _pendingPrevious;
         private bool _busy;
+        private bool _selection, _pickCancelled;
+        private int _objects, _skipped;
+        private string _limits = "";
+        internal event Action BeforeCopyMissing;
         private bool _canRefresh = true;
         private bool _canRestore;
         private string _block = "";
@@ -81,15 +85,27 @@ namespace UNCAD.UI
             if (!Results.IsKeyboardFocusWithin) SearchBox.Focus();
         }
 
-        internal void SetSnapshot(IReadOnlyList<SearchItem> items, bool selection, int objects, int skipped)
+        internal void PickCancelled()
         {
+            _pickCancelled = true;
+            Report("已取消选择，仍使用原范围。");
+        }
+
+        internal void SetSnapshot(IReadOnlyList<SearchItem> items, bool selection, int objects, int skipped,
+            string limits = "")
+        {
+            _pickCancelled = false;
+            _selection = selection;
+            _objects = objects;
+            _skipped = skipped;
+            _limits = limits;
             _items = items;
             _block = "";
             _notice = "";
             _canRefresh = true;
             ScopeText.Text = (selection ? "选区" : "当前空间") + $"  ·  {objects:N0} 个对象"
                 + (skipped > 0 ? $"  ·  跳过 {skipped:N0} 项" : "");
-            ScopeText.ToolTip = ScopeText.Text + (skipped > 0 ? "（已删除、不可读取或嵌套过深）" : "");
+            ScopeText.ToolTip = ScopeText.Text + (string.IsNullOrEmpty(limits) ? "" : " · 未检索：" + limits);
             SpaceButton.Visibility = selection ? Visibility.Visible : Visibility.Collapsed;
             PickButton.Content = selection ? "重选" : "选择范围";
             QueueSearch();
@@ -391,10 +407,14 @@ namespace UNCAD.UI
 
         private void OnCopyMissing(object sender, RoutedEventArgs e)
         {
+            // 图纸切换与修改通知可能还在 Dispatcher 的后台队列中。
+            BeforeCopyMissing?.Invoke();
             if (!Listing || !CopyMissing.IsEnabled || _list == null) return;
-            string text = string.Join(Environment.NewLine, _list.Missing);
+            string text = _list.MissingText(_selection, _objects, _skipped, _limits, _pickCancelled,
+                SearchResultPreview.Label(_list.Field), out bool qualified);
+            string message = qualified ? "首两行为范围说明，请复核未检索内容。" : "可直接粘贴到表格。";
             Report(TableInteraction.TryCopyToClipboard(text, out string error)
-                ? $"已复制 {_list.Missing.Count:N0} 项，可直接粘贴到表格。" : error);
+                ? $"已复制 {_list.Missing.Count:N0} 项，{message}" : error);
         }
 
         private void OnCopy(object sender, RoutedEventArgs e) => CopyCurrent();

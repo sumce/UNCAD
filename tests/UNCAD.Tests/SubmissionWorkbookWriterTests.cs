@@ -37,6 +37,7 @@ namespace UNCAD.Tests
                     {
                         var sheet = workbook.GetSheet(SubmissionWorkbookWriter.SheetName);
                         Assert.Equal(2, sheet.LastRowNum);
+                        Assert.Equal("A1:S3", ((XSSFSheet)sheet).GetCTWorksheet().dimension.@ref);
                         var oldRow = sheet.GetRow(1);
                         var latestRow = sheet.GetRow(2);
                         Assert.Equal("旧详情", oldRow.GetCell(Column(sheet, "配电详情")).StringCellValue);
@@ -54,6 +55,7 @@ namespace UNCAD.Tests
 
                         var details = workbook.GetSheet(SubmissionWorkbookWriter.DetailSheetName);
                         Assert.Equal(1, details.LastRowNum);
+                        Assert.Equal("A1:J2", ((XSSFSheet)details).GetCTWorksheet().dimension.@ref);
                         Assert.Equal("电缆\n包塑金属软管", details.GetRow(1)
                             .GetCell(Column(details, "材料名称")).StringCellValue);
                         Assert.Equal("16.4\n2", details.GetRow(1)
@@ -65,6 +67,57 @@ namespace UNCAD.Tests
                 }
             }
             finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        }
+
+        [Fact]
+        public void Upsert_RepairsSparseSheetDimensionsWithoutChangingUserCells()
+        {
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+            try
+            {
+                var book = new XSSFWorkbook();
+                try
+                {
+                    var manual = (XSSFSheet)book.CreateSheet("手工");
+                    manual.GetCTWorksheet().dimension = null;
+                    manual.CreateRow(2).CreateCell(3).SetCellValue("0019");
+                    manual.AddMergedRegion(new NPOI.SS.Util.CellRangeAddress(2, 15, 3, 7));
+                    var cell = manual.CreateRow(8).CreateCell(1);
+                    cell.SetCellFormula("2+2");
+                    cell.SetCellValue(-77d); // 故意保留旧缓存，范围修复不能触发重算。
+                    var style = book.CreateCellStyle();
+                    style.WrapText = true;
+                    manual.CreateRow(11).CreateCell(26).CellStyle = style;
+                    manual.CreateRow(30); // 没有实际单元格的空行不扩大范围。
+                    var single = (XSSFSheet)book.CreateSheet("单格");
+                    single.CreateRow(8).CreateCell(3).SetCellValue("单格内容");
+                    single.GetCTWorksheet().dimension.@ref = "A1:AZ80";
+                    var empty = (XSSFSheet)book.CreateSheet("空表");
+                    empty.GetCTWorksheet().dimension.@ref = "B2:X99";
+                    using (var output = File.Create(path)) book.Write(output);
+                }
+                finally { book.Close(); }
+
+                SubmissionWorkbookWriter.Upsert(path, Record("M01", "设备A", "详情"), DateTimeOffset.Now);
+                using (var input = File.OpenRead(path))
+                {
+                    var result = new XSSFWorkbook(input);
+                    try
+                    {
+                        var manual = (XSSFSheet)result.GetSheet("手工");
+                        Assert.Equal("B3:AA16", manual.GetCTWorksheet().dimension?.@ref);
+                        Assert.Equal("0019", manual.GetRow(2).GetCell(3).StringCellValue);
+                        Assert.Equal("D3:H16", manual.GetMergedRegion(0).FormatAsString());
+                        Assert.Equal("2+2", manual.GetRow(8).GetCell(1).CellFormula);
+                        Assert.Equal(-77d, manual.GetRow(8).GetCell(1).NumericCellValue);
+                        Assert.True(manual.GetRow(11).GetCell(26).CellStyle.WrapText);
+                        Assert.Equal("D9", ((XSSFSheet)result.GetSheet("单格")).GetCTWorksheet().dimension.@ref);
+                        Assert.Equal("A1", ((XSSFSheet)result.GetSheet("空表")).GetCTWorksheet().dimension.@ref);
+                    }
+                    finally { result.Close(); }
+                }
+            }
+            finally { File.Delete(path); }
         }
 
         [Fact]

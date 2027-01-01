@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UNCAD.Core.Excel;
 using UNCAD.Core.Fill;
@@ -26,34 +27,67 @@ namespace UNCAD.Core.Submission
         /// </summary>
         public static void Apply(IEnumerable<SubmissionRecord> records,
             IEnumerable<MachineRow> rows)
+            => Apply(records, rows, false, null);
+
+        internal static void Apply(IEnumerable<SubmissionRecord> records,
+            IEnumerable<MachineRow> rows, bool requireComplete, ISet<string> forcedMachines)
         {
-            List<SubmissionRecord> list = (records ?? Enumerable.Empty<SubmissionRecord>())
-                .Where(record => record != null).ToList();
-            if (list.Count == 0) return;
-            var nameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var rowByKey = new Dictionary<string, MachineRow>(StringComparer.OrdinalIgnoreCase);
-            foreach (MachineRow row in rows ?? Enumerable.Empty<MachineRow>())
+            var forcedIds = new HashSet<string>(forcedMachines ?? Enumerable.Empty<string>(),
+                IdentityTextNormalizer.Comparer);
+            var machines = (rows ?? Enumerable.Empty<MachineRow>())
+                .Where(row => row != null && !string.IsNullOrWhiteSpace(row.CircuitName))
+                .ToLookup(row => row.MachineId, IdentityTextNormalizer.Comparer);
+            foreach (var group in (records ?? Enumerable.Empty<SubmissionRecord>())
+                .Where(record => record != null)
+                .GroupBy(frame => frame.MachineId, IdentityTextNormalizer.Comparer))
             {
-                if (row == null || string.IsNullOrWhiteSpace(row.CircuitName)) continue;
-                string nameKey = NameKey(row.MachineId, row.CircuitName);
-                nameCounts[nameKey] = nameCounts.TryGetValue(nameKey, out int count)
-                    ? count + 1 : 1;
-                string key = CircuitIdentityKey.Of(row);
-                if (!rowByKey.ContainsKey(key)) rowByKey[key] = row;
+                bool forced = forcedIds.Contains(group.Key);
+                if (!machines.Contains(group.Key))
+                {
+                    if (forced || requireComplete || machines.Count > 0)
+                        throw new InvalidDataException("BOQ 台账中没有机台回路：" + group.Key);
+                    // 无快照时沿用未校验的增量路径，不能把空快照当成整机撤回。
+                    foreach (SubmissionRecord frame in group)
+                    {
+                        if (string.IsNullOrWhiteSpace(frame.CircuitKey))
+                            throw new InvalidDataException("BOQ 缺少台账快照和图框身份：" + frame.DeviceName
+                                + "。请刷新台账并用 U1U 指认上游。");
+                        frame.WriteScope = null;
+                        frame.UpstreamId = CircuitIdentityKey.UpstreamDisplay(frame.Fr);
+                        frame.DeviceLabel = (frame.DeviceName ?? "").Trim();
+                    }
+                    continue;
+                }
+                var snapshot = machines[group.Key].ToList();
+                var frames = group.ToList();
+                BoqWriteMode mode = forced ? BoqWriteMode.ForcedPartial
+                    : requireComplete || snapshot.Count == frames.Count
+                        ? BoqWriteMode.Complete : BoqWriteMode.Incremental;
+                BoqWriteScope.Bind(group.Key, snapshot, frames, mode);
             }
-            foreach (SubmissionRecord record in list)
+        }
+
+        // 一个图框可以有多行同编码材料，但同一回路只能有一个图框。
+        // 先校验整个批次，避免后面机台的冲突导致前面机台先发布再回滚。
+        internal static void ValidateUnique(IEnumerable<SubmissionRecord> records)
+            => ValidateUnique(records.Select(record => new CircuitSelection
             {
-                string name = (record.DeviceName ?? "").Trim();
-                string circuitKey = (record.CircuitKey ?? "").Trim();
-                string upstream = circuitKey.Length > 0
-                    && rowByKey.TryGetValue(circuitKey, out MachineRow row)
-                        ? CircuitIdentityKey.UpstreamDisplay(row.Fr) : "";
-                record.UpstreamId = upstream;
-                bool duplicated = nameCounts.TryGetValue(NameKey(record.MachineId, name),
-                    out int sameName) && sameName > 1;
-                record.DeviceLabel = !duplicated ? name
-                    : name + (upstream.Length > 0
-                        ? "（上游 " + upstream + "）" : "（上游未记录）");
+                MachineId = record.MachineId, CircuitName = record.DeviceName,
+                CircuitKey = record.CircuitKey, UpstreamId = record.UpstreamId
+            }));
+
+        internal static void ValidateUnique(IEnumerable<CircuitSelection> selections)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (CircuitSelection frame in selections)
+            {
+                string key = (frame.CircuitKey ?? "").Trim();
+                if (key.Length == 0)
+                    key = CircuitIdentityKey.Of(frame.MachineId, frame.CircuitName, "");
+                if (!seen.Add(key))
+                    throw new InvalidDataException("BOQ 重复回路身份：机台 " + frame.MachineId
+                        + " / " + frame.CircuitName + " / 上游 " + frame.UpstreamId
+                        + " 对应多个图框。请核对重复图框，整批清单未写入。");
             }
         }
 
@@ -63,7 +97,7 @@ namespace UNCAD.Core.Submission
             string circuitKey = (record?.CircuitKey ?? "").Trim();
             return circuitKey.Length > 0
                 ? "k:" + circuitKey
-                : "n:" + IdentityTextNormalizer.Key(record?.DeviceName ?? "");
+                : "n:" + CircuitIdentityKey.NormalizeCircuitName(record?.DeviceName);
         }
 
         /// <summary>设备列列名：补过的用 DeviceLabel，没补的用回路名。</summary>
@@ -71,9 +105,5 @@ namespace UNCAD.Core.Submission
             => (record.DeviceLabel ?? "").Trim().Length > 0
                 ? record.DeviceLabel.Trim()
                 : (record.DeviceName ?? "").Trim();
-
-        private static string NameKey(string machineId, string circuitName)
-            => IdentityTextNormalizer.Key(machineId ?? "") + "\u001f"
-                + IdentityTextNormalizer.Key(circuitName ?? "");
     }
 }

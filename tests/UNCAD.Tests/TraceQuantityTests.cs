@@ -25,7 +25,7 @@ namespace UNCAD.Tests
             var expected = new MachineRow
             {
                 MachineId = machine, CircuitName = circuit, Fr = panel, Next = "插座盘",
-                SourceRow = 23, CableLength = reference
+                SourceRow = 1, SheetName = "电气表", ExcelRow = 23, CableLength = reference
             };
             return WorkMachine.Create(new[] { frame }, new[] { handle },
                 ledger ? new[] { expected } : Array.Empty<MachineRow>()).Single().Rows.Single();
@@ -78,6 +78,7 @@ namespace UNCAD.Tests
             {
                 Assert.True(p.IsIssue && p.CanLocate);
                 Assert.Equal("A1", p.Handle);
+                Assert.Contains("电气表", p.Note);
                 Assert.Contains("台账第 23 行", p.Note);
             });
             Assert.Single(TraceFilter.Apply(new[] { frame }, TraceMode.Changes, "设备楼层 ３Ｆ"));

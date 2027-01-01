@@ -60,6 +60,10 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-ci-trx-gate.ps1
 
+      - name: Local promotion gate simulation
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-release-provenance.ps1
+
       - name: Contract tests (file-only)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci-local.ps1 -HostedTier SourceContract
