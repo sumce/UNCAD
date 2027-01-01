@@ -90,7 +90,9 @@ deferred, or important for support diagnosis.
 - Without a machine snapshot (no machine source configured, or no successful
   refresh yet), the whole-machine circuit gate for U1S/U1DWG cannot know the
   expected circuit set. Both commands report the skipped check as 未校验.
-  Configure the source in U1SET and explicitly refresh it to enable the gate.
+  D-073 blocks U1S output until this process has explicitly refreshed the
+  configured source and the operator has reviewed the batch. The same
+  prerequisite applies to automatic BOQ output even with coverage disabled.
 
 ## Support Notes
 
