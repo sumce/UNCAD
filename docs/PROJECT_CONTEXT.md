@@ -7,7 +7,7 @@
 
 模块与命令见[架构](ARCHITECTURE.md#模块)和[命令矩阵](COMMAND-AUDIT.md)。流程、数据约束及性能要求见[工程规则](ENGINEERING-RULES.md)和[开发手册](DEVELOPMENT.md)。
 
-- 源码版本 `4.0.0`（DLL `4.0.0.9`）。本地修复候选，未发布。[版本定义](../src/UNCAD.Version.props)、[产品标识](../src/UNCAD/Infra/ProductMetadata.cs)和[安装清单](../bundle/UNCAD.bundle/PackageContents.xml)对应 Windows x64、AutoCAD 2022、.NET Framework 4.8。按 D-070 保留单一在线授权发行版。
+- 源码版本 `4.0.0`（DLL `4.0.0.10`）。本地修复候选，未发布。[版本定义](../src/UNCAD.Version.props)、[产品标识](../src/UNCAD/Infra/ProductMetadata.cs)和[安装清单](../bundle/UNCAD.bundle/PackageContents.xml)对应 Windows x64、AutoCAD 2022、.NET Framework 4.8。按 D-070 保留单一在线授权发行版。
 - 最近一次有发布记录的版本为 [v4.0.0](https://github.com/sumce/UNCAD/releases/tag/v4.0.0)，发布包版本 `4.0.0.0`，源码 `bc9b886`（[PR #74](https://github.com/sumce/UNCAD/pull/74)）。[发布记录](archive/project-context-c3bcfb8.md#status)由 `c3bcfb8` 补记，日期为 2026-12-26（UTC+8）。功能和安装见[用户指南](RELEASE-4.0.0.md)。
 - 维护者最后记录的 Windows 当前用户安装为 2026-12-23 的 `3.10.4.2` 评估版。`VerifyUser` 通过，49 个已安装文件与受测包一致。该评估版未做桌面交互检查。尚无 4.0 在该机完成安装和桌面交互验收的记录。官网当前提供的版本也需另行确认。
 
