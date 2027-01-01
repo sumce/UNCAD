@@ -85,6 +85,13 @@ namespace UNCAD.Core.Excel
             if (value.Length == 0)
                 throw new ArgumentException("机台数据源不能为空。", nameof(source));
 
+            using (var admission = MachineRefreshAdmission.Start(store, value))
+                return admission.Run(value, cacheDirectory);
+        }
+
+        internal static MachineWorkbookSourceResult Import(string value,
+            MachineWorkbookSnapshotStore store, string cacheDirectory)
+        {
             if (!IsRemote(value))
             {
                 if (!File.Exists(value))
@@ -101,7 +108,7 @@ namespace UNCAD.Core.Excel
 
             if (!Uri.TryCreate(value, UriKind.Absolute, out Uri uri))
                 throw new ArgumentException("机台数据源不是有效的 HTTP/HTTPS 地址。",
-                    nameof(source));
+                    nameof(value));
 
             string cachePath = CachePath(uri, cacheDirectory);
             string downloadPath = cachePath + ".download-" + Guid.NewGuid().ToString("N");

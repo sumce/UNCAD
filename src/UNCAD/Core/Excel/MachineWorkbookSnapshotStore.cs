@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using UNCAD.Core.Text;
 
 namespace UNCAD.Core.Excel
@@ -19,6 +20,7 @@ namespace UNCAD.Core.Excel
         public int RowCount { get; set; }
         // Independent from the last successful import time and content hash.
         internal string ReviewId { get; set; }
+        internal bool RefreshIncomplete { get; set; }
         internal bool EmptyRefreshRejected { get; set; }
         internal const string EmptyRefreshHint =
             "刷新未得到有效回路，未替换快照。请检查机台 ID、回路名称和删除线后重新刷新。";
@@ -30,10 +32,13 @@ namespace UNCAD.Core.Excel
         internal bool IsSameSnapshot(MachineWorkbookSnapshotInfo other)
             => other != null && SourceKey == other.SourceKey && WorkbookHash == other.WorkbookHash
                 && RefreshedUtc == other.RefreshedUtc && RowCount == other.RowCount
+                && RefreshIncomplete == other.RefreshIncomplete
                 && ReviewId == other.ReviewId && EmptyRefreshRejected == other.EmptyRefreshRejected;
 
         internal void EnsureReviewable()
         {
+            if (RefreshIncomplete && !EmptyRefreshRejected)
+                throw new InvalidDataException("台账刷新未确认完成或交付协调不可用。旧数据仅供查阅，请重新显式刷新并核对。");
             if (EmptyRefreshRejected)
                 throw new InvalidDataException("旧快照已保留，暂停核对。" + EmptyRefreshHint);
         }
@@ -143,6 +148,67 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
 
         internal string DatabasePath => _databasePath;
 
+        // Only this live cache owner can issue one batch after a successful
+        // explicit refresh. Cold readers and lower-level imports have no receipt.
+        private readonly object _receiptGate = new object();
+        private MachineWorkbookSnapshotInfo _receipt;
+        private EventWaitHandle _stop;
+
+        internal void ForgetReceipt(string key)
+        {
+            lock (_receiptGate)
+            {
+                if (_receipt?.SourceKey != key) return;
+                _receipt = null;
+                _stop?.Dispose();
+                _stop = null;
+            }
+        }
+
+        internal void PublishReceipt(MachineWorkbookSnapshotInfo info, EventWaitHandle stop)
+        {
+            lock (_receiptGate)
+            {
+                _stop?.Dispose();
+                _receipt = info;
+                _stop = stop;
+            }
+        }
+
+        internal EventWaitHandle ClaimReceipt(MachineWorkbookSnapshotInfo info)
+        {
+            lock (_receiptGate)
+            {
+                if (_receipt == null || !_receipt.IsSameSnapshot(info))
+                    throw new InvalidOperationException("本次 BOQ 交付没有可用的新刷新。请在本进程执行 U1DATA 或 U1SET 刷新成功后重新核对。");
+                _receipt = null;
+                var stop = _stop;
+                _stop = null;
+                return stop;
+            }
+        }
+
+        internal WindowsSqliteConnection ProtectDelivery(MachineWorkbookSnapshotInfo expected)
+        {
+            if (!File.Exists(_databasePath)) throw new MachineWorkbookSnapshotChangedException();
+            var connection = Open();
+            try
+            {
+                connection.Execute("PRAGMA busy_timeout=0");
+                connection.Execute("BEGIN IMMEDIATE");
+                VerifyDelivery(connection, expected);
+                return connection;
+            }
+            catch { connection.Dispose(); throw; }
+        }
+
+        internal void VerifyDelivery(WindowsSqliteConnection connection, MachineWorkbookSnapshotInfo expected)
+        {
+            var current = ReadSnapshotInfo(connection, expected.SourceKey, ownsAdmission: true);
+            EnsureSameSnapshot(expected, current);
+            current.EnsureReviewable();
+        }
+
         internal MachineWorkbookSnapshotInfo RefreshFromFile(string source,
             string workbookPath)
         {
@@ -234,7 +300,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
             };
 
         private MachineWorkbookSnapshotInfo ReadSnapshotInfo(
-            WindowsSqliteConnection connection, string key)
+            WindowsSqliteConnection connection, string key, bool ownsAdmission = false)
         {
             using (WindowsSqliteStatement statement = connection.Prepare(
                 "SELECT source_key, source_display, workbook_hash, refreshed_utc, row_count, "
@@ -246,6 +312,7 @@ ON machine_rows(source_key, machine_id COLLATE NOCASE, circuit_name)";
                 statement.CheckStep(code);
                 var info = ReadInfo(statement);
                 new MachineReviewEpoch(_databasePath, key).Check(info, statement.Text(7));
+                info.RefreshIncomplete = !ownsAdmission && MachineRefreshAdmission.Suspended(_databasePath, key);
                 return info;
             }
         }

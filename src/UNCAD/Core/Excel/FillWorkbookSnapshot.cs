@@ -113,6 +113,17 @@ namespace UNCAD.Core.Excel
         internal bool MatchesReview(MachineWorkbookSnapshotInfo current)
             => _snapshot.IsSameSnapshot(current);
 
+        internal bool IsSource(string configured)
+            => !string.IsNullOrWhiteSpace(configured)
+                && _snapshot.SourceKey == MachineWorkbookSnapshotStore.SourceKey(configured);
+
+        internal MachineDelivery BeginDelivery(Func<bool> inputsCurrent)
+        {
+            ValidateCurrent();
+            _snapshot.EnsureReviewable();
+            return new MachineDelivery(_store, _snapshot, inputsCurrent);
+        }
+
         internal void ValidateCurrent() => _store.ValidateSnapshot(_source, _snapshot);
 
         internal List<MachineRow> CaptureRowsForMachines(IEnumerable<string> machineIds)

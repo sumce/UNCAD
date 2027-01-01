@@ -920,19 +920,25 @@ namespace UNCAD.UI
                 ShowMachineInfo(InfoBarSeverity.Informational, "请先选择或输入机台数据源。");
                 return;
             }
-            if (!MachineWorkbookSource.IsRemote(source) && !File.Exists(source))
-            {
-                ShowMachineInfo(InfoBarSeverity.Warning, "机台数据文件不存在，未保存来源。");
-                return;
-            }
             try
             {
-                // 只提交这一项。其他修改的未保存标记不能因刷新而丢失。
-                _saveSource(source);
-                _savedValues[ConfigKeys.FillExcelPath] = source;
-                UpdateDirtyBadge();
                 MachinePage.MachineInfoBar.IsOpen = false;
-                _refreshCoordinator.TryStartManualRefresh(source, out _);
+                var status = _refreshCoordinator.TryStartManualRefresh(source, out var task,
+                    beforeQueue: () =>
+                    {
+                        if (!MachineWorkbookSource.IsRemote(source) && !File.Exists(source))
+                            throw new FileNotFoundException("机台数据文件不存在，未保存来源。");
+                        // Only the source, not other pending changes, is saved here.
+                        _saveSource(source);
+                        _savedValues[ConfigKeys.FillExcelPath] = source;
+                        UpdateDirtyBadge();
+                    });
+                if (status == MachineDataRefreshStartStatus.Rejected)
+                {
+                    ShowMachineInfo(InfoBarSeverity.Warning,
+                        "刷新未受理，请暂停 BOQ 交付。" + task.Result.Summary);
+                    return;
+                }
                 UpdateMachineSnapshotStatus();
             }
             catch (Exception ex)

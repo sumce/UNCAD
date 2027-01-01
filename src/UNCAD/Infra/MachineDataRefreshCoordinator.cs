@@ -12,7 +12,8 @@ namespace UNCAD.Infra
     {
         Started,
         NoSource,
-        AlreadyRunning
+        AlreadyRunning,
+        Rejected
     }
 
     /// <summary>只有成功替换快照才算更新。失败时区分保留旧快照与没有可用数据。</summary>
@@ -71,6 +72,7 @@ namespace UNCAD.Infra
         private readonly Func<string, MachineWorkbookSourceResult> _refresh;
         private readonly Func<string, MachineWorkbookSnapshotInfo> _readSnapshot;
         private readonly Action<Action> _queue;
+        private readonly Func<string, MachineRefreshAdmission> _admit;
         private readonly object _gate = new object();
         private sealed class Request
         {
@@ -87,17 +89,24 @@ namespace UNCAD.Infra
 
         internal static MachineDataRefreshCoordinator Default { get; } =
             new MachineDataRefreshCoordinator(MachineWorkbookSource.Refresh,
-                work => ThreadPool.QueueUserWorkItem(_ => work()),
-                source => MachineWorkbookSource.TryGetSnapshot(source, out var snapshot) ? snapshot : null);
+                work =>
+                {
+                    if (!ThreadPool.QueueUserWorkItem(_ => work()))
+                        throw new InvalidOperationException("无法调度台账刷新。");
+                },
+                source => MachineWorkbookSource.TryGetSnapshot(source, out var snapshot) ? snapshot : null,
+                source => MachineRefreshAdmission.Start(MachineWorkbookSnapshotStore.Default, source));
 
         internal MachineDataRefreshCoordinator(
             Func<string, MachineWorkbookSourceResult> refresh,
             Action<Action> queue,
-            Func<string, MachineWorkbookSnapshotInfo> readSnapshot = null)
+            Func<string, MachineWorkbookSnapshotInfo> readSnapshot = null,
+            Func<string, MachineRefreshAdmission> admit = null)
         {
             _refresh = refresh ?? throw new ArgumentNullException(nameof(refresh));
             _queue = queue ?? throw new ArgumentNullException(nameof(queue));
             _readSnapshot = readSnapshot;
+            _admit = admit;
         }
 
         // 只查询已提交的任务。打开设置或切换来源不会触发刷新。
@@ -132,40 +141,60 @@ namespace UNCAD.Infra
             if (!running && outcome == null && snapshot?.EmptyRefreshRejected == true)
                 outcome = new MachineRefreshOutcome(source, null, snapshot,
                     MachineWorkbookSnapshotInfo.EmptyRefreshHint);
+            if (!running && outcome == null && snapshot?.RefreshIncomplete == true)
+                outcome = new MachineRefreshOutcome(source, null, snapshot,
+                    "刷新未完成或协调不可用。旧数据仅供查看，交付前请重新刷新并核对。");
             return running ? task : null;
         }
 
         internal MachineDataRefreshStartStatus TryStartManualRefresh(string source,
-            out Task<MachineRefreshOutcome> task, OperationLogScope command = null)
+            out Task<MachineRefreshOutcome> task, OperationLogScope command = null,
+            Action beforeQueue = null)
         {
             task = null;
             string value = (source ?? "").Trim();
             if (value.Length == 0) return MachineDataRefreshStartStatus.NoSource;
             string key = MachineWorkbookSnapshotStore.SourceKey(value);
             Request request;
+            bool started;
             lock (_gate)
             {
-                bool started = !_running.TryGetValue(key, out request);
+                started = !_running.TryGetValue(key, out request);
                 if (started) _running.Add(key, request = new Request());
                 if (command != null) request.Commands.Enqueue(command);
                 task = request.Completion.Task;
-                if (!started) return MachineDataRefreshStartStatus.AlreadyRunning;
             }
-            // 注入的调度器允许同步执行。不要持锁调用外部代码。
-            try { _queue(() => Refresh(value, key, request)); }
+            if (!started)
+            {
+                beforeQueue?.Invoke();
+                return MachineDataRefreshStartStatus.AlreadyRunning;
+            }
+            // Persist intent before a source check, queue, download or parse.
+            // Do not hold the dictionary lock over IO or a synchronous test queue.
+            MachineRefreshAdmission admission = null;
+            try
+            {
+                admission = _admit?.Invoke(value);
+                beforeQueue?.Invoke();
+                _queue(() => Refresh(value, key, request, admission));
+            }
             catch (Exception ex)
             {
+                admission?.Dispose();
                 Finish(key, request, Failure(value, ex));
+                return MachineDataRefreshStartStatus.Rejected;
             }
             return MachineDataRefreshStartStatus.Started;
         }
 
-        private void Refresh(string source, string key, Request request)
+        private void Refresh(string source, string key, Request request, MachineRefreshAdmission admission)
         {
             MachineRefreshOutcome outcome;
             try
             {
-                outcome = new MachineRefreshOutcome(source, _refresh(source));
+                using (admission)
+                    outcome = new MachineRefreshOutcome(source, admission == null
+                        ? _refresh(source) : admission.Run(source, null));
                 if (outcome.HasWarning) Log.Warn("机台数据刷新：" + outcome.LogSummary);
                 else Log.Info("机台数据刷新：" + outcome.LogSummary);
             }
